@@ -5,7 +5,9 @@ import { EditorSettingsContent } from "../../components/EditorSettingsContent";
 import { DocumentWorkspaceModeControl } from "../../components/DocumentWorkspaceModeControl";
 import { Field } from "../../components/SettingsFields";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
+import { useWorkspaceLayout } from "../../hooks/useWorkspaceLayout";
 import { DEFAULT_CONFIG } from "../../lib/storage/types";
+import { saveWorkspaceLayout } from "../../lib/workspace-layout";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
 import type { AppConfig } from "../../types/models";
 import { useWorkbenchPaletteSetting, WORKBENCH_PALETTES } from "./Palette";
@@ -22,6 +24,7 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, onClo
 }) {
   const [draft, setDraft] = useState<Partial<WorkbenchTypography> | null>(null);
   const [error, setError] = useState("");
+  const { panelsSide } = useWorkspaceLayout();
   const { palette, choosePalette } = useWorkbenchPaletteSetting(store);
   const editorConfig = { ...DEFAULT_CONFIG, ...typography, ...config, interface_style: "classic" as const };
   const update = (save: () => void) => {
@@ -62,6 +65,17 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, onClo
       </Field>
       <Field label="固定面板布局" desc="文档布局可同时固定多个面板；紧凑布局默认一次固定一个。拖拽形成的自定义布局优先，恢复默认面板布局可清除自定义排列。">
         <DocumentWorkspaceModeControl origin="local" label="固定面板布局模式" onError={setError} />
+      </Field>
+      <Field label="默认停靠位置" desc="适用于沿用默认位置的阅读面板。可拖动面板标题或使用右键菜单单独指定位置。">
+        <div className="settings-radio-group">
+          {([["left", "左侧"], ["right", "右侧"]] as const).map(([side, name]) => (
+            <button key={side} type="button" className={`settings-radio ${panelsSide === side ? "active" : ""}`}
+              aria-pressed={panelsSide === side}
+              onClick={() => setError(saveWorkspaceLayout({ panelsSide: side }) ? "" : "默认停靠位置保存失败，请重试。")}>
+              {name}
+            </button>
+          ))}
+        </div>
       </Field>
       <EditorSettingsContent config={editorConfig} openAppearance={() => setDraft({})}
         update={patch => update(() => { saveWorkbenchEditorSettings(store, readWorkbenchEditorSettings(store), patch); })}

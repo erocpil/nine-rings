@@ -242,6 +242,7 @@ export interface RenderedWorkspaceHost {
   virtualReading?: boolean;
   navigation?: boolean;
   navigationControls?: React.ReactNode;
+  panelSideToggle?: boolean;
   titleEditable?: boolean;
   modified?: boolean;
   titleRevealOnClick?: boolean;
@@ -4385,7 +4386,9 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
             aria-expanded={isMobileToolbarViewport ? bookmarkOpen : desktopPanels.selected("bookmark") || desktopPanels.preview === "bookmark"}
             type="button"
           ><FocusModeIcon name="bookmark" />{bookmarkPanelTotal > 0 && <span className="focus-bookmark-count" aria-hidden="true">{bookmarkPanelTotal > 99 ? "99+" : bookmarkPanelTotal}</span>}</button>
-          {<MoreToolsButton className="focus-btn" title={shortcutTitle("view.tools", "更多工具")} expanded={focusToolbarExpanded} onToggle={() => setToolbarExpandedPreference(!focusToolbarExpanded)} />}<PanelSideToggle />{workspaceHost?.titleActions}
+          <MoreToolsButton className="focus-btn" title={shortcutTitle("view.tools", "更多工具")} expanded={focusToolbarExpanded} onToggle={() => setToolbarExpandedPreference(!focusToolbarExpanded)} />
+          {workspaceHost?.panelSideToggle !== false && <PanelSideToggle />}
+          {workspaceHost?.titleActions}
           {!statusBar.navigationInStatus && (workspaceHost?.navigationControls ?? (workspaceHost?.navigation !== false ? <NavigationButtons /> : null))}
           {isMobileToolbarViewport && <button
             className={`focus-btn document-focus-toggle ${focusMode ? "active" : ""}`}
@@ -4561,7 +4564,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
               setOutlineOpen(false);
               setBookmarkOpen(false);
               setToolbarExpandedPreference(!focusToolbarExpanded);
-            }} /><PanelSideToggle /></>
+            }} />{workspaceHost?.panelSideToggle !== false && <PanelSideToggle />}</>
           )}{workspaceHost?.titleActions}
           {!statusBar.navigationInStatus && (workspaceHost?.navigationControls ?? (workspaceHost?.navigation !== false ? <NavigationButtons /> : null))}
           <button

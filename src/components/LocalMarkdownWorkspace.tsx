@@ -89,6 +89,7 @@ export function LocalMarkdownWorkspace({
   afterTitle,
   viewToggle,
   navigationControls,
+  panelSideToggle,
   resolveResource,
   saveStatus,
   onRename,
@@ -144,6 +145,7 @@ export function LocalMarkdownWorkspace({
   afterTitle?: ReactNode;
   viewToggle: ReactNode;
   navigationControls?: ReactNode;
+  panelSideToggle?: boolean;
   resolveResource: (source: string) => Promise<string | null>;
   saveStatus: "clean" | "dirty" | "saving" | "saved" | "error";
   onRename?: (title: string) => Promise<void>;
@@ -369,6 +371,7 @@ export function LocalMarkdownWorkspace({
               virtualReading: false,
               navigation: false,
               navigationControls,
+              panelSideToggle,
               titleEditable: Boolean(onRename),
               titleRevealOnClick,
               onRename,

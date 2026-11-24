@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-11-24",
     title: "File Workbench 用户手册与磁盘变更提醒",
     changes: [
+      "File Workbench Editor 的默认停靠位置改在编辑器设置中调整，面板仍可通过拖拽或右键单独移动。",
       "文件图标用颜色区分目录、普通文件、符号链接和异常链接。双栏浏览和 File Workbench Editor 文件树可双击「..」返回上一级。",
       "两款编辑器的「复制代码」按钮移到代码块工具栏的行号开关左侧。",
       "File Workbench Editor 的文件树支持横向滚动查看长文件名，横向和纵向均使用细滚动条。",

@@ -2647,7 +2647,8 @@ test("Markdown 块号菜单与代码、引用、Flow、Mermaid 块模式复用�
     await page.locator('.local-file-titlebar [data-document-panel-trigger="outline"]').click();
     const sourceDock = sourceSession.locator(".document-panel-dock");
     await expect(sourceDock).toBeVisible();
-    for (let side = 0; side < 2; side++) {
+    for (const side of ["左侧", "右侧"] as const) {
+      await setWorkbenchPanelSide(page, side);
       await expect.poll(async () => {
         const dockBox = (await sourceDock.boundingBox())!;
         for (const selector of [".markdown-source-toolbar-host", ".markdown-source-input", ".markdown-source-status-host"]) {
@@ -2656,7 +2657,6 @@ test("Markdown 块号菜单与代码、引用、Flow、Mermaid 块模式复用�
         }
         return true;
       }).toBe(true);
-      await page.locator(".local-file-titlebar").getByRole("button", { name: "切换固定面板位置", exact: true }).click();
     }
     await page.locator('.local-file-titlebar [data-document-panel-trigger="outline"]').click();
 
@@ -2765,6 +2765,15 @@ test("磁盘书签跨源码和渲染修改后，保存重开仍定位到原内�
   await expect.poll(async () => (await sourceInfo(area)).selectionStart).toBe(savedSource.indexOf("bookmark"));
 });
 
+async function setWorkbenchPanelSide(page: Page, side: "左侧" | "右侧") {
+  await page.getByRole("button", { name: "编辑器设置", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "编辑器设置", exact: true });
+  const option = settings.getByRole("group", { name: "默认停靠位置", exact: true }).getByRole("button", { name: side, exact: true });
+  await option.click();
+  await expect(option).toHaveAttribute("aria-pressed", "true");
+  await settings.getByRole("button", { name: "关闭编辑器设置" }).click();
+}
+
 test("编辑器设置切换固定面板布局，源码与渲染共享多面板设置", async ({ page }) => {
   const excerpt = "长书签".repeat(30);
   await setupIndependentEditor(page, {
@@ -2778,15 +2787,21 @@ test("编辑器设置切换固定面板布局，源码与渲染共享多面板�
   const closeSettings = () => settings.getByRole("button", { name: "关闭编辑器设置" }).click();
   const outline = dock.locator('[data-panel="outline"]');
   const bookmark = dock.locator('[data-panel="bookmark"]');
+  const toolbarToggle = page.getByRole("button", { name: "切换固定面板位置", exact: true });
+  await expect(toolbarToggle).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "文件树", exact: true })).toBeVisible();
   await openSettings();
   await expect(mode("紧凑布局")).toHaveAttribute("aria-pressed", "true");
+  await expect(settings.getByRole("group", { name: "默认停靠位置", exact: true }).getByRole("button", { name: "左侧", exact: true })).toHaveAttribute("aria-pressed", "true");
   await mode("文档布局").click();
   await closeSettings();
+  await setWorkbenchPanelSide(page, "右侧");
   await page.getByRole("button", { name: "源码符号", exact: true }).click();
   await page.getByRole("button", { name: "书签", exact: true }).click();
   await page.getByRole("button", { name: "同词匹配", exact: true }).click();
   await expect(outline).toBeVisible();
   await expect(bookmark).toBeVisible();
+  await expect(dock).toHaveAttribute("data-dock-side", "right");
   await expect(dock.getByRole("complementary", { name: "本地文件同词匹配" })).toBeVisible();
   await expect.poll(async () => (await bookmark.boundingBox())!.y - (await outline.boundingBox())!.y).toBeGreaterThan(0);
   const sourceWidth = (await dock.boundingBox())!.width;
@@ -2798,6 +2813,12 @@ test("编辑器设置切换固定面板布局，源码与渲染共享多面板�
   await page.getByRole("tab", { name: "guide.md", exact: true }).click();
   const rendered = page.locator(".ProseMirror:visible");
   await expect(rendered).toContainText("Body");
+  await expect(rendered).toHaveAttribute("contenteditable", "false");
+  await expect(toolbarToggle).toHaveCount(0);
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expect(rendered).toHaveAttribute("contenteditable", "true");
+  await expect(toolbarToggle).toHaveCount(0);
+  await expect(dock).toHaveAttribute("data-dock-side", "right");
   await expect(outline).toBeVisible();
   await expect(bookmark).toBeVisible();
   const renderedWidth = (await dock.boundingBox())!.width;
@@ -2815,6 +2836,7 @@ test("编辑器设置切换固定面板布局，源码与渲染共享多面板�
   await page.reload();
   await expect(outline).toBeVisible();
   await expect(bookmark).toBeVisible();
+  await expect(dock).toHaveAttribute("data-dock-side", "right");
   await openSettings();
   await expect(mode("文档布局")).toHaveAttribute("aria-pressed", "true");
   await mode("紧凑布局").click();
@@ -2855,9 +2877,8 @@ test("固定导航面板拖拽布局随文件切换与重载恢复，同词仅�
   const groups = dock.locator(".document-dock-group");
   const workspace = page.getByRole("region", { name: "文件源码工作区" });
   const checkDockTitle = async (source: boolean, groupCount: number) => {
-    for (const side of ["left", "right"]) {
-      const toggle = workspace.getByRole("button", { name: "切换固定面板位置", exact: true });
-      if ((await toggle.getAttribute("aria-pressed")) !== String(side === "left")) await toggle.click();
+    for (const [side, label] of [["left", "左侧"], ["right", "右侧"]] as const) {
+      await setWorkbenchPanelSide(page, label);
       await expect(dock).toHaveClass(new RegExp(`dock-${side}`));
       for (const palette of ["light", "dark", "calm", "mono-aware"]) {
         await page.evaluate(palette => { document.documentElement.dataset.workbenchPalette = palette; }, palette);
@@ -3559,7 +3580,7 @@ test("Editor 文件树可与固定面板分组和拆分，切换模式和重启�
   await expect(treeTab).toHaveAttribute("aria-selected", "true");
   await expect(guide).toHaveAttribute("aria-current", "true");
   const side = "left";
-  await page.getByRole("button", { name: "切换固定面板位置" }).click();
+  await setWorkbenchPanelSide(page, "左侧");
   await expect(dock).toHaveClass(new RegExp(`dock-${side}`));
   await page.reload();
   await expect(treeTab).toHaveAttribute("aria-selected", "true");
@@ -3604,6 +3625,10 @@ test("Editor 文件树只点击文字收起，各面板可独立停靠正文两�
   await expect(left.getByRole("complementary", { name: "本地源码符号" })).toBeVisible();
   await expect(left.getByRole("complementary", { name: "本地文件同词匹配" })).toBeVisible();
   await expect(right.getByRole("complementary", { name: "本地文件书签" })).toBeVisible();
+  await setWorkbenchPanelSide(page, "右侧");
+  await expect(left.getByRole("complementary", { name: "本地源码符号" })).toBeVisible();
+  await expect(right.getByRole("complementary", { name: "本地文件书签" })).toBeVisible();
+  await expect(body).toHaveAttribute("data-file-tree-side", "right");
   const center = (await source.boundingBox())!;
   const leftBox = (await left.boundingBox())!;
   const rightBox = (await right.boundingBox())!;
