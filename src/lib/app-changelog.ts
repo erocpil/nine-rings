@@ -3,7 +3,7 @@ export const APP_CHANGELOG = [
   {
     date: "2026-11-24",
     title: "File Workbench 用户手册与磁盘变更提醒",
-    changes: ["File Workbench Editor 可统一查看多个磁盘变更，批量载入未编辑文件或稍后处理。", "File Workbench Editor 的文件树可与目录、书签及同词匹配面板拖拽分组和拆分。", "File Workbench Editor 可打开文件树侧栏，浏览已授权目录，打开或定位当前文件。", "File Workbench Editor 对有待处理磁盘变更的文件执行保存时，会重新打开处理弹层，并保留未保存编辑。", "File Workbench 用不同图标区分批量改名、操作队列、目录比较、命名工作区、正文搜索、命令面板等操作；编辑器区分链接历史、文件切换、代码和流程块，以及复制和全选。", "File Workbench 用户手册在独立只读窗口打开，浏览器版使用新标签页，方便对照手册操作。", "File Workbench Editor 的磁盘变更弹层可通过明确操作关闭，稍后可从当前文件重新打开。"],
+    changes: ["File Workbench Editor 的文件树可直接显示当前文件和所在目录，按需查看同级文件。", "File Workbench Editor 可统一查看多个磁盘变更，批量载入未编辑文件或稍后处理。", "File Workbench Editor 的文件树可与目录、书签及同词匹配面板拖拽分组和拆分。", "File Workbench Editor 可打开文件树侧栏，浏览已授权目录，打开或定位当前文件。", "File Workbench Editor 对有待处理磁盘变更的文件执行保存时，会重新打开处理弹层，并保留未保存编辑。", "File Workbench 用不同图标区分批量改名、操作队列、目录比较、命名工作区、正文搜索、命令面板等操作；编辑器区分链接历史、文件切换、代码和流程块，以及复制和全选。", "File Workbench 用户手册在独立只读窗口打开，浏览器版使用新标签页，方便对照手册操作。", "File Workbench Editor 的磁盘变更弹层可通过明确操作关闭，稍后可从当前文件重新打开。"],
   },
   {
     date: "2026-11-23",

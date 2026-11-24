@@ -3020,7 +3020,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
       if (ids.includes(state.current)) state.current = state.files[0]?.id ?? "";
     };
 
-    const fixture = { state, sources, writes: [] as string[], relocations: [] as { revision?: string; reason?: string }[], finished: [] as unknown[], revealed: [] as string[], quit: 0, records, cancelSave: true, rejectSelection: false, rejectBufferRead: false, saves: [] as string[], assetReads: [] as string[], stats: [] as string[], bufferFiles: {} as Record<string, string> };
+    const fixture = { state, sources, writes: [] as string[], relocations: [] as { revision?: string; reason?: string }[], finished: [] as unknown[], revealed: [] as string[], quit: 0, records, cancelSave: true, rejectSelection: false, rejectBufferRead: false, saves: [] as string[], assetReads: [] as string[], stats: [] as string[], directoryReads: [] as Array<{ node: string; offset: number }>, bufferFiles: {} as Record<string, string> };
     const emit = (event: string, payload: unknown = null) => callbacks.get(handlers.get(event)!)?.({ event, id: 1, payload });
     const requestRelocation = (targetNode: string) => { state.relocation = { id: state.current, token: ++state.revision, targetNode }; emit("workbench:editor-changed"); };
     Object.assign(window, { __editorFixture: fixture, __editorEmit: emit, __editorRequestRelocation: requestRelocation, __editorClose: (quit = false) => { state.revision++; state.closing = { token: state.revision, quit }; emit("workbench:editor-changed"); } });
@@ -3138,6 +3138,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
         if (command === "local_files_write") { fixture.writes.push(args.node); sources[args.node] = args.source; return snapshot(args.node); }
         if (command === "local_files_roots") return [{ id: "root", name: "Root" }];
         if (command === "local_files_list") {
+          fixture.directoryReads.push({ node: args.node, offset: args.offset ?? 0 });
           const prefix = args.node ? `${args.node}/` : "";
           const children = new Map<string, { id: string; name: string; directory: boolean; size: number }>();
           for (const path of Object.keys(sources).filter(path => path.startsWith(prefix))) {
@@ -3200,6 +3201,61 @@ test("Editor 文件树展开、定位和切换标签保留草稿，宽度及展�
   await tree.getByRole("button", { name: "one.md", exact: true }).click();
   await expect(tree).toBeHidden();
   await expect(page.getByRole("heading", { name: "One", exact: true })).toBeVisible();
+});
+
+test("Editor 文件树两级显示随标签更新，按需浏览复用同目录分页", async ({ page }) => {
+  const parent = "src/a/b/c";
+  await setupIndependentEditor(page, {
+    "alpha.c": "int alpha;",
+    "src/a/b/c/one.txt": "one",
+    "src/a/b/c/two.txt": "two",
+    "src/a/b/d/three.txt": "three",
+  });
+  const tabs = page.getByRole("tablist", { name: "编辑文件标签" });
+  const tab = (name: string) => tabs.getByRole("tab", { name: new RegExp(name + "$") });
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const current = tree.getByRole("region", { name: "当前文件", exact: true });
+  const directory = current.getByRole("button", { name: "浏览此目录", exact: true });
+  const directoryReads = () => page.evaluate(() => (window as any).__editorFixture.directoryReads as { node: string; offset: number }[]);
+  await tab("one.txt").click();
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  await expect(directory).toBeEnabled();
+  await expect(directory).toHaveAttribute("title", "/root/src/a/b/c");
+  await expect(current).toContainText("one.txt");
+  await expect(tree.getByRole("button", { name: "Root", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await expect(tree.getByText("two.txt", { exact: true })).toHaveCount(0);
+  await tab("three.txt").click();
+  await expect(directory).toHaveAttribute("title", "/root/src/a/b/d");
+  await tab("two.txt").click();
+  await expect(current).toContainText("two.txt");
+  await tab("one.txt").click();
+  await expect(current).toContainText("one.txt");
+  expect(await directoryReads()).toEqual([]);
+
+  await directory.click();
+  const siblings = tree.getByRole("list", { name: "此目录内容", exact: true });
+  await expect(siblings.getByRole("button", { name: "one.txt", exact: true })).toBeVisible();
+  expect(await directoryReads()).toEqual([{ node: parent, offset: 0 }]);
+  await siblings.getByRole("button", { name: "加载更多", exact: true }).click();
+  await expect(siblings.getByRole("button", { name: "two.txt", exact: true })).toBeVisible();
+  await tab("two.txt").click();
+  await expect(siblings.getByRole("button", { name: "two.txt", exact: true })).toHaveAttribute("aria-current", "true");
+  await tab("three.txt").click();
+  await expect(siblings).toHaveCount(0);
+  await tab("one.txt").click();
+  await expect(siblings.getByRole("button", { name: "one.txt", exact: true })).toHaveAttribute("aria-current", "true");
+  expect(await directoryReads()).toEqual([{ node: parent, offset: 0 }, { node: parent, offset: 1 }]);
+
+  await page.evaluate(parent => {
+    (window as any).__editorFixture.sources[`${parent}/added.txt`] = "added";
+    window.dispatchEvent(new Event("focus"));
+  }, parent);
+  await siblings.getByRole("button", { name: "加载更多", exact: true }).click();
+  await expect(siblings.getByRole("button", { name: "added.txt", exact: true })).toBeVisible();
+  const beforeReveal = (await directoryReads()).filter(read => read.node === parent);
+  await tree.getByRole("button", { name: "在文件树中显示当前文件", exact: true }).click();
+  await expect(tree.getByRole("list", { name: "已授权目录", exact: true }).getByRole("button", { name: "one.txt", exact: true })).toBeFocused();
+  expect((await directoryReads()).filter(read => read.node === parent)).toEqual(beforeReveal);
 });
 
 test("Editor 文件树可与固定面板分组和拆分，切换模式和重启后恢复布局", async ({ page }) => {

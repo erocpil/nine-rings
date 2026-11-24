@@ -34,3 +34,15 @@ export function moveWorkbenchFilePreferences(from: string, to: string, replay = 
   }
   if (changed) storage.setItem(ruleKey, JSON.stringify(rules));
 }
+
+export function containingDirectory(path?: string | null) {
+  if (!path) return undefined;
+  const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(path);
+  const slash = path.lastIndexOf("/");
+  const separator = windows ? Math.max(slash, path.lastIndexOf("\\")) : slash;
+  if (separator < 0) return undefined;
+  const directory = path.slice(0, separator);
+  return !directory || (windows && /(?:^|\\)[A-Za-z]:$/.test(directory))
+    ? path.slice(0, separator + 1)
+    : directory;
+}

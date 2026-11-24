@@ -299,3 +299,9 @@ html:where([data-workbench-palette]) :where(.workspace-dialog, dialog[open], [ro
 .workbench-editor-tree[data-dock-drop="tab"] { box-shadow: inset 0 0 0 2px var(--accent); }
 .workbench-editor-tree[data-dock-drop="before"] { box-shadow: inset 0 3px var(--accent); }
 .workbench-editor-tree[data-dock-drop="after"] { box-shadow: inset 0 -3px var(--accent); }
+
+.workbench-current-file { flex: none; min-width: 0; padding: 4px 5px; border-bottom: 1px solid var(--border); }
+.workbench-current-directory > span:last-child { flex: 1; text-align: start; }
+.workbench-current-directory > span[dir="rtl"] { text-align: left; }
+.workbench-current-file [aria-current="location"] { color: var(--accent); background: var(--active-bg); cursor: default; }
+.workbench-current-file [aria-current="location"]:hover { background: var(--active-bg); }

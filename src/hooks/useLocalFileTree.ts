@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } fr
 import { localFileService, type FileRoot } from "../lib/local-files/service";
 import { appendLocalFileNodes, isLocalFileDirectoryVisible, localFileListKey, sameLocalFilePage, visibleLocalFileDirectories, type ListedFilePage, type LocalFileListOptions } from "../lib/local-files/tree";
 
-export function useLocalFileTree({ active, ready, roots, expanded, pages, options, busy, setPages, onError }: {
+export function useLocalFileTree({ active, ready, roots, expanded, pages, options, busy, extraDirectory, setPages, onError }: {
   active: boolean; ready: boolean; roots: FileRoot[]; expanded: ReadonlySet<string>;
   pages: Record<string, ListedFilePage>; options: LocalFileListOptions; busy: boolean;
+  extraDirectory?: string;
   setPages: Dispatch<SetStateAction<Record<string, ListedFilePage>>>; onError: (message: string) => void;
 }) {
-  const latest = useRef({ active, ready, roots, expanded, pages, options, busy });
-  latest.current = { active, ready, roots, expanded, pages, options, busy };
+  const latest = useRef({ active, ready, roots, expanded, pages, options, busy, extraDirectory });
+  latest.current = { active, ready, roots, expanded, pages, options, busy, extraDirectory };
   const alive = useRef(true);
   const failures = useRef(new Set<string>());
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -23,12 +24,15 @@ export function useLocalFileTree({ active, ready, roots, expanded, pages, option
     const snapshot = latest.current;
     const rootIds = new Set(snapshot.roots.map(root => root.id));
     const keys = visibleLocalFileDirectories(snapshot.expanded, snapshot.pages, rootIds, snapshot.options.showHidden);
+    // The inline directory already has a page from an explicit browse request.
+    // Revalidate it on later refreshes without reading it again on activation.
+    if (!includeSnapshots && snapshot.extraDirectory && !keys.includes(snapshot.extraDirectory)) keys.push(snapshot.extraDirectory);
     const updates: Array<{ key: string; before: ListedFilePage | undefined; page: ListedFilePage }> = [];
     const observedPages = { ...snapshot.pages };
     for (const key of keys) {
       if (!alive.current || latest.current.options !== snapshot.options) return;
       if (background && (!latest.current.active || document.visibilityState === "hidden" || !document.hasFocus() || latest.current.busy)) break;
-      if (!isLocalFileDirectoryVisible(key, latest.current.expanded, observedPages, rootIds, snapshot.options.showHidden)) continue;
+      if (key !== latest.current.extraDirectory && !isLocalFileDirectoryVisible(key, latest.current.expanded, observedPages, rootIds, snapshot.options.showHidden)) continue;
       const at = key.indexOf(":"), rootId = key.slice(0, at), node = key.slice(at + 1);
       if (background && !includeSnapshots && !localFileService.supportsDirectoryChanges(rootId)) continue;
       if (!latest.current.roots.some(root => root.id === rootId)) continue;
@@ -55,7 +59,9 @@ export function useLocalFileTree({ active, ready, roots, expanded, pages, option
       let next = current;
       for (const update of updates) {
         const rootId = update.key.slice(0, update.key.indexOf(":"));
-        if (current[update.key] !== update.before || !latest.current.expanded.has(update.key) || !latest.current.roots.some(root => root.id === rootId)) continue;
+        if (current[update.key] !== update.before
+          || (update.key !== latest.current.extraDirectory && !latest.current.expanded.has(update.key))
+          || !latest.current.roots.some(root => root.id === rootId)) continue;
         if (next === current) next = { ...current };
         next[update.key] = update.page;
       }

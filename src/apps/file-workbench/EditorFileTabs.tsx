@@ -3,22 +3,11 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } fr
 import { NotesContextMenu, type NotesMenuTarget } from "../../components/NotesContextMenu";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { copyToClipboard } from "../../lib/clipboard";
+import { containingDirectory } from "./file-path-state";
 import type { WorkbenchEditorSession } from "./editor-window";
 
 function filePath({ id, file }: WorkbenchEditorSession) {
   return file.bufferId ? file.bufferPath : id;
-}
-
-function containingDirectory(path?: string | null) {
-  if (!path) return undefined;
-  const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(path);
-  const slash = path.lastIndexOf("/");
-  const separator = windows ? Math.max(slash, path.lastIndexOf("\\")) : slash;
-  if (separator < 0) return undefined;
-  const directory = path.slice(0, separator);
-  return !directory || (windows && /(?:^|\\)[A-Za-z]:$/.test(directory))
-    ? path.slice(0, separator + 1)
-    : directory;
 }
 
 type Drop = { anchor: string; after: boolean };

@@ -16,7 +16,7 @@ import { useWorkbenchPalette } from "./Palette";
 import type { createWorkbenchHost } from "./host";
 import { installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision } from "./native-lifecycle";
 import { editorSessionKey, editorWindowPort, readWorkbenchLinkOrigin, watchWorkbenchEditor, type WorkbenchEditorPort, type WorkbenchEditorState } from "./editor-window";
-import { moveWorkbenchFilePreferences } from "./file-path-state";
+import { containingDirectory, moveWorkbenchFilePreferences } from "./file-path-state";
 import { EDITOR_SETTINGS_EVENT, readWorkbenchEditorSettings } from "./editor-settings";
 import { EditorDirectoryTree, type TreeLocation } from "./EditorDirectoryTree";
 import type { FileNode } from "../../lib/local-files/file-model";
@@ -58,7 +58,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
     } catch { /* Fall back to the default layout. */ }
     return { visible: false, width: 240 };
   });
-  const [treeReveal, setTreeReveal] = useState<TreeLocation & { request: number }>();
+  const [treeReveal, setTreeReveal] = useState<TreeLocation & { request: number; fileId: string }>();
   const treeRevealSerial = useRef(0);
   const treeToggle = useRef<HTMLButtonElement>(null);
   const treeDrag = useRef<{ start: number; width: number }>();
@@ -91,7 +91,10 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
     host.append(treeContent);
     if (list) list.scrollTop = scrollTop;
   }, [dockedTreeHost, treeContent]);
-  useEffect(() => { treeRevealSerial.current++; }, [current]);
+  useEffect(() => {
+    treeRevealSerial.current++;
+    setTreeReveal(undefined);
+  }, [current]);
   useEffect(() => {
     try { settings.setItem(treeLayoutKey, JSON.stringify(treeLayout)); }
     catch { /* Window layout remains available during this session. */ }
@@ -299,6 +302,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
   const treeSelection = activeFile && !activeFile.file.bufferId
     ? { rootId: activeFile.file.rootId, node: activeFile.file.node.id }
     : treeBuffer && treeBuffer.id === savedBufferId && treeBuffer.path === savedBufferPath ? treeBuffer.location ?? undefined : undefined;
+  const treeDirectoryPath = containingDirectory(activeFile?.file.bufferId ? savedBufferPath : activeFile?.id);
   const revealInTree = async () => {
     if (!activeFile) return;
     const request = ++treeRevealSerial.current;
@@ -306,7 +310,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
     if (request !== treeRevealSerial.current) return;
     if (!location) throw new Error("此文件没有可在文件树中定位的授权路径。");
     showTree(true);
-    setTreeReveal({ ...location, request });
+    setTreeReveal({ ...location, request, fileId: activeFile.id });
   };
   const showTree = (visible: boolean) => {
     if (visible && savedTreeGroup) saveDocumentDock("local", layout => layout && openDockPanel(layout, "files"));
@@ -346,7 +350,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
           <strong>文件树</strong>
           <button type="button" className="btn-icon" aria-label="在文件树中显示当前文件" title="在文件树中显示当前文件" disabled={!activeFile || activeFile.file.untitled} onClick={() => { void revealInTree().catch(report); }}><ToolbarIcon name="focus" /></button>
         </div>
-        <EditorDirectoryTree active={treeLayout.visible} settings={settings} selection={treeSelection} reveal={treeReveal} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
+        <EditorDirectoryTree active={treeLayout.visible} settings={settings} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
       </aside>, treeContent)}
       {treeLayout.visible && !dockedTreeHost && <div className="workbench-tree-divider" role="separator" aria-label="文件树宽度" aria-orientation="vertical"
         aria-valuemin={168} aria-valuemax={520} aria-valuenow={treeLayout.width} tabIndex={0}
