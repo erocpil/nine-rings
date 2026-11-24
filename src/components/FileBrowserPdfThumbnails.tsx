@@ -3,11 +3,13 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 function Thumbnail({
   doc,
   page,
+  label,
   selected,
   onJump,
 }: {
   doc: PDFDocumentProxy;
   page: number;
+  label?: string;
   selected: boolean;
   onJump: () => void;
 }) {
@@ -60,22 +62,24 @@ function Thumbnail({
     <button
       ref={root}
       type="button"
-      aria-label={`跳转到 PDF 第 ${page} 页`}
+      aria-label={`跳转到 PDF 第 ${label || page} 页${label && label !== String(page) ? `（实际第 ${page} 页）` : ""}`}
       aria-current={selected ? "page" : undefined}
       onClick={onJump}
     >
       <span>{visible && <canvas ref={canvas} />}</span>
-      <small>{page}</small>
+      <small>{label || page}</small>
     </button>
   );
 }
 export function FileBrowserPdfThumbnails({
   doc,
   current,
+  labels,
   onJump,
 }: {
   doc: PDFDocumentProxy;
   current: number;
+  labels: readonly string[];
   onJump: (page: number) => void;
 }) {
   const [start, setStart] = useState(Math.floor((current - 1) / 50) * 50);
@@ -106,6 +110,7 @@ export function FileBrowserPdfThumbnails({
             key={start + i}
             doc={doc}
             page={start + i + 1}
+            label={labels[start + i]}
             selected={current === start + i + 1}
             onJump={() => onJump(start + i + 1)}
           />

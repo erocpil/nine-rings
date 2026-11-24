@@ -14,6 +14,7 @@ import { FileBrowserMarkdownMode } from "./FileBrowserMarkdownMode";
 import { FileBrowserPreviewText } from "./FileBrowserPreviewText";
 import { FileBrowserPreviewImage } from "./FileBrowserPreviewImage";
 import { useLocalFileRevisionCheck } from "../hooks/useLocalFileRevisionCheck";
+import { useDialogFocus } from "../hooks/useDialogFocus";
 const TextReader = lazy(() => import("./FileBrowserTextReader").then(module => ({ default: module.FileBrowserTextReader })));
 const EpubPreview = lazy(() => import("./FileBrowserPreviewEpub").then(module => ({ default: module.FileBrowserPreviewEpub })));
 const PdfPreview = lazy(() => import("./FileBrowserPreviewPdf").then(module => ({ default: module.FileBrowserPreviewPdf })));
@@ -57,10 +58,19 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
   }), [rootId, shownNode]);
   const previewKey = JSON.stringify([rootId, shownNode, loaded?.revision]);
   const host = useRef<HTMLElement>(null);
+  const focusButton = useRef<HTMLButtonElement>(null);
+  const [focusIdentity, setFocusIdentity] = useState<string | null>(null);
+  const [focusTools, setFocusTools] = useState(false);
+  const media = preview?.kind === "pdf" || preview?.kind === "epub" ? preview.kind : undefined;
+  const mediaIdentity = JSON.stringify([rootId, node, media]);
+  const readerFocus = Boolean(media && focusIdentity === mediaIdentity);
+  const exitReaderFocus = () => { setFocusIdentity(null); setFocusTools(false); };
+  useDialogFocus(host, readerFocus, focusButton, focusButton);
   const request = useRef<AbortController | null>(null);
   const [cancelled, setCancelled] = useState(false);
   useLayoutEffect(() => { if (active && autoFocus) host.current?.focus({ preventScroll: true }); }, [active, autoFocus]);
   useEffect(() => {
+    exitReaderFocus();
     setPreview(current => active && node && current?.rootId === rootId && current.provider === provider && current.value.kind === "text" ? current : null);
     setError(""); setLoading(false); setNavigationMessage(""); setCancelled(false); setProperties(false); setOpening(false);
     if (!active || !node) return;
@@ -134,8 +144,10 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
       if (!controller.signal.aborted) setOpening(false);
     }
   };
-  return <section ref={host} tabIndex={0} className="file-browser-quick-preview" aria-label="快速预览" onKeyDown={event => {
+  return <section ref={host} tabIndex={0} className="file-browser-quick-preview" aria-label="快速预览"
+    data-reader-focus={readerFocus ? media : undefined} data-reader-tools={focusTools} onKeyDown={event => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (event.key === "Escape" && readerFocus) { event.preventDefault(); event.stopPropagation(); exitReaderFocus(); return; }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f" && ready && preview?.kind === "text") { event.preventDefault(); event.stopPropagation(); find(); return; }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "g" && ready && preview?.kind === "text" && !markdown) { event.preventDefault(); event.stopPropagation(); textReader.current?.goto(); return; }
     if (event.key === "Escape" && findOpen && preview?.kind === "text") { event.preventDefault(); event.stopPropagation(); closeFind(); return; }
@@ -151,13 +163,21 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
       if (!controller || controller.signal.aborted) return;
       setOpening(true);
       void provider.properties(rootId, node, controller.signal).then(details => provider.open(rootId, "本地文件", { id: node, name: node.split("/").pop()!, directory: false, ...details }, controller.signal)).catch(cause => { if (!controller.signal.aborted) setNavigationMessage(String(cause)); }).finally(() => { if (!controller.signal.aborted && request.current === controller) setOpening(false); });
-    }}><ToolbarIcon name="document" /></button>}{node && <button type="button" className="btn-icon" title="文件信息" aria-label="预览文件信息" disabled={Boolean(retaining)} onClick={() => setProperties(true)}><ToolbarIcon name="info" /></button>}{headerActions}<button type="button" className="btn-icon" aria-label={closeLabel} title="关闭预览，返回文件浏览" onClick={onClose}><ToolbarIcon name="close" /></button></header>
+    }}><ToolbarIcon name="document" /></button>}{node && <button type="button" className="btn-icon" title="文件信息" aria-label="预览文件信息" disabled={Boolean(retaining)} onClick={() => setProperties(true)}><ToolbarIcon name="info" /></button>}
+    {media === "epub" && readerFocus && <button type="button" className="btn-icon file-reader-focus-control" aria-label="EPUB 阅读工具" title="EPUB 阅读工具" aria-expanded={focusTools} onClick={() => setFocusTools(value => !value)}><ToolbarIcon name="sliders" /></button>}
+    {media && <button ref={focusButton} type="button" className="btn-icon file-reader-focus-control"
+      aria-label={media === "pdf" ? readerFocus ? "退出 PDF 全屏阅读" : "进入 PDF 全屏阅读" : readerFocus ? "退出 EPUB 专注模式" : "进入 EPUB 专注模式"}
+      title={media === "pdf" ? "PDF 全屏阅读" : "EPUB 专注模式"} aria-pressed={readerFocus}
+      onClick={() => { if (readerFocus) exitReaderFocus(); else setFocusIdentity(mediaIdentity); }}>
+      <ToolbarIcon name={readerFocus ? "compress" : media === "pdf" ? "expandDiagonal" : "focus"} />
+    </button>}
+    {headerActions}<button type="button" className="btn-icon" aria-label={closeLabel} title="关闭预览，返回文件浏览" onClick={onClose}><ToolbarIcon name="close" /></button></header>
     {preview?.truncated && <p>{markdown && renderMarkdown ? "预览部分正文，完整内容请打开文件" : "仅显示前 65536 字符"}</p>}
     {properties && node && <WorkspaceDialog title="预览文件信息" onClose={() => setProperties(false)}><FileBrowserFileDetails rootId={rootId} node={node} provider={provider} /></WorkspaceDialog>}
     {loading && !ready && <p className={preview ? "file-browser-preview-pending" : undefined} role={preview ? undefined : "status"}>{!preview && "正在加载预览，大文件可能需要较长时间… "} <button type="button" onClick={() => { request.current?.abort(); setLoading(false); if (!sameSelection) setPreview(null); setCancelled(true); }}>中断加载</button></p>}
     {(error || cancelled) && !refreshFailed && <><p role="status">{cancelled ? "已中断预览加载。" : `此文件暂时无法内置预览，可使用其它应用打开。${error && error !== "unsupported" ? ` ${error}` : ""}`}</p>{node && <FileBrowserFileDetails rootId={rootId} node={node} provider={provider} />}</>}
     {navigationMessage && <p role="status">{navigationMessage}</p>}
     {!node && <p>在另一栏选择一个文件。</p>}
-    {preview?.kind === "epub" ? <Suspense fallback={<p role="status">正在加载 EPUB 预览…</p>}><EpubPreview onEscape={closeLabel === "关闭快速预览" ? onClose : undefined} key={`${rootId}:${node}`} blob={preview.value} identity={JSON.stringify([rootId, node])} settings={settings} fallback={<FileBrowserFileDetails rootId={rootId} node={node!} provider={provider} />} /></Suspense> : preview?.kind === "pdf" ? <Suspense fallback={<p role="status">正在加载 PDF 预览…</p>}><PdfPreview key={`${rootId}:${node}`} blob={preview.value} identity={JSON.stringify([rootId, node])} settings={settings} fallback={<FileBrowserFileDetails rootId={rootId} node={node!} provider={provider} />} /></Suspense> : preview?.kind === "text" && markdown && renderMarkdown ? <Suspense fallback={<p role="status">正在加载 Markdown 预览…</p>}><MarkdownPreview key={previewKey} source={preview.markdownSource ?? preview.value} quickSourceLimit={preview.markdownSource ? QUICK_TEXT_PREVIEW_LENGTH : undefined} rootId={rootId} node={shownNode!} provider={provider} position={positions.rendered} onOpenLink={href => void openMarkdownLink(href)} find={findInput} /></Suspense> : preview?.kind === "image" ? <FileBrowserPreviewImage key={`${rootId}:${node}`} src={preview.value} name={node?.split("/").pop() ?? "预览"} onCancel={() => { request.current?.abort(); setPreview(null); setCancelled(true); }} onUnavailable={() => { request.current?.abort(); setPreview(null); setError("unsupported"); }} /> : preview?.kind === "text" && !markdown ? <Suspense fallback={<p role="status">正在加载只读文本浏览器…</p>}><TextReader key={previewKey} identity={JSON.stringify([rootId, shownNode])} name={shownNode?.split("/").pop() ?? "Text"} source={preview.value} settings={settings} toolsTarget={textTools} panelSide={panelSide} onReady={bindReader} searchSession={searchSession} /></Suspense> : preview && <FileBrowserPreviewText key={previewKey} position={markdown ? positions.source : undefined} wrap={wrap} source={preview.value} find={findInput} />}
+    {preview?.kind === "epub" ? <Suspense fallback={<p role="status">正在加载 EPUB 预览…</p>}><EpubPreview onEscape={readerFocus ? exitReaderFocus : closeLabel === "关闭快速预览" ? onClose : undefined} showTools={readerFocus ? () => setFocusTools(true) : undefined} toolsHidden={readerFocus && !focusTools} key={`${rootId}:${node}`} blob={preview.value} identity={JSON.stringify([rootId, node])} settings={settings} fallback={<FileBrowserFileDetails rootId={rootId} node={node!} provider={provider} />} /></Suspense> : preview?.kind === "pdf" ? <Suspense fallback={<p role="status">正在加载 PDF 预览…</p>}><PdfPreview key={`${rootId}:${node}`} blob={preview.value} identity={JSON.stringify([rootId, node])} settings={settings} fallback={<FileBrowserFileDetails rootId={rootId} node={node!} provider={provider} />} /></Suspense> : preview?.kind === "text" && markdown && renderMarkdown ? <Suspense fallback={<p role="status">正在加载 Markdown 预览…</p>}><MarkdownPreview key={previewKey} source={preview.markdownSource ?? preview.value} quickSourceLimit={preview.markdownSource ? QUICK_TEXT_PREVIEW_LENGTH : undefined} rootId={rootId} node={shownNode!} provider={provider} position={positions.rendered} onOpenLink={href => void openMarkdownLink(href)} find={findInput} /></Suspense> : preview?.kind === "image" ? <FileBrowserPreviewImage key={`${rootId}:${node}`} src={preview.value} name={node?.split("/").pop() ?? "预览"} onCancel={() => { request.current?.abort(); setPreview(null); setCancelled(true); }} onUnavailable={() => { request.current?.abort(); setPreview(null); setError("unsupported"); }} /> : preview?.kind === "text" && !markdown ? <Suspense fallback={<p role="status">正在加载只读文本浏览器…</p>}><TextReader key={previewKey} identity={JSON.stringify([rootId, shownNode])} name={shownNode?.split("/").pop() ?? "Text"} source={preview.value} settings={settings} toolsTarget={textTools} panelSide={panelSide} onReady={bindReader} searchSession={searchSession} /></Suspense> : preview && <FileBrowserPreviewText key={previewKey} position={markdown ? positions.source : undefined} wrap={wrap} source={preview.value} find={findInput} />}
   </section>;
 }

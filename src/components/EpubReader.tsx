@@ -62,7 +62,8 @@ const MIME_BY_EXTENSION: Record<string, string> = {
   woff2: "font/woff2",
 };
 
-const EPUB_THEME_DEFAULT_BACKGROUNDS = { light: "#fffdf9", sepia: "#f4ecd8", dark: "#202124" } as const;
+export const EPUB_THEME_DEFAULT_BACKGROUNDS = { light: "#fffdf9", sepia: "#f4ecd8", dark: "#202124" } as const;
+export const EPUB_UNSAFE_ELEMENTS = "script, iframe, frame, object, embed, form, input, button, textarea, select, base, meta[http-equiv]";
 const EPUB_BACKGROUND_PRESETS = ["#ffffff", "#fffdf9", "#f7f1df", "#eaf2e3", "#e8f0f7", "#202124", "#17191c"];
 
 function isDarkColor(color: string): boolean {
@@ -206,7 +207,7 @@ function restoreViewportTextAnchor(document: Document, window: Window, anchor: V
   return false;
 }
 
-export function markFrameSearch(document: Document, query: string, activeOccurrence: number): HTMLElement | null {
+export function markFrameSearch(document: Document, query: string, activeOccurrence: number, options?: { matchCase?: boolean; wholeWord?: boolean }): HTMLElement | null {
   document.querySelectorAll("mark.epub-search-hit").forEach((mark) => mark.replaceWith(document.createTextNode(mark.textContent ?? "")));
   if (!query) return null;
   const body = document.body;
@@ -216,7 +217,7 @@ export function markFrameSearch(document: Document, query: string, activeOccurre
   });
   const textNodes: Text[] = [];
   while (walker.nextNode()) textNodes.push(walker.currentNode as Text);
-  const matches = browserPreviewMatches(textNodes.map(node => node.data).join(""), query).matches;
+  const matches = browserPreviewMatches(textNodes.map(node => node.data).join(""), query, options?.matchCase, options?.wholeWord).matches;
   let offset = 0;
   let activeMark: HTMLElement | null = null;
   textNodes.forEach(textNode => {
@@ -338,7 +339,7 @@ export function safeChapterDocument(
   let document = new DOMParser().parseFromString(source, "application/xhtml+xml");
   if (document.querySelector("parsererror")) document = new DOMParser().parseFromString(source, "text/html") as unknown as XMLDocument;
 
-  document.querySelectorAll("script, iframe, frame, object, embed, form, input, button, textarea, select, base, meta[http-equiv]").forEach((node) => node.remove());
+  document.querySelectorAll(EPUB_UNSAFE_ELEMENTS).forEach((node) => node.remove());
   document.querySelectorAll("*").forEach((element) => {
     for (const attribute of [...element.attributes]) {
       if (/^on/i.test(attribute.name)) element.removeAttribute(attribute.name);

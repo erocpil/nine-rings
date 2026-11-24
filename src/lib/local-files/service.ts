@@ -6,6 +6,7 @@ import { pluginRuntime } from "../plugin-system/runtime";
 import { clearLocalFileAccessRules, isLocalFileReadOnly, isLocalFileTreeReadOnly } from "./access";
 import { DEFAULT_LOCAL_FILE_LIST, localFileTreeNodes, type LocalFileListOptions } from "./tree";
 import { beginLocalFileWrite } from "./operation-lock";
+import { checkReaderPreviewSize } from "./reader-preview-limits";
 
 import { fileSegments, MAX_SOURCE_BYTES, type FileRoot, type FileNode, type FilePage, type LocalFileSnapshot, type LocalFileFingerprint, type LocalFileDigest, type LocalFileDetails, type SaveAsResult } from "./file-model";
 export { fileSegments, MAX_SOURCE_BYTES } from "./file-model";
@@ -604,19 +605,12 @@ export const localFileService = {
     return readPreviewAsset(rootId, node, "application/zip", signal, "blob");
   },
   async readEpubPreview(rootId: string, node: string, signal?: AbortSignal): Promise<Blob> {
-    const valid = guard(); signal?.throwIfAborted();
     if (!/\.epub$/i.test(node)) throw new Error("不是 EPUB 文件");
-    const before = await this.stat(rootId, node); valid(); signal?.throwIfAborted();
-    if (before.size > 32 * 1024 * 1024) throw new Error("EPUB 快速预览最多 32 MiB，请使用系统应用打开");
-    return readPreviewAsset(rootId, node, "application/epub+zip", signal, "blob");
+    return readReaderArchive(rootId, node, "application/epub+zip", signal);
   },
   async readPdfPreview(rootId: string, node: string, signal?: AbortSignal): Promise<Blob> {
-    const valid = guard(); signal?.throwIfAborted();
     if (!/\.pdf$/i.test(node)) throw new Error("不是 PDF 文件");
-    const before = await this.stat(rootId, node);
-    valid(); signal?.throwIfAborted();
-    if (before.size > 32 * 1024 * 1024) throw new Error("PDF 快速预览最多 32 MiB，请使用系统应用打开");
-    return readPreviewAsset(rootId, node, "application/pdf", signal, "blob");
+    return readReaderArchive(rootId, node, "application/pdf", signal);
   },
   async readImagePreview(rootId: string, node: string, signal?: AbortSignal): Promise<string> {
     return this.readImageAsset(rootId, node, signal, true);
@@ -638,9 +632,18 @@ export const localFileService = {
 
 
 /** Shared authorized binary loader; only typed image/PDF entry points expose it. */
-async function readPreviewAsset(rootId: string, node: string, mime: string, signal: AbortSignal | undefined, objectUrl: "blob"): Promise<Blob>;
-async function readPreviewAsset(rootId: string, node: string, mime: string, signal: AbortSignal | undefined, objectUrl: boolean): Promise<string>;
-async function readPreviewAsset(rootId: string, node: string, mime: string, signal: AbortSignal | undefined, objectUrl: boolean | "blob"): Promise<string | Blob> {
+async function readReaderArchive(rootId: string, node: string, mime: string, signal?: AbortSignal) {
+  const valid = guard();
+  signal?.throwIfAborted();
+  const before = await localFileService.stat(rootId, node);
+  valid(); signal?.throwIfAborted();
+  checkReaderPreviewSize(mime, before.size);
+  return readPreviewAsset(rootId, node, mime, signal, "blob", before);
+}
+
+async function readPreviewAsset(rootId: string, node: string, mime: string, signal: AbortSignal | undefined, objectUrl: "blob", before?: LocalFileFingerprint): Promise<Blob>;
+async function readPreviewAsset(rootId: string, node: string, mime: string, signal: AbortSignal | undefined, objectUrl: boolean, before?: LocalFileFingerprint): Promise<string>;
+async function readPreviewAsset(rootId: string, node: string, mime: string, signal: AbortSignal | undefined, objectUrl: boolean | "blob", initial?: LocalFileFingerprint): Promise<string | Blob> {
   const valid = guard(); const check = () => { signal?.throwIfAborted(); valid(); }; check(); fileSegments(node);
   const encoded: string[] = [];
   const parts: ArrayBuffer[] = [];
@@ -657,8 +660,8 @@ async function readPreviewAsset(rootId: string, node: string, mime: string, sign
     await new Promise<void>(resolve => setTimeout(resolve, 0)); check();
   };
   if (isTauriRuntime()) {
-    const before = await localFileService.stat(rootId, node); check();
-    if ((mime === "application/pdf" || mime === "application/epub+zip" || mime === "application/zip") && before.size > 32 * 1024 * 1024) throw new Error("阅读文件快速预览最多 32 MiB");
+    const before = initial ?? await localFileService.stat(rootId, node); check();
+    checkReaderPreviewSize(mime, before.size);
     for (let offset = 0; offset < before.size;) {
       check(); const length = Math.min(786432, before.size - offset);
       const result = await native<ArrayBuffer | number[]>("local_files_read_asset", { rootId, node, offset, length });
@@ -677,7 +680,10 @@ async function readPreviewAsset(rootId: string, node: string, mime: string, sign
       file = await (await dir.getFileHandle(parts[parts.length - 1]!)).getFile();
     }
     if (!file) throw new Error("预览文件不可访问");
-    if ((mime === "application/pdf" || mime === "application/epub+zip" || mime === "application/zip") && file.size > 32 * 1024 * 1024) throw new Error("阅读文件快速预览最多 32 MiB");
+    check(); checkReaderPreviewSize(mime, file.size);
+    // Keep real browser files backed by their Blob instead of copying all bytes
+    // into JavaScript. Native IPC still validates the version across each read.
+    if (objectUrl === "blob" && file instanceof Blob) return file.slice(0, file.size, mime);
     for (let offset = 0; offset < file.size; offset += 786432) {
       check(); const chunk = new Uint8Array(await file.slice(offset, offset + 786432).arrayBuffer()); check(); await append(chunk);
     }

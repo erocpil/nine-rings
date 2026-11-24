@@ -354,3 +354,22 @@ Nine Rings入口不安装此适配器，维持其原有工具栏生命周期。�
 ### 2026-11-20：折叠图标可见性
 
 状态栏折叠菜单共用显示／隐藏折叠图标操作，源码与渲染分别持久化，旧配置默认显示。隐藏仅影响正文编号栏的折叠按钮，不改写正文、不重置折叠状态，也不隐藏目录折叠或块内工具。Nine Rings 普通／局部只读渲染及 Workbench Editor 复用这一设置；重新显示后继续使用已有图标样式。
+
+## PDF／EPUB 只读阅读体验调研
+
+对照 Workbench 磁盘预览现有入口，按操作频率、可覆盖的文档和实现成本排序。下表只收录导航、显示和阅读辅助。前三项已接入快速预览与整页阅读。
+
+| 优先级 | 功能与进度 | 借鉴与实现思路 |
+| --- | --- | --- |
+| 1 | [x] EPUB 目录标题筛选 | 借鉴 SumatraPDF 的目录快速跳转与 calibre 的目录入口。在可折叠目录面板中即时匹配标题，保留子项的上级，清除后恢复手动展开状态。 [SumatraPDF 命令](https://www.sumatrapdfreader.org/docs/Commands) · [calibre 阅读器](https://manual.calibre-ebook.com/en/viewer.html) |
+| 2 | [x] PDF 文档页码标签 | 借鉴 Acrobat 对罗马数字及带前缀页码的显示。通过 PDF.js 读取页码标签，同时显示实际页序。标签重复时提示用 `#页序` 跳转。 [Acrobat 页码显示](https://helpx.adobe.com/acrobat/using/viewing-pdfs-viewing-preferences.html) · [Acrobat 页码标签](https://helpx.adobe.com/acrobat/desktop/edit-documents/organize-pages/renumber-pages.html) |
+| 3 | [x] PDF／EPUB 查找选项 | 借鉴 SumatraPDF 与 calibre 的大小写和全词查找。复用两种格式的字面量匹配器，搜索结果和原文定位使用同一组选项。 [SumatraPDF 查找命令](https://www.sumatrapdfreader.org/docs/Commands) · [calibre 搜索](https://manual.calibre-ebook.com/en/viewer.html#searching-the-text) |
+| 4 | [ ] PDF 双页与封面单独显示 | 借鉴 Preview 的双页以及 SumatraPDF 的对页与书籍模式。先用 PDF.js 连续阅读的跨页布局实现，再验收封面、单双页切换和不同纸张宽度。 [Apple Preview](https://support.apple.com/en-mide/guide/preview/prvw11470/mac) · [SumatraPDF 显示模式](https://www.sumatrapdfreader.org/docs/Viewing-modes) |
+| 5 | [ ] PDF 适应内容宽度 | 借鉴 SumatraPDF 的空白边缘裁剪。以低分辨率分析墨迹范围并保留安全边距，只调整显示坐标。空白页和检测不可靠的页面回退到适应宽度。 [SumatraPDF 显示模式](https://www.sumatrapdfreader.org/docs/Viewing-modes) |
+| 6 | [ ] EPUB 分页阅读 | 借鉴 calibre 的分页与滚动视图。用同一安全章节内容生成分页，按文本锚点在调整字体、窗口或模式后恢复位置。 [calibre 阅读器](https://manual.calibre-ebook.com/en/viewer.html) |
+| 7 | [ ] 复制当前阅读位置 | 借鉴 calibre 的位置复制。先提供可粘贴的文件名加 PDF 页码或 EPUB 章节。支持可点击位置链接后，在打开时核验文件身份和当前授权。 [calibre 阅读器快捷键](https://manual.calibre-ebook.com/en/viewer.html#keyboard-shortcuts) |
+| 8 | [ ] EPUB 朗读 | 借鉴 calibre 的带句子高亮朗读。先验证各宿主的系统语音列表、暂停和取消，再用清洗后的章节文本驱动朗读与可见进度。 [calibre 朗读](https://manual.calibre-ebook.com/en/viewer.html#read-aloud) |
+| 9 | [ ] PDF 抓手平移 | 借鉴 Acrobat 的抓手。大倍率下可切换文字选择和拖动平移，临时按键释放后回到原工具。 [Acrobat 视图调整](https://helpx.adobe.com/acrobat/using/adjusting-pdf-views.html) |
+| 10 | [ ] EPUB 排版预设 | 借鉴 calibre 的阅读配置切换。保存字号、行距、边距和颜色为命名预设，套用时保留同书的阅读位置。 [calibre 阅读器快捷键](https://manual.calibre-ebook.com/en/viewer.html#keyboard-shortcuts) |
+
+本轮同时补齐 PDF 25%–400% 缩放、阅读宽度锁定和窗口内全屏，以及 EPUB 专注模式、可折叠目录和自定义背景。内置阅读上限调整为 PDF 250 MiB、EPUB 100 MiB。超过旧上限的 PDF 使用 Blob 分段供给 PDF.js，阅读位置按同一文档的内容指纹保存。磁盘读取仍由原有目录授权控制，EPUB 解压继续受展开体积、条目数和超时限制。

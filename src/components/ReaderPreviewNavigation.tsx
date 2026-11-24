@@ -49,6 +49,8 @@ export function useReaderPreviewNavigation(
         ...patch,
         fingerprint: value.fingerprint,
       };
+    // Preserve back-to-back writes before React commits the next render.
+    value.extras = next;
     try {
       if (value.fingerprint)
         saveReaderExtras(value.settings, value.identity, next);

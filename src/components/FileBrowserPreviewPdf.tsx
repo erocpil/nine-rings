@@ -17,7 +17,7 @@ import {
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { ToolbarIcon } from "./ToolbarIcon";
 import "pdfjs-dist/web/pdf_viewer.css";
-import { browserPreviewMatches } from "../lib/local-files/browser-preview";
+import { browserPreviewMatches, type PreviewSearchOptions } from "../lib/local-files/browser-preview";
 import type { ContinuousPdfHandle } from "./FileBrowserPdfContinuous";
 const FileBrowserPdfContinuous = lazy(() =>
   import("./FileBrowserPdfContinuous").then((module) => ({
@@ -26,6 +26,11 @@ const FileBrowserPdfContinuous = lazy(() =>
 );
 import { FileBrowserPdfThumbnails } from "./FileBrowserPdfThumbnails";
 import { useReaderPreviewNavigation } from "./ReaderPreviewNavigation";
+import { fingerprintReadingFile } from "../lib/reading-backup-format";
+import { PdfBlobRange } from "../lib/local-files/pdf-blob-range";
+import { lockedPdfScale, normalizePdfWidth } from "../lib/reader-width";
+import { resolvePdfPage } from "../lib/local-files/pdf-page-labels";
+import { ReaderSearchOptions } from "./ReaderSearchOptions";
 import { browserSettings } from "../lib/local-files/browser-settings";
 import type { BrowserSettingsStore } from "../lib/local-files/browser-workspace-contract";
 import {
@@ -49,6 +54,10 @@ export function FileBrowserPreviewPdf({
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [page, setPage] = useState(1),
     [zoom, setZoom] = useState(0);
+  const zoomChoices = [.25, .5, .75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4];
+  const [pageLabels, setPageLabels] = useState<string[]>([]);
+  const [pageDraft, setPageDraft] = useState<string | null>(null);
+  const [searchOptions, setSearchOptions] = useState<PreviewSearchOptions>({});
   const [density, setDensity] = useState(() => window.devicePixelRatio || 1);
   const [width, setWidth] = useState(0),
     [error, setError] = useState(""),
@@ -181,7 +190,7 @@ export function FileBrowserPreviewPdf({
         const content = text.items
           .map((value) => ("str" in value ? value.str : ""))
           .join(" ");
-        for (const match of browserPreviewMatches(content, needle).matches) {
+        for (const match of browserPreviewMatches(content, needle, searchOptions.matchCase, searchOptions.wholeWord).matches) {
           if (found.length >= 1000) break;
           found.push({
             page: index,
@@ -225,11 +234,13 @@ export function FileBrowserPreviewPdf({
   }, []);
   useEffect(() => {
     let active = true;
+    const abort = new AbortController();
     const searches = searchEpoch,
       timer = saveTimer;
     let task: PDFDocumentLoadingTask | undefined;
     stopLoading.current = () => {
       active = false;
+      abort.abort();
       searches.current++;
       void task?.destroy().catch(() => {});
       setDoc(null);
@@ -239,15 +250,27 @@ export function FileBrowserPreviewPdf({
     // WKWebView's custom tauri: origin can return status 0 for blob URL reads.
     // Feed bytes directly, as the main reader does, instead of issuing a request.
     void (async () => {
-      const data = new Uint8Array(await blob.arrayBuffer());
+      // Preserve existing fingerprints for files inside the former limit.
+      const data = blob.size <= 32 * 1024 * 1024
+        ? new Uint8Array(await blob.arrayBuffer()) : undefined;
+      abort.signal.throwIfAborted();
+      const contentFingerprint = data ? Array.from(
+        new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
+        (value) => value.toString(16).padStart(2, "0"),
+      ).join("") : await fingerprintReadingFile(blob, abort.signal);
       if (!active) return;
-      const hash = await crypto.subtle.digest("SHA-256", data);
-      if (!active) return;
-      const contentFingerprint = Array.from(new Uint8Array(hash), (value) =>
-        value.toString(16).padStart(2, "0"),
-      ).join("");
       task = getDocument({
-        data,
+        ...(data ? { data } : {
+          range: new PdfBlobRange(blob, cause => {
+            if (!active) return;
+            setError(String(cause));
+            setBusy(false);
+            void task?.destroy().catch(() => {});
+          }),
+          rangeChunkSize: 256 * 1024,
+          disableStream: true,
+          disableAutoFetch: true,
+        }),
         cMapUrl: new URL(
           `${import.meta.env.BASE_URL}pdfjs-cmaps/`,
           location.href,
@@ -274,6 +297,9 @@ export function FileBrowserPreviewPdf({
         setZoom(saved.zoom);
         setPage(Math.min(value.numPages, saved.page));
         setDoc(value);
+        void value.getPageLabels().then(labels => {
+          if (active && labels?.some((label, index) => label !== String(index + 1))) setPageLabels(labels);
+        }).catch(() => {});
         void value
           .getOutline()
           .then((items) => {
@@ -304,6 +330,7 @@ export function FileBrowserPreviewPdf({
       persistRef.current();
       searches.current++;
       active = false;
+      abort.abort();
       void task?.destroy().catch(() => {});
     };
   }, [blob]);
@@ -322,16 +349,14 @@ export function FileBrowserPreviewPdf({
         scale: 1,
         rotation: (pdfPage.rotate + reading.extras.rotation) % 360,
       });
-      // Bound decoded pixels even for unusually large pages.
-      const scale = Math.min(
-        reading.extras.fitPage
+      const scale = reading.extras.lockedWidthRatio !== null
+        ? lockedPdfScale(reading.extras.lockedWidthRatio, width, base.width)
+        : reading.extras.fitPage
           ? Math.min(
               Math.max(100, width - 24) / base.width,
               Math.max(100, height - 24) / base.height,
             )
-          : zoom || Math.max(100, width - 24) / base.width,
-        Math.sqrt(12_000_000 / (base.width * base.height)),
-      );
+          : zoom || Math.max(100, width - 24) / base.width;
       const view = pdfPage.getViewport({
         scale,
         rotation: (pdfPage.rotate + reading.extras.rotation) % 360,
@@ -458,6 +483,7 @@ export function FileBrowserPreviewPdf({
     reading.extras.continuous,
     reading.extras.rotation,
     reading.extras.fitPage,
+    reading.extras.lockedWidthRatio,
   ]);
   useEffect(() => {
     if (reading.extras.continuous && continuousHandle.current) {
@@ -465,6 +491,7 @@ export function FileBrowserPreviewPdf({
       continuousHandle.current.highlight(
         selected?.page === page ? query.trim() : "",
         results.slice(0, activeHit).filter((item) => item.page === page).length,
+        searchOptions,
       );
       return;
     }
@@ -510,6 +537,7 @@ export function FileBrowserPreviewPdf({
     textRevision,
     reading.extras.continuous,
     query,
+    searchOptions,
   ]);
   const hit = (delta: number) => {
     if (!results.length) return;
@@ -522,6 +550,14 @@ export function FileBrowserPreviewPdf({
     setActiveHit(index);
     setTextRevision((value) => value + 1);
     jump(results[index].page);
+  };
+  const pageLabel = (number: number) => pageLabels[number - 1] || String(number);
+  const submitPageLabel = () => {
+    if (!doc || pageDraft === null) return;
+    const result = resolvePdfPage(pageDraft, pageLabels, doc.numPages);
+    setPageDraft(null);
+    if (typeof result === "number") { setNotice(""); jump(result); }
+    else setNotice(result === "ambiguous" ? "页码标签重复，可输入 # 加实际页序。" : "未找到此页码，可输入 # 加实际页序。");
   };
   return (
     <div
@@ -594,9 +630,24 @@ export function FileBrowserPreviewPdf({
           aria-label="PDF 适应整页"
           title="PDF 适应整页"
           aria-pressed={reading.extras.fitPage}
-          onClick={() => reading.update({ fitPage: !reading.extras.fitPage })}
+          onClick={() => reading.update({ fitPage: !reading.extras.fitPage, lockedWidthRatio: null })}
         >
           <ToolbarIcon name="expand" />
+        </button>
+        <button type="button" className="btn-icon" aria-label="锁定 PDF 阅读宽度"
+          aria-pressed={reading.extras.lockedWidthRatio !== null}
+          title={reading.extras.lockedWidthRatio === null ? "锁定当前页面占阅读区的宽度" : "解锁 PDF 阅读宽度"}
+          disabled={!doc || busy}
+          onClick={() => {
+            if (reading.extras.lockedWidthRatio !== null) {
+              reading.update({ lockedWidthRatio: null });
+              return;
+            }
+            const ratio = continuousHandle.current?.widthRatio()
+              ?? (surface.current ? surface.current.getBoundingClientRect().width / Math.max(160, width - 24) : null);
+            if (ratio) reading.update({ fitPage: false, lockedWidthRatio: normalizePdfWidth(ratio) });
+          }}>
+          <ToolbarIcon name="lock" />
         </button>
         <button
           type="button"
@@ -626,7 +677,7 @@ export function FileBrowserPreviewPdf({
         </button>
       </div>
       {thumbnails && doc && (
-        <FileBrowserPdfThumbnails doc={doc} current={page} onJump={jump} />
+        <FileBrowserPdfThumbnails doc={doc} current={page} labels={pageLabels} onJump={jump} />
       )}
       <div className="file-browser-preview-zoom">
         <button
@@ -640,7 +691,15 @@ export function FileBrowserPreviewPdf({
         </button>
         <label>
           页{" "}
-          <input
+          {pageLabels.length > 0 ? <input ref={pageInput} aria-label="PDF 页码" type="text"
+            className="reader-pdf-page-label" title="输入页码标签，或用 # 加实际页序"
+            value={pageDraft ?? pageLabel(page)} onFocus={event => event.currentTarget.select()}
+            onChange={event => setPageDraft(event.target.value)} onBlur={submitPageLabel}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter") { event.preventDefault(); submitPageLabel(); }
+              if (event.key === "Escape" && pageDraft !== null) { event.preventDefault(); event.stopPropagation(); setPageDraft(null); }
+            }} /> : <input
             ref={pageInput}
             aria-label="PDF 页码"
             type="number"
@@ -657,9 +716,9 @@ export function FileBrowserPreviewPdf({
               )
                 jump(value);
             }}
-          />
+          />}
         </label>
-        <span> / {doc?.numPages ?? "…"}</span>
+        <span aria-label={pageLabels.length ? "PDF 实际页序" : undefined}>{pageLabels.length ? ` #${page}` : ""} / {doc?.numPages ?? "…"}</span>
         <button
           type="button"
           className="btn-icon"
@@ -671,13 +730,13 @@ export function FileBrowserPreviewPdf({
         </button>
         <select
           aria-label="PDF 缩放"
-          value={reading.extras.fitPage ? "fit-page" : zoom}
+          value={reading.extras.lockedWidthRatio !== null ? "locked" : reading.extras.fitPage ? "fit-page" : zoom}
           onChange={(event) => {
             if (event.target.value === "fit-page") {
-              reading.update({ fitPage: true });
+              reading.update({ fitPage: true, lockedWidthRatio: null });
               return;
             }
-            reading.update({ fitPage: false });
+            reading.update({ fitPage: false, lockedWidthRatio: null });
             persist();
             restore.current = {
               top: viewport.current?.scrollTop ?? 0,
@@ -688,11 +747,8 @@ export function FileBrowserPreviewPdf({
         >
           <option value="fit-page">适应整页</option>
           <option value={0}>适应宽度</option>
-          <option value={1}>100%</option>
-          <option value={0.75}>75%</option>
-          <option value={1.25}>125%</option>
-          <option value={1.5}>150%</option>
-          <option value={2}>200%</option>
+          {reading.extras.lockedWidthRatio !== null && <option value="locked" disabled>已锁定宽度</option>}
+          {zoomChoices.map(value => <option key={value} value={value}>{value * 100}%</option>)}
         </select>
       </div>
       {outline.length > 0 && (
@@ -747,6 +803,14 @@ export function FileBrowserPreviewPdf({
           }}
           placeholder="查找文本"
         />
+        <ReaderSearchOptions format="PDF" value={searchOptions} onChange={value => {
+          searchEpoch.current++;
+          setSearchOptions(value);
+          setSearching(false);
+          setSearchError("");
+          setActiveHit(-1);
+          setResults([]);
+        }} />
         <button type="submit" disabled={!doc || !query.trim()}>
           查找
         </button>
@@ -799,7 +863,7 @@ export function FileBrowserPreviewPdf({
                 jump(item.page);
               }}
             >
-              第{item.page}页 · {item.snippet}
+              第{pageLabel(item.page)}页 · {item.snippet}
             </button>
           ))}
         </div>
@@ -832,6 +896,7 @@ export function FileBrowserPreviewPdf({
             zoom={zoom}
             rotation={reading.extras.rotation}
             fitPage={reading.extras.fitPage}
+            lockedWidthRatio={reading.extras.lockedWidthRatio}
             initialTop={restore.current?.top ?? 0}
             onPage={setPage}
             onReady={(value) => {

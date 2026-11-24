@@ -44,6 +44,19 @@ it("steps only through loaded files, skips directories and never wraps at bounda
   expect(browserPreviewIndex(nodes, "removed", -1)).toBe(3);
   expect(browserPreviewIndex([], undefined, 1)).toBeNull();
 });
+it("matches complete Unicode tokens without changing result offsets", () => {
+  const text = "Term terminal _term TERM (term) term2 汉term term𐐀";
+  expect(
+    browserPreviewMatches(text, "term", false, true).matches.map(
+      ({ from, to }) => text.slice(from, to),
+    ),
+  ).toEqual(["Term", "TERM", "term"]);
+  expect(
+    browserPreviewMatches(text, "term", true, true).matches.map(
+      ({ from, to }) => text.slice(from, to),
+    ),
+  ).toEqual(["term"]);
+});
 it("totals known selected files, distinguishes empty files, directories and stale or missing metadata without scanning", () => {
   expect(
     browserSelectionSummary(

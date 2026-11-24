@@ -44,7 +44,7 @@ it("bounds malformed persisted values and tolerates read failure without hiding 
     },
   };
   const state = readReaderPreviewState(store, "a", "hash");
-  expect(state).toMatchObject({ page: 1, zoom: 2, font: 75, top: 0, left: 0 });
+  expect(state).toMatchObject({ page: 1, zoom: 4, font: 75, top: 0, left: 0 });
   expect(() => saveReaderPreviewState(store, "a", state)).toThrow("quota");
   expect(
     readReaderPreviewState(

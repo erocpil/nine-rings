@@ -5,17 +5,22 @@ export function previewDiskVersion({ size, modifiedMs }: LocalFileFingerprint) {
 }
 
 export interface PreviewMatch { from: number; to: number }
+export interface PreviewSearchOptions { matchCase?: boolean; wholeWord?: boolean }
+const wordEnd = /[\p{L}\p{M}\p{N}\p{Pc}]$/u;
+const wordStart = /^[\p{L}\p{M}\p{N}\p{Pc}]/u;
 export const QUICK_TEXT_PREVIEW_LENGTH = 65_536;
 /** Literal Unicode search; never run user-supplied regex or derive offsets from
  * a case-folded copy (case folding can change the UTF-16 string length). */
-export function browserPreviewMatches(source: string, query: string, matchCase = false) {
+export function browserPreviewMatches(source: string, query: string, matchCase = false, wholeWord = false) {
   const matches: PreviewMatch[] = [];
   if (!query) return { matches, limited: false };
   const literal = Array.from(query, char => "\\u{" + char.codePointAt(0)!.toString(16) + "}").join("");
   const pattern = new RegExp(literal, matchCase ? "gu" : "giu");
   for (const result of source.matchAll(pattern)) {
+    const from = result.index, to = from + result[0].length;
+    if (wholeWord && (wordEnd.test(source.slice(Math.max(0, from - 2), from)) || wordStart.test(source.slice(to, to + 2)))) continue;
     if (matches.length === 1000) return { matches, limited: true };
-    matches.push({ from: result.index, to: result.index + result[0].length });
+    matches.push({ from, to });
   }
   return { matches, limited: false };
 }

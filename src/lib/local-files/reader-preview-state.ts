@@ -37,7 +37,7 @@ export function readReaderPreviewState(
   return {
     fingerprint,
     page: Math.max(1, Math.floor(finite(source?.page, 1, 100000))),
-    zoom: finite(source?.zoom, 0, 2),
+    zoom: finite(source?.zoom, 0, 4),
     top:
       source?.continuous === true &&
       typeof source.top === "number" &&

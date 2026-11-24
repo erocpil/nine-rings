@@ -4,6 +4,8 @@ export const APP_CHANGELOG = [
     date: "2026-11-25",
     title: "File Workbench 外观设置与文件树导航",
     changes: [
+      "File Workbench 内置阅读支持 250 MiB PDF 和 100 MiB EPUB。PDF 增加 25%–400% 缩放、阅读宽度锁定和窗口内全屏。EPUB 增加专注模式、可折叠目录和自定义背景。",
+      "File Workbench 阅读器支持 EPUB 目录标题筛选、PDF 文档页码标签，以及两种格式的大小写和全词查找。",
       "File Workbench 快速预览切换文件时保留上一个正文至新内容就绪，可收起来源列表。标题显示只读状态，发现磁盘变化后可手动刷新。固定阅读面板跟随预览侧，拖动栏边界时避免跨栏误选文本。",
       "File Workbench 两侧的地址栏将授权目录、刷新、列表展示和历史等工具收进向下菜单，为路径留出更多空间。",
       "File Workbench 文件列表可按名称匹配方式、大小写、项目类型、扩展名、大小和修改日期组合筛选。",

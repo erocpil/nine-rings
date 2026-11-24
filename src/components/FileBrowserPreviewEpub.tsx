@@ -4,18 +4,20 @@ import {
   useMemo,
   useRef,
   useState,
+  useId,
   type ReactNode,
 } from "react";
 import {
   parseEpubArchiveAsync,
   resolveEpubPath,
-  type EpubTocItem,
   type ParsedEpub,
 } from "../lib/epub-library";
 import {
   createResourceRegistry,
   safeChapterDocument,
   markFrameSearch,
+  EPUB_THEME_DEFAULT_BACKGROUNDS,
+  EPUB_UNSAFE_ELEMENTS,
 } from "./EpubReader";
 import { browserSettings } from "../lib/local-files/browser-settings";
 import type { BrowserSettingsStore } from "../lib/local-files/browser-workspace-contract";
@@ -24,8 +26,11 @@ import {
   saveReaderPreviewState,
 } from "../lib/local-files/reader-preview-state";
 import { useReaderPreviewNavigation } from "./ReaderPreviewNavigation";
-import { browserPreviewMatches } from "../lib/local-files/browser-preview";
+import { browserPreviewMatches, type PreviewSearchOptions } from "../lib/local-files/browser-preview";
 import { ToolbarIcon } from "./ToolbarIcon";
+import { fingerprintReadingFile } from "../lib/reading-backup-format";
+import { FileBrowserEpubOutline } from "./FileBrowserEpubOutline";
+import { ReaderSearchOptions } from "./ReaderSearchOptions";
 
 /** Device-local archive projection: no import, library identity or writable book. */
 export function FileBrowserPreviewEpub({
@@ -34,12 +39,16 @@ export function FileBrowserPreviewEpub({
   settings = browserSettings(),
   fallback,
   onEscape,
+  showTools,
+  toolsHidden = false,
 }: {
   blob: Blob;
   identity: string;
   settings?: BrowserSettingsStore;
   fallback?: ReactNode;
   onEscape?: () => void;
+  showTools?: () => void;
+  toolsHidden?: boolean;
 }) {
   const [frameReady, setFrameReady] = useState(false);
   const [book, setBook] = useState<ParsedEpub | null>(null),
@@ -73,11 +82,17 @@ export function FileBrowserPreviewEpub({
     >([]),
     [searching, setSearching] = useState(false),
     [scanned, setScanned] = useState(0);
+  const [searchOptions, setSearchOptions] = useState<PreviewSearchOptions>({});
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const outlineId = useId(), outlineTrigger = useRef<HTMLButtonElement>(null);
+  const controls = useRef({ onEscape, showTools, toolsHidden, outlineOpen });
+  controls.current = { onEscape, showTools, toolsHidden, outlineOpen };
+  const closeOutline = () => { setOutlineOpen(false); outlineTrigger.current?.focus({ preventScroll: true }); };
   const searchInput = useRef<HTMLInputElement>(null),
     queryRef = useRef(query);
   queryRef.current = query;
   const searchEpoch = useRef(0),
-    selectedSearch = useRef<{ query: string; occurrence: number } | null>(null);
+    selectedSearch = useRef<{ query: string; occurrence: number; options: PreviewSearchOptions } | null>(null);
   const [footnote, setFootnote] = useState<{
     text: string;
     chapter: number;
@@ -102,10 +117,10 @@ export function FileBrowserPreviewEpub({
         new TextDecoder().decode(book.files[book.chapters[index].path]),
         "text/html",
       );
-      doc.querySelectorAll("script,style").forEach((node) => node.remove());
+      doc.querySelectorAll(`${EPUB_UNSAFE_ELEMENTS},style`).forEach((node) => node.remove());
       const text = doc.body.textContent ?? "";
       let occurrence = 0;
-      for (const match of browserPreviewMatches(text, needle).matches) {
+      for (const match of browserPreviewMatches(text, needle, searchOptions.matchCase, searchOptions.wholeWord).matches) {
         if (found.length >= 1000) break;
         found.push({
           chapter: index,
@@ -151,15 +166,15 @@ export function FileBrowserPreviewEpub({
     void (async () => {
       const bytes = await blob.arrayBuffer();
       abort.signal.throwIfAborted();
-      const hash = await crypto.subtle.digest("SHA-256", bytes);
+      fingerprint.current = blob.size > 32 * 1024 * 1024
+        ? await fingerprintReadingFile(blob, abort.signal)
+        : Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (n) =>
+            n.toString(16).padStart(2, "0"),
+          ).join("");
       abort.signal.throwIfAborted();
-      fingerprint.current = Array.from(new Uint8Array(hash), (n) =>
-        n.toString(16).padStart(2, "0"),
-      ).join("");
       const parsed = await parseEpubArchiveAsync(
         bytes,
         abort.signal,
-        64 * 1024 * 1024,
       );
       abort.signal.throwIfAborted();
       const state = readReaderPreviewState(
@@ -190,29 +205,7 @@ export function FileBrowserPreviewEpub({
     [book],
   );
   useEffect(() => () => resources?.destroy(), [resources]);
-  const toc = useMemo(() => {
-    const items: Array<{
-      label: string;
-      path: string;
-      fragment?: string;
-      depth: number;
-    }> = [];
-    const visit = (nodes: EpubTocItem[], depth: number) => {
-      for (const item of nodes) {
-        if (items.length >= 1000 || depth > 12) break;
-        items.push({ ...item, depth });
-        visit(item.children, depth + 1);
-      }
-    };
-    if (book) {
-      visit(book.toc, 0);
-      if (!items.length)
-        book.chapters.forEach((item) =>
-          items.push({ label: item.title, path: item.path, depth: 0 }),
-        );
-    }
-    return items;
-  }, [book]);
+  const customBackground = reading.extras.themeBackgrounds[reading.extras.theme];
   const html = useMemo(() => {
     if (!book || !resources) return "";
     // Reuse the reader sanitizer; sandbox excludes archive scripts and network access.
@@ -223,7 +216,7 @@ export function FileBrowserPreviewEpub({
       font,
       100,
       reading.extras.theme,
-      undefined,
+      customBackground,
       false,
       [],
       false,
@@ -243,6 +236,7 @@ export function FileBrowserPreviewEpub({
     reading.extras.theme,
     reading.extras.lineHeight,
     reading.extras.margin,
+    customBackground,
   ]);
   useLayoutEffect(() => setFrameReady(false), [html]);
   const go = (
@@ -271,6 +265,7 @@ export function FileBrowserPreviewEpub({
           frame.current!.contentDocument!,
           selected.query,
           selected.occurrence,
+          selected.options,
         )?.scrollIntoView({ block: "center" });
         selectedSearch.current = null;
       }
@@ -304,6 +299,7 @@ export function FileBrowserPreviewEpub({
           doc,
           selected.query,
           selected.occurrence,
+          selected.options,
         )?.scrollIntoView({ block: "center" });
         selectedSearch.current = null;
       }
@@ -355,7 +351,8 @@ export function FileBrowserPreviewEpub({
     const key = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
         event.preventDefault();
-        searchInput.current?.focus();
+        controls.current.showTools?.();
+        requestAnimationFrame(() => searchInput.current?.focus());
         return;
       }
       if (event.key === "Escape" && footnoteRef.current) {
@@ -372,9 +369,14 @@ export function FileBrowserPreviewEpub({
         markFrameSearch(doc, "", 0);
         return;
       }
-      if (event.key === "Escape" && onEscape) {
+      if (event.key === "Escape" && controls.current.outlineOpen && !controls.current.toolsHidden) {
         event.preventDefault();
-        onEscape();
+        closeOutline();
+        return;
+      }
+      if (event.key === "Escape" && controls.current.onEscape) {
+        event.preventDefault();
+        controls.current.onEscape();
         return;
       }
       if ((event.ctrlKey || event.metaKey) && event.key === "ArrowRight") {
@@ -402,13 +404,15 @@ export function FileBrowserPreviewEpub({
     <div
       className="file-browser-epub-preview"
       onKeyDownCapture={(event) => {
+        if (event.key === "Escape" && (event.target as Element).closest(".file-browser-epub-toc")) return;
         if (
           (event.ctrlKey || event.metaKey) &&
           event.key.toLowerCase() === "f"
         ) {
           event.preventDefault();
           event.stopPropagation();
-          searchInput.current?.focus();
+          showTools?.();
+          requestAnimationFrame(() => searchInput.current?.focus());
           return;
         }
         if (event.key === "Escape" && footnote) {
@@ -424,6 +428,10 @@ export function FileBrowserPreviewEpub({
           setSearching(false);
           if (frame.current?.contentDocument)
             markFrameSearch(frame.current.contentDocument, "", 0);
+        } else if (event.key === "Escape" && outlineOpen && !toolsHidden && !(event.target as Element).closest(".file-browser-epub-toc")) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeOutline();
         }
       }}
     >
@@ -483,6 +491,23 @@ export function FileBrowserPreviewEpub({
             <option value="dark">深色</option>
           </select>
         </label>
+        <label className="reader-epub-background">
+          背景色
+          <input type="color" aria-label="自定义 EPUB 背景色"
+            value={customBackground ?? EPUB_THEME_DEFAULT_BACKGROUNDS[reading.extras.theme]}
+            onChange={event => {
+              persist();
+              restored.current = false;
+              reading.update({ themeBackgrounds: { ...reading.extras.themeBackgrounds, [reading.extras.theme]: event.target.value } });
+            }} />
+        </label>
+        {customBackground && <button type="button" onClick={() => {
+          persist();
+          restored.current = false;
+          const themeBackgrounds = { ...reading.extras.themeBackgrounds };
+          delete themeBackgrounds[reading.extras.theme];
+          reading.update({ themeBackgrounds });
+        }}>恢复默认背景</button>}
       </div>
       <form
         className="file-browser-reader-search"
@@ -503,6 +528,14 @@ export function FileBrowserPreviewEpub({
           }}
           placeholder="全书查找"
         />
+        <ReaderSearchOptions format="EPUB" value={searchOptions} onChange={value => {
+          searchEpoch.current++;
+          selectedSearch.current = null;
+          setSearching(false);
+          setResults([]);
+          setSearchOptions(value);
+          if (frame.current?.contentDocument) markFrameSearch(frame.current.contentDocument, "", 0);
+        }} />
         <button type="submit" disabled={!book || !query.trim()}>
           查找
         </button>
@@ -538,6 +571,7 @@ export function FileBrowserPreviewEpub({
                 selectedSearch.current = {
                   query: query.trim(),
                   occurrence: item.occurrence,
+                  options: searchOptions,
                 };
                 go(item.chapter);
               }}
@@ -584,31 +618,9 @@ export function FileBrowserPreviewEpub({
         >
           <ToolbarIcon name="chevronLeft" />
         </button>
-        <select
-          aria-label="EPUB 目录"
-          disabled={!book}
-          value=""
-          onChange={(event) => {
-            const item = toc[Number(event.target.value)];
-            if (!item || !book) return;
-            const index = book.chapters.findIndex(
-              (chapter) => chapter.path === item.path,
-            );
-            if (index >= 0) go(index, item.fragment);
-          }}
-        >
-          <option value="">
-            {book
-              ? `${chapter + 1}/${book.chapters.length} · ${book.chapters[chapter].title}`
-              : "目录"}
-          </option>
-          {toc.map((item, index) => (
-            <option key={index} value={index}>
-              {"　".repeat(item.depth)}
-              {item.label}
-            </option>
-          ))}
-        </select>
+        <button ref={outlineTrigger} type="button" className="btn-icon" aria-label="EPUB 目录" title="打开 EPUB 目录"
+          aria-controls={outlineId} aria-expanded={outlineOpen} disabled={!book}
+          onClick={() => setOutlineOpen(value => !value)}><ToolbarIcon name="listChars" /></button>
         <button
           type="button"
           className="btn-icon"
@@ -665,10 +677,13 @@ export function FileBrowserPreviewEpub({
         </>
       )}
       {notice && <p role="status">{notice}</p>}
+      {book && <FileBrowserEpubOutline book={book} chapter={chapter} open={outlineOpen && !toolsHidden}
+        id={outlineId} anchor={outlineTrigger} onNavigate={go} onClose={() => setOutlineOpen(false)} />}
       {book && (
         <iframe
           style={{ visibility: frameReady ? "visible" : "hidden" }}
           title="EPUB 内容"
+          tabIndex={0}
           ref={frame}
           sandbox="allow-same-origin allow-scripts"
           srcDoc={html}

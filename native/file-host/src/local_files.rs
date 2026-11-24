@@ -2056,8 +2056,23 @@ fn read_asset_range(
     if !meta.is_file() {
         return Err("不是普通预览文件".into());
     }
-    if matches!(extension.as_str(), "pdf" | "epub" | "zip") && meta.len() > 32 * 1024 * 1024 {
-        return Err("阅读文件快速预览最多 32 MiB".into());
+    let limit_mib = match extension.as_str() {
+        "pdf" => 250,
+        "epub" => 100,
+        "zip" => 32,
+        _ => 0,
+    };
+    if limit_mib > 0 && meta.len() > limit_mib * 1024 * 1024 {
+        return Err(format!(
+            "{} 内置预览最多 {limit_mib} MiB",
+            extension.to_ascii_uppercase()
+        ));
+    }
+    if matches!(extension.as_str(), "pdf" | "epub")
+        && length.is_none()
+        && meta.len() > 32 * 1024 * 1024
+    {
+        return Err("大型阅读文件须分段读取".into());
     }
     if length.is_some_and(|length| length == 0 || length > 1024 * 1024) {
         return Err("预览读取分段无效".into());
@@ -3396,16 +3411,20 @@ mod preview_properties_tests {
             read_asset_range(&root, "book.epub", 0, Some(2)).unwrap(),
             b"PK"
         );
-        fs::File::create(root.join("large.epub"))
-            .unwrap()
-            .set_len(33 * 1024 * 1024)
-            .unwrap();
-        assert!(read_asset_range(&root, "large.epub", 0, Some(3)).is_err());
-        fs::File::create(root.join("large.pdf"))
-            .unwrap()
-            .set_len(33 * 1024 * 1024)
-            .unwrap();
-        assert!(read_asset_range(&root, "large.pdf", 0, Some(3)).is_err());
+        for (name, mib) in [("large.epub", 100), ("large.pdf", 250)] {
+            let file = fs::File::create(root.join(name)).unwrap();
+            let limit = mib * 1024 * 1024;
+            file.set_len(limit).unwrap();
+            assert_eq!(
+                read_asset_range(&root, name, limit - 3, Some(3)).unwrap(),
+                [0; 3]
+            );
+            assert!(read_asset_range(&root, name, 0, None).is_err());
+            file.set_len(limit + 1).unwrap();
+            assert!(read_asset_range(&root, name, 0, Some(3))
+                .unwrap_err()
+                .contains(&format!("{mib} MiB")));
+        }
         fs::write(root.join("archive.zip"), b"PK test").unwrap();
         assert_eq!(
             read_asset_range(&root, "archive.zip", 0, Some(2)).unwrap(),

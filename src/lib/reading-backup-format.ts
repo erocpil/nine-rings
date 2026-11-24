@@ -161,12 +161,14 @@ export function parseReadingBackup(json: string): ReadingBackup {
 }
 
 /** Full-content fingerprint with bounded (4 MiB) reads, not a filename/size match. */
-export async function fingerprintReadingFile(blob: Blob): Promise<string> {
+export async function fingerprintReadingFile(blob: Blob, signal?: AbortSignal): Promise<string> {
   if (!globalThis.crypto?.subtle) throw new Error("阅读备份需要 HTTPS 或本地安装版的安全环境");
   const hashes: Uint8Array[] = [new TextEncoder().encode(`nine-rings:sha256-chunks-v1:${blob.size}:`)];
   for (let start = 0; start < blob.size; start += 4 * 1024 * 1024) {
+    signal?.throwIfAborted();
     hashes.push(new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.slice(start, start + 4 * 1024 * 1024).arrayBuffer())));
   }
+  signal?.throwIfAborted();
   const combined = new Uint8Array(hashes.reduce((sum, hash) => sum + hash.length, 0));
   let offset = 0;
   for (const hash of hashes) { combined.set(hash, offset); offset += hash.length; }

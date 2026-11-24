@@ -435,10 +435,10 @@ it("PDF binary preview enforces size budget and exact bytes without text decodin
   expect(create).not.toHaveBeenCalled();
   expect(blob.type).toBe("application/pdf");
   expect(new Uint8Array(await blob.arrayBuffer())).toEqual(data);
-  size = 33 * 1024 * 1024;
+  size = 250 * 1024 * 1024 + 1;
   await expect(
     localFileService.readPdfPreview("root", "large.pdf"),
-  ).rejects.toThrow("32 MiB");
+  ).rejects.toThrow("250 MiB");
   await expect(
     localFileService.readPdfPreview("root", "bad.exe"),
   ).rejects.toThrow("不是 PDF");
@@ -641,10 +641,10 @@ it("EPUB preview preserves archive bytes, rejects oversize files and never decod
   const blob = await localFileService.readEpubPreview("root", "book.epub");
   expect(blob.type).toBe("application/epub+zip");
   expect(new Uint8Array(await blob.arrayBuffer())).toEqual(data);
-  size = 33 * 1024 * 1024;
+  size = 100 * 1024 * 1024 + 1;
   await expect(
     localFileService.readEpubPreview("root", "large.epub"),
-  ).rejects.toThrow("32 MiB");
+  ).rejects.toThrow("100 MiB");
   await expect(
     localFileService.readEpubPreview("root", "bad.bin"),
   ).rejects.toThrow("不是 EPUB");

@@ -6,12 +6,14 @@ import {
   PDFLinkService,
   ScrollMode,
 } from "pdfjs-dist/web/pdf_viewer.mjs";
-import { browserPreviewMatches } from "../lib/local-files/browser-preview";
+import { browserPreviewMatches, type PreviewSearchOptions } from "../lib/local-files/browser-preview";
+import { lockedPdfScale } from "../lib/reader-width";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 export interface ContinuousPdfHandle {
   location(): { page: number; top: number; left: number };
   jump(page: number, top?: number): void;
-  highlight(query: string, occurrence: number): void;
+  widthRatio(): number | null;
+  highlight(query: string, occurrence: number, options: PreviewSearchOptions): void;
 }
 export function FileBrowserPdfContinuous({
   doc,
@@ -19,6 +21,7 @@ export function FileBrowserPdfContinuous({
   zoom,
   rotation,
   fitPage,
+  lockedWidthRatio,
   initialTop,
   onPage,
   onReady,
@@ -31,6 +34,7 @@ export function FileBrowserPdfContinuous({
   zoom: number;
   rotation: number;
   fitPage: boolean;
+  lockedWidthRatio: number | null;
   initialTop: number;
   onPage: (page: number) => void;
   onReady: (value: ContinuousPdfHandle | null) => void;
@@ -39,12 +43,13 @@ export function FileBrowserPdfContinuous({
   onLocation: (location: { page: number; top: number; left: number }) => void;
 }) {
   const container = useRef<HTMLDivElement>(null),
-    view = useRef<PDFViewer | null>(null);
+    scaleView = useRef<() => void>(() => {});
   const live = useRef({
     page,
     zoom,
     rotation,
     fitPage,
+    lockedWidthRatio,
     initialTop,
     onPage,
     onReady,
@@ -57,6 +62,7 @@ export function FileBrowserPdfContinuous({
     zoom,
     rotation,
     fitPage,
+    lockedWidthRatio,
     initialTop,
     onPage,
     onReady,
@@ -84,8 +90,8 @@ export function FileBrowserPdfContinuous({
     viewer.scrollMode = ScrollMode.VERTICAL;
     links.setViewer(viewer);
     links.setDocument(doc);
-    view.current = viewer;
-    let active = true;
+    let active = true, frame = 0;
+    const currentPage = () => viewer.getPageView(viewer.currentPageNumber - 1);
     const handle: ContinuousPdfHandle = {
       location: () => {
         const current = viewer.getPageView(viewer.currentPageNumber - 1)?.div;
@@ -95,7 +101,7 @@ export function FileBrowserPdfContinuous({
           left: root.scrollLeft,
         };
       },
-      highlight: (query, occurrence) => {
+      highlight: (query, occurrence, options) => {
         root
           .querySelectorAll("mark.reader-pdf-found")
           .forEach((mark) =>
@@ -105,36 +111,58 @@ export function FileBrowserPdfContinuous({
           .getPageView(viewer.currentPageNumber - 1)
           ?.div.querySelector(".textLayer") as HTMLElement | undefined;
         if (!layer || !query) return;
-        layer.normalize();
-        const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
-        let node: Node | null,
-          count = 0;
-        while ((node = walker.nextNode())) {
-          const matches = browserPreviewMatches(
-            node.textContent ?? "",
-            query,
-          ).matches;
-          if (count + matches.length <= occurrence) {
-            count += matches.length;
-            continue;
-          }
-          const match = matches[occurrence - count],
-            text = node as Text,
-            selected = text.splitText(match.from);
-          selected.splitText(match.to - match.from);
+        const spans = Array.from(layer.querySelectorAll<HTMLElement>('span[role="presentation"]'));
+        const strings = spans.map(span => span.textContent ?? "");
+        const match = browserPreviewMatches(strings.join(" "), query, options.matchCase, options.wholeWord).matches[occurrence];
+        if (!match) return;
+        let offset = 0, reveal: HTMLElement | null = null;
+        spans.forEach((span, index) => {
+          const text = strings[index]!;
+          const from = Math.max(0, match.from - offset), to = Math.min(text.length, match.to - offset);
+          offset += text.length + 1;
+          if (from >= to) return;
           const mark = document.createElement("mark");
           mark.className = "reader-pdf-found";
-          selected.replaceWith(mark);
-          mark.append(selected);
-          mark.scrollIntoView({ block: "center", inline: "nearest" });
-          break;
-        }
+          mark.textContent = text.slice(from, to);
+          span.replaceChildren(document.createTextNode(text.slice(0, from)), mark, document.createTextNode(text.slice(to)));
+          reveal ??= mark;
+        });
+        (reveal as HTMLElement | null)?.scrollIntoView({ block: "center", inline: "nearest" });
       },
       jump: (number, top = 0) => {
         viewer.scrollPageIntoView({ pageNumber: number });
         const current = viewer.getPageView(number - 1)?.div;
         if (current) root.scrollTop = current.offsetTop + top;
       },
+      widthRatio: () => {
+        const width = currentPage()?.viewport.width;
+        return width ? width / Math.max(160, root.clientWidth - 24) : null;
+      },
+    };
+    const applyScale = () => {
+      if (!active || !viewer.pagesCount) return;
+      const value = live.current;
+      const previous = viewer.currentScale;
+      const pageWidth = currentPage()?.viewport.width;
+      if (value.lockedWidthRatio !== null && pageWidth) {
+        const scale = previous * lockedPdfScale(value.lockedWidthRatio, root.clientWidth, pageWidth);
+        if (Math.abs(previous - scale) < .002) return;
+        const point = handle.location();
+        viewer.currentScale = scale;
+        handle.jump(point.page, point.top * scale / previous);
+        root.scrollLeft = point.left * scale / previous;
+      } else {
+        viewer.currentScaleValue = value.fitPage ? "page-fit" : value.zoom ? String(value.zoom) : "page-width";
+      }
+    };
+    const scheduleLockedScale = () => {
+      if (live.current.lockedWidthRatio === null || frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; applyScale(); });
+    };
+    scaleView.current = () => {
+      if (!active || !viewer.pagesCount) return;
+      viewer.pagesRotation = live.current.rotation;
+      applyScale();
     };
     bus.on("pagesinit", () => {
       if (!active) return;
@@ -146,11 +174,13 @@ export function FileBrowserPdfContinuous({
           ? String(value.zoom)
           : "page-width";
       handle.jump(value.page, value.initialTop);
+      applyScale();
       live.current.onReady(handle);
     });
     bus.on("pagechanging", ({ pageNumber }: { pageNumber: number }) => {
-      if (active) live.current.onPage(pageNumber);
+      if (active) { live.current.onPage(pageNumber); scheduleLockedScale(); }
     });
+    bus.on("pagerendered", scheduleLockedScale);
     bus.on("textlayerrendered", () => {
       if (active) live.current.onTextReady();
     });
@@ -165,8 +195,7 @@ export function FileBrowserPdfContinuous({
     const observer = new ResizeObserver(() => {
       if (!active || !viewer.pagesCount) return;
       const value = live.current;
-      if (!value.zoom || value.fitPage)
-        viewer.currentScaleValue = value.fitPage ? "page-fit" : "page-width";
+      if (!value.zoom || value.fitPage || value.lockedWidthRatio !== null) applyScale();
       viewer.update();
     });
     observer.observe(root);
@@ -174,25 +203,19 @@ export function FileBrowserPdfContinuous({
     viewer.setDocument(doc);
     return () => {
       active = false;
+      cancelAnimationFrame(frame);
+      scaleView.current = () => {};
       live.current.onReady(null);
       observer.disconnect();
       root.removeEventListener("scroll", scroll);
       root.removeEventListener("click", click, true);
       viewer.setDocument(null as unknown as PDFDocumentProxy);
       links.setDocument(null);
-      view.current = null;
     };
   }, [doc]);
   useEffect(() => {
-    const viewer = view.current;
-    if (!viewer?.pagesCount) return;
-    viewer.pagesRotation = rotation;
-    viewer.currentScaleValue = fitPage
-      ? "page-fit"
-      : zoom
-        ? String(zoom)
-        : "page-width";
-  }, [zoom, rotation, fitPage]);
+    scaleView.current();
+  }, [zoom, rotation, fitPage, lockedWidthRatio]);
   return (
     <div className="reader-pdf-continuous">
       <div

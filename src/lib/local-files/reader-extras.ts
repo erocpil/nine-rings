@@ -1,4 +1,5 @@
 import type { BrowserSettingsStore } from "./browser-workspace-contract";
+import { normalizePdfWidth } from "../reader-width";
 export interface ReaderLocation {
   page: number;
   top: number;
@@ -11,9 +12,11 @@ export interface ReaderExtras {
   rotation: number;
   continuous: boolean;
   fitPage: boolean;
+  lockedWidthRatio: number | null;
   lineHeight: number;
   margin: number;
   theme: "light" | "sepia" | "dark";
+  themeBackgrounds: Partial<Record<ReaderExtras["theme"], string>>;
 }
 const KEY = "nr:file-browser-reader-extras";
 const number = (value: unknown, fallback: number, min: number, max: number) =>
@@ -80,12 +83,19 @@ export function readReaderExtras(
       : 0,
     continuous: value?.continuous === true,
     fitPage: value?.fitPage === true,
+    lockedWidthRatio: normalizePdfWidth(value?.lockedWidthRatio),
     lineHeight: number(value?.lineHeight, 1.75, 1.2, 2.4),
     margin: number(value?.margin, 5, 1, 12),
     theme:
       value?.theme === "dark" || value?.theme === "sepia"
         ? value.theme
         : "light",
+    themeBackgrounds: Object.fromEntries(
+      (["light", "sepia", "dark"] as const).flatMap(theme => {
+        const color = value?.themeBackgrounds?.[theme];
+        return typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? [[theme, color]] : [];
+      }),
+    ),
   };
 }
 export function saveReaderExtras(
