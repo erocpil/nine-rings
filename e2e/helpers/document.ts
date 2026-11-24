@@ -108,3 +108,13 @@ export async function waitForSavedText(page: Page, text: string) {
     )
     .toContain(text);
 }
+
+export async function expectCodeCopyBeforeLineNumbers(block: Locator) {
+  const copy = block.getByRole("button", { name: "复制代码", exact: true });
+  const number = block.getByRole("button", { name: /^(显示|隐藏)代码行号$/ });
+  await expect(copy).toBeVisible();
+  await expect(number).toBeVisible();
+  const [left, right] = await Promise.all([copy.boundingBox(), number.boundingBox()]);
+  expect(left!.x + left!.width).toBeLessThanOrEqual(right!.x + 0.5);
+  expect(Math.abs(left!.y + left!.height / 2 - right!.y - right!.height / 2)).toBeLessThan(2);
+}

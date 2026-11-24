@@ -1,5 +1,5 @@
 import { clickOutlineRowWithoutCentering, dragDockPanel, dragDockPanelToSide, expectNarrowDocumentDock } from "../helpers/document-dock";
-import { measureDocumentRail } from "../helpers/document";
+import { expectCodeCopyBeforeLineNumbers, measureDocumentRail } from "../helpers/document";
 import { expectFoldContextSubmenu } from "../helpers/context-submenu";
 import { settingsBackdropFilter } from "../helpers/settings";
 import { replaceSource, sourceInfo, selectDocumentLanguage, selectSource } from "../helpers/source-editor";
@@ -318,7 +318,7 @@ test("符号链接显示目标状态，内置编辑只打开当前授权根内�
         if (command === "workbench_window_role") return "browser";
         if (command === "local_files_roots") return [{ id: "links-root", name: "Links" }];
         if (command === "local_files_display_path") return "/fixture";
-        if (command === "local_files_list") return { next: null, nodes: [target, ...(args.options?.includeLinks ? [
+        if (command === "local_files_list") return { next: null, nodes: [target, { id: "folder", name: "folder", directory: true, size: 0 }, ...(args.options?.includeLinks ? [
           { ...target, id: "alias.md", name: "alias.md", link: "file" },
           { ...target, id: "missing.md", name: "missing.md", link: "missing" },
           { ...target, id: "outside.md", name: "outside.md", link: "outside-root" },
@@ -346,12 +346,19 @@ test("符号链接显示目标状态，内置编辑只打开当前授权根内�
   await expect(alias.locator('[data-emblem="arrow"]')).toHaveCSS("position", "absolute");
   const actual = left.getByRole("option", { name: /^actual\.md/ });
   await expect(actual.locator("[data-emblem]")).toHaveCount(0);
+  const folder = left.getByRole("option", { name: /^folder/ });
+  const expectIconColors = async () => {
+    const colors = await Promise.all([folder, actual, alias, missing].map(row => row.locator(".file-entry-icon > svg").evaluate(icon => getComputedStyle(icon).color)));
+    expect(new Set(colors).size).toBe(4);
+  };
+  await expectIconColors();
   const aliasName = await alias.locator(".file-browser-name-text").boundingBox();
   const actualName = await actual.locator(".file-browser-name-text").boundingBox();
   expect(aliasName!.x).toBeCloseTo(actualName!.x, 1);
   await page.getByRole("button", { name: "配色", exact: true }).click();
   await page.getByRole("menuitem", { name: /柔和深色$/ }).click();
   await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "dark");
+  await expectIconColors();
   await expect(alias.locator('[data-emblem="arrow"]')).toBeVisible();
   await left.getByRole("option", { name: /^actual\.md/ }).click();
   await alias.click({ modifiers: ["ControlOrMeta"] });
@@ -364,6 +371,27 @@ test("符号链接显示目标状态，内置编辑只打开当前授权根内�
   await left.getByRole("option", { name: /^outside\.md/ }).dblclick();
   await expect(page.getByRole("alert")).toContainText("目标超出当前授权目录");
   expect(await page.evaluate(() => (window as any).__openedLinkNodes.length)).toBe(2);
+});
+
+test("双栏浏览的上级目录行支持双击并止于授权根", async ({ page }) => {
+  await page.goto("/file-workbench.html");
+  await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const up = left.getByRole("button", { name: ".. 返回上一级", exact: true });
+  const sub = left.getByRole("option", { name: /^sub/ });
+  await expect(up).toHaveCount(0);
+  await sub.dblclick();
+  await expect(left.getByRole("option", { name: /^guide\.md/ })).toBeVisible();
+  await expect(up).toHaveText("..");
+  await expect(up).toBeVisible();
+  await up.click();
+  await expect(left.getByRole("option", { name: /^guide\.md/ })).toBeVisible();
+  await up.dblclick();
+  await expect(sub).toBeVisible();
+  await expect(up).toHaveCount(0);
+  await sub.dblclick();
+  await up.press("Enter");
+  await expect(sub).toBeVisible();
 });
 
 test("批量重命名预览规则和隐藏项冲突，重开预设后按原队列执行", async ({ page }) => {
@@ -3275,6 +3303,45 @@ test("Editor 文件树自动定位随标签更新，目录浏览复用同目录�
   await tree.getByRole("button", { name: "在文件树中显示当前文件", exact: true }).click();
   await expect(tree.getByRole("list", { name: "已授权目录", exact: true }).getByRole("button", { name: "one.txt", exact: true })).toBeFocused();
   expect((await directoryReads()).filter(read => read.node === parent)).toEqual(beforeReveal);
+});
+
+test("Editor 文件树目录首行可双击返回上一级", async ({ page }) => {
+  await setupIndependentEditor(page, { "docs/sub/leaf.txt": "leaf", "docs/peer.txt": "peer" }, "docs/sub/leaf.txt", {}, false, 50);
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树" });
+  const sub = tree.getByRole("button", { name: "sub", exact: true });
+  const inlineUp = sub.locator("..").locator(":scope > ul > li").first().getByRole("button", { name: ".. 返回上一级", exact: true });
+  await expect(inlineUp).toHaveText("..");
+  await inlineUp.dblclick();
+  await expect(sub).toHaveAttribute("aria-expanded", "false");
+  await expect(tree.getByRole("button", { name: "docs", exact: true })).toBeFocused();
+
+  await tree.getByRole("button", { name: "浏览此目录", exact: true }).click();
+  const scoped = tree.getByRole("list", { name: "此目录内容" });
+  const up = scoped.locator(":scope > li").first().getByRole("button", { name: ".. 返回上一级", exact: true });
+  await expect(up).toBeVisible();
+  await up.dblclick();
+  await expect(scoped.getByRole("button", { name: "peer.txt", exact: true })).toBeVisible();
+  await up.dblclick();
+  await expect(scoped.getByRole("button", { name: "docs", exact: true })).toBeVisible();
+  await expect(scoped.getByRole("button", { name: ".. 返回上一级", exact: true })).toHaveCount(0);
+});
+
+test("Editor 渲染代码块的复制按钮在行号开关左边并复制原文", async ({ page }) => {
+  const source = "const total = 3;\nconsole.log(total);";
+  await setupIndependentEditor(page, { "guide.md": "\x60\x60\x60js\n" + source + "\n\x60\x60\x60\n" }, "guide.md");
+  const block = page.locator(".code-block-wrap:visible");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", { configurable: true, value: async (value: string) => {
+      document.documentElement.dataset.copiedCode = value;
+    } });
+  });
+  await expectCodeCopyBeforeLineNumbers(block);
+  await block.getByRole("button", { name: "复制代码", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-copied-code", source);
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expect(block.getByRole("button", { name: "复制代码", exact: true })).toBeVisible();
+  await expectCodeCopyBeforeLineNumbers(block);
 });
 
 test("Editor 文件树横纵向细滚动条和定位只滚动文件列表", async ({ page }) => {

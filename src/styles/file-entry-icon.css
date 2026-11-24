@@ -5,6 +5,11 @@
   justify-content: center;
   flex: 0 0 auto;
 }
+.file-entry-icon[data-file-kind] { color: var(--file-entry-color, var(--text-secondary)); }
+.file-entry-icon[data-file-kind="directory"] { --file-entry-color: color-mix(in srgb, #c68a35 65%, var(--text)); }
+.file-entry-icon[data-file-kind="file"] { --file-entry-color: color-mix(in srgb, #6884a2 60%, var(--text)); }
+.file-entry-icon[data-file-kind="link"] { --file-entry-color: color-mix(in srgb, #9374c8 67%, var(--text)); }
+.file-entry-icon[data-file-kind="warning"] { --file-entry-color: color-mix(in srgb, #d35b4f 68%, var(--text)); }
 .file-entry-icon > .file-entry-emblem {
   position: absolute;
   inset-inline-start: -2px;
@@ -17,5 +22,5 @@
   width: 10px;
   height: 10px;
   stroke-width: 3;
-  color: var(--text);
+  color: inherit;
 }

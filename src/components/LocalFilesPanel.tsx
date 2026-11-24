@@ -704,7 +704,7 @@ export function LocalFilesPanel({ active, onBack, onCloseFiles }: {
                 <span className="local-file-disclosure" aria-hidden="true">
                   {child.directory ? (expanded.has(childKey) ? "▾" : "▸") : ""}
                 </span>
-                <FileEntryIcon item={child} className={`local-file-kind-icon ${child.directory || child.link === "directory" ? "is-directory" : "is-file"}`} />
+                <FileEntryIcon item={child} className="local-file-kind-icon" />
                 <span className={`local-file-name ${child.directory ? "is-directory" : "is-file"}`}>{child.name}</span>
                 {display?.showCounts && child.directory && pages[childKey] && (
                   <span className="local-file-row-meta">

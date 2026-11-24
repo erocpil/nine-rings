@@ -1,4 +1,4 @@
-import { createBlankDocument, createDocumentInWorkspace, waitForSavedText } from "../helpers/document";
+import { createBlankDocument, createDocumentInWorkspace, expectCodeCopyBeforeLineNumbers, waitForSavedText } from "../helpers/document";
 import { scrollEditorBlockTo } from "../helpers/editor-scroll";
 import type { Editor } from "@tiptap/core";
 import { closeDocumentSidebar, openDocumentSidebar, openMobileDocumentPopup } from "../helpers/workspace";
@@ -228,9 +228,15 @@ test.describe("PWA 窄屏应用外壳", () => {
       Object.defineProperty(navigator.clipboard, "write", { configurable: true, value: async (items: ClipboardItem[]) => {
         document.documentElement.dataset.copiedBlockHtml = await (await items[0].getType("text/html")).text();
       } });
+      Object.defineProperty(navigator.clipboard, "writeText", { configurable: true, value: async (value: string) => {
+        document.documentElement.dataset.copiedCode = value;
+      } });
     });
     const virtual = page.locator("[data-virtual-reader]");
     await expect(virtual).toBeVisible();
+    await expectCodeCopyBeforeLineNumbers(virtual.locator(".code-block-wrap").first());
+    await virtual.getByRole("button", { name: "复制代码", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-copied-code", before ?? "");
     await virtual.getByRole("button", { name: "显示代码行号", exact: true }).click();
     await expect(virtual.locator(".vr-code-line-number")).toHaveCount(101);
     await page.getByRole("button", { name: "块级操作", exact: true }).click();

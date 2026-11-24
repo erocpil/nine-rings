@@ -178,9 +178,6 @@
 .local-file-name.is-directory {
   color: color-mix(in srgb, var(--accent) 78%, var(--text));
 }
-.local-file-kind-icon.is-file {
-  color: var(--text-secondary);
-}
 .local-file-name.is-file {
   color: var(--text);
 }

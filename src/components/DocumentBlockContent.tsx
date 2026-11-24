@@ -245,6 +245,9 @@ export function renderReadonlyBlock(
             {isFlow && <button type="button" aria-label={showFlow ? "显示 Flow 源码" : "显示 Flow 流程"} aria-pressed={showFlow} onClick={() => update(pos, { diagram: !showFlow })}>{showFlow ? "源码" : "流程"}</button>}
             {isMermaid && <button type="button" aria-label={showDiagram ? "显示 Mermaid 源码" : "显示 Mermaid 图形"} aria-pressed={showDiagram} onClick={() => update(pos, { diagram: !showDiagram })}>{showDiagram ? "源码" : "图形"}</button>}
             {isMermaid && <span data-mermaid-controls hidden={!showDiagram || collapsed} />}
+            <button type="button" onClick={() => void copyToClipboard(node.textContent)}>
+              {isFlow ? "复制流程源码" : "复制代码"}
+            </button>
             <button hidden={isMermaid && showDiagram || isFlow && showFlow} type="button" aria-label={lineNumbers ? "隐藏代码行号" : "显示代码行号"} aria-pressed={lineNumbers} onClick={() => saveBlockWorkspacePreferences({ lineNumbers: !lineNumbers })}>行号</button>
             <button
               type="button"
@@ -254,9 +257,6 @@ export function renderReadonlyBlock(
               onClick={() => update(pos, { wrap: !wrap })}
             >
               换行
-            </button>
-            <button type="button" onClick={() => void copyToClipboard(node.textContent)}>
-              {isFlow ? "复制流程源码" : "复制代码"}
             </button>
             <button type="button" className="block-workspace-open" data-workspace-position={pos} title={isFlow ? "放大阅读流程块" : "放大阅读代码块"} aria-label={isFlow ? "放大阅读流程块" : "放大阅读代码块"}><ToolbarIcon name="expand" /></button>
             <button

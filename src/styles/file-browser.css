@@ -46,8 +46,9 @@
 .file-browser-row > span:not(:first-child) { color: var(--text-secondary); font-size: max(11px, calc(var(--browser-font-size, 13px) - 2px)); white-space: nowrap; }
 .file-browser-name { display: flex; gap: 7px; align-items: center; min-width: 0; }
 .file-browser-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-browser-name svg { flex-shrink: 0; color: var(--text-secondary); width: 16px; height: 16px; }
-.file-browser-name.is-directory svg { color: var(--accent); }
+.file-browser-name svg { flex-shrink: 0; width: 16px; height: 16px; }
+.file-browser-parent-directory { flex: none; height: var(--browser-row-height, 32px); padding: 0 10px; border: 0; background: transparent; color: var(--text); text-align: start; font: inherit; font-size: var(--browser-font-size, 13px); cursor: pointer; user-select: none; }
+.file-browser-parent-directory:hover { background: var(--hover-bg); }
 .file-browser-pane-badge { white-space: nowrap; color: var(--text-secondary); font-size: 11px; padding: 0 3px; }
 .file-browser-pane.is-active .file-browser-pane-badge { color: var(--accent); font-weight: 600; }
 .file-browser-typeahead { color: var(--accent); white-space: nowrap; }

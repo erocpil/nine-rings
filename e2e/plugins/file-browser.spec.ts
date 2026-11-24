@@ -73,7 +73,10 @@ test("双栏独立路径、历史、多选、分页、隐藏项及返回查看�
   await expect(right.getByRole("option", { name: /notes.txt/ })).toBeVisible();
   await main.click();
   await expect(main).toHaveAttribute("aria-selected", "true");
-  await left.getByRole("button", { name: "上级目录" }).click();
+  const up = left.getByRole("button", { name: ".. 返回上一级", exact: true });
+  await expect(up).toHaveText("..");
+  await up.dblclick();
+  await expect(up).toHaveCount(0);
   await left.getByRole("button", { name: "后退目录" }).click();
   await expect(main).toHaveAttribute("aria-selected", "true");
   await main.dblclick();

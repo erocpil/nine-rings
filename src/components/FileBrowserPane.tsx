@@ -11,6 +11,7 @@ import { browserLocation, moveBrowserHistory, navigateBrowserPane, selectBrowser
 import { fileSegments, localFileLinkLabel, type FileNode, type FileRoot, type LocalFileFingerprint } from "../lib/local-files/file-model";
 import type { BrowserDirectoryProvider } from "../lib/local-files/browser-contract";
 import { FileEntryIcon } from "./FileEntryIcon";
+import { ParentDirectoryButton } from "./ParentDirectoryButton";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { browserNavigationIndex, browserRowScroll, browserTypeahead, type BrowserTypeahead } from "../lib/local-files/browser-keyboard";
 import { FileBrowserLocations } from "./FileBrowserLocations";
@@ -390,6 +391,8 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
   const changeColumn = (column: BrowserColumn, value: number) => setColumns(current => ({ ...current, [column]: clampBrowserColumn(column, value), autoName: column === "name" ? false : current.autoName, autoModified: column === "modified" ? false : current.autoModified }));
   const sortColumn = (column: BrowserColumn) => { const sort: LocalFileSort = pane.sort === column ? `${column}-desc` : column; onChange(current => ({ ...updateBrowserLocation(current, { scrollTop: 0 }), sort })); };
   const pieces = node ? node.split("/") : [];
+  const parent = pieces.slice(0, -1).join("/");
+  const canGoUp = Boolean(root && node && browserTabAllows(pane as BrowserWorkspaceTab, { rootId, node: parent }));
   const breadcrumbs = <nav className="file-browser-breadcrumb" aria-label="目录路径">
       <button type="button" disabled={!rootId} onClick={() => navigate("")}>{root?.name ?? "未选择目录"}</button>
       {pieces.map((part, index) => <button key={index} type="button" onClick={() => navigate(pieces.slice(0, index + 1).join("/"))}>{part}</button>)}
@@ -421,6 +424,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     </div>}
     {compact && tabBar}
     <FileBrowserColumnHeaders visibleColumns={visibleColumns} showType={compact} columns={layoutColumns} sort={pane.sort} width={width} scrollLeft={scrollLeft} onSort={sortColumn} onResize={changeColumn} onReset={column => setColumns(current => ({ ...current, [column]: DEFAULT_BROWSER_COLUMNS[column], autoName: column === "name" ? true : current.autoName, autoModified: column === "modified" ? true : current.autoModified }))} />
+    {canGoUp && <ParentDirectoryButton className="file-browser-parent-directory file-browser-name" onUp={() => navigate(parent)} />}
     {drop && <div className="file-browser-drop-hint" role="status">{drop.moving ? "移动" : "复制"}到：{root?.name}/{drop.parent} · 松开后确认（Shift 切换移动）</div>}
     <div ref={scrollRef} className="file-browser-list" data-drop-target={Boolean(drop)} onDragOver={event => {
       if (loading || loadedKey.current !== key || !event.dataTransfer.types.includes(BROWSER_DRAG_TYPE)) return;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FileEntryIcon } from "../../components/FileEntryIcon";
+import { ParentDirectoryButton } from "../../components/ParentDirectoryButton";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { useLocalFileTree } from "../../hooks/useLocalFileTree";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
@@ -308,6 +309,19 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
     const page = pages[key]?.listingKey === listingKey ? pages[key] : undefined;
     const failure = failures[`${listingKey}\0${key}`];
     return <>
+      {node && <li>
+        <ParentDirectoryButton className="workbench-tree-row" onUp={() => {
+          const parent = node.slice(0, Math.max(0, node.lastIndexOf("/")));
+          if (scoped) browseDirectory(rootId, parent);
+          else {
+            toggle(key);
+            setRevealTarget({ path: directoryKey(rootId, parent), focus: true });
+          }
+        }} />
+      </li>}
+      {scoped && <li><button type="button" className="workbench-tree-row" onClick={() => setBrowsing(undefined)}>
+        <ToolbarIcon name="chevronLeft" /><span>返回完整文件树</span>
+      </button></li>}
       {page?.nodes.map(child => {
         if (child.directory && !child.link) {
           if (!scoped) return renderDirectory(rootId, child.id, child.name);
@@ -359,10 +373,6 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
     {error && <p className="workbench-tree-note" role="status">{error}</p>}
     {ready && !roots.length && <p className="workbench-tree-note">在文件浏览中授权目录后即可查看。 <button type="button" onClick={onShowBrowser}>打开文件浏览</button></p>}
     {currentFile && browsedNode !== undefined ? <ul key={browsedKey} id={browseListId} className="workbench-tree-list" aria-label="此目录内容">
-      <li>
-        <button type="button" className="workbench-tree-row" onClick={() => setBrowsing(undefined)}><ToolbarIcon name="chevronLeft" /><span>返回完整文件树</span></button>
-        {browsedNode !== parentNode && <button type="button" className="workbench-tree-row" onClick={() => browseDirectory(currentFile.rootId, browsedNode.split("/").slice(0, -1).join("/"))}>返回上一级</button>}
-      </li>
       {renderEntries(currentFile.rootId, browsedNode, true)}
     </ul> : <ul key="tree" ref={rows} className="workbench-tree-list" aria-label="已授权目录" onScroll={event => {
       const { scrollLeft, scrollTop } = event.currentTarget;

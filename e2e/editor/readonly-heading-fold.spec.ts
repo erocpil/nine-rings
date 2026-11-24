@@ -1,4 +1,4 @@
-import { createBlankDocument } from "../helpers/document";
+import { createBlankDocument, expectCodeCopyBeforeLineNumbers } from "../helpers/document";
 import { pressLineBoundary } from "../helpers/keyboard";
 import { expect, test, type Locator } from "@playwright/test";
 
@@ -39,6 +39,7 @@ test("只读文档显示已保存代码简介和只读语言，并保留查看�
     }));
   });
   const codeBlock = editor.locator(".code-block-wrap");
+  await expectCodeCopyBeforeLineNumbers(codeBlock);
   const codeTitle = codeBlock.getByLabel("代码简介");
   await expect(codeBlock.getByLabel("代码语言")).toBeVisible();
   await codeTitle.hover();
@@ -66,6 +67,7 @@ test("只读文档显示已保存代码简介和只读语言，并保留查看�
   await expect(collapseButton).toBeEnabled();
   await expect(wrapButton).toBeEnabled();
   await expect(copyButton).toBeEnabled();
+  await expectCodeCopyBeforeLineNumbers(codeBlock);
   await expect(copyButton.locator("svg.toolbar-icon")).toHaveCSS("width", "14px");
   await expect(copyButton.locator("svg.toolbar-icon")).toHaveCSS("height", "14px");
   await collapseButton.click();
