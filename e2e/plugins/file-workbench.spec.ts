@@ -279,31 +279,64 @@ test("文本和图片预览使用关闭图标与快速提示，关闭恢复文�
   } finally { await rm(fixture, { recursive: true, force: true }); }
 });
 
-test("柔和配色和清雅/物哀在浏览、编辑与重启后保持一致", async ({ page }, testInfo) => {
+async function selectWorkbenchPalette(settings: Locator, palette: string) {
+  const styles: Record<string, string> = { "清雅": "calm", "物哀": "mono-aware" };
+  await settings.getByRole("combobox", { name: "界面风格", exact: true }).selectOption(styles[palette] ?? "classic");
+  await settings.getByRole("combobox", { name: "配色", exact: true }).selectOption(palette === "柔和深色" ? "dark" : "light");
+}
+
+async function openBrowserAppearance(page: Page) {
+  await page.getByRole("button", { name: "外观设置", exact: true }).click();
+  return page.getByRole("dialog", { name: "外观设置", exact: true });
+}
+
+async function selectBrowserPalette(page: Page, palette: string) {
+  const settings = await openBrowserAppearance(page);
+  await selectWorkbenchPalette(settings, palette);
+  await settings.getByRole("button", { name: "关闭外观设置", exact: true }).click();
+}
+
+async function displayWorkbenchPalette(page: Page, palette: string) {
+  await page.evaluate(palette => {
+    const root = document.documentElement;
+    root.dataset.workbenchPalette = palette;
+    root.dataset.interfaceStyle = palette === "light" || palette === "dark" ? "classic" : palette;
+    root.classList.toggle("theme-dark", palette === "dark");
+    root.classList.toggle("theme-light", palette !== "dark");
+  }, palette);
+}
+
+test("七种非经典风格独立支持深浅配色，并在浏览、编辑与重启后保持一致", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("nr:theme", "original-theme"));
   await page.goto("/file-workbench.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
   await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  const settings = await openBrowserAppearance(page);
+  const style = settings.getByRole("combobox", { name: "界面风格", exact: true });
+  const color = settings.getByRole("combobox", { name: "配色", exact: true });
+  const root = page.locator("html");
   const backgrounds = new Set<string>();
-  for (const [label, id] of [["柔和浅色", "light"], ["柔和深色", "dark"], ["清雅", "calm"], ["物哀", "mono-aware"]]) {
-    await page.getByRole("button", { name: "配色", exact: true }).click();
-    await page.getByRole("menuitem", { name: new RegExp(label + "$") }).click();
-    await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", id);
-    const color = await page.locator("main").evaluate(element => getComputedStyle(element).backgroundColor);
-    expect(color).not.toBe("rgb(255, 255, 255)"); expect(color).not.toBe("rgb(0, 0, 0)");
-    backgrounds.add(color);
-    await page.screenshot({ path: testInfo.outputPath(`palette-${id}.png`) });
+  for (const value of ["classic", "calm", "paper", "minimal", "nine-rings", "mono-aware", "yugen", "wabi-sabi"]) {
+    await style.selectOption(value);
+    await expect(root).toHaveAttribute("data-interface-style", value);
+    for (const mode of ["light", "dark"]) {
+      await color.selectOption(mode);
+      await expect(root).toHaveCSS("color-scheme", mode);
+      backgrounds.add(await page.locator("main").evaluate(element => getComputedStyle(element).backgroundColor));
+    }
   }
-  expect(backgrounds.size).toBe(4);
-  await page.getByRole("button", { name: "配色", exact: true }).click();
-  await page.getByRole("menuitem", { name: "清雅", exact: true }).click();
+  expect(backgrounds.size).toBe(16);
+  await style.selectOption("calm");
+  await expect(color).toHaveValue("dark");
+  await settings.getByRole("button", { name: "关闭外观设置", exact: true }).click();
   await browser.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /alpha.c/ }).dblclick();
-  await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "calm");
-  await expect(page.getByRole("button", { name: "配色", exact: true })).not.toBeVisible();
+  await expect(root).toHaveAttribute("data-interface-style", "calm");
+  await expect(root).toHaveCSS("color-scheme", "dark");
+  await expect(page.getByRole("button", { name: "外观设置", exact: true })).not.toBeVisible();
   await page.getByRole("button", { name: "返回文件浏览", exact: true }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "calm");
   await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "calm");
+  await expect(root).toHaveAttribute("data-interface-style", "calm");
+  await expect(root).toHaveCSS("color-scheme", "dark");
   expect(await page.evaluate(() => localStorage.getItem("nr:theme"))).toBe("original-theme");
 });
 
@@ -355,8 +388,7 @@ test("符号链接显示目标状态，内置编辑只打开当前授权根内�
   const aliasName = await alias.locator(".file-browser-name-text").boundingBox();
   const actualName = await actual.locator(".file-browser-name-text").boundingBox();
   expect(aliasName!.x).toBeCloseTo(actualName!.x, 1);
-  await page.getByRole("button", { name: "配色", exact: true }).click();
-  await page.getByRole("menuitem", { name: /柔和深色$/ }).click();
+  await selectBrowserPalette(page, "柔和深色");
   await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "dark");
   await expectIconColors();
   await expect(alias.locator('[data-emblem="arrow"]')).toBeVisible();
@@ -449,8 +481,7 @@ test("批量重命名预览规则和隐藏项冲突，重开预设后按原队�
   expect(await page.evaluate(() => (window as any).__renameWrites)).toEqual([]);
 
   await page.reload();
-  await page.getByRole("button", { name: "配色", exact: true }).click();
-  await page.getByRole("menuitem", { name: /柔和深色$/ }).click();
+  await selectBrowserPalette(page, "柔和深色");
   await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "dark");
   await reopen();
   await dialog.getByRole("combobox", { name: "重命名预设" }).selectOption("文档编号");
@@ -696,8 +727,7 @@ test("独立入口用真实目录快照浏览、预览和返回，不启动数�
   await preview.getByRole("button", { name: "返回文件浏览", exact: true }).click();
   await expect(browser).toBeVisible();
   await expect(left.getByRole("option", { name: /alpha.c/ })).toHaveAttribute("aria-selected", "true");
-  await page.getByRole("button", { name: "配色", exact: true }).click();
-  await page.getByRole("menuitem", { name: "柔和深色", exact: true }).click();
+  await selectBrowserPalette(page, "柔和深色");
   await expect(page.locator("html")).toHaveClass(/theme-dark/);
   await expect.poll(() => page.evaluate(() => localStorage.getItem("file-workbench:nr:local-file-browser"))).not.toBeNull();
   expect(await page.evaluate(() => localStorage.getItem("nr:local-file-browser"))).toBe("original-nine-rings-state");
@@ -2114,8 +2144,7 @@ test("活动列表选中背景更明显，非活动侧保留淡色选择并随�
   await leftRow.click();
   await rightRow.click();
   for (const label of ["柔和浅色", "柔和深色", "清雅", "物哀"]) {
-    await page.getByRole("button", { name: "配色", exact: true }).click();
-    await page.getByRole("menuitem", { name: new RegExp(label + "$") }).click();
+    await selectBrowserPalette(page, label);
     const strength = async () => page.locator('.file-browser-row[aria-selected="true"]').evaluateAll(rows => rows.map(row => {
       const canvas = document.createElement("canvas"); canvas.width = canvas.height = 1;
       const context = canvas.getContext("2d")!;
@@ -2881,7 +2910,7 @@ test("固定导航面板拖拽布局随文件切换与重载恢复，同词仅�
       await setWorkbenchPanelSide(page, label);
       await expect(dock).toHaveClass(new RegExp(`dock-${side}`));
       for (const palette of ["light", "dark", "calm", "mono-aware"]) {
-        await page.evaluate(palette => { document.documentElement.dataset.workbenchPalette = palette; }, palette);
+        await displayWorkbenchPalette(page, palette);
         await expect.poll(async () => {
           const rail = await measureDocumentRail(workspace, source);
           return rail.docked && rail.title && rail.toolbar && rail.status && rail.titleWidth > rail.width ? rail.maxDifference : Infinity;
@@ -2889,7 +2918,7 @@ test("固定导航面板拖拽布局随文件切换与重载恢复，同词仅�
       }
       await page.setViewportSize({ width: 820, height: 620 });
       for (const palette of ["light", "dark", "calm", "mono-aware"]) {
-        await page.evaluate(palette => { document.documentElement.dataset.workbenchPalette = palette; }, palette);
+        await displayWorkbenchPalette(page, palette);
         await expectNarrowDocumentDock(workspace, dock, {
           source, groups: groupCount,
           description: `820px · Workbench · ${source ? "源码" : "渲染"} · ${side} · ${palette}`,
@@ -3512,7 +3541,7 @@ test("Editor 文件树可与固定面板分组和拆分，切换模式和重启�
   await expect(preview.locator("[data-selected]")).toHaveText("合并为标签");
   await expect(preview.locator(".document-dock-drop-label")).toHaveCount(3);
   for (const palette of ["light", "dark"]) {
-    await page.evaluate(palette => { document.documentElement.dataset.workbenchPalette = palette; }, palette);
+    await displayWorkbenchPalette(page, palette);
     await page.screenshot({ path: testInfo.outputPath(`dock-placement-${palette}.png`) });
   }
   const editorBounds = (await page.locator(".cm-content:visible").boundingBox())!;
@@ -4055,7 +4084,7 @@ test("独立编辑器轮询发现渲染正文冲突，保留编辑和磁盘副�
   const load = prompt.getByRole("button", { name: "载入磁盘版本" });
   await expect(load).toBeVisible({ timeout: 10_000 });
   for (const palette of ["light", "dark", "calm", "mono-aware"]) {
-    await page.evaluate(palette => { document.documentElement.dataset.workbenchPalette = palette; }, palette);
+    await displayWorkbenchPalette(page, palette);
     const box = (await prompt.boundingBox())!;
     expect(Math.abs(box.y + box.height / 2 - page.viewportSize()!.height / 2)).toBeLessThan(2);
     await prompt.screenshot({ path: testInfo.outputPath(`disk-change-${palette}.png`) });
@@ -4581,7 +4610,7 @@ test.describe("独立编辑器单标题与边缘滚动条", () => {
     };
     const choosePalette = async (name: string) => {
       const settings = await openWorkbenchEditorSettings(page);
-      await settings.getByRole("combobox", { name: "配色", exact: true }).selectOption({ label: name });
+      await selectWorkbenchPalette(settings, name);
       await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
     };
     await expect(page.locator(".cm-content")).toContainText("int common");
@@ -5033,7 +5062,7 @@ for (const style of ["light", "calm"]) test(`独立编辑器右键标题级别�
 });
 
 async function openWorkbenchEditorSettings(page: Page) {
-  await expect(page.getByRole("button", { name: "配色", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "外观设置", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "编辑器设置", exact: true }).click();
   return page.getByRole("dialog", { name: "编辑器设置", exact: true });
 }
@@ -5180,6 +5209,66 @@ for (const palette of ["light", "calm"]) test(`编辑器排版独立保存并同
   await expect(page.locator(".cm-content:visible")).toHaveCSS("font-size", "18px");
 });
 
+test("Editor 正文宽度在渲染、源码和重启间保持，窄窗口使用可用宽度", async ({ page, context }) => {
+  await page.setViewportSize({ width: 1500, height: 850 });
+  await page.addInitScript(() => localStorage.setItem("file-workbench:palette", "mono-aware"));
+  const markdown = "# Guide\n\n" + "Body line with a link [guide](guide.md).\n\n".repeat(50);
+  await setupIndependentEditor(page, { "guide.md": markdown }, "guide.md");
+  const root = page.locator("html"), workspace = page.getByRole("region", { name: "文件源码工作区" });
+  const browser = await context.newPage();
+  await browser.setViewportSize({ width: 1500, height: 850 });
+  await browser.goto("/file-workbench.html");
+  const setWidth = async (width: string) => {
+    const settings = await openWorkbenchEditorSettings(page);
+    await settings.getByRole("combobox", { name: "文本宽度", exact: true }).selectOption(width);
+    await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
+    await expect(root).toHaveAttribute("data-text-width", width);
+    await expect(browser.locator("html")).toHaveAttribute("data-text-width", width);
+  };
+  await expect(root).toHaveAttribute("data-interface-style", "mono-aware");
+  await expect(root).toHaveCSS("color-scheme", "light");
+  const rail = (source: boolean) => measureDocumentRail(workspace, source);
+  const widths = async (source: boolean) => {
+    const values = [];
+    for (const width of ["wide", "standard", "narrow"]) {
+      await setWidth(width);
+      await expect.poll(async () => {
+        const track = await rail(source);
+        return track.title && track.status ? track.maxDifference : Infinity;
+      }).toBeLessThan(2);
+      values.push((await rail(source)).width);
+    }
+    const [wide, standard, narrow] = values;
+    expect(narrow).toBeCloseTo(690, 0);
+    expect(wide).toBeGreaterThan(standard);
+    expect(standard).toBeGreaterThan(narrow);
+    expect(Math.abs(standard - (wide + narrow) / 2)).toBeLessThan(2);
+  };
+  const rendered = page.locator(".ProseMirror:visible");
+  await expect(rendered).toHaveAttribute("contenteditable", "false");
+  await widths(false);
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expect(rendered).toBeEditable();
+  await expect.poll(async () => (await rail(false)).width).toBeCloseTo(690, 0);
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  await expect(page.locator(".cm-content:visible")).toBeEditable();
+  await widths(true);
+  await page.getByRole("button", { name: "设为只读", exact: true }).click();
+  await expect.poll(async () => (await rail(true)).width).toBeCloseTo(690, 0);
+  await page.reload();
+  await expect(root).toHaveAttribute("data-text-width", "narrow");
+  await expect.poll(async () => (await rail(true)).width).toBeCloseTo(690, 0);
+  await loadTextSnapshot(browser, "width-fixture/guide.md", markdown);
+  await browser.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /^guide\.md/ }).click();
+  await browser.getByRole("button", { name: "快速预览", exact: true }).click();
+  const preview = browser.getByRole("region", { name: "快速预览", exact: true }).locator(".markdown-preview-scroll > .ProseMirror");
+  await expect(preview.getByRole("heading", { name: "Guide", exact: true })).toBeVisible();
+  await expect.poll(async () => (await preview.boundingBox())!.width).toBeCloseTo(690, 0);
+  await page.setViewportSize({ width: 390, height: 720 });
+  await expect.poll(async () => (await rail(true)).width).toBeLessThan(390);
+  await expect.poll(async () => (await rail(true)).width).toBeGreaterThan(340);
+});
+
 test("编辑器设置统一配色并在 Markdown 两种模式和读写状态同步显示偏好", async ({ page, context }) => {
   await setupIndependentEditor(page, { "alpha.c": "int alpha;\n", "guide.md": "# Guide\n\n## Chapter\n\nBody text.\n" });
   await page.getByRole("tab", { name: "guide.md", exact: true }).click();
@@ -5188,9 +5277,11 @@ test("编辑器设置统一配色并在 Markdown 两种模式和读写状态同�
   const browserWindow = await context.newPage();
   await browserWindow.goto("/file-workbench.html");
   const settings = await openWorkbenchEditorSettings(page);
-  await settings.getByRole("combobox", { name: "配色", exact: true }).selectOption("mono-aware");
+  await settings.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("mono-aware");
+  await settings.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
   await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "mono-aware");
   await expect(browserWindow.locator("html")).toHaveAttribute("data-workbench-palette", "mono-aware");
+  await expect(browserWindow.locator("html")).toHaveCSS("color-scheme", "dark");
   await settings.getByRole("checkbox", { name: "编辑器状态栏", exact: true }).uncheck();
   await settings.getByRole("checkbox", { name: "高亮当前行", exact: true }).uncheck();
   await settings.getByRole("checkbox", { name: "显示块编号", exact: true }).uncheck();
@@ -5214,7 +5305,7 @@ test("编辑器设置统一配色并在 Markdown 两种模式和读写状态同�
   await expect(page.locator(".cm-lineNumbers:visible")).toHaveCount(0);
   await openWorkbenchEditorSettings(page);
   await expect(settings.getByRole("checkbox", { name: "高亮当前行", exact: true })).not.toBeChecked();
-  await expect(settings.getByRole("combobox", { name: "配色", exact: true })).toHaveValue("mono-aware");
+  await expect(settings.getByRole("combobox", { name: "界面风格", exact: true })).toHaveValue("mono-aware");
   await settings.getByRole("button", { name: /打开排版设置/ }).click();
   const appearance = page.getByRole("dialog", { name: "排版设置", exact: true });
   await appearance.getByRole("button", { name: "增大正文与标题字号", exact: true }).click();
@@ -6022,7 +6113,7 @@ test("Markdown 渲染在只读与编辑间保持正文上边缘", async ({ page 
   });
   for (const palette of ["柔和浅色", "清雅"]) {
     const settings = await openWorkbenchEditorSettings(page);
-    await settings.getByRole("combobox", { name: "配色", exact: true }).selectOption({ label: palette });
+    await selectWorkbenchPalette(settings, palette);
     await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
     const read = await measure();
     await page.getByRole("button", { name: "点击设为可编辑" }).click();

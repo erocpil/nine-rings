@@ -11,7 +11,7 @@ import { CustomTools } from "./CustomTools";
 import { parseWorkbenchTools, TOOLS_KEY } from "./custom-tools";
 import type { BrowserToolContext } from "../../lib/local-files/browser-tool-context";
 import { nextWorkbenchPreview } from "./preview-navigation";
-import { WorkbenchPalette, useWorkbenchPalette } from "./Palette";
+import { WorkbenchAppearanceButton, useWorkbenchAppearance } from "./Palette";
 import { SelectionHoverToolbar } from "../../components/SelectionHoverToolbar";
 import { QuickTooltips } from "../../components/QuickTooltips";
 import { WorkbenchViewMenu } from "./ViewMenu";
@@ -64,7 +64,7 @@ function Workbench() {
   };
   const [editorOpen, setEditorOpen] = useState(editorPresent);
   updateEditorPresence = setEditorOpen;
-  const palette = useWorkbenchPalette(host.workspace.settings);
+  useWorkbenchAppearance(host.workspace.settings);
   const execution = useToolExecution(host.operations.assertIdle);
   const [toolContext, setToolContext] = useState<BrowserToolContext | null>(null);
   const [customTools, setCustomTools] = useState(() => { try { return parseWorkbenchTools(host.workspace.settings.getItem(TOOLS_KEY)); } catch { return []; } });
@@ -196,7 +196,7 @@ function Workbench() {
     {markdownMoves && <button type="button" aria-label="更新 Markdown 引用" title="预览最近改名或移动涉及的 Markdown 引用" onClick={() => {
       try { host.operations.assertIdle(); setReviewMoves(markdownMoves); } catch (cause) { nativeError?.(cause); }
     }}><ToolbarIcon name="link" /></button>}
-    <WorkbenchPalette {...palette} />
+    <WorkbenchAppearanceButton settings={host.workspace.settings} />
     <button type="button" aria-label="用户手册" title="File Workbench 用户手册" onClick={showManual}><ToolbarIcon name="book" /></button>
   </>;
   const externalEditor = file && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用此文件类型的系统默认应用打开磁盘原文件" onClick={() => {

@@ -10,7 +10,7 @@ import { DEFAULT_CONFIG } from "../../lib/storage/types";
 import { saveWorkspaceLayout } from "../../lib/workspace-layout";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
 import type { AppConfig } from "../../types/models";
-import { useWorkbenchPaletteSetting, WORKBENCH_PALETTES } from "./Palette";
+import { WorkbenchAppearanceFields } from "./Palette";
 import { DEFAULT_TYPOGRAPHY, saveWorkbenchTypography, type WorkbenchTypography } from "./typography";
 import { readWorkbenchEditorSettings, saveWorkbenchEditorSettings, WORKBENCH_TAB_WIDTH, type WorkbenchEditorSettings } from "./editor-settings";
 
@@ -25,7 +25,6 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, onClo
   const [draft, setDraft] = useState<Partial<WorkbenchTypography> | null>(null);
   const [error, setError] = useState("");
   const { panelsSide } = useWorkspaceLayout();
-  const { palette, choosePalette } = useWorkbenchPaletteSetting(store);
   const editorConfig = { ...DEFAULT_CONFIG, ...typography, ...config, interface_style: "classic" as const };
   const update = (save: () => void) => {
     try { save(); setError(""); }
@@ -77,12 +76,9 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, onClo
           ))}
         </div>
       </Field>
+      <WorkbenchAppearanceFields settings={store} onError={setError} />
       <EditorSettingsContent config={editorConfig} openAppearance={() => setDraft({})}
-        update={patch => update(() => { saveWorkbenchEditorSettings(store, readWorkbenchEditorSettings(store), patch); })}
-        palette={<select className="settings-input" aria-label="配色" value={palette} onChange={event => update(() => choosePalette(event.target.value))}>
-          {WORKBENCH_PALETTES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>}
-      />
+        update={patch => update(() => { saveWorkbenchEditorSettings(store, readWorkbenchEditorSettings(store), patch); })} />
     </div>
   </WorkspaceDialog>;
 }

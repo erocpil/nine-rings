@@ -368,16 +368,6 @@
   font-size: 14px;
 }
 
-/* Desktop-only attributes are removed on mobile, even after preferences restore. */
-.exhibition-shell[data-text-width="narrow"] {
-  --style-content-width: 690px;
-}
-.exhibition-shell[data-text-width="standard"] {
-  --style-content-width: calc(50% + 345px - var(--document-edge-inset, 12px));
-}
-.exhibition-shell[data-text-width="wide"] {
-  --style-content-width: 100%;
-}
 .exhibition-shell[data-density="comfortable"] {
   --style-control-height: 32px;
   --style-header-height: 48px;

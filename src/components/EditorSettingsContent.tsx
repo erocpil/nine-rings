@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import type { AppConfig } from "../types/models";
 import { useNumberingDisplay } from "../hooks/useNumberingDisplay";
 import { useRelativeNumbering } from "../hooks/useRelativeNumbering";
@@ -7,11 +6,10 @@ import { saveBlockWorkspacePreferences } from "../lib/block-display-settings";
 import { Field } from "./SettingsFields";
 import { SettingsFoldIcons } from "./SettingsFoldIcons";
 
-export function EditorSettingsContent({ config, update, openAppearance, palette }: {
+export function EditorSettingsContent({ config, update, openAppearance }: {
   config: AppConfig;
   update: (patch: Partial<AppConfig>) => void;
   openAppearance: () => void;
-  palette?: ReactNode;
 }) {
   const numberingPlugins = useNumberingDisplay();
   const relativeNumbering = useRelativeNumbering();
@@ -19,7 +17,6 @@ export function EditorSettingsContent({ config, update, openAppearance, palette 
   const statusPlugin = statusBarPreference.display;
 
   return <>
-    {palette && <Field label="配色" desc="应用于 File Workbench 的编辑与文件浏览窗口">{palette}</Field>}
     <Field label="编辑器排版" desc="集中调整字体、行距、缩进和搜索高亮">
       <button
         className="editor-appearance-entry"

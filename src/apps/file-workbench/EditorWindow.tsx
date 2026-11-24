@@ -12,7 +12,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { createPortal } from "react-dom";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { ParkedDocument } from "../../components/RetainedDocument";
-import { useWorkbenchPalette } from "./Palette";
+import { useWorkbenchAppearance } from "./Palette";
 import type { createWorkbenchHost } from "./host";
 import { installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision } from "./native-lifecycle";
 import { editorSessionKey, editorWindowPort, readWorkbenchLinkOrigin, watchWorkbenchEditor, type WorkbenchEditorPort, type WorkbenchEditorState } from "./editor-window";
@@ -123,7 +123,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
     sync();
     return () => { window.removeEventListener(EDITOR_SETTINGS_EVENT, sync); window.removeEventListener("storage", sync); };
   }, [settings]);
-  useWorkbenchPalette(host.workspace.settings);
+  useWorkbenchAppearance(host.workspace.settings);
   const [quitHint, setQuitHint] = useState("");
   useEffect(() => {
     if (!port.listenQuit || !port.quit) return;

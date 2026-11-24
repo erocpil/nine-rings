@@ -141,9 +141,28 @@
 }
 :root :is(.app, .file-workbench-app) .note-editor .editor-status-bar[data-document-rail]::before { content: none; }
 
+.exhibition-shell[data-text-width="narrow"],
+html[data-workbench-palette][data-text-width="narrow"] .file-workbench-app {
+  --style-content-width: 690px;
+}
+.exhibition-shell[data-text-width="standard"],
+html[data-workbench-palette][data-text-width="standard"] .file-workbench-app {
+  --style-content-width: calc(50% + 345px - var(--document-edge-inset, 12px));
+}
+.exhibition-shell[data-text-width="wide"],
+html[data-workbench-palette][data-text-width="wide"] .file-workbench-app {
+  --style-content-width: 100%;
+}
+
 @media (min-width: 769px) and (pointer: fine) {
+  .file-workbench-app .note-editor-scroll > .editor-content-shell,
+  .file-workbench-app:not(.workbench-manual) .markdown-preview-scroll > .ProseMirror {
+    max-width: min(var(--style-content-width, 100%), var(--style-custom-content-width, 100%));
+    margin-inline: auto;
+  }
   html:is([data-interface-style="calm"], [data-interface-style="calm-compact"], [data-interface-style="paper"], [data-interface-style="minimal"], [data-interface-style="nine-rings"], [data-interface-style="mono-aware"], [data-interface-style="yugen"], [data-interface-style="wabi-sabi"])
-    .app .markdown-cm-source[data-document-language="markdown"] .cm-editor {
+    .app .markdown-cm-source[data-document-language="markdown"] .cm-editor,
+  .file-workbench-app .markdown-cm-host .cm-editor {
     /* The CM box contains its scrollbar. The reading limit covers its text
        and line-number gutter, which end at the scroller's client edge. */
     --document-cap-scrollbar: var(--editor-scrollbar-width, 0px);
@@ -151,7 +170,8 @@
     margin-inline: auto;
     width: calc(100% - 2 * var(--document-edge-inset));
   }
-  .exhibition-shell[data-text-width="standard"] .markdown-cm-source[data-document-language="markdown"] .cm-editor {
+  .exhibition-shell[data-text-width="standard"] .markdown-cm-source[data-document-language="markdown"] .cm-editor,
+  html[data-workbench-palette][data-text-width="standard"] .file-workbench-app .markdown-cm-host .cm-editor {
     --source-reading-limit: calc(var(--style-content-width) - var(--document-cap-scrollbar, 0px) / 2);
   }
 }

@@ -1,53 +1,96 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
-import { NotesContextMenu, type NotesMenuTarget } from "../../components/NotesContextMenu";
+import { Field } from "../../components/SettingsFields";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
+import { WorkspaceDialog } from "../../components/WorkspaceDialog";
+import { applyInterfaceAppearance, INTERFACE_STYLES, normalizeInterfaceStyle } from "../../lib/interface-style";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
 
-export const WORKBENCH_PALETTES = [{ id: "light", label: "柔和浅色" }, { id: "dark", label: "柔和深色" }, { id: "calm", label: "清雅" }, { id: "mono-aware", label: "物哀" }] as const;
-const paletteEvent = "file-workbench:palette";
+const appearanceEvent = "file-workbench:palette";
+const colorOptions = [{ value: "light", label: "浅色" }, { value: "dark", label: "深色" }] as const;
+const widthOptions = [{ value: "wide", label: "宽幅" }, { value: "standard", label: "标准" }, { value: "narrow", label: "窄幅" }] as const;
+const keys = { style: "interface-style", color: "interface-color-mode", width: "text-width" } as const;
 
-function subscribePalette(notify: () => void) {
-  window.addEventListener(paletteEvent, notify);
+function subscribeAppearance(notify: () => void) {
+  window.addEventListener(appearanceEvent, notify);
   window.addEventListener("storage", notify);
   return () => {
-    window.removeEventListener(paletteEvent, notify);
+    window.removeEventListener(appearanceEvent, notify);
     window.removeEventListener("storage", notify);
   };
 }
 
-export function useWorkbenchPaletteSetting(settings: BrowserSettingsStore) {
-  const palette = useSyncExternalStore(subscribePalette, () => {
-    try {
-      const stored = settings.getItem("palette");
-      return WORKBENCH_PALETTES.find(item => item.id === stored)?.id ?? (settings.getItem("dark") === "true" ? "dark" : "light");
-    } catch { return "light"; }
+function readSetting(settings: BrowserSettingsStore, key: string) {
+  try { return settings.getItem(key); } catch { return null; }
+}
+
+function useWorkbenchAppearanceSetting(settings: BrowserSettingsStore) {
+  const style = useSyncExternalStore(subscribeAppearance, () => {
+    const value = normalizeInterfaceStyle(readSetting(settings, keys.style) ?? readSetting(settings, "palette"));
+    return value === "calm-compact" ? "calm" : value;
   });
-  return { palette, choosePalette: (value: string) => {
-    if (!WORKBENCH_PALETTES.some(item => item.id === value)) return;
-    settings.setItem("palette", value);
-    window.dispatchEvent(new Event(paletteEvent));
-  } };
+  const color = useSyncExternalStore<"light" | "dark">(subscribeAppearance, () => {
+    const value = readSetting(settings, keys.color);
+    if (value === "light" || value === "dark") return value;
+    const legacy = readSetting(settings, "palette");
+    if (legacy === "dark") return "dark";
+    if (legacy === "light" || legacy === "calm" || legacy === "mono-aware") return "light";
+    return readSetting(settings, "dark") === "true" ? "dark" : "light";
+  });
+  const width = useSyncExternalStore(subscribeAppearance, () => {
+    const value = readSetting(settings, keys.width);
+    return value === "standard" || value === "narrow" ? value : "wide";
+  });
+  return { style, color, width };
 }
 
-export function useWorkbenchPalette(settings: BrowserSettingsStore) {
-  const preference = useWorkbenchPaletteSetting(settings);
-  const { palette } = preference;
+export function useWorkbenchAppearance(settings: BrowserSettingsStore) {
+  const { style, color, width } = useWorkbenchAppearanceSetting(settings);
   useLayoutEffect(() => {
-    document.documentElement.dataset.workbenchPalette = palette;
-    document.documentElement.classList.toggle("theme-dark", palette === "dark");
-    document.documentElement.classList.toggle("theme-light", palette !== "dark");
-  }, [palette]);
-  return preference;
+    document.documentElement.dataset.workbenchPalette = style === "classic" ? color : style;
+    applyInterfaceAppearance({ interface_style: style, interface_color_mode: color, theme: color });
+  }, [style, color]);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.textWidth = width;
+  }, [width]);
 }
 
-export function WorkbenchPalette({ palette, choosePalette }: { palette: string; choosePalette: (value: string) => void }) {
-  const [menu, setMenu] = useState<NotesMenuTarget | null>(null);
+export function WorkbenchAppearanceFields({ settings, onError }: {
+  settings: BrowserSettingsStore;
+  onError: (message: string) => void;
+}) {
+  const { style, color, width } = useWorkbenchAppearanceSetting(settings);
+  const fields = [
+    { key: keys.style, label: "界面风格", description: "应用于 File Workbench 的浏览、编辑和手册窗口。", value: style, options: INTERFACE_STYLES },
+    { key: keys.color, label: "配色", description: "为当前风格选择浅色或深色。", value: color, options: colorOptions },
+    { key: keys.width, label: "文本宽度", description: "调整桌面编辑器与 Markdown 预览的正文宽度。", value: width, options: widthOptions },
+  ];
+  return <>{fields.map(field =>
+    <Field key={field.key} label={field.label} desc={field.description}>
+      <select className="settings-input" aria-label={field.label} value={field.value} onChange={event => {
+        try {
+          settings.setItem(field.key, event.target.value);
+          window.dispatchEvent(new Event(appearanceEvent));
+          onError("");
+        } catch { onError("无法保存外观设置，请检查本地存储后重试。"); }
+      }}>
+        {field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+    </Field>,
+  )}</>;
+}
+
+export function WorkbenchAppearanceButton({ settings }: { settings: BrowserSettingsStore }) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
   return <>
-    <button type="button" className="btn-icon" aria-label="配色" title={`配色：${WORKBENCH_PALETTES.find(item => item.id === palette)?.label}`} aria-haspopup="menu" aria-expanded={Boolean(menu)} onClick={event => {
-      if (menu) { setMenu(null); return; }
-      const rect = event.currentTarget.getBoundingClientRect();
-      setMenu({ id: "workbench-palette", title: "配色", x: rect.left, y: rect.bottom, trigger: event.currentTarget });
-    }}><ToolbarIcon name="palette" /></button>
-    {menu && <NotesContextMenu ignoreTrigger label="工作台配色" target={menu} close={() => setMenu(null)} actions={WORKBENCH_PALETTES.map(item => ({ label: `${item.id === palette ? "✓ " : ""}${item.label}`, run: () => { try { choosePalette(item.id); } catch { /* Keep the current palette if storage is unavailable. */ } } }))} />}
+    <button type="button" className="btn-icon" aria-label="外观设置" title="外观设置" aria-haspopup="dialog" aria-expanded={open} onClick={() => { setError(""); setOpen(true); }}>
+      <ToolbarIcon name="palette" />
+    </button>
+    {open && <WorkspaceDialog title="外观设置" onClose={() => setOpen(false)} previewBackdrop>
+      <div className="workbench-editor-settings">
+        {error && <p role="alert">{error}</p>}
+        <WorkbenchAppearanceFields settings={settings} onError={setError} />
+      </div>
+    </WorkspaceDialog>}
   </>;
 }
