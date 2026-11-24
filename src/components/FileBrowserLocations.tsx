@@ -31,6 +31,7 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
     if (!paneElement || !visible || !rootId) return;
     const shortcut = (event: Event) => {
       const key = event as KeyboardEvent;
+      if (key.keyCode === 229 || key.getModifierState("AltGraph")) return;
       const action = browserShortcutAction(key, shortcuts, mac, workspace.shortcutReservations?.());
       if (action === "address") {
         key.preventDefault(); key.stopPropagation(); setMenu(null); setFilterOpen(false); setEditing(true);

@@ -1,3 +1,5 @@
+import { editorDisplayKey } from "./local-files/editor-display-storage";
+
 const KEY = "nr:codeBlockHeightPercent";
 const EVENT = "nine-rings:block-display-change";
 export const BLOCK_WORKSPACE_DISPLAY_EVENT = "nine-rings:block-workspace-display-change";
@@ -8,19 +10,20 @@ export type SourceFoldConnectorOpacity = 25 | 50 | 75 | 100;
 export type WorkspacePreferences = { renderedFoldGutter?: boolean; sourceLineNumbers?: boolean; sourceFoldGutter?: boolean; sourceFoldConnectorStyle?: SourceFoldConnectorStyle; sourceFoldConnectorWidth?: SourceFoldConnectorWidth; sourceFoldConnectorOpacity?: SourceFoldConnectorOpacity; sourceWhitespace?: boolean; quoteAlertColors?: "semantic" | "style"; mermaidDisplay?: "fit" | "scroll"; fontSize?: number; tabSize?: number; sourceIndentStyle?: "tabs" | "spaces"; whitespace?: "off" | "all" | "abnormal"; lineNumbers?: boolean; wrap?: boolean; listFollowupIndent?: boolean; statusBarInFocus?: boolean; statusBarTotals?: boolean; statusBarIdleGlow?: boolean; statusBarIdleDelaySeconds?: 15 | 30 | 60 | 120; statusBarIdleGlowIntensity?: StatusBarIdleGlowIntensity; sourceMicroRendering?: boolean; sourceSyntaxHighlighting?: boolean; relativeBlockNumbers?: boolean; relativeSourceLineNumbers?: boolean; relativeBlockNumberAlignment?: "left" | "right"; relativeSourceLineNumberAlignment?: "left" | "right" };
 const WORKSPACE_KEY = "nr:blockWorkspaceDisplay";
 const CODE_LINE_NUMBERS_KEY = "nr:codeLineNumbers";
+export const BLOCK_DISPLAY_STORAGE_KEYS = [KEY, WORKSPACE_KEY, CODE_LINE_NUMBERS_KEY, "nr:vim-config"] as const;
 export function codeLineNumbersEnabled(): boolean {
   try {
-    const saved = localStorage.getItem(CODE_LINE_NUMBERS_KEY);
+    const saved = localStorage.getItem(editorDisplayKey(CODE_LINE_NUMBERS_KEY));
     if (saved !== null) return saved === "true";
-    return JSON.parse(localStorage.getItem(WORKSPACE_KEY) ?? "{}").lineNumbers === true;
+    return JSON.parse(localStorage.getItem(editorDisplayKey(WORKSPACE_KEY)) ?? "{}").lineNumbers === true;
   } catch { return false; }
 }
 export function blockWorkspacePreferences(): WorkspacePreferences {
   const preferences: WorkspacePreferences = { lineNumbers: codeLineNumbersEnabled() };
   try {
-    const legacyTab = Number(localStorage.getItem("nr:vim-config")?.match(/(?:^|\n)\s*set\s+tabstop=(\d+)/)?.[1]);
+    const legacyTab = Number(localStorage.getItem(editorDisplayKey("nr:vim-config"))?.match(/(?:^|\n)\s*set\s+tabstop=(\d+)/)?.[1]);
     if (Number.isInteger(legacyTab) && legacyTab >= 1 && legacyTab <= 16) preferences.tabSize = legacyTab;
-    const parsed: unknown = JSON.parse(localStorage.getItem(WORKSPACE_KEY) ?? "{}");
+    const parsed: unknown = JSON.parse(localStorage.getItem(editorDisplayKey(WORKSPACE_KEY)) ?? "{}");
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return preferences;
     const value = parsed as Record<string, unknown>;
     if (value.quoteAlertColors === "semantic" || value.quoteAlertColors === "style") preferences.quoteAlertColors = value.quoteAlertColors;
@@ -54,15 +57,15 @@ export function blockWorkspacePreferences(): WorkspacePreferences {
 }
 export function saveBlockWorkspacePreferences(patch: WorkspacePreferences) {
   try {
-    if (patch.lineNumbers !== undefined) localStorage.setItem(CODE_LINE_NUMBERS_KEY, String(patch.lineNumbers));
-    localStorage.setItem(WORKSPACE_KEY, JSON.stringify({ ...blockWorkspacePreferences(), ...patch }));
+    if (patch.lineNumbers !== undefined) localStorage.setItem(editorDisplayKey(CODE_LINE_NUMBERS_KEY), String(patch.lineNumbers));
+    localStorage.setItem(editorDisplayKey(WORKSPACE_KEY), JSON.stringify({ ...blockWorkspacePreferences(), ...patch }));
   }
   catch { /* Display controls remain usable if local storage is unavailable. */ }
   apply();
   window.dispatchEvent(new Event(BLOCK_WORKSPACE_DISPLAY_EVENT));
 }
 export function codeBlockHeightPercent() {
-  const value = Number(localStorage.getItem(KEY));
+  const value = Number(localStorage.getItem(editorDisplayKey(KEY)));
   return [40, 50, 60, 80, 100].includes(value) ? value : 50;
 }
 function apply() {
@@ -75,7 +78,7 @@ function apply() {
 }
 export function setCodeBlockHeightPercent(value: number) {
   if (![40, 50, 60, 80, 100].includes(value)) return;
-  localStorage.setItem(KEY, String(value));
+  localStorage.setItem(editorDisplayKey(KEY), String(value));
   apply();
   window.dispatchEvent(new Event(EVENT));
 }
@@ -83,11 +86,11 @@ export function setCodeBlockHeightPercent(value: number) {
 /** Commit both display preferences before notifying any live editor. */
 export function commitBlockDisplaySettings(preferences: WorkspacePreferences, height: number) {
   if (![40, 50, 60, 80, 100].includes(height)) throw new Error("无效的代码块高度");
-  const previous = [WORKSPACE_KEY, KEY, CODE_LINE_NUMBERS_KEY].map(key => [key, localStorage.getItem(key)] as const);
+  const previous = [WORKSPACE_KEY, KEY, CODE_LINE_NUMBERS_KEY].map(editorDisplayKey).map(key => [key, localStorage.getItem(key)] as const);
   try {
-    localStorage.setItem(WORKSPACE_KEY, JSON.stringify(preferences));
-    localStorage.setItem(KEY, String(height));
-    if (preferences.lineNumbers !== undefined) localStorage.setItem(CODE_LINE_NUMBERS_KEY, String(preferences.lineNumbers));
+    localStorage.setItem(editorDisplayKey(WORKSPACE_KEY), JSON.stringify(preferences));
+    localStorage.setItem(editorDisplayKey(KEY), String(height));
+    if (preferences.lineNumbers !== undefined) localStorage.setItem(editorDisplayKey(CODE_LINE_NUMBERS_KEY), String(preferences.lineNumbers));
   } catch (error) {
     try {
       for (const [key, value] of previous) {

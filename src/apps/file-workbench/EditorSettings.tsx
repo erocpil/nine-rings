@@ -15,8 +15,9 @@ import { WorkbenchAppearanceFields } from "./Palette";
 import { DEFAULT_TYPOGRAPHY, saveWorkbenchTypography, type WorkbenchTypography } from "./typography";
 import { readWorkbenchEditorSettings, saveWorkbenchEditorSettings, WORKBENCH_TAB_WIDTH, type WorkbenchEditorSettings } from "./editor-settings";
 
-export function WorkbenchEditorSettingsDialog({ typography, config, store, onClose }: {
+export function WorkbenchEditorSettingsDialog({ typography, config, store, onClose, standalone }: {
   typography: WorkbenchTypography;
+  standalone: boolean;
   config: WorkbenchEditorSettings;
   store: BrowserSettingsStore;
   onClose: () => void;
@@ -83,7 +84,7 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, onClo
           ))}
         </div>
       </Field>
-      <WorkbenchAppearanceFields settings={store} onError={setError} />
+      <WorkbenchAppearanceFields editor={standalone} settings={store} onError={setError} />
       <EditorSettingsContent config={editorConfig} openAppearance={() => setDraft({})}
         update={patch => update(() => { saveWorkbenchEditorSettings(store, readWorkbenchEditorSettings(store), patch); })} />
     </div>

@@ -48,6 +48,7 @@
 .file-browser-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-browser-name svg { flex-shrink: 0; width: 16px; height: 16px; }
 .file-browser-parent-directory { flex: none; height: var(--browser-row-height, 32px); padding: 0 10px; border: 0; background: transparent; color: var(--text); text-align: start; font: inherit; font-size: var(--browser-font-size, 13px); cursor: pointer; user-select: none; }
+.file-browser-pane :is(.file-browser-list, .file-browser-column-viewport, .file-browser-parent-directory) { font-family: var(--browser-list-font-family, inherit); }
 .file-browser-parent-directory:hover { background: var(--hover-bg); }
 .file-browser-pane-badge { white-space: nowrap; color: var(--text-secondary); font-size: 11px; padding: 0 3px; }
 .file-browser-pane.is-active .file-browser-pane-badge { color: var(--accent); font-weight: 600; }

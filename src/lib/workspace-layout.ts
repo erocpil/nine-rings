@@ -1,4 +1,9 @@
+import { editorDisplayKey } from "./local-files/editor-display-storage";
+
 export const WORKSPACE_LAYOUT_KEY = "nr:workspaceLayout";
+const LEGACY_OUTLINE_DOCK = "nr:documentOutlineDock";
+const LEGACY_OUTLINE_WIDTH = "nr:documentOutlineWidth";
+export const WORKSPACE_LAYOUT_STORAGE_KEYS = [WORKSPACE_LAYOUT_KEY, LEGACY_OUTLINE_DOCK, LEGACY_OUTLINE_WIDTH] as const;
 export const WORKSPACE_LAYOUT_EVENT = "nr:workspace-layout-change";
 export interface WorkspaceLayout {
   fullscreenQuietChrome: boolean;
@@ -58,15 +63,15 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayout {
 }
 export function readWorkspaceLayout(): WorkspaceLayout {
   try {
-    const raw = localStorage.getItem(WORKSPACE_LAYOUT_KEY);
+    const raw = localStorage.getItem(editorDisplayKey(WORKSPACE_LAYOUT_KEY));
     if (raw) return normalizeWorkspaceLayout(JSON.parse(raw));
-    const oldDock = localStorage.getItem("nr:documentOutlineDock");
+    const oldDock = localStorage.getItem(editorDisplayKey(LEGACY_OUTLINE_DOCK));
     const legacySide = oldDock === "left" || oldDock === "right" ? oldDock : undefined;
     return normalizeWorkspaceLayout({
       outlinePinned: legacySide !== undefined,
       panelsSide: legacySide ?? DEFAULT_WORKSPACE_LAYOUT.panelsSide,
       panelWidth:
-        Number(localStorage.getItem("nr:documentOutlineWidth")) || 280,
+        Number(localStorage.getItem(editorDisplayKey(LEGACY_OUTLINE_WIDTH))) || 280,
     });
   } catch {
     return { ...DEFAULT_WORKSPACE_LAYOUT };
@@ -75,7 +80,7 @@ export function readWorkspaceLayout(): WorkspaceLayout {
 export function saveWorkspaceLayout(patch: Partial<WorkspaceLayout>): boolean {
   try {
     localStorage.setItem(
-      WORKSPACE_LAYOUT_KEY,
+      editorDisplayKey(WORKSPACE_LAYOUT_KEY),
       JSON.stringify(
         normalizeWorkspaceLayout({ ...readWorkspaceLayout(), ...patch }),
       ),

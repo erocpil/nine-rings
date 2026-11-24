@@ -1,5 +1,13 @@
 import type { BrowserColumn } from "./browser-preferences";
+export const BROWSER_LIST_FONTS = [
+  { value: "system", label: "跟随界面", family: "inherit" },
+  { value: "sans", label: "无衬线", family: 'Arial, "Noto Sans CJK SC", sans-serif' },
+  { value: "serif", label: "衬线", family: 'Georgia, "Noto Serif CJK SC", serif' },
+  { value: "mono", label: "等宽", family: 'ui-monospace, "Cascadia Mono", monospace' },
+] as const;
+
 export interface BrowserDisplay {
+  fontFamily: typeof BROWSER_LIST_FONTS[number]["value"];
   fontSize: number;
   rowHeight: number;
   type: boolean;
@@ -10,11 +18,12 @@ export interface BrowserDisplay {
 export interface BrowserDisplaySettings { defaults: BrowserDisplay; panes: [BrowserDisplay | null, BrowserDisplay | null] }
 export const BROWSER_DISPLAY_KEY = "nr:file-browser-display";
 export const BROWSER_DISPLAY_EVENT = "nr:file-browser-display-change";
-export const DEFAULT_BROWSER_DISPLAY: BrowserDisplay = { fontSize: 13, rowHeight: 32, type: true, size: true, modified: true, dateFormat: "local" };
+export const DEFAULT_BROWSER_DISPLAY: BrowserDisplay = { fontFamily: "system", fontSize: 13, rowHeight: 32, type: true, size: true, modified: true, dateFormat: "local" };
 function normalize(value: Partial<BrowserDisplay> | null | undefined): BrowserDisplay {
   const bounded = (input: unknown, fallback: number, low: number, high: number) => typeof input === "number" && Number.isFinite(input) ? Math.round(Math.max(low, Math.min(high, input))) : fallback;
   const fontSize = bounded(value?.fontSize, 13, 12, 20);
-  return { fontSize, rowHeight: Math.max(fontSize + 12, bounded(value?.rowHeight, 32, 28, 48)), type: value?.type !== false, size: value?.size !== false, modified: value?.modified !== false, dateFormat: value?.dateFormat === "iso" || value?.dateFormat === "date" ? value.dateFormat : "local" };
+  const fontFamily = BROWSER_LIST_FONTS.find(option => option.value === value?.fontFamily)?.value ?? "system";
+  return { fontFamily, fontSize, rowHeight: Math.max(fontSize + 12, bounded(value?.rowHeight, 32, 28, 48)), type: value?.type !== false, size: value?.size !== false, modified: value?.modified !== false, dateFormat: value?.dateFormat === "iso" || value?.dateFormat === "date" ? value.dateFormat : "local" };
 }
 export function parseBrowserDisplay(raw: string | null): BrowserDisplaySettings {
   try {

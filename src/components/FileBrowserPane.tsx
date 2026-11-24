@@ -1,5 +1,5 @@
 import { useBrowserDisplay } from "../hooks/useBrowserDisplay";
-import { browserDateText, browserDisplayColumns } from "../lib/local-files/browser-display";
+import { BROWSER_LIST_FONTS, browserDateText, browserDisplayColumns } from "../lib/local-files/browser-display";
 import { FileBrowserDisplaySettings } from "./FileBrowserDisplaySettings";
 import { useBrowserModifiedWidth } from "../hooks/useBrowserModifiedWidth";
 import { isMacPlatform, isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../lib/shortcuts";
@@ -104,7 +104,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
   const layoutColumns = { ...columns, modified: columns.autoModified ? measuredModifiedWidth : columns.modified };
   const visibleColumns = browserDisplayColumns(display, compact);
   const columnsMinWidth = visibleColumns.reduce((sum, column) => sum + layoutColumns[column], 20 + (visibleColumns.length - 1) * 8);
-  const columnStyle = { "--browser-columns": visibleColumns.map(column => column === "name" && columns.autoName ? `minmax(${columns.name}px, 1fr)` : `${layoutColumns[column]}px`).join(" "), "--browser-columns-min": `${columnsMinWidth}px`, "--browser-row-height": `${ROW}px`, "--browser-font-size": `${display.fontSize}px` } as CSSProperties;
+  const columnStyle = { "--browser-columns": visibleColumns.map(column => column === "name" && columns.autoName ? `minmax(${columns.name}px, 1fr)` : `${layoutColumns[column]}px`).join(" "), "--browser-columns-min": `${columnsMinWidth}px`, "--browser-row-height": `${ROW}px`, "--browser-font-size": `${display.fontSize}px`, "--browser-list-font-family": BROWSER_LIST_FONTS.find(font => font.value === display.fontFamily)?.family ?? "inherit" } as CSSProperties;
   const previousRowHeight = useRef(ROW);
   useLayoutEffect(() => {
     const previous = previousRowHeight.current; previousRowHeight.current = ROW;

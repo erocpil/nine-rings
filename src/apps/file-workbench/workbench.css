@@ -344,6 +344,27 @@ html[data-edge-scrollbars][data-workbench-palette] :is(.workbench-tree-list, .do
 .workbench-directory-shell form input { width: 100%; box-sizing: border-box; padding: 5px 8px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 4px; font: 14px var(--font-mono, monospace); }
 .workbench-directory-shell pre { min-height: 2em; }
 .workbench-directory-shell footer { flex-wrap: wrap; align-items: center; }
+.workbench-shell-minimize { margin-inline-start: auto; }
+.workbench-shell-output-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.workbench-shell-output-heading h3 { margin-block: 8px; }
+.workbench-shell-output-heading + pre { margin-block-start: 0; }
+
+html[data-workbench-palette] .file-workbench-app {
+  --document-tool-icon-size: var(--workbench-toolbar-icon-size, 16px);
+}
+.file-workbench-app .file-browser-actions button {
+  padding: min(5px, calc((28px - var(--document-tool-icon-size)) / 2));
+}
+.file-workbench-app :is(.file-browser-actions, .file-browser-path, .workbench-tree-heading, .workbench-tree-toolbar, .document-title-bar, .workbench-tab-history)
+  :is(button > .toolbar-icon, button > img),
+.file-workbench-app .workbench-tree-toggle > .toolbar-icon {
+  width: var(--document-tool-icon-size);
+  height: var(--document-tool-icon-size);
+}
+.file-workbench-app .file-browser-path button.btn-icon { padding: 0; }
+html[data-workbench-palette] .file-workbench-app .note-editor :is(.document-toolbar.toolbar-scrollable .menu-btn:not(.toolbar-split-caret), .markdown-source-tools > button:not(.editor-status-select)) {
+  padding-inline: clamp(0px, calc((var(--document-tool-size) - var(--document-tool-icon-size) - 2px) / 2), 4px);
+}
 .workbench-shell-status { margin-inline-end: 8px; padding: 2px 6px; background: var(--surface); color: var(--accent); border: 1px solid var(--border); border-radius: 4px; font: inherit; cursor: pointer; }
 .workbench-shell-status[data-complete] { animation: workbench-shell-complete 900ms ease-in-out 3; }
 @keyframes workbench-shell-complete { 50% { background: var(--accent); color: var(--bg); } }

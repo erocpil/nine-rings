@@ -2,7 +2,7 @@ import type { MarkdownMoveBatch } from "./MarkdownLinkUpdateDialog";
 import type { LocalFileSnapshot } from "../../lib/local-files/file-model";
 import { LinkHistory, type LinkDestination, type LinkRequest, type LinkViewPosition } from "./link-navigation";
 import type { LocalMarkdownLink } from "../../lib/local-files/markdown-links";
-import { installWorkbenchToolbarPreferences, TOOLBAR_PREFERENCES_ERROR } from "./toolbar-preferences";
+import { installWorkbenchToolbarPreferences, TOOLBAR_PREFERENCES_ERROR, TOOLBAR_PREFERENCES_KEY } from "./toolbar-preferences";
 import { bufferDocumentPort, reopenBufferDocuments } from "./buffer-documents";
 import { useEdgeScrollbars } from "../../hooks/useEdgeScrollbars";
 import { openWorkbenchEditor, showWorkbenchEditor, workbenchWindowRole, notifyEditorSaved, readEditorPresence, type WorkbenchEditorPresence } from "./editor-window";
@@ -12,7 +12,7 @@ import { CustomTools } from "./CustomTools";
 import { parseWorkbenchTools, TOOLS_KEY } from "./custom-tools";
 import type { BrowserToolContext } from "../../lib/local-files/browser-tool-context";
 import { nextWorkbenchPreview } from "./preview-navigation";
-import { WorkbenchAppearanceButton, useWorkbenchAppearance } from "./Palette";
+import { APPEARANCE_STORAGE_KEYS, WorkbenchAppearanceButton, useWorkbenchAppearance } from "./Palette";
 import { SelectionHoverToolbar } from "../../components/SelectionHoverToolbar";
 import { QuickTooltips } from "../../components/QuickTooltips";
 import { WorkbenchViewMenu } from "./ViewMenu";
@@ -31,6 +31,15 @@ import { isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../../l
 import { isTauriRuntime } from "../../lib/runtime";
 import { installWorkbenchClose, type WorkbenchCloseRequest } from "./native-lifecycle";
 import { createWorkbenchHost } from "./host";
+import { useEditorCommandShortcuts } from "../../hooks/useEditorCommandShortcuts";
+import { scopeEditorDisplayStorage } from "../../lib/local-files/editor-display-storage";
+import { BLOCK_DISPLAY_STORAGE_KEYS } from "../../lib/block-display-settings";
+import { DOCUMENT_WORKSPACE_STORAGE_KEYS } from "../../lib/document-workspace-layout";
+import { WORKSPACE_LAYOUT_STORAGE_KEYS } from "../../lib/workspace-layout";
+import { browserSettings } from "../../lib/local-files/browser-settings";
+import { WORKBENCH_SETTINGS_PREFIX } from "./file-path-state";
+import { EDITOR_SETTINGS_KEY } from "./editor-settings";
+import { TYPOGRAPHY_KEY } from "./typography";
 import "../../styles.css";
 import "./workbench.css";
 
@@ -49,10 +58,8 @@ let updateEditorPresence: ((value: boolean) => void) | undefined;
 let nativeRole: "browser" | "editor" | undefined;
 let showFile: (file: BrowserFileOpen) => void | Promise<void>;
 const host = createWorkbenchHost(file => showFile(file), async (rootId, node) => { if (nativeRole === "editor") await notifyEditorSaved(rootId, node); }, () => nativeRole !== "browser" || !editorPresent, () => nativeRole !== "editor");
-const removeToolbarPreferences = installWorkbenchToolbarPreferences(host.workspace.settings, cause => {
-  window.dispatchEvent(new CustomEvent(TOOLBAR_PREFERENCES_ERROR, { detail: `无法保存工具栏状态：${String(cause)}` }));
-});
-window.addEventListener("pagehide", event => { if (!event.persisted) { removeToolbarPreferences(); removeNativeViewMenu?.(); removeNativeClose?.(); removeNativeFileEvents.forEach(stop => stop()); host.dispose(); } });
+let removeToolbarPreferences: (() => void) | undefined;
+window.addEventListener("pagehide", event => { if (!event.persisted) { removeToolbarPreferences?.(); removeNativeViewMenu?.(); removeNativeClose?.(); removeNativeFileEvents.forEach(stop => stop()); host.dispose(); } });
 const MarkdownLinkUpdateDialog = lazy(() => import("./MarkdownLinkUpdateDialog").then(module => ({ default: module.MarkdownLinkUpdateDialog })));
 function Workbench() {
   useEdgeScrollbars();
@@ -149,6 +156,7 @@ function Workbench() {
   const [quitHint, setQuitHint] = useState("");
   nativeHint = setQuitHint;
   const [nativeNotice, setNativeNotice] = useState("");
+  useEditorCommandShortcuts(cause => setNativeNotice(String(cause)));
   nativeError = cause => setNativeNotice(`桌面窗口操作失败：${String(cause)}`);
   nativeClose = confirm => {
     try { host.operations.assertIdle(); } catch (cause) { setNativeNotice(String(cause)); return; }
@@ -259,12 +267,25 @@ window.addEventListener("keydown", handleSelectAll, true);
 async function bootstrap() {
   if (isTauriRuntime()) {
     try { nativeRole = await workbenchWindowRole(); } catch (cause) { console.error("Editor window capability unavailable", cause); }
+  }
+  const editorNamespace = `${WORKBENCH_SETTINGS_PREFIX}standalone-editor:`;
+  const preferences = nativeRole === "editor" ? browserSettings(editorNamespace + WORKBENCH_SETTINGS_PREFIX) : host.workspace.settings;
+  if (nativeRole === "editor") {
+    scopeEditorDisplayStorage(editorNamespace, [
+      ...[...APPEARANCE_STORAGE_KEYS, EDITOR_SETTINGS_KEY, TYPOGRAPHY_KEY, TOOLBAR_PREFERENCES_KEY].map(key => WORKBENCH_SETTINGS_PREFIX + key),
+      ...BLOCK_DISPLAY_STORAGE_KEYS, ...DOCUMENT_WORKSPACE_STORAGE_KEYS, ...WORKSPACE_LAYOUT_STORAGE_KEYS,
+    ]);
+  }
+  removeToolbarPreferences = installWorkbenchToolbarPreferences(preferences, cause => {
+    window.dispatchEvent(new CustomEvent(TOOLBAR_PREFERENCES_ERROR, { detail: `无法保存工具栏状态：${String(cause)}` }));
+  });
+  if (isTauriRuntime()) {
     const { listen } = await import("@tauri-apps/api/event");
     try { removeNativeFileEvents.push(await listen("workbench:select-all", selectFocusedContent)); }
     catch (cause) { console.error("Select All menu unavailable", cause); }
     if (nativeRole === "editor") {
       const { WorkbenchEditorWindow } = await import("./EditorWindow");
-      createRoot(document.getElementById("root")!).render(<ErrorBoundary><QuickTooltips /><SelectionHoverToolbar /><WorkbenchEditorWindow host={host} /></ErrorBoundary>);
+      createRoot(document.getElementById("root")!).render(<ErrorBoundary><QuickTooltips /><SelectionHoverToolbar /><WorkbenchEditorWindow host={host} preferences={preferences} /></ErrorBoundary>);
       if (/Mac/.test(navigator.platform)) {
         try { removeNativeViewMenu = await installWorkbenchEditorMenu(); }
         catch (cause) { console.error("Editor menu unavailable", cause); }

@@ -30,6 +30,6 @@ export function useBrowserModifiedWidth(list: RefObject<HTMLDivElement>, nodes: 
     void document.fonts.ready.then(() => { if (live) measure(); });
     document.fonts.addEventListener("loadingdone", measure);
     return () => { live = false; document.fonts.removeEventListener("loadingdone", measure); };
-  }, [list, nodes, metadata, display?.dateFormat, display?.fontSize, display?.modified]);
+  }, [list, nodes, metadata, display?.dateFormat, display?.fontFamily, display?.fontSize, display?.modified]);
   return width;
 }

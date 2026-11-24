@@ -12,6 +12,8 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { createPortal } from "react-dom";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { ParkedDocument } from "../../components/RetainedDocument";
+import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
+import { useEditorCommandShortcuts } from "../../hooks/useEditorCommandShortcuts";
 import { useWorkbenchAppearance } from "./Palette";
 import type { createWorkbenchHost } from "./host";
 import { installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision } from "./native-lifecycle";
@@ -31,7 +33,7 @@ const SourceView = lazy(() => import("./SourceView").then(module => ({ default: 
 const treeLayoutKey = "editor-tree-layout";
 const treeWidth = (width: number) => Math.max(168, Math.min(520, Math.round(width)));
 
-export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host: ReturnType<typeof createWorkbenchHost>; port?: WorkbenchEditorPort }) {
+export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPort }: { host: ReturnType<typeof createWorkbenchHost>; preferences: BrowserSettingsStore; port?: WorkbenchEditorPort }) {
   useEdgeScrollbars();
   const mobile = useMobileViewport();
   const [diskChanges] = useState(() => new DiskChanges());
@@ -123,20 +125,21 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
     returnTreeFocus.current = false;
     treeToggle.current?.focus({ preventScroll: true });
   }, [treeLayout.visible]);
-  const [tabWidth, setTabWidth] = useState(() => readWorkbenchEditorSettings(settings).tab_width_chars);
-  const [shrinkShortTabs, setShrinkShortTabs] = useState(() => readWorkbenchEditorSettings(settings).shrink_short_tabs);
+  const [tabWidth, setTabWidth] = useState(() => readWorkbenchEditorSettings(preferences).tab_width_chars);
+  const [shrinkShortTabs, setShrinkShortTabs] = useState(() => readWorkbenchEditorSettings(preferences).shrink_short_tabs);
   useEffect(() => {
     const sync = () => {
-      const preferences = readWorkbenchEditorSettings(settings);
-      setTabWidth(preferences.tab_width_chars);
-      setShrinkShortTabs(preferences.shrink_short_tabs);
+      const saved = readWorkbenchEditorSettings(preferences);
+      setTabWidth(saved.tab_width_chars);
+      setShrinkShortTabs(saved.shrink_short_tabs);
     };
     window.addEventListener(EDITOR_SETTINGS_EVENT, sync);
     window.addEventListener("storage", sync);
     sync();
     return () => { window.removeEventListener(EDITOR_SETTINGS_EVENT, sync); window.removeEventListener("storage", sync); };
-  }, [settings]);
-  useWorkbenchAppearance(host.workspace.settings);
+  }, [preferences]);
+  useWorkbenchAppearance(preferences);
+  useEditorCommandShortcuts(cause => setError(String(cause)));
   const [quitHint, setQuitHint] = useState("");
   useEffect(() => {
     if (!port.listenQuit || !port.quit) return;
@@ -525,7 +528,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
           onLinkHistory={(direction, position) => { void traverseLinks(direction, position).catch(report); }}
           relocation={state.relocation?.id === item.id ? state.relocation : undefined}
           relocationReply={port.relocationReply}
-          navigationRequest={item.openRevision} active={current === item.id && !state.closing} replacementPending={replacingTab === item.id} closeLabel="关闭当前文件" closeRequest={closeRequest} onClose={decision => { void port.remove(item.id, decision === "discard").catch(report); }} onCloseCancelled={() => { if (tabClosing.current?.id === item.id) tabClosing.current.cancel(); cancelClosing(); }} onDirtyChange={value => setDirty(previous => previous[item.id] === value ? previous : { ...previous, [item.id]: value })} host={host.source} provider={host.workspace.provider} settings={host.workspace.settings} /></Suspense>
+          navigationRequest={item.openRevision} active={current === item.id && !state.closing} replacementPending={replacingTab === item.id} closeLabel="关闭当前文件" closeRequest={closeRequest} onClose={decision => { void port.remove(item.id, decision === "discard").catch(report); }} onCloseCancelled={() => { if (tabClosing.current?.id === item.id) tabClosing.current.cancel(); cancelClosing(); }} onDirtyChange={value => setDirty(previous => previous[item.id] === value ? previous : { ...previous, [item.id]: value })} host={host.source} provider={host.workspace.provider} settings={settings} preferences={preferences} /></Suspense>
       </ParkedDocument>;
     })}</DocumentDockFileTreeContext.Provider>
     {discard && <WorkspaceDialog title="删除本机编辑草稿" onClose={() => { if (!discarding) setDiscard(null); }}><p>删除后无法恢复此编辑文档的未保存内容，已经保存的磁盘文件不会删除。</p><button type="button" disabled={discarding} onClick={() => setDiscard(null)}>取消</button><button type="button" disabled={discarding} onClick={() => {

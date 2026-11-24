@@ -2,8 +2,11 @@
 export const APP_CHANGELOG = [
   {
     date: "2026-11-25",
-    title: "File Workbench 文件树导航",
+    title: "File Workbench 外观设置与文件树导航",
     changes: [
+      "File Workbench 浏览窗口与独立 Editor 分别保存主题、字体、正文排版和工具栏图标。文件列表可选择等宽等字体。",
+      "File Workbench 在目录栏按 ! 可运行命令。支持重新执行、分别复制两种输出，以及通过右上角按钮最小化。",
+      "File Workbench 保留命令面板快捷键，Editor 可用快捷键切换 Markdown 源码模式与更多工具。",
       "Editor 文件树可重命名、移动、创建并将项目送到回收站，也可设置目录只读。单目录视图支持前进和后退。",
       "File Workbench 双栏通过工具栏返回上一级；Editor 单目录列表保留上一级入口。",
       "Editor 单目录视图可展开名称筛选，点击目录名可输入路径；完整文件树通过父目录行收起分支。",

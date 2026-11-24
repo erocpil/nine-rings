@@ -2995,6 +2995,9 @@ test("集中快捷键可录制、冲突提示、取消与持久化，操作仍�
   await dialog.getByRole("button", { name: "修改复制到另一栏快捷键", exact: true }).click();
   await dialog.getByRole("textbox", { name: "录制复制到另一栏快捷键" }).press("F2");
   await expect(dialog.getByRole("alert")).toContainText("重复");
+  const paletteKey = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta+Shift+p" : "Control+Shift+p");
+  await dialog.getByRole("textbox", { name: "录制复制到另一栏快捷键" }).press(paletteKey);
+  await expect(dialog.getByRole("alert")).toContainText("命令面板");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "修改快速预览快捷键", exact: true }).click();
@@ -3030,6 +3033,8 @@ test("集中快捷键可录制、冲突提示、取消与持久化，操作仍�
   await dialog.getByRole("button", { name: "恢复全部默认", exact: true }).click();
   await dialog.getByRole("button", { name: "保存快捷键", exact: true }).click();
   await expect(browser.getByRole("button", { name: "快速预览", exact: true })).toHaveAttribute("title", /F3/);
+  await list.press(paletteKey);
+  await expect(page.getByRole("dialog", { name: "命令面板", exact: true })).toBeVisible();
 });
 
 test("目录大小仅手动扫描，包含隐藏项和子目录，复用缓存并在刷新后失效", async ({ page }) => {
@@ -5058,6 +5063,7 @@ test("列表展示默认值与左右栏覆盖独立持久化，调整行高不�
   const widths = await page.evaluate(() => localStorage.getItem("file-workbench:nr:file-browser-columns:0"));
   await left.getByRole("button", { name: "文件列表展示", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "文件列表展示", exact: true });
+  await settings.getByLabel("列表字体").selectOption("mono");
   await settings.getByLabel("列表字号").fill("16");
   await settings.getByLabel("列表行高").fill("40");
   await settings.getByLabel("列表日期格式").selectOption("date");
@@ -5069,10 +5075,12 @@ test("列表展示默认值与左右栏覆盖独立持久化，调整行高不�
     await expect(pane.getByRole("button", { name: "按大小排序", exact: true })).toHaveCount(0);
   }
   const row = left.locator(".file-browser-row").first();
+  await expect(row).toHaveCSS("font-family", /monospace/);
   await expect(row).toHaveCSS("height", "40px"); await expect(row).toHaveCSS("font-size", "16px");
   await expect(row.locator('[data-browser-column="modified"]')).toHaveText(/\d{4}-\d{2}-\d{2}|—/);
   await right.getByRole("button", { name: "文件列表展示", exact: true }).click();
   await settings.getByLabel("使用统一默认设置").uncheck();
+  await settings.getByLabel("列表字体").selectOption("serif");
   await settings.getByLabel("列表字号").fill("14");
   await settings.getByLabel("大小", { exact: true }).check();
   await page.keyboard.press("Escape");
@@ -5086,8 +5094,10 @@ test("列表展示默认值与左右栏覆盖独立持久化，调整行高不�
   await page.keyboard.press("Escape");
   await expect(left.getByRole("button", { name: "按大小排序", exact: true })).toHaveAttribute("aria-pressed", "true");
   await right.getByRole("button", { name: "文件列表展示", exact: true }).click();
+  await expect(settings.getByLabel("列表字体")).toHaveValue("serif");
   await expect(settings.getByLabel("列表字号")).toHaveValue("14");
   await settings.getByLabel("使用统一默认设置").check();
+  await expect(settings.getByLabel("列表字体")).toHaveValue("mono");
   await expect(settings.getByLabel("列表字号")).toHaveValue("16");
 });
 
@@ -5615,7 +5625,7 @@ test("Editor 正文宽度在渲染、源码和重启间保持，窄窗口使用�
     await settings.getByRole("combobox", { name: "文本宽度", exact: true }).selectOption(width);
     await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
     await expect(root).toHaveAttribute("data-text-width", width);
-    await expect(browser.locator("html")).toHaveAttribute("data-text-width", width);
+    await expect(browser.locator("html")).toHaveAttribute("data-text-width", "wide");
   };
   await expect(root).toHaveAttribute("data-interface-style", "mono-aware");
   await expect(root).toHaveCSS("color-scheme", "light");
@@ -5650,6 +5660,9 @@ test("Editor 正文宽度在渲染、源码和重启间保持，窄窗口使用�
   await page.reload();
   await expect(root).toHaveAttribute("data-text-width", "narrow");
   await expect.poll(async () => (await rail(true)).width).toBeCloseTo(690, 0);
+  const browserSettings = await openBrowserAppearance(browser);
+  await browserSettings.getByRole("combobox", { name: "文本宽度", exact: true }).selectOption("narrow");
+  await browserSettings.getByRole("button", { name: "关闭外观设置", exact: true }).click();
   await loadTextSnapshot(browser, "width-fixture/guide.md", markdown);
   await browser.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /^guide\.md/ }).click();
   await browser.getByRole("button", { name: "快速预览", exact: true }).click();
@@ -5661,23 +5674,45 @@ test("Editor 正文宽度在渲染、源码和重启间保持，窄窗口使用�
   await expect.poll(async () => (await rail(true)).width).toBeGreaterThan(340);
 });
 
-test("编辑器设置统一配色并在 Markdown 两种模式和读写状态同步显示偏好", async ({ page, context }) => {
+test("Editor 与浏览窗口各自保存外观和排版，Editor 的源码与渲染共用设置", async ({ page, context }) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("file-workbench:interface-style")) {
+      localStorage.setItem("file-workbench:interface-style", "calm");
+      localStorage.setItem("file-workbench:interface-color-mode", "dark");
+      localStorage.setItem("file-workbench:interface-font", "serif");
+    }
+  });
   await setupIndependentEditor(page, { "alpha.c": "int alpha;\n", "guide.md": "# Guide\n\n## Chapter\n\nBody text.\n" });
   await page.getByRole("tab", { name: "guide.md", exact: true }).click();
   const rendered = page.locator(".ProseMirror:visible");
   await expect(rendered).toContainText("Body text.");
   const browserWindow = await context.newPage();
   await browserWindow.goto("/file-workbench.html");
+  await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "calm");
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
   const settings = await openWorkbenchEditorSettings(page);
+  await expect(settings.getByRole("combobox", { name: "界面字体", exact: true })).toHaveValue("serif");
+  await settings.getByRole("combobox", { name: "界面字体", exact: true }).selectOption("mono");
+  await settings.getByRole("combobox", { name: "界面字号", exact: true }).selectOption("17");
+  await settings.getByRole("combobox", { name: "工具栏图标大小", exact: true }).selectOption("22");
+  await settings.getByRole("combobox", { name: "文本宽度", exact: true }).selectOption("narrow");
   await settings.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("mono-aware");
   await settings.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
   await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "mono-aware");
-  await expect(browserWindow.locator("html")).toHaveAttribute("data-workbench-palette", "mono-aware");
-  await expect(browserWindow.locator("html")).toHaveCSS("color-scheme", "dark");
+  await expect(browserWindow.locator("html")).toHaveAttribute("data-workbench-palette", "calm");
+  const browserAppearance = await openBrowserAppearance(browserWindow);
+  await browserAppearance.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("paper");
+  await browserAppearance.getByRole("combobox", { name: "配色", exact: true }).selectOption("light");
+  await browserAppearance.getByRole("combobox", { name: "界面字体", exact: true }).selectOption("sans");
+  await browserAppearance.getByRole("combobox", { name: "文本宽度", exact: true }).selectOption("standard");
+  await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "mono-aware");
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+  await expect(page.locator("html")).toHaveAttribute("data-text-width", "narrow");
   await settings.getByRole("checkbox", { name: "编辑器状态栏", exact: true }).uncheck();
   await settings.getByRole("checkbox", { name: "高亮当前行", exact: true }).uncheck();
   await settings.getByRole("checkbox", { name: "显示块编号", exact: true }).uncheck();
   await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
+  await expect(page.locator(".document-toolbar .toolbar-icon:visible").first()).toHaveCSS("width", "22px");
   await expect(page.locator(".editor-stats:visible")).toHaveCount(0);
   await page.getByRole("button", { name: "点击设为可编辑" }).click();
   await expect(rendered).toBeEditable();
@@ -5686,6 +5721,7 @@ test("编辑器设置统一配色并在 Markdown 两种模式和读写状态同�
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
   const source = page.locator(".cm-content:visible");
   await expect(source).toBeEditable();
+  await expect(page.locator(".markdown-source-tools .toolbar-icon:visible").first()).toHaveCSS("width", "22px");
   await expect(page.locator(".editor-stats:visible")).toHaveCount(0);
   await expect(page.locator(".cm-lineNumbers:visible")).toHaveCount(0);
   await page.getByRole("button", { name: "设为只读", exact: true }).click();
@@ -5705,7 +5741,7 @@ test("编辑器设置统一配色并在 Markdown 两种模式和读写状态同�
   await expect(settings).toBeVisible();
   await expect(source).toHaveCSS("font-size", "18px");
 
-  // Applying a block display draft keeps unrelated preferences written in another window.
+  // Applying a block display draft writes only the Editor profile.
   await settings.getByRole("button", { name: /打开排版设置/ }).click();
   await appearance.getByRole("combobox", { name: "正文代码最大高度", exact: true }).selectOption("80");
   await browserWindow.evaluate(() => {
@@ -5714,7 +5750,11 @@ test("编辑器设置统一配色并在 Markdown 两种模式和读写状态同�
   await appearance.getByRole("button", { name: "应用到编辑器", exact: true }).click();
   await expect(settings).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("nr:blockWorkspaceDisplay"))).toContain('"relativeSourceLineNumbers":true');
-  expect(await page.evaluate(() => localStorage.getItem("nr:codeBlockHeightPercent"))).toBe("80");
+  expect(await page.evaluate(() => localStorage.getItem("nr:codeBlockHeightPercent"))).toBeNull();
+  expect(await page.evaluate(() => localStorage.getItem("file-workbench:standalone-editor:nr:codeBlockHeightPercent"))).toBe("80");
+  await browserWindow.reload();
+  await expect(browserWindow.locator("html")).toHaveAttribute("data-workbench-palette", "paper");
+  await expect(browserWindow.locator("html")).toHaveAttribute("data-text-width", "standard");
 });
 
 test("双栏中点吸附、双击及键盘恢复等宽并保存比例", async ({ page }) => {
@@ -5779,6 +5819,37 @@ for (const palette of ["light", "calm"]) test(`查找跳转浮层在源码和渲
   await expect(page.getByRole("search", { name: "文档查找", exact: true })).toBeVisible();
 });
 
+
+test("Editor 快捷键区分源码、渲染和设置弹层", async ({ page }) => {
+  await setupIndependentEditor(page, { "guide.md": "# Guide\n\nSearch this text." }, "guide.md");
+  const primary = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control");
+  await expect(page.locator(".ProseMirror:visible")).toContainText("Search this text.");
+  const modeKey = `${primary}+Alt+s`;
+  await page.keyboard.press(modeKey);
+  const source = page.locator(".cm-content:visible");
+  await expect(source).toContainText("Search this text.");
+  await source.press(`${primary}+f`);
+  await expect(page.getByRole("search", { name: "源码查找与替换", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await source.press(`${primary}+g`);
+  await expect(page.locator(".source-tool-panel:visible")).toBeVisible();
+  await page.keyboard.press("Escape");
+  const tools = page.getByRole("button", { name: "更多工具", exact: true });
+  await expect(tools).toHaveAttribute("aria-pressed", "true");
+  await source.press(`${primary}+Alt+t`);
+  await expect(tools).toHaveAttribute("aria-pressed", "false");
+  await source.press(`${primary}+Alt+t`);
+  await expect(tools).toHaveAttribute("aria-pressed", "true");
+  const settings = await openWorkbenchEditorSettings(page);
+  await page.keyboard.press(modeKey);
+  await expect(settings).toBeVisible();
+  await expect(source).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press(modeKey);
+  await expect(page.locator(".ProseMirror:visible")).toContainText("Search this text.");
+  await page.keyboard.press(`${primary}+f`);
+  await expect(page.getByRole("search", { name: "文档查找", exact: true })).toBeVisible();
+});
 
 test("编辑器可覆盖文件格式，保留原始文本、文件名及重新打开设置", async ({ page }) => {
   await setupIndependentEditor(page, { "alpha.c": "# Heading\n\nA paragraph.\n", "beta.c": "int beta;" });
@@ -6235,10 +6306,10 @@ test("编辑标签等宽，悬停显示完整文档属性，悬停和键盘聚�
   await expect(close).toHaveCSS("opacity", "0");
   expect((await label.boundingBox())!.width).toBe(idleLabelWidth);
   for (const palette of ["light", "dark", "calm", "mono-aware"]) {
-    await page.evaluate(palette => {
-      localStorage.setItem("file-workbench:palette", palette);
-      window.dispatchEvent(new Event("file-workbench:palette"));
-    }, palette);
+    await openSettings();
+    await dialog.getByRole("combobox", { name: "界面风格", exact: true }).selectOption(palette === "light" || palette === "dark" ? "classic" : palette);
+    await dialog.getByRole("combobox", { name: "配色", exact: true }).selectOption(palette === "dark" ? "dark" : "light");
+    await dialog.getByRole("button", { name: "关闭编辑器设置" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", palette);
     await tab.hover();
     await expect(tooltip.getByText(`/root/${long}`, { exact: true })).toBeVisible();
@@ -6474,7 +6545,7 @@ test("Editor工具栏开关与更多工具在源码、渲染、文件切换和�
   await page.reload(); await expect(more).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByRole("toolbar", { name: "文档阅读工具", exact: true })).toHaveCount(0);
   await more.click(); await expect(page.getByRole("toolbar", { name: "文档阅读工具", exact: true })).toBeVisible();
-  await page.evaluate(() => { const original = Storage.prototype.setItem; Storage.prototype.setItem = function(key, value) { if (key === "file-workbench:editor-toolbar") throw new Error("TOOLBAR_QUOTA"); return original.call(this, key, value); }; });
+  await page.evaluate(() => { const original = Storage.prototype.setItem; Storage.prototype.setItem = function(key, value) { if (key.endsWith(":editor-toolbar")) throw new Error("TOOLBAR_QUOTA"); return original.call(this, key, value); }; });
   await more.click();
   await expect(page.getByRole("dialog", { name: "文件操作异常", exact: true })).toContainText("TOOLBAR_QUOTA");
   await expect(more).toHaveAttribute("aria-pressed", "true");
@@ -6624,7 +6695,10 @@ test("磁盘 Markdown 链接右键复制原始地址，覆盖渲染与源码", a
 test("目录命令捕获当前栏工作目录，最小化后完成提示，关闭运行中命令需确认", async ({ page }) => {
   await page.addInitScript(() => {
     let done = false, runs = 0, stops = 0;
-    Object.assign(window, { finishDirectoryShell: () => { done = true; }, directoryShellCalls: () => [runs, stops] });
+    const copied: string[] = [];
+    const scripts: string[] = [];
+    Object.defineProperty(navigator.clipboard, "writeText", { value: async (text: string) => { copied.push(text); } });
+    Object.assign(window, { directoryShellCopied: copied, directoryShellScripts: scripts, finishDirectoryShell: () => { done = true; }, directoryShellCalls: () => [runs, stops] });
     (window as any).__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       unregisterCallback() {},
@@ -6634,10 +6708,11 @@ test("目录命令捕获当前栏工作目录，最小化后完成提示，关�
         if (command === "local_files_list") return { nodes: [{ id: "notes!.txt", name: "notes!.txt", directory: false, size: 4 }], next: null, total: 1 };
         if (command === "workbench_run_shell") {
           if (args.rootId !== "shell-root" || args.node !== "" || !args.script.startsWith("printf")) throw new Error("Unexpected shell request");
+          scripts.push(args.script);
           done = false;
           return { id: ++runs, pid: 31 };
         }
-        if (command === "workbench_tool_status") return { done, code: done ? 0 : null, stdout: "working", stderr: done ? "finished" : "", bytes: 15, truncated: false, error: null };
+        if (command === "workbench_tool_status") return { done, code: done ? 0 : null, stdout: done ? "working\n  complete\n" : "working", stderr: done ? "finished\n  details\n" : "", bytes: 15, truncated: false, error: null };
         if (command === "workbench_stop_tool") { stops++; done = true; }
       },
     };
@@ -6645,13 +6720,25 @@ test("目录命令捕获当前栏工作目录，最小化后完成提示，关�
   await page.goto("/file-workbench.html");
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
   const entry = left.getByRole("button", { name: "在当前目录执行命令" });
-  await entry.click();
+  await left.getByRole("button", { name: "过滤名称" }).click();
+  await page.keyboard.press("!");
+  await expect(left.getByRole("searchbox", { name: "过滤文件名称" })).toHaveValue("!");
+  await expect(page.getByRole("dialog", { name: "! 目录命令" })).toHaveCount(0);
+  await left.getByRole("searchbox", { name: "过滤文件名称" }).fill("");
+  await page.keyboard.press("Escape");
+  await left.getByRole("listbox", { name: "文件列表" }).focus();
+  await page.keyboard.press("!");
   const dialog = page.getByRole("dialog", { name: "! 目录命令" });
   const command = dialog.getByRole("textbox", { name: "Shell 命令" });
   await command.fill("printf hello");
   await command.press("Enter");
   await expect(dialog).toContainText("working");
-  await dialog.getByRole("button", { name: "最小化到状态栏" }).click();
+  const heading = dialog.locator(".workspace-dialog-heading");
+  const minimize = heading.getByRole("button", { name: "最小化到状态栏" });
+  const close = heading.getByRole("button", { name: "关闭! 目录命令" });
+  expect((await minimize.boundingBox())!.x).toBeLessThan((await close.boundingBox())!.x);
+  await expect(dialog.getByRole("button", { name: "重新执行命令" })).toBeDisabled();
+  await minimize.click();
   await expect(page.getByRole("button", { name: "! 命令运行中" })).toBeVisible();
   await page.evaluate(() => (window as any).finishDirectoryShell());
   const complete = page.getByRole("button", { name: "! 命令已结束" });
@@ -6659,18 +6746,26 @@ test("目录命令捕获当前栏工作目录，最小化后完成提示，关�
   await complete.click();
   await expect(dialog).toContainText("退出状态 0");
   await expect(dialog).toContainText("finished");
-  await dialog.getByRole("button", { name: "关闭命令弹层" }).click();
+  await dialog.getByRole("button", { name: "复制标准输出" }).click();
+  await dialog.getByRole("button", { name: "复制标准错误" }).click();
+  expect(await page.evaluate(() => (window as any).directoryShellCopied)).toEqual(["working\n  complete\n", "finished\n  details\n"]);
+  await dialog.getByRole("button", { name: "重新执行命令" }).click();
+  await expect(dialog.getByRole("button", { name: "复制标准错误" })).toBeDisabled();
+  expect(await page.evaluate(() => (window as any).directoryShellScripts)).toEqual(["printf hello", "printf hello"]);
+  await page.evaluate(() => (window as any).finishDirectoryShell());
+  await expect(dialog).toContainText("退出状态 0");
+  await close.click();
   await entry.click();
   await command.fill("printf second");
   await command.press("Enter");
   await expect(dialog).toContainText("working");
-  await dialog.getByRole("button", { name: "关闭命令弹层" }).click();
+  await close.click();
   await dialog.getByRole("button", { name: "继续运行" }).click();
-  expect(await page.evaluate(() => (window as any).directoryShellCalls())).toEqual([2, 0]);
-  await dialog.getByRole("button", { name: "关闭命令弹层" }).click();
+  expect(await page.evaluate(() => (window as any).directoryShellCalls())).toEqual([3, 0]);
+  await close.click();
   await dialog.getByRole("button", { name: "终止并关闭" }).click();
   await expect(dialog).toHaveCount(0);
-  expect(await page.evaluate(() => (window as any).directoryShellCalls())).toEqual([2, 1]);
+  expect(await page.evaluate(() => (window as any).directoryShellCalls())).toEqual([3, 1]);
 });
 
 test("文件树标题与文档标题等高，折叠其它目录保留当前分支，滚动条随悬停显示", async ({ page }) => {
@@ -6710,8 +6805,13 @@ test("外观可独立设置界面字体和字号并在重开后恢复", async ({
   await settings.getByRole("combobox", { name: "界面字号" }).selectOption("18");
   const app = page.locator(".file-workbench-app");
   await expect(app).toHaveCSS("font-size", "18px");
+  const icon = page.getByRole("toolbar", { name: "双栏文件操作" }).getByRole("button", { name: "外观设置", exact: true }).locator("svg");
+  await expect(icon).toHaveCSS("width", "20px");
+  await settings.getByRole("combobox", { name: "工具栏图标大小" }).selectOption("12");
+  await expect(icon).toHaveCSS("width", "12px");
   await expect.poll(() => app.evaluate(element => getComputedStyle(element).fontFamily)).toContain("Georgia");
   await page.reload();
+  await expect(icon).toHaveCSS("width", "12px");
   await expect(app).toHaveCSS("font-size", "18px");
   await expect.poll(() => app.evaluate(element => getComputedStyle(element).fontFamily)).toContain("Georgia");
 });

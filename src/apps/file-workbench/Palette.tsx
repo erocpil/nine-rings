@@ -15,7 +15,13 @@ const fontOptions = [
   { value: "mono", label: "等宽", family: 'ui-monospace, "Cascadia Mono", monospace' },
 ] as const;
 const sizeOptions = [12, 13, 14, 15, 16, 17, 18, 19, 20].map(size => ({ value: String(size), label: `${size} px` }));
-const keys = { font: "interface-font", size: "interface-font-size", style: "interface-style", color: "interface-color-mode", width: "text-width" } as const;
+const iconSizeOptions = [
+  { value: "linked", label: "跟随界面字号" },
+  ...[12, 14, 16, 18, 20, 22].map(size => ({ value: String(size), label: `${size} px` })),
+];
+const keys = { font: "interface-font", size: "interface-font-size", icons: "toolbar-icon-size", style: "interface-style", color: "interface-color-mode", width: "text-width" } as const;
+
+export const APPEARANCE_STORAGE_KEYS = [...Object.values(keys), "palette", "dark"];
 
 function subscribeAppearance(notify: () => void) {
   window.addEventListener(appearanceEvent, notify);
@@ -53,11 +59,14 @@ function useWorkbenchAppearanceSetting(settings: BrowserSettingsStore) {
   const size = useSyncExternalStore(subscribeAppearance, () =>
     sizeOptions.find(option => option.value === readSetting(settings, keys.size))?.value ?? "14",
   );
-  return { style, color, width, font, size };
+  const icons = useSyncExternalStore(subscribeAppearance, () =>
+    iconSizeOptions.find(option => option.value === readSetting(settings, keys.icons))?.value ?? "linked",
+  );
+  return { style, color, width, font, size, icons };
 }
 
 export function useWorkbenchAppearance(settings: BrowserSettingsStore) {
-  const { style, color, width, font, size } = useWorkbenchAppearanceSetting(settings);
+  const { style, color, width, font, size, icons } = useWorkbenchAppearanceSetting(settings);
   useLayoutEffect(() => {
     document.documentElement.dataset.workbenchPalette = style === "classic" ? color : style;
     applyInterfaceAppearance({ interface_style: style, interface_color_mode: color, theme: color });
@@ -68,19 +77,22 @@ export function useWorkbenchAppearance(settings: BrowserSettingsStore) {
   useLayoutEffect(() => {
     document.documentElement.style.setProperty("--workbench-ui-font", font.family);
     document.documentElement.style.setProperty("--workbench-ui-font-size", `${size}px`);
-  }, [font, size]);
+    document.documentElement.style.setProperty("--workbench-toolbar-icon-size", `${icons === "linked" ? Number(size) + 2 : icons}px`);
+  }, [font, size, icons]);
 }
 
-export function WorkbenchAppearanceFields({ settings, onError }: {
+export function WorkbenchAppearanceFields({ settings, onError, editor = false }: {
   settings: BrowserSettingsStore;
   onError: (message: string) => void;
+  editor?: boolean;
 }) {
-  const { style, color, width, font, size } = useWorkbenchAppearanceSetting(settings);
+  const { style, color, width, font, size, icons } = useWorkbenchAppearanceSetting(settings);
   const fields = [
-    { key: keys.style, label: "界面风格", description: "应用于 File Workbench 的浏览、编辑和手册窗口。", value: style, options: INTERFACE_STYLES },
+    { key: keys.style, label: "界面风格", description: editor ? "应用于独立 Editor。" : "应用于文件浏览、内嵌预览和手册窗口。", value: style, options: INTERFACE_STYLES },
     { key: keys.color, label: "配色", description: "为当前风格选择浅色或深色。", value: color, options: colorOptions },
     { key: keys.font, label: "界面字体", description: "应用于界面文字。正文使用编辑器排版设置。", value: font.value, options: fontOptions },
     { key: keys.size, label: "界面字号", description: "调整菜单、标签和界面说明的文字大小。", value: size, options: sizeOptions },
+    { key: keys.icons, label: "工具栏图标大小", description: "可跟随当前界面字号，也可以选择固定尺寸。", value: icons, options: iconSizeOptions },
     { key: keys.width, label: "文本宽度", description: "调整桌面编辑器与 Markdown 预览的正文宽度。", value: width, options: widthOptions },
   ];
   return <>{fields.map(field =>

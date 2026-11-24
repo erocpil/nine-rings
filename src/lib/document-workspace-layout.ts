@@ -1,3 +1,4 @@
+import { editorDisplayKey } from "./local-files/editor-display-storage";
 import { normalizeDocumentDock, type DocumentDockLayout } from "./document-dock-layout";
 
 /** Device-local placement policy, independent of document content and permissions. */
@@ -14,6 +15,9 @@ export interface DocumentWorkspacePreferences {
   >;
 }
 export const DOCUMENT_WORKSPACE_KEY = "nr:documentWorkspaceLayout";
+const LEGACY_PANEL = "nr:local-file-active-panel";
+const LEGACY_WIDTH = "nr:local-file-panel-width";
+export const DOCUMENT_WORKSPACE_STORAGE_KEYS = [DOCUMENT_WORKSPACE_KEY, LEGACY_PANEL, LEGACY_WIDTH] as const;
 export const DOCUMENT_WORKSPACE_EVENT = "nr:document-workspace-layout";
 export function normalizeDocumentWorkspace(
   value: unknown,
@@ -45,9 +49,9 @@ export function normalizeDocumentWorkspace(
 }
 export function readDocumentWorkspace(): DocumentWorkspacePreferences {
   try {
-    const raw = localStorage.getItem(DOCUMENT_WORKSPACE_KEY);
+    const raw = localStorage.getItem(editorDisplayKey(DOCUMENT_WORKSPACE_KEY));
     if (raw) return normalizeDocumentWorkspace(JSON.parse(raw));
-    const previous = localStorage.getItem("nr:local-file-active-panel");
+    const previous = localStorage.getItem(editorDisplayKey(LEGACY_PANEL));
     return normalizeDocumentWorkspace({
       compact: {
         local: {
@@ -58,7 +62,7 @@ export function readDocumentWorkspace(): DocumentWorkspacePreferences {
                 ? "bookmark"
                 : null,
           width:
-            Number(localStorage.getItem("nr:local-file-panel-width")) || 300,
+            Number(localStorage.getItem(editorDisplayKey(LEGACY_WIDTH))) || 300,
         },
       },
     });
@@ -73,7 +77,7 @@ export function saveDocumentWorkspace(
 ): boolean {
   try {
     localStorage.setItem(
-      DOCUMENT_WORKSPACE_KEY,
+      editorDisplayKey(DOCUMENT_WORKSPACE_KEY),
       JSON.stringify(
         normalizeDocumentWorkspace(change(readDocumentWorkspace())),
       ),

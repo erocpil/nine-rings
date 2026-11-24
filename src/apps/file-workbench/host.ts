@@ -79,6 +79,13 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
   const viewMenu = createBrowserViewMenu();
   const workspace: BrowserWorkspaceHost = {
     viewMenu,
+    shortcutReservations: () => [
+      { shortcut: "Mod+Shift+P", label: "命令面板" },
+      ...(isTauriRuntime() ? [
+        { shortcut: "Shift+1", label: "目录命令 (!)" },
+        { shortcut: "Mod+N", label: "新建文件" },
+      ] : []),
+    ],
     openEditors: isTauriRuntime() ? async files => {
       const signal = new AbortController().signal;
       let opened = 0;

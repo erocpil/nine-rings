@@ -21,7 +21,7 @@ export function useEditorCommandShortcuts(onError: (error: unknown) => void) {
         return;
       const snapshot = nativeMenuSnapshot();
       const id = snapshot.find(item => /^workspace\.(recent|favorites|today)$/.test(item.id) && item.accelerator && matchesCommandShortcut(event, item.accelerator))?.id ?? editorShortcutAction(event);
-      if (!id || (event.repeat && /^workspace\.(recent|favorites|today)$/.test(id))) return;
+      if (!id || (event.repeat && /^(?:workspace\.(?:recent|favorites|today)|document\.source|view\.tools)$/.test(id))) return;
       const action = snapshot.find((item) => item.id === id);
       if (!action?.enabled || action.shortcut === false) return;
       const target = event.target instanceof Element ? event.target : null;

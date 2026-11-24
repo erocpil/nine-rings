@@ -93,6 +93,25 @@ function FileBrowserWorkspaceBody({ workspace, active, initialRootId, revealFile
   const [operation, setOperation] = useState<BrowserOperation | null>(null);
   const [listingRevision, setListingRevision] = useState(0);
   const [quickPreview, setQuickPreview] = useState(false);
+  const shellLocation = browserLocation(panes[state.active]);
+  const shellRootId = shellLocation?.rootId;
+  const shellNode = shellLocation?.node;
+  const shellAuthorized = roots.some(root => root.id === shellRootId);
+  useEffect(() => {
+    if (!onShell || !active || quickPreview || !shellAuthorized || !shellRootId || shellNode === undefined) return;
+    const openShell = (event: KeyboardEvent) => {
+      if (event.key !== "!" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target.isContentEditable || target.closest('input, textarea, select, [role="textbox"]') ||
+        document.querySelector('dialog[open], [role="dialog"], [role="menu"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onShell(shellRootId, shellNode);
+    };
+    // Intercept the command key before the list's filename typeahead.
+    document.addEventListener("keydown", openShell, true);
+    return () => document.removeEventListener("keydown", openShell, true);
+  }, [active, onShell, quickPreview, shellAuthorized, shellNode, shellRootId]);
   const [previewRevision, setPreviewRevision] = useState(0);
   const [currentRows, setCurrentRows] = useState<[ { tabId: string; rootId: string; node: string | null } | null, { tabId: string; rootId: string; node: string | null } | null ]>([null, null]);
   const onCurrentChange = useCallback((side: 0 | 1, tabId: string, rootId: string, node: string | null) => setCurrentRows(current => {
@@ -314,7 +333,7 @@ function FileBrowserWorkspaceBody({ workspace, active, initialRootId, revealFile
     current: () => active ? drag.current?.source ?? null : null,
     take: token => { const value = drag.current; if (!active || !value || token !== value.token) return null; drag.current = null; return value.source; },
   }}><section ref={host} className={`dual-file-browser${compact ? " file-browser-compact" : ""}`} aria-label="双栏文件浏览" data-active-pane={state.active} hidden={!active} {...(!active ? { inert: "", "aria-hidden": true } : {})} onKeyDownCapture={event => {
-    if (!active || event.nativeEvent.isComposing || event.defaultPrevented || !(event.target instanceof HTMLElement) || !host.current?.contains(event.target)) return;
+    if (!active || event.nativeEvent.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph") || event.defaultPrevented || !(event.target instanceof HTMLElement) || !host.current?.contains(event.target)) return;
     if (compact && !event.repeat && event.code === "KeyP" && event.shiftKey && !event.altKey
       && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
       && !browserShortcutAction(event, shortcuts, mac, reservations)) {
@@ -330,7 +349,7 @@ function FileBrowserWorkspaceBody({ workspace, active, initialRootId, revealFile
     runListCommand(action);
   }} onKeyDown={event => {
     if (quickPreview && !event.defaultPrevented && event.key === "Escape" && event.target instanceof HTMLElement && event.target.closest(".file-browser-quick-preview")) { event.preventDefault(); event.stopPropagation(); closePreview(); return; }
-    if (quickPreview || event.defaultPrevented || event.key !== "Tab" || !(event.target instanceof HTMLElement) || !event.target.matches(".file-browser-list")) return;
+    if (quickPreview || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.key !== "Tab" || !(event.target instanceof HTMLElement) || !event.target.matches(".file-browser-list")) return;
     event.preventDefault(); event.stopPropagation(); const side = state.active === 0 ? 1 : 0;
     setState(current => ({ ...current, active: side }));
     requestAnimationFrame(() => host.current?.querySelector<HTMLElement>(`[data-browser-side="${side}"][data-browser-row="${latestState.current.activeRows?.[side] ?? 0}"] .file-browser-list`)?.focus({ preventScroll: true }));
