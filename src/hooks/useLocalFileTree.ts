@@ -29,6 +29,7 @@ export function useLocalFileTree({ active, ready, roots, expanded, pages, option
     if (!includeSnapshots && snapshot.extraDirectory && !keys.includes(snapshot.extraDirectory)) keys.push(snapshot.extraDirectory);
     const updates: Array<{ key: string; before: ListedFilePage | undefined; page: ListedFilePage }> = [];
     const observedPages = { ...snapshot.pages };
+    let manualError: string | undefined;
     for (const key of keys) {
       if (!alive.current || latest.current.options !== snapshot.options) return;
       if (background && (!latest.current.active || document.visibilityState === "hidden" || !document.hasFocus() || latest.current.busy)) break;
@@ -50,12 +51,12 @@ export function useLocalFileTree({ active, ready, roots, expanded, pages, option
         if (snapshot.pages[key]?.listingKey !== page.listingKey || !sameLocalFilePage(snapshot.pages[key], page)) updates.push({ key, before: snapshot.pages[key], page });
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") return;
-        if (!background) throw error;
+        if (!background) { manualError ??= `${node || rootId}：${String(error)}`; continue; }
         if (!failures.current.has(key)) { failures.current.add(key); onError(`目录自动刷新失败：${String(error)}`); }
       }
     }
-    if (!alive.current || latest.current.options !== snapshot.options || !updates.length) return;
-    setPages(current => {
+    if (!alive.current || latest.current.options !== snapshot.options) return;
+    if (updates.length) setPages(current => {
       let next = current;
       for (const update of updates) {
         const rootId = update.key.slice(0, update.key.indexOf(":"));
@@ -67,6 +68,7 @@ export function useLocalFileTree({ active, ready, roots, expanded, pages, option
       }
       return next;
     });
+    if (manualError) throw new Error(`部分目录刷新失败：${manualError}`);
   }, [onError, readPage, setPages]);
   useEffect(() => {
     if (!active || !ready) return;

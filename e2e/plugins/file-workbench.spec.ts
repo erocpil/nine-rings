@@ -285,7 +285,7 @@ test("文本和图片预览使用关闭图标与快速提示，关闭恢复文�
     await expect(left.getByRole("option", { name: /^42.txt/ })).toHaveAttribute("aria-selected", "true");
     await list.press("End"); await list.press("Enter");
     await expect(image).toBeFocused(); await page.keyboard.press("Escape");
-    await expect(image).toBeVisible(); await imageClose.click();
+    await expect(image).toBeVisible(); await page.keyboard.press("ControlOrMeta+w");
     await expect(list).toBeFocused();
     const right = browser.getByRole("region", { name: "右侧目录", exact: true });
     await chooseGrantedRoot(right);
@@ -295,6 +295,58 @@ test("文本和图片预览使用关闭图标与快速提示，关闭恢复文�
     await rightList.press("ArrowDown");
     await expect(right.getByRole("option", { name: /^01.txt/ })).toHaveAttribute("aria-selected", "true");
   } finally { await rm(fixture, { recursive: true, force: true }); }
+});
+
+test("媒体预览响应原生关闭文件，弹层期间保留预览和文件列表焦点", async ({ page }) => {
+  await page.addInitScript(() => {
+    let next = 1;
+    let newFiles = 0;
+    const callbacks = new Map<number, (event: unknown) => void>();
+    const handlers = new Map<string, number>();
+    const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5ioAAAAASUVORK5CYII="), letter => letter.charCodeAt(0));
+    const picture = { id: "picture.png", name: "picture.png", directory: false, size: bytes.length };
+    Object.assign(window, {
+      mediaPreviewEmit: (event: string) => callbacks.get(handlers.get(event)!)?.({ event, id: 1, payload: null }),
+      mediaPreviewNewFiles: () => newFiles,
+      __TAURI_INTERNALS__: {
+        transformCallback(callback: (event: unknown) => void) { const id = next++; callbacks.set(id, callback); return id; },
+        unregisterCallback(id: number) { callbacks.delete(id); },
+        async invoke(command: string, args: any) {
+          if (command === "plugin:event|listen") { handlers.set(args.event, args.handler); return next++; }
+          if (["plugin:event|unlisten", "workbench_ready", "workbench_set_view_menu"].includes(command)) return;
+          if (command === "workbench_window_role") return "browser";
+          if (command === "workbench_new_document") { newFiles++; return; }
+          if (command === "local_files_roots") return [{ id: "root", name: "Root" }];
+          if (command === "local_files_display_path") return "/root";
+          if (command === "local_files_list") return { nodes: [picture], next: null };
+          if (["local_files_stat", "local_files_properties"].includes(command)) return { ...picture, modifiedMs: 1 };
+          if (command === "local_files_read_asset") return bytes.slice(args.offset, args.offset + args.length).buffer;
+          throw new Error(command);
+        },
+      },
+    });
+  });
+  await page.goto("/file-workbench.html");
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const row = left.getByRole("option", { name: /^picture.png/ });
+  const list = left.getByRole("listbox", { name: "文件列表", exact: true });
+  await row.dblclick({ modifiers: ["ControlOrMeta"] });
+  const preview = page.getByRole("region", { name: "快速预览", exact: true });
+  await expect(preview.getByRole("img", { name: "picture.png" })).toBeVisible();
+  await preview.getByRole("button", { name: "预览文件信息", exact: true }).click();
+  const info = page.getByRole("dialog", { name: "预览文件信息", exact: true });
+  const emit = (event: string) => page.evaluate(event => (window as any).mediaPreviewEmit(event), event);
+  await emit("workbench:close-file");
+  await emit("workbench:new-file");
+  await expect(info).toBeVisible();
+  expect(await page.evaluate(() => (window as any).mediaPreviewNewFiles())).toBe(0);
+  await info.getByRole("button", { name: "关闭预览文件信息", exact: true }).click();
+  await emit("workbench:close-file");
+  await expect(preview).toHaveCount(0);
+  await expect(list).toBeFocused();
+  await expect(row).toHaveAttribute("aria-selected", "true");
+  await emit("workbench:new-file");
+  expect(await page.evaluate(() => (window as any).mediaPreviewNewFiles())).toBe(1);
 });
 
 async function selectWorkbenchPalette(settings: Locator, palette: string) {
@@ -3125,7 +3177,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
       closeFiles(ids);
     };
 
-    const fixture = { state, sources, writes: [] as string[], relocations: [] as { revision?: string; reason?: string }[], finished: [] as unknown[], revealed: [] as string[], quit: 0, records, cancelSave: true, rejectSelection: false, rejectBufferRead: false, rejectTreeTarget: "", additionalGrant: false, targetFiles: {} as Record<string, string>, directories: new Set<string>(), treeWrites: [] as string[], saves: [] as string[], assetReads: [] as string[], stats: [] as string[], directoryReads: [] as Array<{ node: string; offset: number }>, bufferFiles: {} as Record<string, string> };
+    const fixture = { state, sources, writes: [] as string[], relocations: [] as { revision?: string; reason?: string }[], finished: [] as unknown[], revealed: [] as string[], quit: 0, records, cancelSave: true, rejectSelection: false, rejectBufferRead: false, rejectTreeTarget: "", failedDirectory: "", additionalGrant: false, targetFiles: {} as Record<string, string>, directories: new Set<string>(), treeWrites: [] as string[], saves: [] as string[], assetReads: [] as string[], stats: [] as string[], directoryReads: [] as Array<{ node: string; offset: number }>, bufferFiles: {} as Record<string, string> };
     const emit = (event: string, payload: unknown = null) => callbacks.get(handlers.get(event)!)?.({ event, id: 1, payload });
     const requestRelocation = (targetNode: string) => { state.relocation = { id: state.current, token: ++state.revision, targetNode }; emit("workbench:editor-changed"); };
     Object.assign(window, { __editorFixture: fixture, __editorEmit: emit, __editorRequestRelocation: requestRelocation, __editorClose: (quit = false) => { state.revision++; state.closing = { token: state.revision, quit }; emit("workbench:editor-changed"); } });
@@ -3287,6 +3339,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
         }
         if (command === "local_files_list") {
           fixture.directoryReads.push({ node: args.node, offset: args.offset ?? 0 });
+          if (fixture.failedDirectory && args.node === fixture.failedDirectory) throw new Error("目录暂时不可读");
           const prefix = args.node ? `${args.node}/` : "";
           const files = args.rootId === "destination" ? fixture.targetFiles : sources;
           const known = [...Object.keys(files), ...[...fixture.directories].map(path => `${path}/`)];
@@ -3309,6 +3362,24 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
   }, { sources, initial, images, macMenu, treePageSize });
   await page.goto("/file-workbench.html");
 }
+
+test("Editor 手动刷新文件树时一个目录不可读也会更新其它目录", async ({ page }) => {
+  await setupIndependentEditor(page, { "docs/current.txt": "current", "other/old.txt": "old" }, "docs/current.txt", {}, false, 50);
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  await expect(tree.getByRole("button", { name: "current.txt", exact: true })).toBeVisible();
+  await tree.getByRole("button", { name: "other", exact: true }).click();
+  await expect(tree.getByRole("button", { name: "old.txt", exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    const fixture = (window as any).__editorFixture;
+    fixture.failedDirectory = "docs";
+    fixture.sources["other/new.txt"] = "new";
+  });
+  await tree.getByRole("button", { name: "刷新文件树", exact: true }).click();
+  await expect(tree.getByRole("status")).toContainText("部分目录刷新失败：docs");
+  await expect(tree.getByRole("button", { name: "current.txt", exact: true })).toBeVisible();
+  await expect(tree.getByRole("button", { name: "new.txt", exact: true })).toBeVisible();
+});
 
 test("Editor 文件树展开、定位和切换标签保留草稿，宽度及展开目录可恢复", async ({ page }) => {
   await setupIndependentEditor(page, { "alpha.c": "int alpha;", "docs/one.md": "# One", "docs/two.md": "# Two" }, "docs/one.md");
@@ -4082,6 +4153,9 @@ test("macOS Workbench 编辑器菜单跟随前台视图和焦点，并执行现�
   await source.focus();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText(" Saved from the menu.");
+  await page.getByRole("button", { name: "设为只读", exact: true }).click();
+  await expect(source).toHaveAttribute("contenteditable", "false");
+  await expect(page.getByRole("button", { name: "保存文件", exact: true })).toBeEnabled();
   await expect.poll(() => menuState("document.save")).toMatchObject({ enabled: true });
   await page.evaluate(() => (window as any).__editorEmit("workbench:editor-menu", "document.save"));
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.sources["guide.md"])).toContain("Saved from the menu.");
@@ -4094,6 +4168,13 @@ test("macOS Workbench 编辑器菜单跟随前台视图和焦点，并执行现�
   await expect.poll(() => menuState("document.source")).toMatchObject({ enabled: true });
   await page.evaluate(() => (window as any).__editorEmit("workbench:editor-menu", "document.source"));
   await expect(page.getByRole("heading", { name: "Menu sample" })).toBeVisible();
+  const settings = await openWorkbenchEditorSettings(page);
+  await page.evaluate(() => (window as any).__editorEmit("workbench:new-file"));
+  await expect(settings).toBeVisible();
+  expect(await page.evaluate(() => Object.keys((window as any).__editorFixture.records))).toEqual([]);
+  await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
+  await page.evaluate(() => (window as any).__editorEmit("workbench:new-file"));
+  await expect(page.getByRole("tab", { name: "未保存 未命名", exact: true })).toBeVisible();
 });
 
 test("编辑标签只在会话清单保存成功后切换", async ({ page }) => {
@@ -6694,11 +6775,11 @@ test("磁盘 Markdown 链接右键复制原始地址，覆盖渲染与源码", a
 
 test("目录命令捕获当前栏工作目录，最小化后完成提示，关闭运行中命令需确认", async ({ page }) => {
   await page.addInitScript(() => {
-    let done = false, runs = 0, stops = 0;
+    let done = false, runs = 0, stops = 0, pollAvailable = false;
     const copied: string[] = [];
     const scripts: string[] = [];
     Object.defineProperty(navigator.clipboard, "writeText", { value: async (text: string) => { copied.push(text); } });
-    Object.assign(window, { directoryShellCopied: copied, directoryShellScripts: scripts, finishDirectoryShell: () => { done = true; }, directoryShellCalls: () => [runs, stops] });
+    Object.assign(window, { directoryShellCopied: copied, directoryShellScripts: scripts, resumeShellProgress: () => { pollAvailable = true; }, finishDirectoryShell: () => { done = true; }, directoryShellCalls: () => [runs, stops] });
     (window as any).__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       unregisterCallback() {},
@@ -6712,6 +6793,7 @@ test("目录命令捕获当前栏工作目录，最小化后完成提示，关�
           done = false;
           return { id: ++runs, pid: 31 };
         }
+        if (command === "workbench_tool_status" && !pollAvailable) throw new Error("PROGRESS_UNAVAILABLE");
         if (command === "workbench_tool_status") return { done, code: done ? 0 : null, stdout: done ? "working\n  complete\n" : "working", stderr: done ? "finished\n  details\n" : "", bytes: 15, truncated: false, error: null };
         if (command === "workbench_stop_tool") { stops++; done = true; }
       },
@@ -6732,7 +6814,10 @@ test("目录命令捕获当前栏工作目录，最小化后完成提示，关�
   const command = dialog.getByRole("textbox", { name: "Shell 命令" });
   await command.fill("printf hello");
   await command.press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText("读取进度失败，将重试");
+  await page.evaluate(() => (window as any).resumeShellProgress());
   await expect(dialog).toContainText("working");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
   const heading = dialog.locator(".workspace-dialog-heading");
   const minimize = heading.getByRole("button", { name: "最小化到状态栏" });
   const close = heading.getByRole("button", { name: "关闭! 目录命令" });

@@ -12,6 +12,7 @@ export function useDirectoryShell(displayPath: (rootId: string, node: string) =>
   const [run, setRun] = useState<ToolRun>();
   const [result, setResult] = useState<ToolResult>();
   const [error, setError] = useState("");
+  const [pollError, setPollError] = useState("");
   const [confirmStop, setConfirmStop] = useState(false);
   const [stopping, setStopping] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -30,7 +31,7 @@ export function useDirectoryShell(displayPath: (rootId: string, node: string) =>
   };
   const clear = () => {
     setOpen(false); setDirectory(undefined); setRun(undefined); setResult(undefined);
-    setScript(""); setError(""); setConfirmStop(false);
+    setScript(""); setError(""); setPollError(""); setConfirmStop(false);
     clearMessage();
   };
   useEffect(() => {
@@ -42,10 +43,11 @@ export function useDirectoryShell(displayPath: (rootId: string, node: string) =>
         const status = await getToolResult(run.id);
         if (!live) return;
         setResult(status);
+        setPollError("");
         if (status.done) return;
       } catch (cause) {
         if (!live) return;
-        setError(String(cause));
+        setPollError(`读取进度失败，将重试：${String(cause)}`);
       }
       timer = setTimeout(() => void poll(), 250);
     };
@@ -62,6 +64,7 @@ export function useDirectoryShell(displayPath: (rootId: string, node: string) =>
       const { invoke } = await import("@tauri-apps/api/core");
       const started = await invoke<ToolRun>("workbench_run_shell", { rootId: directory.rootId, node: directory.node, script });
       setResult(undefined);
+      setPollError("");
       setConfirmStop(false);
       clearMessage();
       setRun(started);
@@ -104,7 +107,7 @@ export function useDirectoryShell(displayPath: (rootId: string, node: string) =>
         onClick={() => { setConfirmStop(false); setOpen(false); }}><ToolbarIcon name="minus" /></button>}>
       <section className="workbench-tool-execution workbench-directory-shell">
         <p><strong>工作目录</strong> <code>{directory.path ?? directory.node}</code></p>
-        {error && <p role="alert">{error}</p>}
+        {(error || pollError) && <p role="alert">{error || pollError}</p>}
         {!run ? <form onSubmit={event => { event.preventDefault(); void submit(); }}>
           <label>Shell 命令<input ref={input} aria-label="Shell 命令" spellCheck={false} autoComplete="off" maxLength={32768} value={script} onChange={event => setScript(event.target.value)} /></label>
           <button type="submit" disabled={!directory.path || !script.trim() || busy}>执行</button>

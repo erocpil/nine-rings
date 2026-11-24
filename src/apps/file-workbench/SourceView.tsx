@@ -585,11 +585,12 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const discardUntitled = untitled && leave === "close" && pendingClose.current?.allowDiscard;
   const editable = !relocation && !loading && Boolean(base) && !candidate && draftAvailable;
   const canSaveOriginal = host.canSaveOriginal(file.rootId);
+  const canSave = !accessLocked && editable && !saving && (diskChangePending || (dirty && canSaveOriginal));
   const toolsPreference = useFocusEditorTools(state => state.expanded);
   const setMoreTools = useFocusEditorTools(state => state.setExpanded);
   const moreTools = toolsPreference ?? true;
   useNativeMenuActions({
-    "document.save": { run: () => save(), enabled: editable && !saving && (diskChangePending || (!readonly && dirty && canSaveOriginal)) },
+    "document.save": { run: () => save(), enabled: canSave },
     "workbench.export-copy": { run: copy },
     "document.source": { run: () => changePreviewMode(!renderMarkdown), enabled: markdown, checked: !renderMarkdown },
     "view.tools": { run: () => setMoreTools(!moreTools), checked: moreTools },
@@ -702,7 +703,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     }}><ToolbarIcon name="linkCheck" /></button>}
     <button className="btn-icon" type="button" aria-label="编辑器设置" title="编辑器设置" onClick={() => setSettingsOpen(true)}><ToolbarIcon name="sliders" /></button>
     {onNavigate && <><button className="btn-icon" type="button" aria-label="上一文件" title="上一文件（←，只读预览）" disabled={!previous} onClick={() => requestClose(() => onNavigate(-1))}><ToolbarIcon name="filePrevious" /></button><button className="btn-icon" type="button" aria-label="下一文件" title="下一文件（→，只读预览）" disabled={!next} onClick={() => requestClose(() => onNavigate(1))}><ToolbarIcon name="fileNext" /></button></>}
-    <button className="btn-icon" type="button" aria-label="保存文件" title={accessLocked ? "此目录已设置为只读" : diskChangePending ? "保存前处理磁盘变更（⌘/Ctrl+S）" : "保存文件（⌘/Ctrl+S）"} disabled={accessLocked || Boolean(relocation) || loading || saving || !(diskChangePending || (dirty && canSaveOriginal))} onClick={() => void save()}><ToolbarIcon name="save" /></button>
+    <button className="btn-icon" type="button" aria-label="保存文件" title={accessLocked ? "此目录已设置为只读" : diskChangePending ? "保存前处理磁盘变更（⌘/Ctrl+S）" : "保存文件（⌘/Ctrl+S）"} disabled={!canSave} onClick={() => void save()}><ToolbarIcon name="save" /></button>
     <button className="btn-icon" type="button" aria-label="导出副本" title="导出副本" disabled={loading || !base} onClick={() => void copy()}><ToolbarIcon name="download" /></button>
     <button className="btn-icon" type="button" aria-label="重新读取原文件" title="重新读取原文件" disabled={diskChangePending || untitled || loading || saving} onClick={() => { if (dirty) setLeave("reload"); else void read(); }}><ToolbarIcon name="refresh" /></button>
     {headerActions}

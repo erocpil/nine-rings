@@ -29,7 +29,7 @@ import type { LocalFileDraft } from "../../lib/local-files/recovery";
 import { exportLocalSource } from "../../lib/local-files/source-download";
 import { isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../../lib/shortcuts";
 import { isTauriRuntime } from "../../lib/runtime";
-import { installWorkbenchClose, type WorkbenchCloseRequest } from "./native-lifecycle";
+import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest } from "./native-lifecycle";
 import { createWorkbenchHost } from "./host";
 import { useEditorCommandShortcuts } from "../../hooks/useEditorCommandShortcuts";
 import { scopeEditorDisplayStorage } from "../../lib/local-files/editor-display-storage";
@@ -43,6 +43,7 @@ import { TYPOGRAPHY_KEY } from "./typography";
 import "../../styles.css";
 import "./workbench.css";
 
+const usesMediaPreview = (name: string) => /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico|tiff?|heic|heif|pdf|epub)$/i.test(name);
 const SourceView = lazy(() => import("./SourceView").then(module => ({ default: module.WorkbenchSourceView })));
 // A single host lifetime survives React renders; no builtin app bootstrap runs.
 let nativeClose: ((confirm: () => void) => void) | null = null;
@@ -88,7 +89,7 @@ function Workbench() {
   const returnTarget = useRef<HTMLElement | null>(null), restoreList = useRef(false);
   const returnScroll = useRef({ top: 0, left: 0 });
   showFile = request => {
-    if (nativeRole === "browser" && !/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico|tiff?|heic|heif|pdf|epub)$/i.test(request.node.name)) return openWorkbenchEditor(request);
+    if (nativeRole === "browser" && !usesMediaPreview(request.node.name)) return openWorkbenchEditor(request);
     const active = document.activeElement;
     returnTarget.current = active instanceof HTMLElement ? active.closest<HTMLElement>(".file-browser-list") : null;
     returnTarget.current ??= document.querySelector<HTMLElement>(".file-browser-pane.is-active .file-browser-list");
@@ -160,7 +161,7 @@ function Workbench() {
   nativeError = cause => setNativeNotice(`桌面窗口操作失败：${String(cause)}`);
   nativeClose = confirm => {
     try { host.operations.assertIdle(); } catch (cause) { setNativeNotice(String(cause)); return; }
-    if (file && !/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico|tiff?|heic|heif|pdf|epub)$/i.test(file.node.name)) {
+    if (file && !usesMediaPreview(file.node.name)) {
       if (closeSource.current) closeSource.current(confirm);
       else setNativeNotice("文件工作区正在加载，请稍后再关闭窗口。");
     } else confirm();
@@ -174,7 +175,28 @@ function Workbench() {
     return true;
   };
   const previous = Boolean(file?.siblings && nextWorkbenchPreview(file.siblings, file.node.id, -1)), next = Boolean(file?.siblings && nextWorkbenchPreview(file.siblings, file.node.id, 1));
-  const image = file && /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico|tiff?|heic|heif|pdf|epub)$/i.test(file.node.name);
+  const mediaPreview = Boolean(file && usesMediaPreview(file.node.name));
+  useEffect(() => {
+    if (!mediaPreview) return;
+    const closePreview = () => { if (!hasWorkbenchModal()) closeFile(); };
+    if (isTauriRuntime()) {
+      let live = true, unlisten: (() => void) | undefined;
+      void import("@tauri-apps/api/event").then(({ listen }) => listen("workbench:close-file", () => {
+        if (live) closePreview();
+      })).then(stop => { if (live) unlisten = stop; else stop(); })
+        .catch(cause => { if (live) setNativeNotice(String(cause)); });
+      return () => { live = false; unlisten?.(); };
+    }
+    const closeWithKeyboard = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.keyCode === 229 ||
+        event.altKey || event.shiftKey || event.key.toLowerCase() !== "w" ||
+        !isPrimaryShortcutModifier(event) || hasWorkbenchModal()) return;
+      event.preventDefault();
+      closeFile();
+    };
+    window.addEventListener("keydown", closeWithKeyboard);
+    return () => window.removeEventListener("keydown", closeWithKeyboard);
+  }, [closeFile, mediaPreview]);
   const [draftToDelete, setDraftToDelete] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<LocalFileDraft[]>([]), [draftsOpen, setDraftsOpen] = useState(false), [draftError, setDraftError] = useState("");
   useEffect(() => {
@@ -219,7 +241,7 @@ function Workbench() {
     window.getSelection()?.removeAllRanges();
     void import("@tauri-apps/api/core").then(({ invoke }) => invoke("workbench_toggle_maximize")).catch(cause => setNativeNotice(`窗口缩放失败：${String(cause)}`));
   }} onKeyDownCapture={event => {
-    if (!image || !file?.siblings || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !["ArrowLeft", "ArrowRight"].includes(event.key) || (event.target as Element).closest("input, textarea, select, dialog, [role=dialog]")) return;
+    if (!mediaPreview || !file?.siblings || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !["ArrowLeft", "ArrowRight"].includes(event.key) || (event.target as Element).closest("input, textarea, select, dialog, [role=dialog]")) return;
     event.preventDefault(); event.stopPropagation(); stepPreview(event.key === "ArrowLeft" ? -1 : 1);
   }}>
     {!nativeViewMenuAvailable && <nav className="workbench-menu-bar" aria-label="应用菜单"><WorkbenchViewMenu menu={host.viewMenu} /></nav>}
@@ -237,7 +259,7 @@ function Workbench() {
       unavailable: !isTauriRuntime() ? "命令仅桌面版可执行" : undefined,
       run: () => void execution.request(tool, toolContext),
     }))]} onToolContext={setToolContext} />
-    {file && (image ? <FileBrowserQuickPreview settings={host.workspace.settings} rootId={file.rootId} node={file.node.id} provider={host.workspace.provider} active autoFocus navigationAxis="horizontal" previous={previous} next={next} onNavigate={file.siblings ? stepPreview : undefined} revision={0} closeLabel="返回文件浏览" headerActions={externalEditor} onClose={closeFile} /> : <Suspense fallback={<p role="status">正在加载共享源码工作区…</p>}><SourceView key={`${file.rootId}:${file.node.id}`} file={file} linkRequest={linkRequest} onFollowFile={followLink} onLinkHistory={traverseLinks} linkHistory={{ back: linkHistory.current.back, forward: linkHistory.current.forward }} settings={host.workspace.settings} headerActions={externalEditor} host={host.source} provider={host.workspace.provider} onNavigate={file.siblings ? stepPreview : undefined} previous={previous} next={next} onClose={closeFile} closeRequest={closeSource} /></Suspense>)}</div>
+    {file && (mediaPreview ? <FileBrowserQuickPreview settings={host.workspace.settings} rootId={file.rootId} node={file.node.id} provider={host.workspace.provider} active autoFocus navigationAxis="horizontal" previous={previous} next={next} onNavigate={file.siblings ? stepPreview : undefined} revision={0} closeLabel="返回文件浏览" headerActions={externalEditor} onClose={closeFile} /> : <Suspense fallback={<p role="status">正在加载共享源码工作区…</p>}><SourceView key={`${file.rootId}:${file.node.id}`} file={file} linkRequest={linkRequest} onFollowFile={followLink} onLinkHistory={traverseLinks} linkHistory={{ back: linkHistory.current.back, forward: linkHistory.current.forward }} settings={host.workspace.settings} headerActions={externalEditor} host={host.source} provider={host.workspace.provider} onNavigate={file.siblings ? stepPreview : undefined} previous={previous} next={next} onClose={closeFile} closeRequest={closeSource} /></Suspense>)}</div>
     <footer>{shell.status}{editorOpen && <span>独立编辑器打开期间可操作无关路径；已打开文件及其父目录受保护，撤销目录授权须先关闭编辑器。 </span>}授权目录可请求保存原文件；目录快照只能导出副本。目录操作通过确认队列执行，不覆盖同名项目。{isTauriRuntime() ? "目录授权保存在独立工作台中。" : "授权仅限当前会话。"}{nativeNotice && <span role="alert">{nativeNotice}</span>}{draftError && <span role="alert">{draftError}</span>}</footer>
     {reviewMoves && <Suspense fallback={<p role="status">正在加载引用检查…</p>}><MarkdownLinkUpdateDialog batch={reviewMoves} provider={host.workspace.provider} read={host.source.read} write={writeMarkdownLinks}
       onClose={() => setReviewMoves(undefined)} onComplete={() => { setMarkdownMoves(value => value === reviewMoves ? undefined : value); }} /></Suspense>}
@@ -293,7 +315,9 @@ async function bootstrap() {
       return;
     }
     if (nativeRole === "browser") {
-      removeNativeFileEvents.push(await listen("workbench:new-file", () => { void bufferDocumentPort.create().catch(cause => nativeError?.(cause)); }));
+      removeNativeFileEvents.push(await listen("workbench:new-file", () => {
+        if (!hasWorkbenchModal()) void bufferDocumentPort.create().catch(cause => nativeError?.(cause));
+      }));
       const applyPresence = (value: WorkbenchEditorPresence) => {
         if (!value || typeof value.present !== "boolean" || !Number.isSafeInteger(value.revision) || value.revision < editorPresenceRevision) return;
         editorPresenceRevision = value.revision; editorPresent = value.present; updateEditorPresence?.(value.present);

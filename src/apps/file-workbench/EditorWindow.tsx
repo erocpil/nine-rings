@@ -16,7 +16,7 @@ import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspa
 import { useEditorCommandShortcuts } from "../../hooks/useEditorCommandShortcuts";
 import { useWorkbenchAppearance } from "./Palette";
 import type { createWorkbenchHost } from "./host";
-import { installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision } from "./native-lifecycle";
+import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision } from "./native-lifecycle";
 import { editorSessionKey, editorWindowPort, readWorkbenchLinkOrigin, watchWorkbenchEditor, type WorkbenchEditorPort, type WorkbenchEditorState } from "./editor-window";
 import { containingDirectory, moveWorkbenchFilePreferences } from "./file-path-state";
 import { EDITOR_SETTINGS_EVENT, readWorkbenchEditorSettings } from "./editor-settings";
@@ -150,12 +150,17 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     return () => { live = false; dispose?.(); };
   }, [host.operations, port]);
   const report = (cause: unknown) => setError(String(cause));
+  const createDocument = useCallback(() => {
+    if (!closing.current && !tabClosing.current && !hasWorkbenchModal()) {
+      void bufferDocumentPort.create().catch(cause => setError(String(cause)));
+    }
+  }, []);
   useEffect(() => {
     let live = true, dispose: (() => void) | undefined;
-    void import("@tauri-apps/api/event").then(({ listen }) => listen("workbench:new-file", () => { void bufferDocumentPort.create().catch(cause => setError(String(cause))); }))
+    void import("@tauri-apps/api/event").then(({ listen }) => listen("workbench:new-file", createDocument))
       .then(stop => { if (live) dispose = stop; else stop(); }).catch(cause => setError(String(cause)));
     return () => { live = false; dispose?.(); };
-  }, []);
+  }, [createDocument]);
 
   useEffect(() => {
     let live = true, dispose: (() => void) | undefined;
@@ -331,7 +336,6 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       navigateLink(target.file, target);
     } finally { linkInFlight.current = false; }
   };
-  const createDocument = () => { if (!closing.current && !tabClosing.current) void bufferDocumentPort.create().catch(report); };
   const closeTabs = (ids: readonly string[]) => {
     if (closing.current || tabClosing.current || !ids.length) return;
     const job = { id: "", cancel: () => {} };

@@ -1,4 +1,9 @@
 import { createQuitConfirmation, QUIT_CONFIRMATION_MS } from "../../lib/quit-confirmation";
+export function hasWorkbenchModal() {
+  return Array.from(document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"]'))
+    .some(element => element.getClientRects().length > 0);
+}
+
 export type WorkbenchCloseDecision = "keep" | "discard";
 export type WorkbenchCloseRequest = (afterLeave?: (decision: WorkbenchCloseDecision) => void, allowDiscard?: boolean, reason?: "replace") => void;
 export interface WorkbenchCloseTransport {
