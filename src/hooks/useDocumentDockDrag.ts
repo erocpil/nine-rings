@@ -9,15 +9,22 @@ import {
   isDockPanel,
   type DockDrop,
   type DockPanel,
+  type DockTabPosition,
 } from "../lib/document-dock-layout";
 
 export const DOCUMENT_DOCK_HEADER =
   ".document-outline-header, .document-bookmark-header, .vr-panel > h3, .workbench-tree-heading";
 
-interface DockTarget {
+export interface DockPlacement {
   panel: DockPanel;
-  row: DockPanel;
   drop: DockDrop;
+  tabPosition?: DockTabPosition;
+}
+
+export interface DockTarget extends DockPlacement {
+  row: DockPanel;
+  bounds: DOMRect;
+  tabEdge?: number;
 }
 
 function dockTarget(
@@ -26,40 +33,63 @@ function dockTarget(
   x: number,
   y: number,
 ): DockTarget | null {
-  const row = document
-    .elementFromPoint(x, y)
-    ?.closest<HTMLElement>("[data-dock-target]");
+  const hit = document.elementFromPoint(x, y);
+  if (!hit || !root.contains(hit)) return null;
+  let row = hit.closest<HTMLElement>("[data-dock-target]");
+  if (!row && hit.closest(".document-panel-divider")) {
+    // A splitter belongs to the two panels beside it. Give the gap a
+    // destination as well, without accepting drops in the document itself.
+    row = Array.from(root.querySelectorAll<HTMLElement>("[data-dock-target]")).find(element => {
+      const bounds = element.getBoundingClientRect();
+      return bounds.height > 0 && x >= bounds.left && x <= bounds.right
+        && y >= bounds.bottom && y <= bounds.bottom + 10;
+    }) ?? null;
+    if (row) {
+      const bounds = row.getBoundingClientRect();
+      y = bounds.bottom;
+    }
+  }
   if (!row || !root.contains(row) || !isDockPanel(row.dataset.dockTarget))
     return null;
-  const rect = row.getBoundingClientRect();
-  const edge = Math.min(10, rect.height / 6);
+  const bounds = row.getBoundingClientRect();
+  const position = (y - bounds.top) / Math.max(1, bounds.height);
+  const edge = Math.min(8, bounds.height / 6);
   const header = row
     .querySelector<HTMLElement>(`.document-dock-tabs, ${DOCUMENT_DOCK_HEADER}`)
     ?.getBoundingClientRect();
   const drop =
-    y < rect.top + edge
+    y <= bounds.top + edge
       ? "before"
-      : y > rect.bottom - edge
+      : y >= bounds.bottom - edge
         ? "after"
         : header && y >= header.top && y <= header.bottom
           ? "tab"
-          : y < rect.top + rect.height / 2
+          : position < 1 / 3
             ? "before"
-            : "after";
+            : position > 2 / 3 ? "after" : "tab";
   const rowPanel = row.dataset.dockTarget;
-  if (rowPanel !== source) return { panel: rowPanel, row: rowPanel, drop };
+  const tab = drop === "tab" ? hit.closest<HTMLElement>("[data-dock-panel]") : null;
+  if (tab && row.contains(tab) && isDockPanel(tab.dataset.dockPanel)) {
+    if (tab.dataset.dockPanel === source) return null;
+    const tabBounds = tab.getBoundingClientRect();
+    const rightHalf = x > tabBounds.left + tabBounds.width / 2;
+    const tabPosition = rightHalf !== (getComputedStyle(tab).direction === "rtl") ? "after" : "before";
+    return { panel: tab.dataset.dockPanel, row: rowPanel, drop, bounds, tabPosition, tabEdge: rightHalf ? tabBounds.right : tabBounds.left };
+  }
+  if (rowPanel !== source) return { panel: rowPanel, row: rowPanel, drop, bounds };
   const peer = row.dataset.dockPeer;
   return drop !== "tab" && isDockPanel(peer)
-    ? { panel: peer, row: rowPanel, drop }
+    ? { panel: peer, row: rowPanel, drop, bounds }
     : null;
 }
 
 export function useDocumentDockDrag(
   root: RefObject<HTMLElement>,
   enabled: boolean,
-  movePanel: (source: DockPanel, target: DockTarget) => void,
+  movePanel: (source: DockPanel, target: DockPlacement) => void,
   onDragStart: () => void,
   scope?: RefObject<HTMLElement>,
+  canPlace?: (source: DockPanel, target: DockPlacement) => boolean,
 ) {
   const [target, setTarget] = useState<DockTarget | null>(null);
   const stop = useRef<() => void>();
@@ -68,15 +98,18 @@ export function useDocumentDockDrag(
   moveRef.current = movePanel;
   const dragStart = useRef(onDragStart);
   dragStart.current = onDragStart;
+  const canPlaceRef = useRef(canPlace);
+  canPlaceRef.current = canPlace;
 
   const begin = useCallback(
     (source: DockPanel, down: PointerEvent) => {
-      if (!enabled || down.button !== 0 || down.pointerType === "touch" || !(scope?.current ?? root.current))
+      if (!enabled || down.button !== 0 || down.ctrlKey || down.pointerType === "touch" || !(scope?.current ?? root.current))
         return;
       stop.current?.();
       clearClick.current?.();
       const pointer = down.pointerId;
       let dragging = false;
+      let point = down;
       const from = down.target instanceof Element ? down.target : null;
       const swallow = (click: MouseEvent) => {
         if (!click.detail) return;
@@ -97,7 +130,26 @@ export function useDocumentDockDrag(
       };
       const findTarget = (event: PointerEvent) => {
         const container = scope?.current ?? root.current;
-        return container && dockTarget(container, source, event.clientX, event.clientY);
+        if (!container) return null;
+        const found = dockTarget(container, source, event.clientX, event.clientY);
+        return found && canPlaceRef.current?.(source, found) !== false ? found : null;
+      };
+      const refreshTarget = () => {
+        if (!dragging) return;
+        const found = findTarget(point);
+        setTarget((current) =>
+          current?.row === found?.row &&
+          current?.panel === found?.panel &&
+          current?.drop === found?.drop &&
+          current?.tabPosition === found?.tabPosition &&
+          current?.tabEdge === found?.tabEdge &&
+          current?.bounds.x === found?.bounds.x &&
+          current?.bounds.y === found?.bounds.y &&
+          current?.bounds.width === found?.bounds.width &&
+          current?.bounds.height === found?.bounds.height
+            ? current
+            : found,
+        );
       };
       const move = (event: PointerEvent) => {
         if (event.pointerId !== pointer) return;
@@ -111,21 +163,18 @@ export function useDocumentDockDrag(
           return;
         if (!dragging) {
           dragStart.current();
+          document.documentElement.setAttribute("data-document-dock-dragging", "");
           clearClick.current = releaseClick;
           window.addEventListener("click", swallow, true);
           window.addEventListener("pointerdown", releaseClick, true);
           window.addEventListener("blur", releaseClick);
+          window.addEventListener("resize", refreshTarget);
+          window.addEventListener("scroll", refreshTarget, true);
         }
         dragging = true;
+        point = event;
         event.preventDefault();
-        const found = findTarget(event);
-        setTarget((current) =>
-          current?.row === found?.row &&
-          current?.panel === found?.panel &&
-          current?.drop === found?.drop
-            ? current
-            : found,
-        );
+        refreshTarget();
       };
       const finish = () => {
         window.removeEventListener("pointermove", move);
@@ -133,6 +182,9 @@ export function useDocumentDockDrag(
         window.removeEventListener("pointercancel", cancel);
         window.removeEventListener("keydown", key, true);
         window.removeEventListener("blur", finish);
+        window.removeEventListener("resize", refreshTarget);
+        window.removeEventListener("scroll", refreshTarget, true);
+        if (dragging) document.documentElement.removeAttribute("data-document-dock-dragging");
         setTarget(null);
         stop.current = undefined;
       };
@@ -165,7 +217,7 @@ export function useDocumentDockDrag(
       stop.current?.();
       clearClick.current?.();
     },
-    [enabled],
+    [enabled, scope],
   );
   return { begin, target };
 }

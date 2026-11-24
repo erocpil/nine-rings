@@ -8,9 +8,11 @@ import {
   type ReactNode,
 } from "react";
 import type { DesktopDocumentPanelController } from "../hooks/useDesktopDocumentPanels";
-import { DOCUMENT_DOCK_HEADER, useDocumentDockDrag } from "../hooks/useDocumentDockDrag";
-import { isDockPanel, moveDockPanel, type DockDrop, type DockPanel, type DocumentDockLayout } from "../lib/document-dock-layout";
+import { DOCUMENT_DOCK_HEADER, useDocumentDockDrag, type DockPlacement } from "../hooks/useDocumentDockDrag";
+import { isDockPanel, moveDockPanel, normalizeDocumentDock, type DockPanel, type DocumentDockLayout } from "../lib/document-dock-layout";
 import { CustomDocumentDock } from "./CustomDocumentDock";
+import { DocumentDockDropPreview } from "./DocumentDockDropPreview";
+import { NotesContextMenu, type NotesMenuTarget } from "./NotesContextMenu";
 import { saveWorkspaceLayout } from "../lib/workspace-layout";
 export function desktopPanelStyle(
   controller: DesktopDocumentPanelController,
@@ -66,6 +68,7 @@ export function DesktopDocumentPanels({
   const [matchesRatio, setMatchesRatio] = useState(controller.layout.matchesRatio);
   const [width, setWidth] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const [placementMenu, setPlacementMenu] = useState<{ source: DockPanel; target: NotesMenuTarget }>();
   useEffect(
     () => setRatio(controller.layout.panelRatio),
     [controller.layout.panelRatio],
@@ -137,19 +140,60 @@ export function DesktopDocumentPanels({
     if (showMatches) groups.push({ panels: ["matches"], active: "matches", weight: hasPinned ? controller.layout.matchesRatio : 1 });
     return { groups, closed: [] };
   };
-  const movePanel = (source: DockPanel, destination: { panel: DockPanel; drop: DockDrop }) => {
-    controller.dismiss();
-    controller.changeDock(current => {
-      let layout = current ?? legacyDock();
-      if (fileTree && (source === "files" || destination.panel === "files")
-        && !layout.groups.some(group => group.panels.includes("files"))) {
-        layout = { ...layout, groups: [...layout.groups, { panels: ["files"], active: "files", weight: 1 }] };
-      }
-      const next = moveDockPanel(layout, source, destination.panel, destination.drop);
-      return next === layout ? current : next;
-    });
+  const planMove = (current: DocumentDockLayout | undefined, source: DockPanel, destination: DockPlacement) => {
+    let layout = current ?? legacyDock();
+    if (fileTree && (source === "files" || destination.panel === "files")
+      && !layout.groups.some(group => group.panels.includes("files"))) {
+      layout = { ...layout, groups: [...layout.groups, { panels: ["files"], active: "files", weight: 1 }] };
+    }
+    const next = moveDockPanel(layout, source, destination.panel, destination.drop, destination.tabPosition);
+    return next === layout ? current : next;
   };
-  const { begin, target } = useDocumentDockDrag(root, controller.enabled, movePanel, controller.dismiss, fileTree?.scope);
+  const movePanel = (source: DockPanel, destination: DockPlacement) => {
+    controller.dismiss();
+    controller.changeDock(current => planMove(current, source, destination));
+  };
+  const canPlace = (source: DockPanel, destination: DockPlacement) => planMove(controller.dock, source, destination) !== controller.dock;
+  const { begin, target } = useDocumentDockDrag(root, controller.enabled, movePanel, () => {
+    setPlacementMenu(undefined);
+    controller.dismiss();
+  }, fileTree?.scope, canPlace);
+  const panelLabels = { outline: outlineLabel, bookmark: "书签", matches: "同词匹配", files: "文件树" };
+  const placementActions = (source: DockPanel) => {
+    const rows = (fileTree?.scope.current ?? root.current)?.querySelectorAll<HTMLElement>("[data-dock-target]") ?? [];
+    const actions = Array.from(rows).flatMap(row => {
+      if (!row.getClientRects().length) return [];
+      const panel = row.dataset.dockTarget === source ? row.dataset.dockPeer : row.dataset.dockTarget;
+      if (!isDockPanel(panel)) return [];
+      const label = panelLabels[panel];
+      const placements: Array<{ drop: DockPlacement["drop"]; label: string }> = [
+        { drop: "before", label: `停靠到「${label}」上方` },
+        { drop: "tab", label: `与「${label}」合并为标签` },
+        { drop: "after", label: `停靠到「${label}」下方` },
+      ];
+      return placements.filter(({ drop }) => canPlace(source, { panel, drop }))
+        .map(({ drop, label }) => ({ label, run: () => movePanel(source, { panel, drop }) }));
+    });
+    if (source === "files" && controller.fileTreeDocked) actions.unshift({
+      label: "文件树恢复独立侧栏",
+      run: () => controller.changeDock(layout => layout && normalizeDocumentDock({
+        groups: layout.groups.map(group => ({ ...group, panels: group.panels.filter(panel => panel !== "files") })),
+        closed: layout.closed.filter(panel => panel !== "files"),
+      })),
+    });
+    return actions;
+  };
+  const openPlacementMenu = (source: DockPanel, event: MouseEvent, trigger: HTMLElement) => {
+    if (!controller.enabled || !placementActions(source).length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const bounds = trigger.getBoundingClientRect();
+    const x = event.clientX || bounds.left;
+    const y = event.clientY || bounds.bottom;
+    setPlacementMenu({ source, target: { id: source, title: panelLabels[source], trigger, x, y } });
+  };
+  const openPlacementMenuRef = useRef(openPlacementMenu);
+  openPlacementMenuRef.current = openPlacementMenu;
   const { connectDockDrag } = controller;
   useLayoutEffect(() => {
     connectDockDrag(begin);
@@ -157,7 +201,7 @@ export function DesktopDocumentPanels({
   }, [begin, connectDockDrag]);
   useLayoutEffect(() => {
     if (!fileTree) return;
-    fileTree.connectDrag(event => begin("files", event));
+    fileTree.connectDrag(event => begin("files", event), (event, trigger) => openPlacementMenuRef.current("files", event, trigger));
     return () => fileTree.connectDrag();
   }, [begin, fileTree]);
   useLayoutEffect(() => {
@@ -276,6 +320,9 @@ export function DesktopDocumentPanels({
   };
   return (
     <>
+      {target && <DocumentDockDropPreview target={target} />}
+      {controller.enabled && placementMenu && <NotesContextMenu label="移动面板" target={placementMenu.target}
+        close={() => setPlacementMenu(undefined)} actions={placementActions(placementMenu.source)} />}
       {!controller.pinned("outline") && outline}
       {!controller.pinned("bookmark") && bookmark}
       {(hasPinned || showMatches || controller.fileTreeDocked) && (
@@ -290,6 +337,16 @@ export function DesktopDocumentPanels({
             if (!header || (button && !button.matches(".document-panel-title"))) return;
             const panel = header.closest<HTMLElement>("[data-panel]")?.dataset.panel;
             if (isDockPanel(panel)) begin(panel, event.nativeEvent);
+          }}
+          onContextMenu={event => {
+            if (!(event.target instanceof Element)) return;
+            const tab = event.target.closest<HTMLElement>(".document-dock-tabs [data-dock-panel]");
+            const header = event.target.closest<HTMLElement>(DOCUMENT_DOCK_HEADER);
+            const button = event.target.closest("button, input, select, textarea");
+            if (!tab && (!header || (button && !button.matches(".document-panel-title")))) return;
+            const panel = tab?.dataset.dockPanel ?? header?.closest<HTMLElement>("[data-panel]")?.dataset.panel;
+            const trigger = tab ?? header?.querySelector<HTMLElement>(".document-panel-title") ?? header;
+            if (trigger && isDockPanel(panel)) openPlacementMenu(panel, event.nativeEvent, trigger);
           }}
           onKeyDown={event => {
             if (!event.altKey || !(event.target instanceof HTMLElement)) return;
@@ -326,7 +383,7 @@ export function DesktopDocumentPanels({
           {controller.dock ? <CustomDocumentDock
             controller={controller} layout={controller.dock}
             panels={{ outline: first, bookmark: second, matches: showMatches, files: controller.fileTreeDocked && fileTree && <div className="workbench-docked-tree" ref={fileTree.mount} /> }}
-            labels={{ outline: outlineLabel, bookmark: "书签", matches: "同词匹配", files: "文件树" }}
+            labels={panelLabels}
             hint={hint}
           /> : <>
           {hasPinned && <div

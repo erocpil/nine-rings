@@ -715,24 +715,54 @@
 .document-dock-tabs > button,
 [data-dock-target] :is(.document-outline-header-primary, .document-panel-title) { cursor: grab; }
 [data-dock-target] { position: relative; }
-[data-dock-drop]::after {
-  position: absolute;
-  inset-inline: 2px;
-  z-index: 4;
+html[data-document-dock-dragging],
+html[data-document-dock-dragging] * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+.document-dock-drop-preview {
+  position: fixed;
+  z-index: 1100;
   pointer-events: none;
-  content: "";
+  overflow: hidden;
+  --dock-guide-accent: var(--accent, Highlight);
 }
-[data-dock-drop="before"]::after,
-[data-dock-drop="after"]::after {
-  height: 3px;
-  background: var(--accent, var(--text));
+.document-dock-drop-surface {
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--dock-guide-accent);
+  background: color-mix(in srgb, var(--dock-guide-accent) 18%, transparent);
 }
-[data-dock-drop="before"]::after { top: 0; }
-[data-dock-drop="after"]::after { bottom: 0; }
-[data-dock-drop="tab"]::after {
-  inset-block: 0;
-  border: 2px solid var(--accent, var(--text));
+.document-dock-drop-preview[data-placement="before"] > .document-dock-drop-surface { bottom: 50%; }
+.document-dock-drop-preview[data-placement="after"] > .document-dock-drop-surface { top: 50%; }
+.document-dock-tab-insertion {
+  position: absolute;
+  inset-block-start: 0;
+  width: 3px;
+  height: 28px;
+  background: var(--dock-guide-accent);
 }
+.document-dock-drop-label {
+  position: absolute;
+  left: 50%;
+  top: var(--guide-y);
+  max-width: calc(100% - 8px);
+  transform: translate(-50%, -50%);
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text, CanvasText);
+  background: var(--surface, var(--bg, Canvas));
+  font: 12px/1.45 system-ui, sans-serif;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.document-dock-drop-label[data-zone="before"] { --guide-y: 22%; }
+.document-dock-drop-label[data-zone="tab"] { --guide-y: 50%; }
+.document-dock-drop-label[data-zone="after"] { --guide-y: 78%; }
+.document-dock-drop-label[data-selected] { border-color: var(--dock-guide-accent); font-weight: 650; }
+.document-dock-drop-label[data-compact] { top: 50%; }
 .document-dock-reset {
   align-self: flex-end;
   flex: 0 0 auto;

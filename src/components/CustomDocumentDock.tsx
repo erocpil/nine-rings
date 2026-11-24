@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  moveDockPanel,
   type DocumentDockLayout,
   type DockPanel,
   visibleDockGroups,
@@ -83,7 +84,7 @@ export function CustomDocumentDock({
         const total = next ? group.weight + next.weight : 1;
         const ratio = group.weight / total;
         return (
-          <Fragment key={layout.groups[group.index].panels[0]}>
+          <Fragment key={[...layout.groups[group.index].panels].sort().join(",")}>
             <section
               className="document-dock-group"
               data-dock-target={group.active}
@@ -106,7 +107,7 @@ export function CustomDocumentDock({
                       id={prefix + "-tab-" + panel}
                       role="tab"
                       data-dock-panel={panel}
-                      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+Enter"
+                      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+Enter Alt+Shift+ArrowLeft Alt+Shift+ArrowRight"
                       aria-selected={group.active === panel}
                       aria-controls={prefix + "-panel-" + panel}
                       tabIndex={group.active === panel ? 0 : -1}
@@ -116,6 +117,14 @@ export function CustomDocumentDock({
                       }
                       onClick={() => controller.showDockPanel(panel)}
                       onKeyDown={(event) => {
+                        if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          const after = event.key === "ArrowRight";
+                          const neighbor = group.panels[tabIndex + (after ? 1 : -1)];
+                          if (neighbor) controller.changeDock(current => current && moveDockPanel(current, panel, neighbor, "tab", after ? "after" : "before"));
+                          return;
+                        }
                         const last = group.panels.length - 1;
                         const target =
                           event.key === "Home"
@@ -129,10 +138,10 @@ export function CustomDocumentDock({
                                   : -1;
                         if (target < 0) return;
                         event.preventDefault();
-                        const panel = group.panels[target];
-                        if (controller.showDockPanel(panel))
+                        const nextPanel = group.panels[target];
+                        if (controller.showDockPanel(nextPanel))
                           document
-                            .getElementById(prefix + "-tab-" + panel)
+                            .getElementById(prefix + "-tab-" + nextPanel)
                             ?.focus();
                       }}
                     >

@@ -70,6 +70,9 @@ export async function dragDockPanel(
   await page.mouse.down();
   await page.mouse.move(to.x + to.width / 2, y, { steps: 12 });
   await expect(target).toHaveAttribute("data-dock-drop", drop);
+  const preview = page.locator(".document-dock-drop-preview");
+  await expect(preview).toHaveAttribute("data-placement", drop);
   if (cancel) await page.keyboard.press("Escape");
   await page.mouse.up();
+  await expect(preview).toHaveCount(0);
 }

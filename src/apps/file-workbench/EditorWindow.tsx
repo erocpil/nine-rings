@@ -72,8 +72,10 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
     return element;
   });
   const beginTreeDockDrag = useRef<(event: PointerEvent) => void>();
-  const connectTreeDockDrag = useCallback((begin?: (event: PointerEvent) => void) => {
+  const openTreeDockMenu = useRef<(event: MouseEvent, trigger: HTMLElement) => void>();
+  const connectTreeDockDrag = useCallback((begin?: (event: PointerEvent) => void, openMenu?: (event: MouseEvent, trigger: HTMLElement) => void) => {
     beginTreeDockDrag.current = begin;
+    openTreeDockMenu.current = openMenu;
   }, []);
   const fileTreeDock = useMemo(() => ({
     visible: treeLayout.visible,
@@ -344,10 +346,14 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
           showTree(false);
           treeToggle.current?.focus();
         }}>
-        <div className="workbench-tree-heading" onPointerDown={event => {
-          if (event.target instanceof Element && !event.target.closest("button")) beginTreeDockDrag.current?.(event.nativeEvent);
-        }}>
-          <strong>文件树</strong>
+        <div className="workbench-tree-heading"
+          onPointerDown={event => {
+            if (event.target instanceof Element && !event.target.closest("button")) beginTreeDockDrag.current?.(event.nativeEvent);
+          }}
+          onContextMenu={event => {
+            if (event.target instanceof Element && !event.target.closest("button")) openTreeDockMenu.current?.(event.nativeEvent, event.currentTarget.querySelector("strong") ?? event.currentTarget);
+          }}>
+          <strong tabIndex={mobile ? undefined : 0} title={mobile ? undefined : "拖动调整位置，右键选择停靠方式"}>文件树</strong>
           <button type="button" className="btn-icon" aria-label="在文件树中显示当前文件" title="在文件树中显示当前文件" disabled={!activeFile || activeFile.file.untitled} onClick={() => { void revealInTree().catch(report); }}><ToolbarIcon name="focus" /></button>
         </div>
         <EditorDirectoryTree active={treeLayout.visible} settings={settings} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />

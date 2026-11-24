@@ -3258,7 +3258,7 @@ test("Editor 文件树两级显示随标签更新，按需浏览复用同目录�
   expect((await directoryReads()).filter(read => read.node === parent)).toEqual(beforeReveal);
 });
 
-test("Editor 文件树可与固定面板分组和拆分，切换模式和重启后恢复布局", async ({ page }) => {
+test("Editor 文件树可与固定面板分组和拆分，切换模式和重启后恢复布局", async ({ page }, testInfo) => {
   await setupIndependentEditor(page, { "alpha.c": "int value;\nint read(void) { return value; }\n", "guide.md": "# Guide\n\nChapter.\n" });
   const tree = page.getByRole("complementary", { name: "文件树", exact: true });
   const dock = page.getByRole("complementary", { name: "固定阅读面板", exact: true });
@@ -3272,7 +3272,32 @@ test("Editor 文件树可与固定面板分组和拆分，切换模式和重启�
   await expect(guide).toBeVisible();
   await page.getByRole("button", { name: "源码符号", exact: true }).click();
   const outline = dock.locator('[data-dock-target="outline"]');
-  await dragDockPanel(page, tree.locator(".workbench-tree-heading strong"), outline, "tab", true);
+  const treeHeader = tree.locator(".workbench-tree-heading strong");
+  const from = (await treeHeader.boundingBox())!;
+  const target = (await outline.boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 });
+  const preview = page.locator(".document-dock-drop-preview");
+  await expect(preview).toHaveAttribute("data-placement", "tab");
+  await expect(preview.locator("[data-selected]")).toHaveText("合并为标签");
+  await expect(preview.locator(".document-dock-drop-label")).toHaveCount(3);
+  for (const palette of ["light", "dark"]) {
+    await page.evaluate(palette => { document.documentElement.dataset.workbenchPalette = palette; }, palette);
+    await page.screenshot({ path: testInfo.outputPath(`dock-placement-${palette}.png`) });
+  }
+  const editorBounds = (await page.locator(".cm-content:visible").boundingBox())!;
+  await page.mouse.move(editorBounds.x + editorBounds.width / 2, target.y + target.height / 2, { steps: 8 });
+  await expect(preview).toHaveCount(0);
+  await page.mouse.up();
+  await expect(dock.getByRole("tab", { name: "文件树" })).toHaveCount(0);
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 });
+  await expect(preview).toHaveAttribute("data-placement", "tab");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(preview).toHaveCount(0);
   await expect(dock.getByRole("tab", { name: "文件树" })).toHaveCount(0);
   await dragDockPanel(page, page.getByRole("button", { name: "源码符号", exact: true }), page.locator(".workbench-editor-tree"), "tab");
   const treeTab = dock.getByRole("tab", { name: "文件树", exact: true });
@@ -3280,9 +3305,36 @@ test("Editor 文件树可与固定面板分组和拆分，切换模式和重启�
   await expect(treeTab).toHaveAttribute("aria-selected", "true");
   await expect(dock.getByRole("complementary", { name: "文件树", exact: true })).toBeVisible();
   await expect(guide).toBeVisible();
+  const groupTabs = groups.first().getByRole("tab");
+  await expect(groupTabs).toHaveText(["文件树", "源码符号"]);
+  const fileTabBounds = (await treeTab.boundingBox())!;
+  const outlineTabBounds = (await dock.getByRole("tab", { name: "源码符号", exact: true }).boundingBox())!;
+  await page.mouse.move(fileTabBounds.x + fileTabBounds.width / 2, fileTabBounds.y + fileTabBounds.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(outlineTabBounds.x + outlineTabBounds.width * 0.8, outlineTabBounds.y + outlineTabBounds.height / 2, { steps: 12 });
+  await expect(preview.locator("[data-selected]")).toHaveText("插入到标签后");
+  await expect(preview.locator(".document-dock-tab-insertion")).toBeVisible();
+  await page.mouse.up();
+  await expect(groupTabs).toHaveText(["源码符号", "文件树"]);
+  await expect(treeTab).toHaveAttribute("aria-selected", "true");
+  await treeTab.press("Alt+Shift+ArrowLeft");
+  await expect(groupTabs).toHaveText(["文件树", "源码符号"]);
+  await treeTab.press("Alt+Shift+ArrowRight");
+  await expect(groupTabs).toHaveText(["源码符号", "文件树"]);
+  await expect(guide).toBeVisible();
   await expect(page.getByRole("separator", { name: "文件树宽度" })).toHaveCount(0);
   await dragDockPanel(page, page.getByRole("button", { name: "书签", exact: true }), groups.first(), "after");
   await expect(groups.nth(1)).toHaveAttribute("data-dock-target", "bookmark");
+  const gapSource = (await treeTab.boundingBox())!;
+  const gap = (await dock.getByRole("separator", { name: "调整固定面板高度", exact: true }).boundingBox())!;
+  await page.mouse.move(gapSource.x + gapSource.width / 2, gapSource.y + gapSource.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(gap.x + gap.width / 2, gap.y + gap.height / 2, { steps: 12 });
+  await expect(preview).toHaveAttribute("data-placement", "after");
+  await page.mouse.up();
+  await expect(groups.nth(1)).toHaveAttribute("data-dock-target", "files");
+  await dragDockPanel(page, treeHeader, groups.first(), "tab");
+  await expect(treeTab).toHaveAttribute("aria-selected", "true");
   await dragDockPanel(page, page.getByRole("button", { name: "同词匹配", exact: true }), groups.nth(1), "tab");
   await expect(dock.getByRole("tab", { name: "同词匹配", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(dock.getByRole("complementary", { name: "本地文件同词匹配" })).toBeVisible();
@@ -3304,6 +3356,11 @@ test("Editor 文件树可与固定面板分组和拆分，切换模式和重启�
   await page.reload();
   await expect(treeTab).toHaveAttribute("aria-selected", "true");
   await expect(dock).toHaveClass(new RegExp(`dock-${side}`));
+  await expect(guide).toHaveAttribute("aria-current", "true");
+  await treeTab.click({ button: "right" });
+  await page.getByRole("menu", { name: "移动面板", exact: true }).getByRole("menuitem", { name: "文件树恢复独立侧栏" }).click();
+  await expect(dock.getByRole("tab", { name: "文件树", exact: true })).toHaveCount(0);
+  await expect(page.locator(".workbench-editor-tree").getByRole("complementary", { name: "文件树", exact: true })).toBeVisible();
   await expect(guide).toHaveAttribute("aria-current", "true");
   await page.setViewportSize({ width: 640, height: 780 });
   await expect(dock).toBeHidden();

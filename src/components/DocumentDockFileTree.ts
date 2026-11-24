@@ -5,7 +5,7 @@ export interface DocumentDockFileTree {
   visible: boolean;
   scope: RefObject<HTMLElement>;
   mount(node: HTMLDivElement | null): void;
-  connectDrag(begin?: (event: PointerEvent) => void): void;
+  connectDrag(begin?: (event: PointerEvent) => void, openMenu?: (event: MouseEvent, trigger: HTMLElement) => void): void;
   showDropTarget(drop?: DockDrop): void;
 }
 

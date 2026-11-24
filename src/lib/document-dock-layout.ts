@@ -1,5 +1,6 @@
 export type DockPanel = "outline" | "bookmark" | "matches" | "files";
 export type DockDrop = "before" | "tab" | "after";
+export type DockTabPosition = "before" | "after";
 
 export interface DockGroup {
   panels: DockPanel[];
@@ -91,6 +92,7 @@ export function moveDockPanel(
   panel: DockPanel,
   target: DockPanel,
   drop: DockDrop,
+  tabPosition?: DockTabPosition,
 ): DocumentDockLayout {
   const destination = layout.groups.find((group) =>
     group.panels.includes(target),
@@ -98,7 +100,7 @@ export function moveDockPanel(
   if (
     !destination ||
     panel === target ||
-    (drop === "tab" && destination.panels.includes(panel))
+    (drop === "tab" && !tabPosition && destination.panels.includes(panel))
   )
     return layout;
   const removed = layout.groups.find((group) => group.panels.includes(panel));
@@ -111,13 +113,18 @@ export function moveDockPanel(
       active: panels.includes(group.active) ? group.active : panels[0],
     };
     if (group !== destination) return [next];
-    if (drop === "tab")
-      return [{ ...next, panels: [...panels, panel], active: panel }];
+    if (drop === "tab") {
+      const index = tabPosition ? panels.indexOf(target) + Number(tabPosition === "after") : panels.length;
+      const ordered = [...panels.slice(0, index), panel, ...panels.slice(index)];
+      return [{ ...next, panels: ordered, active: panel }];
+    }
     const weight =
       removed?.panels.length === 1 ? removed.weight : next.weight / 2;
     if (removed?.panels.length !== 1) next.weight = weight;
     const added = { panels: [panel], active: panel, weight };
     return drop === "before" ? [added, next] : [next, added];
   });
+  if (drop === "tab" && removed === destination && !layout.closed.includes(panel)
+    && groups[layout.groups.indexOf(destination)].panels.every((item, index) => destination.panels[index] === item)) return layout;
   return { groups, closed: layout.closed.filter((item) => item !== panel) };
 }
