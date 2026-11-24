@@ -3257,6 +3257,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
         if (command === "local_files_list") {
           fixture.directoryReads.push({ node: args.node, offset: args.offset ?? 0 });
           const prefix = args.node ? `${args.node}/` : "";
+          if (args.node && !Object.keys(sources).some(path => path.startsWith(prefix))) throw new Error("找不到目录");
           const children = new Map<string, { id: string; name: string; directory: boolean; size: number }>();
           for (const path of Object.keys(sources).filter(path => path.startsWith(prefix))) {
             const [name, rest] = path.slice(prefix.length).split("/");
@@ -3500,16 +3501,16 @@ test("Editor 文件树右键菜单按文件、目录和空白处提供操作", a
   await expect(page.getByRole("heading", { name: "Guide" })).toBeVisible();
 });
 
-test("Editor 文件树目录首行可双击返回上一级", async ({ page }) => {
+test("Editor 只在单目录视图显示上一级，并可编辑路径进入已授权目录", async ({ page }) => {
   await setupIndependentEditor(page, { "docs/sub/leaf.txt": "leaf", "docs/peer.txt": "peer" }, "docs/sub/leaf.txt", {}, false, 50);
   await page.getByRole("button", { name: "文件树", exact: true }).click();
   const tree = page.getByRole("complementary", { name: "文件树" });
   const sub = tree.getByRole("button", { name: "sub", exact: true });
-  const inlineUp = sub.locator("..").locator(":scope > ul > li").first().getByRole("button", { name: ".. 返回上一级", exact: true });
-  await expect(inlineUp).toHaveText("..");
-  await inlineUp.dblclick();
-  await expect(sub).toHaveAttribute("aria-expanded", "false");
-  await expect(tree.getByRole("button", { name: "docs", exact: true })).toBeFocused();
+  await expect(sub).toHaveAttribute("aria-expanded", "true");
+  await tree.getByRole("button", { name: "折叠所有目录" }).click();
+  await tree.getByRole("button", { name: "展开所有目录" }).click();
+  await expect(tree.getByRole("button", { name: "leaf.txt", exact: true })).toBeVisible();
+  await expect(tree.getByRole("button", { name: ".. 返回上一级", exact: true })).toHaveCount(0);
 
   await tree.getByRole("button", { name: "浏览此目录", exact: true }).click();
   const scoped = tree.getByRole("list", { name: "此目录内容" });
@@ -3520,6 +3521,32 @@ test("Editor 文件树目录首行可双击返回上一级", async ({ page }) =>
   await up.dblclick();
   await expect(scoped.getByRole("button", { name: "docs", exact: true })).toBeVisible();
   await expect(scoped.getByRole("button", { name: ".. 返回上一级", exact: true })).toHaveCount(0);
+
+  const path = tree.getByRole("textbox", { name: "文件树目录路径", exact: true });
+  await tree.getByRole("button", { name: "目录路径：Root，点击编辑", exact: true }).click();
+  await expect(path).toBeFocused();
+  await path.fill("docs/peer.txt");
+  await path.press("Enter");
+  await expect(tree.getByRole("alert")).toContainText("找不到目录");
+  await expect(scoped.getByRole("button", { name: "docs", exact: true })).toBeVisible();
+  await path.fill("/outside");
+  await path.press("Enter");
+  await expect(tree.getByRole("alert")).toContainText("不在已授权目录内");
+  await path.press("Escape");
+  await expect(tree.getByRole("button", { name: "目录路径：Root，点击编辑", exact: true })).toBeFocused();
+  await tree.getByRole("button", { name: "目录路径：Root，点击编辑", exact: true }).click();
+  await path.fill("docs");
+  await path.press("Enter");
+  const docs = tree.getByRole("button", { name: "目录路径：docs，点击编辑", exact: true });
+  await expect(docs).toBeFocused();
+  await expect(docs).toHaveAttribute("title", "/root/docs");
+  await expect(scoped.getByRole("button", { name: "peer.txt", exact: true })).toBeVisible();
+  await docs.click();
+  await path.fill("/root/docs/sub");
+  await path.press("Enter");
+  await expect(scoped.getByRole("button", { name: "leaf.txt", exact: true })).toBeVisible();
+  await expect(path).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "docs/sub/leaf.txt", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
 test("Editor 渲染代码块的复制按钮在行号开关左边并复制原文", async ({ page }) => {
@@ -3612,6 +3639,10 @@ test("Editor 文件树按视图过滤名称并保留各自的条件", async ({ p
   await tree.getByRole("button", { name: "浏览此目录", exact: true }).click();
   const scoped = tree.getByRole("list", { name: "此目录内容", exact: true });
   const directoryFilter = tree.getByRole("searchbox", { name: "过滤此目录", exact: true });
+  const filterButton = tree.getByRole("button", { name: "过滤此目录", exact: true });
+  await expect(directoryFilter).toHaveCount(0);
+  await filterButton.click();
+  await expect(directoryFilter).toBeFocused();
   await expect(directoryFilter).toHaveValue("");
   await expect(scoped.getByRole("button", { name: "misc", exact: true })).toBeVisible();
   await page.evaluate(() => { (window as any).__editorFixture.directoryReads.length = 0; });
@@ -3621,6 +3652,11 @@ test("Editor 文件树按视图过滤名称并保留各自的条件", async ({ p
   await expect(scoped.getByRole("button", { name: "report-folder", exact: true })).toBeVisible();
   await expect(scoped.getByRole("button", { name: "deep-report.txt", exact: true })).toHaveCount(0);
   await expect(scoped.getByRole("button", { name: ".. 返回上一级", exact: true })).toBeVisible();
+  await filterButton.click();
+  await expect(directoryFilter).toHaveCount(0);
+  await expect(filterButton).toHaveAttribute("aria-pressed", "true");
+  await expect(scoped.getByRole("button", { name: "misc", exact: true })).toHaveCount(0);
+  await filterButton.click();
   expect(await page.evaluate(() => (window as any).__editorFixture.directoryReads.map((read: { node: string }) => read.node))).toEqual(["docs"]);
   const back = tree.getByRole("button", { name: "返回完整文件树", exact: true });
   await page.mouse.move(1000, 5);
@@ -3631,7 +3667,9 @@ test("Editor 文件树按视图过滤名称并保留各自的条件", async ({ p
   await expect(full.getByRole("button", { name: "global.txt", exact: true })).toBeVisible();
   await tree.getByRole("button", { name: "浏览此目录", exact: true }).click();
   await expect(directoryFilter).toHaveValue("REPORT");
-  await directoryFilter.fill("");
+  await directoryFilter.press("Escape");
+  await expect(directoryFilter).toHaveCount(0);
+  await expect(filterButton).toBeFocused();
   await expect(scoped.getByRole("button", { name: "misc", exact: true })).toBeVisible();
 });
 

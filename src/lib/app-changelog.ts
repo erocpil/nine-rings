@@ -1,6 +1,11 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-11-25",
+    title: "File Workbench 文件树导航",
+    changes: ["Editor 单目录视图可展开名称筛选，点击目录名可输入路径；完整文件树通过父目录行收起分支。"],
+  },
+  {
     date: "2026-11-24",
     title: "File Workbench 用户手册与磁盘变更提醒",
     changes: [
