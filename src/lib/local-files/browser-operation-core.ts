@@ -107,7 +107,7 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
             progress.completed++; emit({ node, targetName, status: "completed" }); break;
           } catch (error) {
             if (confirmed || /MOVE_(?:COPY|RELOCATION)_PUBLISHED/.test(String(error))) throw error;
-            if (/^(?:Error: )?(?:PATH_(?:IN_USE|BUSY)|MOVE_RELOCATION_NOT_WRITTEN):/.test(String(error))) { attempted = false; throw error; }
+            if (/^(?:Error: )?(?:PATH_(?:IN_USE|BUSY)|MOVE_RELOCATION_NOT_WRITTEN|READ_ONLY):/.test(String(error))) { attempted = false; throw error; }
             if (!/TARGET_EXISTS|目标名称已存在/.test(String(error))) throw error;
             attempted = false; // Explicit no-overwrite conflict: nothing was written.
             if (signal.aborted) { emit({ node, targetName, status: "pending" }); return { ...progress, cancelled: true }; }

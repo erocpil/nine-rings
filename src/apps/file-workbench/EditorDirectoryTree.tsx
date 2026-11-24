@@ -2,17 +2,23 @@ import { createPortal } from "react-dom";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { FileEntryIcon } from "../../components/FileEntryIcon";
 import { NotesContextMenu, type NotesMenuTarget } from "../../components/NotesContextMenu";
+import { FileBrowserOperationDialog } from "../../components/FileBrowserOperationDialog";
+import { FileBrowserQueueDialog } from "../../components/FileBrowserQueueDialog";
 import { ParentDirectoryButton } from "../../components/ParentDirectoryButton";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { useLocalFileTree } from "../../hooks/useLocalFileTree";
 import { useTransientMessage } from "../../hooks/useTransientMessage";
 import { copyToClipboard } from "../../lib/clipboard";
+import { isLocalFileReadOnly, isLocalFileTreeReadOnly, setLocalFileReadOnly } from "../../lib/local-files/access";
+import type { BrowserOperation } from "../../lib/local-files/browser-operation-contract";
 import { browserFullPath } from "../../lib/local-files/browser-preferences";
-import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
+import { browserLocation, emptyBrowserPane, moveBrowserHistory, navigateBrowserPane, reconcileBrowserPaneMutation, type BrowserPaneState } from "../../lib/local-files/browser-state";
+import type { BrowserSettingsStore, BrowserWorkspaceHost } from "../../lib/local-files/browser-workspace-contract";
 import { localFileLinkLabel, type FileNode, type FileRoot } from "../../lib/local-files/file-model";
 import { localFileService } from "../../lib/local-files/service";
 import { appendLocalFileNodes, localFileListKey, visibleLocalFileDirectories, type ListedFilePage, type LocalFileListOptions } from "../../lib/local-files/tree";
 import { EditorTreeDirectoryPath } from "./EditorTreeDirectoryPath";
+import { EditorTreeMoveDialog } from "./EditorTreeMoveDialog";
 
 export type TreeLocation = { rootId: string; node: string };
 type TreeMenuEntry = { rootId: string; item: FileNode; inlineDirectory?: boolean };
@@ -43,10 +49,11 @@ function readExtents(settings: BrowserSettingsStore) {
   return result;
 }
 
-export function EditorDirectoryTree({ active, locating, settings, selection, directoryPath, reveal, headingActions, onOpen, onShowBrowser }: {
+export function EditorDirectoryTree({ active, locating, settings, workspace, selection, directoryPath, reveal, headingActions, onOpen, onShowBrowser }: {
   active: boolean;
   locating: boolean;
   settings: BrowserSettingsStore;
+  workspace: BrowserWorkspaceHost;
   selection?: TreeLocation;
   directoryPath?: string;
   headingActions?: HTMLElement | null;
@@ -57,6 +64,7 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
   const [roots, setRoots] = useState<FileRoot[]>([]);
   const [ready, setReady] = useState(false);
   const [rootRefresh, setRootRefresh] = useState(0);
+  const [listingRefresh, setListingRefresh] = useState(0);
   const expandRequest = useRef<AbortController>();
   const [expanding, setExpanding] = useState(false);
   const [expanded, setExpanded] = useState(() => readExpanded(settings));
@@ -77,9 +85,11 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
   const [opening, setOpening] = useState(false);
   const openingRef = useRef(false);
   const [revealTarget, setRevealTarget] = useState<{ path: string; focus: boolean }>();
-  const [browsing, setBrowsing] = useState<TreeLocation & { anchor?: string }>();
+  const [browsing, setBrowsing] = useState<{ anchor?: string; pane: BrowserPaneState }>();
   const [browsedPath, setBrowsedPath] = useState<{ key: string; path: string }>();
   const [menu, setMenu] = useState<{ target: NotesMenuTarget; entry?: TreeMenuEntry; path?: string }>();
+  const [operation, setOperation] = useState<BrowserOperation>();
+  const [queueOpen, setQueueOpen] = useState(false);
   const { message, showMessage } = useTransientMessage();
   const closeMenu = useCallback(() => setMenu(undefined), []);
   const listId = useId();
@@ -92,7 +102,9 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
   const lastSeparator = currentFile?.node.lastIndexOf("/") ?? -1;
   const parentNode = currentFile?.node.slice(0, Math.max(0, lastSeparator)) ?? "";
   const parentKey = currentFile && directoryKey(currentFile.rootId, parentNode);
-  const browsed = browsing && browsing.anchor === parentKey && (!ready || rootIds.has(browsing.rootId)) ? browsing : undefined;
+  const pane = browsing?.anchor === parentKey ? browsing?.pane : undefined;
+  const scopeLocation = pane && browserLocation(pane);
+  const browsed = scopeLocation && (!ready || rootIds.has(scopeLocation.rootId)) ? scopeLocation : undefined;
   const browsedKey = browsed && directoryKey(browsed.rootId, browsed.node);
   const mode = browsed ? "directory" : "tree";
   const query = queries[mode];
@@ -147,6 +159,26 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
   }, [active, browsed, browsedKey, parentKey]);
 
   useEffect(() => { closeMenu(); }, [active, browsedKey, closeMenu, locating]);
+  useEffect(() => workspace.subscribeMutations(change => {
+    setBrowsing(current => {
+      if (!current || change.kind === "refresh") return current;
+      const location = browserLocation(current.pane);
+      let pane = reconcileBrowserPaneMutation(current.pane, change);
+      if (change.kind === "trash" && location?.rootId === change.rootId &&
+        (location.node === change.node || location.node.startsWith(`${change.node}/`))) {
+        pane = navigateBrowserPane(pane, change.rootId, change.node.split("/").slice(0, -1).join("/"));
+      }
+      return { ...current, pane };
+    });
+    setFailures({});
+    setListingRefresh(value => value + 1);
+  }), [workspace]);
+  const seenListingRefresh = useRef(0);
+  useEffect(() => {
+    if (!active || seenListingRefresh.current === listingRefresh) return;
+    seenListingRefresh.current = listingRefresh;
+    void reload().catch(cause => setError(String(cause)));
+  }, [active, listingRefresh, reload]);
 
   useEffect(() => {
     if (!active) return;
@@ -397,7 +429,10 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
   };
 
   const browseDirectory = (rootId: string, node: string) => {
-    setBrowsing({ anchor: parentKey, rootId, node });
+    setBrowsing(current => {
+      const pane = current?.anchor === parentKey ? current?.pane : undefined;
+      return { anchor: parentKey, pane: navigateBrowserPane(pane ?? emptyBrowserPane(), rootId, node) };
+    });
     const suffix = `\0${directoryKey(rootId, node)}`;
     setFailures(previous => {
       const tokens = Object.keys(previous).filter(token => token.endsWith(suffix));
@@ -407,6 +442,10 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
       return next;
     });
   };
+  const moveDirectoryHistory = (direction: -1 | 1) => setBrowsing(current => {
+    if (!current || current.anchor !== parentKey) return current;
+    return { ...current, pane: moveBrowserHistory(current.pane, direction) };
+  });
   const navigateDirectoryPath = async ({ rootId, node }: TreeLocation, signal: AbortSignal) => {
     const key = directoryKey(rootId, node);
     const page = { ...await localFileService.list(rootId, node, 0, options), listingKey };
@@ -432,6 +471,11 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
     void copyToClipboard(value, { reportFailure: true }).then(() => showMessage(`已复制${label}`)).catch(cause => showMessage(`复制失败：${String(cause)}`));
   };
   const openMenu = (trigger: HTMLElement, entry?: TreeMenuEntry, point?: { x: number; y: number }) => {
+    const selected = window.getSelection();
+    const tree = trigger.closest(".workbench-tree-panel");
+    if (tree && selected?.anchorNode && selected.focusNode && tree.contains(selected.anchorNode) && tree.contains(selected.focusNode)) {
+      selected.removeAllRanges();
+    }
     const bounds = trigger.getBoundingClientRect();
     const title = entry?.item.name ?? "文件树";
     const target = { id: entry ? directoryKey(entry.rootId, entry.item.id) : "tree", title, x: point?.x ?? bounds.left, y: point?.y ?? bounds.bottom, trigger };
@@ -506,9 +550,27 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
   };
 
   const entry = menu?.entry;
+  const locked = entry && isLocalFileReadOnly(entry.rootId, entry.item.id);
+  const writable = entry && workspace.canWrite(entry.rootId) && !locked && !entry.item.link;
+  const canRelocate = writable && entry && !isLocalFileTreeReadOnly(entry.rootId, entry.item.id);
+  const startOperation = (kind: BrowserOperation["kind"], { rootId, item }: TreeMenuEntry) => {
+    const rootName = roots.find(root => root.id === rootId)?.name ?? rootId;
+    const creating = kind === "directory" || kind === "file";
+    const parent = creating ? item.id : item.id.split("/").slice(0, -1).join("/");
+    setOperation({ kind, parent, rootId, rootName, nodes: creating ? [] : [item.id], targetRootId: rootId, targetRootName: rootName, targetParent: parent });
+  };
+  const confirmOperation = (operation: BrowserOperation, name: string) => {
+    workspace.queue.enqueue(operation, name);
+    setOperation(undefined);
+    setQueueOpen(true);
+    setRootRefresh(current => current + 1);
+  };
   const menuKey = entry && directoryKey(entry.rootId, entry.item.id);
   const directoryAction = browsed ? "返回完整文件树" : "浏览此目录";
-  return <div className="workbench-tree-body" tabIndex={-1} onContextMenu={event => {
+  return <div className="workbench-tree-body" tabIndex={-1} onMouseDown={event => {
+    if ((event.button === 2 || (event.button === 0 && event.ctrlKey && /Mac/.test(navigator.platform))) && event.target instanceof Element &&
+      !event.target.closest("input, textarea")) event.preventDefault();
+  }} onContextMenu={event => {
     if (event.defaultPrevented) return;
     event.preventDefault();
     const trigger = event.target instanceof HTMLElement && event.target.closest<HTMLElement>("button, input");
@@ -523,7 +585,7 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
       <button type="button" className="btn-icon" aria-label="折叠其它目录" title="折叠其它目录，保留当前路径" disabled={!directory}
         onClick={collapseOthers}><ToolbarIcon name="folderKeep" /></button>
     </>, headingActions)}
-    <div className="workbench-tree-toolbar">
+    <div className="workbench-tree-toolbar" data-directory-scope={Boolean(browsed) || undefined}>
       {(!browsed || directoryFilterOpen) && <input ref={browsed ? directoryFilterInput : undefined} id={browsed ? filterId : undefined}
         type="search" aria-label={browsed ? "过滤此目录" : "过滤文件树名称"} placeholder={browsed ? "过滤此目录" : "过滤文件树"}
         value={query} onChange={event => changeQuery(event.target.value)} onKeyDown={event => {
@@ -538,6 +600,12 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
         aria-controls={directoryFilterOpen ? filterId : undefined} aria-pressed={Boolean(query)}
         onClick={() => setDirectoryFilterOpen(open => !open)}><ToolbarIcon name="filter" /></button>}
       <button type="button" className="btn-icon" aria-label="刷新文件树" title="刷新文件树" onClick={refreshTree}><ToolbarIcon name="refresh" /></button>
+      {browsed && pane && <>
+        <button type="button" className="btn-icon" aria-label="后退目录" title="后退目录"
+          disabled={pane.index <= 0} onClick={() => moveDirectoryHistory(-1)}><ToolbarIcon name="chevronLeft" /></button>
+        <button type="button" className="btn-icon" aria-label="前进目录" title="前进目录"
+          disabled={pane.index >= pane.history.length - 1} onClick={() => moveDirectoryHistory(1)}><ToolbarIcon name="chevronRight" /></button>
+      </>}
       <button type="button" className="btn-icon workbench-tree-scope" aria-label={directoryAction}
         aria-pressed={Boolean(browsed)} aria-controls={listId}
         title={directoryTitle ? `${directoryAction}\n${directoryTitle}` : "打开文件后可浏览其所在目录"}
@@ -562,19 +630,34 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
       {roots.map(root => renderDirectory(root.id, "", root.name))}
     </ul>}
     {message && <p role="status" className="workbench-tree-note">{message}</p>}
+    {operation && (operation.kind === "move"
+      ? <EditorTreeMoveDialog operation={operation} roots={roots} workspace={workspace} onConfirm={confirmOperation} onClose={() => setOperation(undefined)} />
+      : <FileBrowserOperationDialog operation={operation} workspace={workspace} onConfirm={confirmOperation} onClose={() => setOperation(undefined)} requireClosed />)}
+    {queueOpen && <FileBrowserQueueDialog queue={workspace.queue} showHistory={false} onClose={() => setQueueOpen(false)} />}
     {menu && active && locating && <NotesContextMenu label="文件树菜单" target={menu.target} close={closeMenu} actions={entry ? [
       ...(entry.item.directory ? [
         ...(entry.inlineDirectory && menuKey ? [{ label: expanded.has(menuKey) ? "折叠目录" : "展开目录", run: () => toggle(menuKey) }] : []),
         { label: "浏览此目录", run: () => browseDirectory(entry.rootId, entry.item.id) },
+        { label: "新建目录", separator: true, disabled: !writable, run: () => startOperation("directory", entry) },
+        { label: "新建文件", disabled: !writable, run: () => startOperation("file", entry) },
+        { label: locked ? "取消只读" : "设置为只读", run: () => {
+          setLocalFileReadOnly(entry.rootId, entry.item.id, !locked);
+          showMessage(isLocalFileReadOnly(entry.rootId, entry.item.id) !== locked ? (locked ? "已取消目录只读" : "已设为目录只读") : "无法保存目录只读设置");
+        } },
       ] : [
-        { label: "在编辑器中打开", disabled: Boolean(entry.item.link && entry.item.link !== "file"), run: () => void open(entry.rootId, entry.item) },
-        { label: "复制文件名", run: () => copy(entry.item.name, "文件名"), separator: true },
+        { label: "复制文件名", run: () => copy(entry.item.name, "文件名") },
       ]),
       { label: "复制完整路径", disabled: !menu.path, run: () => { if (menu.path) copy(menu.path, "完整路径"); } },
+      ...(entry.item.id ? [
+        { label: "重命名", separator: true, disabled: !canRelocate, run: () => startOperation("rename", entry) },
+        ...(!entry.item.directory ? [{ label: "移动到…", disabled: !canRelocate || !workspace.canTransfer(), run: () => startOperation("move", entry) }] : []),
+        { label: entry.item.directory ? "删除本目录及所有子文件" : "删除", danger: true, disabled: !canRelocate || !workspace.canTrash(), run: () => startOperation("trash", entry) },
+      ] : []),
     ] : [
       { label: "刷新文件树", run: refreshTree },
       { label: "显示隐藏项", checked: showHidden, run: () => setShowHidden(value => !value) },
       ...(query ? [{ label: "清除过滤", run: () => changeQuery("") }] : []),
+      { label: "查看文件操作队列", run: () => setQueueOpen(true) },
       { label: "打开文件浏览", run: onShowBrowser, separator: true },
     ]} />}
   </div>;

@@ -3,7 +3,7 @@ import { checkpointLocalFilePath, clearLocalFileSessions } from "./session";
 import { isTauriRuntime } from "../runtime";
 import { workspacePanels } from "../plugin-system/panel-registry";
 import { pluginRuntime } from "../plugin-system/runtime";
-import { clearLocalFileAccessRules, isLocalFileReadOnly } from "./access";
+import { clearLocalFileAccessRules, isLocalFileReadOnly, isLocalFileTreeReadOnly } from "./access";
 import { DEFAULT_LOCAL_FILE_LIST, localFileTreeNodes, type LocalFileListOptions } from "./tree";
 import { beginLocalFileWrite } from "./operation-lock";
 
@@ -136,7 +136,7 @@ export const localFileService = {
     const name = requestedName.trim();
     if (!fileSegments(node).length || fileSegments(name).length !== 1) throw new Error("无效的源路径或目标名称");
     fileSegments(parent);
-    if (isLocalFileReadOnly(targetRootId, parent) || isLocalFileReadOnly(targetRootId, [parent, name].filter(Boolean).join("/")) || (moving && isLocalFileReadOnly(rootId, node))) throw new Error("来源或目标被设置为只读");
+    if (isLocalFileReadOnly(targetRootId, parent) || isLocalFileReadOnly(targetRootId, [parent, name].filter(Boolean).join("/")) || (moving && isLocalFileTreeReadOnly(rootId, node))) throw new Error("READ_ONLY: 来源或目标被设置为只读");
     if (!isTauriRuntime()) throw new Error("双栏复制与跨目录移动需要桌面版；浏览器不提供排他创建保证");
     const { Channel, invoke } = await nativeCore();
     check();
@@ -175,7 +175,7 @@ export const localFileService = {
     const name = requestedName.trim();
     if (fileSegments(name).length !== 1) throw new Error("请输入单个文件或目录名称");
     fileSegments(parent);
-    if (isLocalFileReadOnly(rootId, parent)) throw new Error("此目录被设置为只读");
+    if (isLocalFileReadOnly(rootId, parent)) throw new Error("READ_ONLY: 此目录被设置为只读");
     if (isTauriRuntime()) {
       const result = await native<string>("local_files_create", { rootId, parent, name, directory });
       check(); return result;
@@ -199,7 +199,7 @@ export const localFileService = {
     if (fileSegments(name).length !== 1 || !fileSegments(node).length) throw new Error("不能移动授权根目录或使用无效名称");
     fileSegments(parent);
     if (parent === node || parent.startsWith(`${node}/`)) throw new Error("不能移动到自身或其子目录");
-    if (isLocalFileReadOnly(rootId, node) || isLocalFileReadOnly(rootId, parent)) throw new Error("来源或目标被设置为只读");
+    if (isLocalFileTreeReadOnly(rootId, node) || isLocalFileReadOnly(rootId, parent)) throw new Error("READ_ONLY: 来源或目标被设置为只读");
     if (isTauriRuntime()) {
       const result = await native<string>("local_files_move", { rootId, node, parent, name });
       check(); return result;
@@ -224,7 +224,7 @@ export const localFileService = {
     const check = guard();
     pluginRuntime.assert(assert(), "filesystem.files.write");
     if (!fileSegments(node).length) throw new Error("不能删除授权根目录");
-    if (isLocalFileReadOnly(rootId, node)) throw new Error("此路径被设置为只读");
+    if (isLocalFileTreeReadOnly(rootId, node)) throw new Error("READ_ONLY: 此路径或其子项被设置为只读");
     if (!isTauriRuntime()) throw new Error("浏览器不支持系统回收站，请使用系统文件管理器");
     await native("local_files_trash", { rootId, node }); check();
   },

@@ -48,7 +48,7 @@ let editorPresent = false, editorPresenceRevision = -1;
 let updateEditorPresence: ((value: boolean) => void) | undefined;
 let nativeRole: "browser" | "editor" | undefined;
 let showFile: (file: BrowserFileOpen) => void | Promise<void>;
-const host = createWorkbenchHost(file => showFile(file), async (rootId, node) => { if (nativeRole === "editor") await notifyEditorSaved(rootId, node); }, () => nativeRole !== "browser" || !editorPresent);
+const host = createWorkbenchHost(file => showFile(file), async (rootId, node) => { if (nativeRole === "editor") await notifyEditorSaved(rootId, node); }, () => nativeRole !== "browser" || !editorPresent, () => nativeRole !== "editor");
 const removeToolbarPreferences = installWorkbenchToolbarPreferences(host.workspace.settings, cause => {
   window.dispatchEvent(new CustomEvent(TOOLBAR_PREFERENCES_ERROR, { detail: `无法保存工具栏状态：${String(cause)}` }));
 });

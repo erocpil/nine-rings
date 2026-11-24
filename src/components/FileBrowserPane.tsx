@@ -444,7 +444,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     </div>}
     {compact && tabBar}
     <FileBrowserColumnHeaders visibleColumns={visibleColumns} showType={compact} columns={layoutColumns} sort={pane.sort} width={width} scrollLeft={scrollLeft} onSort={sortColumn} onResize={changeColumn} onReset={column => setColumns(current => ({ ...current, [column]: DEFAULT_BROWSER_COLUMNS[column], autoName: column === "name" ? true : current.autoName, autoModified: column === "modified" ? true : current.autoModified }))} />
-    {canGoUp && <ParentDirectoryButton className="file-browser-parent-directory file-browser-name" onUp={() => navigate(parent)} />}
+    {!compact && canGoUp && <ParentDirectoryButton className="file-browser-parent-directory file-browser-name" onUp={() => navigate(parent)} />}
     {drop && <div className="file-browser-drop-hint" role="status">{drop.moving ? "移动" : "复制"}到：{root?.name}/{drop.parent} · 松开后确认（Shift 切换移动）</div>}
     <div ref={scrollRef} className="file-browser-list" data-drop-target={Boolean(drop)} onDragOver={event => {
       if (loading || loadedKey.current !== key || !event.dataTransfer.types.includes(BROWSER_DRAG_TYPE)) return;

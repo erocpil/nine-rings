@@ -25,6 +25,12 @@ export function isLocalFileReadOnly(rootId: string, nodeId: string): boolean {
   return result;
 }
 
+export function isLocalFileTreeReadOnly(rootId: string, nodeId: string): boolean {
+  if (isLocalFileReadOnly(rootId, nodeId)) return true;
+  const prefix = nodeId ? `${ruleKey(rootId, nodeId)}/` : ruleKey(rootId, "");
+  return Object.entries(readRules()).some(([key, state]) => state && key.startsWith(prefix));
+}
+
 export function setLocalFileReadOnly(rootId: string, nodeId: string, readOnly: boolean) {
   const rules = readRules();
   rules[ruleKey(rootId, nodeId)] = readOnly;
@@ -32,6 +38,16 @@ export function setLocalFileReadOnly(rootId: string, nodeId: string, readOnly: b
     localStorage.setItem(KEY, JSON.stringify(rules));
     window.dispatchEvent(new CustomEvent(LOCAL_FILE_ACCESS_CHANGED_EVENT, { detail: { rootId, nodeId } }));
   } catch { /* Device-local preference is optional. */ }
+}
+
+export function subscribeLocalFileAccess(listener: () => void) {
+  const storage = (event: StorageEvent) => { if (event.key === null || event.key === KEY) listener(); };
+  window.addEventListener(LOCAL_FILE_ACCESS_CHANGED_EVENT, listener);
+  window.addEventListener("storage", storage);
+  return () => {
+    window.removeEventListener(LOCAL_FILE_ACCESS_CHANGED_EVENT, listener);
+    window.removeEventListener("storage", storage);
+  };
 }
 
 export function clearLocalFileAccessRules(rootId: string) {

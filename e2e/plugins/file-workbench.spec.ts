@@ -423,22 +423,20 @@ test("符号链接显示目标状态，内置编辑只打开当前授权根内�
   expect(await page.evaluate(() => (window as any).__openedLinkNodes.length)).toBe(2);
 });
 
-test("双栏浏览的上级目录行支持双击并止于授权根", async ({ page }) => {
+test("双栏浏览通过工具栏返回上一级，列表省略上级目录行", async ({ page }) => {
   await page.goto("/file-workbench.html");
   await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
-  const up = left.getByRole("button", { name: ".. 返回上一级", exact: true });
+  const up = left.getByRole("button", { name: "上级目录", exact: true });
+  const parentRow = left.getByRole("button", { name: ".. 返回上一级", exact: true });
   const sub = left.getByRole("option", { name: /^sub/ });
-  await expect(up).toHaveCount(0);
+  await expect(up).toBeDisabled();
   await sub.dblclick();
   await expect(left.getByRole("option", { name: /^guide\.md/ })).toBeVisible();
-  await expect(up).toHaveText("..");
-  await expect(up).toBeVisible();
+  await expect(parentRow).toHaveCount(0);
   await up.click();
-  await expect(left.getByRole("option", { name: /^guide\.md/ })).toBeVisible();
-  await up.dblclick();
   await expect(sub).toBeVisible();
-  await expect(up).toHaveCount(0);
+  await expect(up).toBeDisabled();
   await sub.dblclick();
   await up.press("Enter");
   await expect(sub).toBeVisible();
@@ -3122,7 +3120,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
       closeFiles(ids);
     };
 
-    const fixture = { state, sources, writes: [] as string[], relocations: [] as { revision?: string; reason?: string }[], finished: [] as unknown[], revealed: [] as string[], quit: 0, records, cancelSave: true, rejectSelection: false, rejectBufferRead: false, rejectTreeTarget: "", saves: [] as string[], assetReads: [] as string[], stats: [] as string[], directoryReads: [] as Array<{ node: string; offset: number }>, bufferFiles: {} as Record<string, string> };
+    const fixture = { state, sources, writes: [] as string[], relocations: [] as { revision?: string; reason?: string }[], finished: [] as unknown[], revealed: [] as string[], quit: 0, records, cancelSave: true, rejectSelection: false, rejectBufferRead: false, rejectTreeTarget: "", additionalGrant: false, targetFiles: {} as Record<string, string>, directories: new Set<string>(), treeWrites: [] as string[], saves: [] as string[], assetReads: [] as string[], stats: [] as string[], directoryReads: [] as Array<{ node: string; offset: number }>, bufferFiles: {} as Record<string, string> };
     const emit = (event: string, payload: unknown = null) => callbacks.get(handlers.get(event)!)?.({ event, id: 1, payload });
     const requestRelocation = (targetNode: string) => { state.relocation = { id: state.current, token: ++state.revision, targetNode }; emit("workbench:editor-changed"); };
     Object.assign(window, { __editorFixture: fixture, __editorEmit: emit, __editorRequestRelocation: requestRelocation, __editorClose: (quit = false) => { state.revision++; state.closing = { token: state.revision, quit }; emit("workbench:editor-changed"); } });
@@ -3253,13 +3251,43 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           return Array.from(new TextEncoder().encode(images[args.node]).slice(args.offset, args.offset + args.length));
         }
         if (command === "local_files_write") { fixture.writes.push(args.node); sources[args.node] = args.source; return snapshot(args.node); }
-        if (command === "local_files_roots") return [{ id: "root", name: "Root" }];
+        if (command === "local_files_choose") {
+          fixture.additionalGrant = true;
+          fixture.targetFiles["deep/nested/remote.txt"] = "remote";
+          return { id: "destination", name: "Destination" };
+        }
+        if (command === "local_files_roots") return [{ id: "root", name: "Root" }, ...(fixture.additionalGrant ? [{ id: "destination", name: "Destination" }] : [])];
+        if (["local_files_create", "local_files_move", "local_files_transfer", "local_files_trash"].includes(command)) {
+          if (args.node && state.files.some(file => file.file.node.id === args.node || file.file.node.id.startsWith(`${args.node}/`))) {
+            throw new Error("PATH_IN_USE: 此文件或目录仍在编辑器中打开；请先保存并关闭相关文件");
+          }
+          const target = [args.parent, args.name].filter(Boolean).join("/");
+          const targetFiles = args.targetRootId === "destination" ? fixture.targetFiles : sources;
+          if (command === "local_files_create") {
+            if (args.directory) fixture.directories.add(target);
+            else sources[target] = "";
+          } else if (command === "local_files_trash") {
+            for (const path of Object.keys(sources)) if (path === args.node || path.startsWith(`${args.node}/`)) delete sources[path];
+            fixture.directories.delete(args.node);
+          } else {
+            if (target in targetFiles) throw new Error("TARGET_EXISTS");
+            for (const path of Object.keys(sources)) {
+              if (path !== args.node && !path.startsWith(`${args.node}/`)) continue;
+              targetFiles[target + path.slice(args.node.length)] = sources[path];
+              delete sources[path];
+            }
+          }
+          fixture.treeWrites.push(command);
+          return target;
+        }
         if (command === "local_files_list") {
           fixture.directoryReads.push({ node: args.node, offset: args.offset ?? 0 });
           const prefix = args.node ? `${args.node}/` : "";
-          if (args.node && !Object.keys(sources).some(path => path.startsWith(prefix))) throw new Error("找不到目录");
+          const files = args.rootId === "destination" ? fixture.targetFiles : sources;
+          const known = [...Object.keys(files), ...[...fixture.directories].map(path => `${path}/`)];
+          if (args.node && !known.some(path => path.startsWith(prefix))) throw new Error("找不到目录");
           const children = new Map<string, { id: string; name: string; directory: boolean; size: number }>();
-          for (const path of Object.keys(sources).filter(path => path.startsWith(prefix))) {
+          for (const path of known.filter(path => path.startsWith(prefix) && path !== prefix)) {
             const [name, rest] = path.slice(prefix.length).split("/");
             if ((rest === undefined || args.options?.filterDirectories) && args.options?.query && !name.toLowerCase().includes(args.options.query.toLowerCase())) continue;
             children.set(name, { id: prefix + name, name, directory: rest !== undefined, size: 0 });
@@ -3269,7 +3297,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           const end = offset + treePageSize;
           return { nodes: page.slice(offset, end), next: end < page.length ? end : null };
         }
-        if (command === "local_files_display_path") return `/root/${args.node}`;
+        if (command === "local_files_display_path") return `${args.rootId === "destination" ? "/destination" : "/root"}/${args.node}`;
         return;
       },
     };
@@ -3475,11 +3503,18 @@ test("Editor 文件树右键菜单按文件、目录和空白处提供操作", a
   await expect(file).toBeVisible();
 
   await file.press("Shift+F10");
-  await expect(menu.getByRole("menuitem", { name: "在编辑器中打开", exact: true })).toBeFocused();
+  await expect(menu.getByRole("menuitem", { name: "在编辑器中打开", exact: true })).toHaveCount(0);
+  await expect(menu.getByRole("menuitem", { name: "复制文件名", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(file).toBeFocused();
+  await file.evaluate(element => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    window.getSelection()?.addRange(range);
+  });
   await file.click({ button: "right" });
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("");
   await menu.getByRole("menuitem", { name: "复制文件名", exact: true }).click();
   await expect(text).toHaveAttribute("data-copied-tree-value", "guide.md");
   await file.click({ button: "right" });
@@ -3496,8 +3531,8 @@ test("Editor 文件树右键菜单按文件、目录和空白处提供操作", a
   await expect(scoped.getByRole("button", { name: "guide.md" })).toBeVisible();
   await scoped.click({ position: { x: 40, y: 220 }, button: "right" });
   await expect(menu.getByRole("menuitemcheckbox", { name: /显示隐藏项/ })).toBeChecked();
-  await scoped.getByRole("button", { name: "guide.md" }).click({ button: "right" });
-  await menu.getByRole("menuitem", { name: "在编辑器中打开", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await scoped.getByRole("button", { name: "guide.md" }).click();
   await expect(page.getByRole("heading", { name: "Guide" })).toBeVisible();
 });
 
@@ -3512,7 +3547,25 @@ test("Editor 只在单目录视图显示上一级，并可编辑路径进入已�
   await expect(tree.getByRole("button", { name: "leaf.txt", exact: true })).toBeVisible();
   await expect(tree.getByRole("button", { name: ".. 返回上一级", exact: true })).toHaveCount(0);
 
+  const previousDirectory = tree.getByRole("button", { name: "后退目录", exact: true });
+  const nextDirectory = tree.getByRole("button", { name: "前进目录", exact: true });
+  await expect(previousDirectory).toHaveCount(0);
+  await expect(nextDirectory).toHaveCount(0);
   await tree.getByRole("button", { name: "浏览此目录", exact: true }).click();
+  await expect(previousDirectory).toBeDisabled();
+  await expect(nextDirectory).toBeDisabled();
+  const width = page.getByRole("separator", { name: "文件树宽度" });
+  for (let index = 0; index < 5; index++) await width.press("ArrowLeft");
+  await expect(width).toHaveAttribute("aria-valuenow", "168");
+  const filterToggle = tree.getByRole("button", { name: "过滤此目录", exact: true });
+  await filterToggle.click();
+  const filterBounds = await tree.getByRole("searchbox", { name: "过滤此目录" }).boundingBox();
+  expect(filterBounds!.width).toBeGreaterThan(130);
+  const bounds = await Promise.all([previousDirectory, nextDirectory, tree.getByRole("button", { name: "返回完整文件树", exact: true })].map(button => button.boundingBox()));
+  expect(bounds[0]!.x).toBeLessThan(bounds[1]!.x);
+  expect(bounds[1]!.x).toBeLessThan(bounds[2]!.x);
+  expect(Math.max(...bounds.map(box => box!.y)) - Math.min(...bounds.map(box => box!.y))).toBeLessThan(1);
+  await filterToggle.click();
   const scoped = tree.getByRole("list", { name: "此目录内容" });
   const up = scoped.locator(":scope > li").first().getByRole("button", { name: ".. 返回上一级", exact: true });
   await expect(up).toBeVisible();
@@ -3547,6 +3600,17 @@ test("Editor 只在单目录视图显示上一级，并可编辑路径进入已�
   await expect(scoped.getByRole("button", { name: "leaf.txt", exact: true })).toBeVisible();
   await expect(path).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "docs/sub/leaf.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+  await previousDirectory.click();
+  await expect(scoped.getByRole("button", { name: "peer.txt", exact: true })).toBeVisible();
+  await nextDirectory.click();
+  await expect(scoped.getByRole("button", { name: "leaf.txt", exact: true })).toBeVisible();
+  await previousDirectory.click();
+  await up.dblclick();
+  await expect(scoped.getByRole("button", { name: "docs", exact: true })).toBeVisible();
+  await expect(nextDirectory).toBeDisabled();
+  await tree.getByRole("button", { name: "返回完整文件树", exact: true }).click();
+  await expect(previousDirectory).toHaveCount(0);
+  await expect(nextDirectory).toHaveCount(0);
 });
 
 test("Editor 渲染代码块的复制按钮在行号开关左边并复制原文", async ({ page }) => {
@@ -6685,4 +6749,96 @@ test("Editor 标签栏按访问历史前进后退，跳过关闭的文件并保�
   await page.evaluate(() => { (window as any).__editorFixture.rejectSelection = false; });
   await previous.click();
   await expect(alpha).toHaveAttribute("aria-selected", "true");
+});
+
+test("Editor 文件树可对关闭文件改名和跨授权目录移动，并保护已打开的目录子项", async ({ page }) => {
+  await setupIndependentEditor(page, { "docs/active.txt": "active" }, "docs/active.txt", {}, false, 50);
+  await page.evaluate(() => {
+    const fixture = (window as any).__editorFixture;
+    fixture.sources["docs/move.txt"] = "move content";
+    fixture.sources["obsolete/deep/old.txt"] = "old";
+  });
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const menu = page.getByRole("menu", { name: "文件树菜单" });
+  const action = async (item: string, label: string) => {
+    await tree.getByRole("button", { name: item, exact: true }).click({ button: "right" });
+    await menu.getByRole("menuitem", { name: label, exact: true }).click();
+  };
+  const queue = page.getByRole("dialog", { name: "文件操作队列" });
+  const closeQueue = () => queue.getByRole("button", { name: "收起操作队列" }).click();
+  const confirmName = async (title: string, name: string) => {
+    const dialog = page.getByRole("dialog", { name: title });
+    await dialog.getByRole("textbox", { name: "名称" }).fill(name);
+    await dialog.getByRole("button", { name: "确认", exact: true }).click();
+    await expect(queue.getByRole("article").last()).toContainText("成功 1 项");
+    await closeQueue();
+  };
+  await action("docs", "新建目录");
+  await confirmName("新建文件夹", "fresh");
+  await expect(tree.getByRole("button", { name: "fresh", exact: true })).toBeVisible();
+  await action("fresh", "新建文件");
+  await confirmName("新建文件", "new.txt");
+  await tree.getByRole("button", { name: "fresh", exact: true }).click();
+  await expect(tree.getByRole("button", { name: "new.txt", exact: true })).toBeVisible();
+  await action("move.txt", "重命名");
+  await confirmName("重命名", "renamed.txt");
+  await action("renamed.txt", "移动到…");
+  const destination = page.getByRole("dialog", { name: "移动到目录" });
+  await expect(destination.getByRole("button", { name: "移动到此目录" })).toBeDisabled();
+  await destination.getByRole("button", { name: "添加授权目录" }).click();
+  const folders = destination.getByRole("list", { name: "可选目标子目录" });
+  await folders.getByRole("button", { name: "deep", exact: true }).click();
+  await folders.getByRole("button", { name: "nested", exact: true }).click();
+  await expect(destination.getByLabel("完整目标目录")).toContainText("/destination/deep/nested");
+  await destination.getByRole("button", { name: "移动到此目录" }).click();
+  await expect(queue.getByRole("article").last()).toContainText("成功 1 项");
+  await closeQueue();
+  expect(await page.evaluate(() => (window as any).__editorFixture.targetFiles["deep/nested/renamed.txt"])).toBe("move content");
+  await expect(tree.getByRole("button", { name: "renamed.txt", exact: true })).toHaveCount(0);
+
+  await action("new.txt", "删除");
+  const trash = page.getByRole("dialog", { name: "移入系统回收站" });
+  await trash.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(queue.getByRole("article").last()).toContainText("成功 1 项");
+  await closeQueue();
+  await expect(tree.getByRole("button", { name: "new.txt", exact: true })).toHaveCount(0);
+
+  await action("obsolete", "重命名");
+  await confirmName("重命名", "old-folder");
+  await action("old-folder", "删除本目录及所有子文件");
+  await trash.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(tree.getByRole("button", { name: "old-folder", exact: true })).toBeVisible();
+  await action("old-folder", "删除本目录及所有子文件");
+  await trash.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(queue.getByRole("article").last()).toContainText("成功 1 项");
+  await closeQueue();
+  await expect(tree.getByRole("button", { name: "old-folder", exact: true })).toHaveCount(0);
+
+  await action("docs", "删除本目录及所有子文件");
+  await trash.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(queue.getByRole("article").last()).toContainText("PATH_IN_USE");
+  expect(await page.evaluate(() => (window as any).__editorFixture.sources["docs/active.txt"])).toBe("active");
+  await expect(page.getByRole("tab", { name: "docs/active.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+});
+
+test("Editor 文件树的目录只读规则立即锁定已打开文档并保留未保存内容", async ({ page }) => {
+  await setupIndependentEditor(page, { "docs/active.txt": "active" }, "docs/active.txt", {}, false, 50);
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  const source = page.locator(".cm-content:visible");
+  await replaceSource(source, "unsaved");
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const menu = page.getByRole("menu", { name: "文件树菜单" });
+  const folder = tree.getByRole("button", { name: "docs", exact: true });
+  await folder.click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "设置为只读", exact: true }).click();
+  await expect(page.getByRole("button", { name: "允许编辑", exact: true })).toBeDisabled();
+  await expect(source).toHaveAttribute("contenteditable", "false");
+  await expect(source).toContainText("unsaved");
+  await folder.click({ button: "right" });
+  await expect(menu.getByRole("menuitem", { name: "新建文件", exact: true })).toBeDisabled();
+  await menu.getByRole("menuitem", { name: "取消只读", exact: true }).click();
+  await expect(source).toHaveAttribute("contenteditable", "true");
+  await expect(source).toContainText("unsaved");
 });

@@ -84,7 +84,7 @@ impl FileWindowAccess {
             return Err("无效的文件保护路径".into());
         }
         let mut state = self.0.lock().map_err(|_| "文件窗口状态不可用")?;
-        if label != "main" && (directory_mutation || !state.editors.contains_key(label)) {
+        if label != "main" && !state.editors.contains_key(label) {
             return Err("此窗口无文件操作权限".into());
         }
         if (directory_mutation || label == "main")
@@ -277,6 +277,7 @@ mod scoped_tests {
     }
     #[test]
     fn unrelated_operations_continue_but_open_files_and_parents_are_protected() {
+        let editor = "workbench-editor-1";
         let access = FileWindowAccess::default();
         access.grant_editor("workbench-editor-1").unwrap();
         access
@@ -296,8 +297,15 @@ mod scoped_tests {
             .begin_paths("main", false, vec![path("code/main.c")])
             .is_err());
         assert!(access
-            .begin_paths("workbench-editor-1", true, vec![path("other")])
+            .begin_paths(editor, true, vec![path("other")])
+            .is_ok());
+        assert!(access
+            .begin_paths(editor, true, vec![path("code")])
             .is_err());
+        assert!(access
+            .begin_paths("untrusted", true, vec![path("other")])
+            .is_err());
+        assert!(access.begin(editor, true).is_err());
         access.release_editor_path("workbench-editor-1", &path("code/main.c"));
         assert!(access.begin_paths("main", true, vec![path("code")]).is_ok());
     }

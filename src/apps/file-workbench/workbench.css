@@ -285,7 +285,9 @@ html:where([data-workbench-palette]) :where(.workspace-dialog, dialog[open], [ro
 .workbench-tree-heading { box-sizing: border-box; min-height: var(--workbench-document-title-height, 37px); border-bottom: 1px solid var(--border); }
 .workbench-tree-heading-actions { display: flex; margin-inline-start: auto; }
 .workbench-tree-toolbar { justify-content: flex-end; }
+.workbench-tree-toolbar[data-directory-scope] { flex-wrap: wrap; column-gap: 3px; }
 .workbench-tree-toolbar input, .workbench-tree-directory-path input { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: inherit; font: inherit; }
+.workbench-tree-toolbar[data-directory-scope] input { flex-basis: 100%; box-sizing: border-box; }
 .workbench-tree-toolbar .btn-icon { flex: none; }
 .workbench-tree-filter-button[aria-pressed="true"] { color: var(--accent); }
 .workbench-tree-directory-path { padding: 0 7px 4px; }
@@ -349,3 +351,12 @@ html[data-edge-scrollbars][data-workbench-palette] :is(.workbench-tree-list, .do
 
 html[data-workbench-palette] :is(.file-browser-tabs button, .file-browser-breadcrumb button, .file-browser-pane-badge) { font-size: calc(var(--workbench-ui-font-size, 14px) - 2px); }
 html[data-workbench-palette] :is(.workspace-dialog, .doc-context-menu) { font-family: var(--workbench-ui-font, system-ui); }
+
+.workbench-tree-panel button { -webkit-user-select: none; user-select: none; }
+.workbench-tree-move { display: grid; gap: 8px; padding: 0 14px 14px; min-height: 0; overflow: auto; }
+.workbench-tree-move p { margin: 0; overflow-wrap: anywhere; }
+.workbench-tree-move-roots, .workbench-tree-move footer { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 8px; }
+.workbench-tree-move label { display: grid; gap: 4px; flex: 1; min-width: 140px; }
+.workbench-tree-move select { padding: 5px 8px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 4px; font: inherit; }
+.workbench-tree-move ul { max-height: min(34dvh, 310px); overflow: auto; margin: 0; padding: 4px; border: 1px solid var(--border); border-radius: 4px; list-style: none; }
+.workbench-tree-move li > button { width: 100%; text-align: start; overflow-wrap: anywhere; }

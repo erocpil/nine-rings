@@ -303,11 +303,7 @@ fn scoped_caller(
     directory_mutation: bool,
     paths: Vec<PathBuf>,
 ) -> Result<Option<crate::window_access::FileMutationLease>, String> {
-    if directory_mutation {
-        caller(window)?;
-    } else {
-        file_caller(window)?;
-    }
+    file_caller(window)?;
     window
         .try_state::<crate::window_access::FileWindowAccess>()
         .map(|access| access.begin_paths(window.label(), directory_mutation, paths))
@@ -548,10 +544,11 @@ impl LocalFiles {
         self.persist()
     }
     fn persist(&self) -> Result<(), String> {
-        let data: Vec<Grant> = self
-            .roots
-            .lock()
-            .map_err(|_| "目录状态不可用")?
+        let roots = self.roots.lock().map_err(|_| "目录状态不可用")?;
+        self.persist_roots(&roots)
+    }
+    fn persist_roots(&self, roots: &HashMap<String, PathBuf>) -> Result<(), String> {
+        let data: Vec<Grant> = roots
             .iter()
             .map(|(id, path)| Grant {
                 id: id.clone(),
@@ -570,35 +567,33 @@ pub async fn local_files_choose(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
 ) -> Result<Option<Root>, String> {
-    caller(&window)?;
-    let picker = app.clone();
-    let chosen =
-        tauri::async_runtime::spawn_blocking(move || picker.dialog().file().blocking_pick_folder())
-            .await
-            .map_err(|e| e.to_string())?;
+    file_caller(&window)?;
+    let picker = app.dialog().file().set_parent(&window);
+    let chosen = tauri::async_runtime::spawn_blocking(move || picker.blocking_pick_folder())
+        .await
+        .map_err(|e| e.to_string())?;
     let Some(chosen) = chosen else {
         return Ok(None);
     };
+    file_caller(&window)?;
     let path = fs::canonicalize(chosen.into_path().map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     if !path.is_dir() {
         return Err("请选择目录".into());
     }
     let library = app.state::<LocalFiles>();
-    let id = uuid::Uuid::new_v4().to_string();
-    library
-        .roots
-        .lock()
-        .map_err(|_| "目录状态不可用")?
-        .insert(id.clone(), path.clone());
-    if let Err(error) = library.save(&app) {
-        library
-            .roots
-            .lock()
-            .map_err(|_| "目录状态不可用")?
-            .remove(&id);
-        return Err(error);
-    }
+    let mut roots = library.roots.lock().map_err(|_| "目录状态不可用")?;
+    let id = if let Some((id, _)) = roots.iter().find(|(_, root)| *root == &path) {
+        id.clone()
+    } else {
+        let id = uuid::Uuid::new_v4().to_string();
+        roots.insert(id.clone(), path.clone());
+        if let Err(error) = library.persist_roots(&roots) {
+            roots.remove(&id);
+            return Err(error);
+        }
+        id
+    };
     Ok(Some(Root {
         id,
         name: path
@@ -859,7 +854,7 @@ pub async fn local_files_create(
     name: String,
     directory: bool,
 ) -> Result<String, String> {
-    caller(&window)?;
+    file_caller(&window)?;
     let root = library.root(&root_id)?;
     valid_name(&name)?;
     let _lease = scoped_caller(
@@ -1118,7 +1113,7 @@ pub async fn local_files_transfer(
     let on_progress: Option<tauri::ipc::Channel<TransferProgress>> =
         on_progress.map(|id| id.channel_on(window.as_ref().clone()));
     // Own the optional channel before fallible validation so errors also drop it.
-    caller(&window)?;
+    file_caller(&window)?;
     let root = library.root(&root_id)?;
     let target_root = library.root(&target_root_id)?;
     valid_name(&name)?;
@@ -1228,7 +1223,7 @@ pub async fn local_files_move(
     parent: String,
     name: String,
 ) -> Result<String, String> {
-    caller(&window)?;
+    file_caller(&window)?;
     let root = library.root(&root_id)?;
     valid_name(&name)?;
     let _lease = scoped_caller(
@@ -1258,7 +1253,7 @@ pub async fn local_files_trash(
     root_id: String,
     node: String,
 ) -> Result<(), String> {
-    caller(&window)?;
+    file_caller(&window)?;
     if node.is_empty() {
         return Err("不能删除授权根目录；可撤销其授权".into());
     }

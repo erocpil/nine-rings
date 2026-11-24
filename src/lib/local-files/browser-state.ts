@@ -20,8 +20,8 @@ export interface FileBrowserState {
   ratio: number;
 }
 export const FILE_BROWSER_STATE_KEY = "nr:local-file-browser";
-const emptyPane = (): BrowserPaneState => ({ history: [], index: -1, sort: "name", showHidden: false });
-export const emptyBrowserState = (): FileBrowserState => ({ panes: [emptyPane(), emptyPane()], active: 0, ratio: .5 });
+export const emptyBrowserPane = (): BrowserPaneState => ({ history: [], index: -1, sort: "name", showHidden: false });
+export const emptyBrowserState = (): FileBrowserState => ({ panes: [emptyBrowserPane(), emptyBrowserPane()], active: 0, ratio: .5 });
 export const browserLocation = (pane: BrowserPaneState) => pane.history[pane.index];
 
 export function reconcileBrowserMutation(state: FileBrowserState, change: BrowserMutation): FileBrowserState {

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "../hooks/useDialogFocus";
 import { useTransientMessage } from "../hooks/useTransientMessage";
-import { browserJobSettled, browserOperationTitles, browserQueueReport, retryBrowserItems, type BrowserJob, type BrowserOperationQueueCore } from "../lib/local-files/browser-queue-core";
+import { browserJobSettled, browserOperationTitle, browserQueueReport, retryBrowserItems, type BrowserJob, type BrowserOperationQueueCore } from "../lib/local-files/browser-queue-core";
 import { operationTarget } from "../lib/local-files/browser-operation-contract";
 import { copyToClipboard } from "../lib/clipboard";
 import { ToolbarIcon } from "./ToolbarIcon";
@@ -25,7 +25,7 @@ function QueueJob({ job, queue, onError }: { job: BrowserJob; queue: BrowserOper
   }, [settled, job.startedAt]);
   const elapsed = job.startedAt ? Math.max(0, (job.endedAt ?? now) - job.startedAt) / 1000 : 0;
   return <article className="file-browser-job" aria-label={`任务 ${job.id}`}>
-    <header><button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? "▾" : "▸"} #{job.id} {browserOperationTitles[job.operation.kind]}</button><span>{jobLabels[job.status]}</span></header>
+    <header><button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? "▾" : "▸"} #{job.id} {browserOperationTitle(job.operation)}</button><span>{jobLabels[job.status]}</span></header>
     <p className="local-operation-path">来源：{[job.operation.rootName, job.operation.parent].filter(Boolean).join("/")}{["copy", "move"].includes(job.operation.kind) ? ` → ${operationTarget(job.operation)}` : ""}</p>
     <div role="status"><progress max={job.progress.total} value={job.progress.completed + job.progress.skipped} /><p>{jobLabels[job.status]}：成功 {job.progress.completed} 项，跳过 {job.progress.skipped} 项{failures ? `，预检失败 ${failures} 项` : ""}{uncertain ? `，需核对 ${uncertain} 项` : ""} · {job.progress.completed + job.progress.skipped} / {job.progress.total} 项{job.startedAt ? ` · 已用时 ${elapsed.toFixed(1)}s` : ""}</p>{!browserJobSettled(job) && <p>{job.progress.current || "等待前面的任务完成"}</p>}</div>
     {job.progress.transfer && <div className="file-browser-transfer-progress" aria-label="传输进度">

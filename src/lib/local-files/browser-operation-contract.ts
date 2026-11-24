@@ -2,6 +2,7 @@ export interface BrowserMutation { kind: "refresh" | "move" | "trash"; rootId: s
 export interface BrowserOperation {
   kind: "copy" | "move" | "rename" | "batch-rename" | "file" | "directory" | "trash";
   names?: Readonly<Record<string, string>>;
+  pickedDirectory?: true;
   rootId: string;
   rootName: string;
   parent: string;

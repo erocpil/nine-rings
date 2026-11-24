@@ -141,11 +141,11 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
   useEffect(() => {
     if (!port.listenQuit || !port.quit) return;
     let live = true, dispose: (() => void) | undefined;
-    void installWorkbenchClose(confirm => confirm(), cause => setError(String(cause)), {
+    void installWorkbenchClose(confirm => { host.operations.assertIdle(); confirm(); }, cause => setError(String(cause)), {
       listen: async () => () => {}, listenQuit: port.listenQuit, ready: async () => {}, confirm: port.quit,
     }, setQuitHint).then(stop => { if (live) dispose = stop; else stop(); }).catch(cause => setError(String(cause)));
     return () => { live = false; dispose?.(); };
-  }, [port]);
+  }, [host.operations, port]);
   const report = (cause: unknown) => setError(String(cause));
   useEffect(() => {
     let live = true, dispose: (() => void) | undefined;
@@ -217,7 +217,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
   useEffect(() => {
     const request = state.closing;
     if (!request || closing.current) return;
-    if (tabClosing.current) { void port.finish(request.token, true).catch(report); return; }
+    if (tabClosing.current || host.operations.busy()) { void port.finish(request.token, true).catch(report); return; }
     const chain = { token: request.token, ids: state.files.map(file => file.id), index: 0, discardUntitled: [] as string[] };
     closing.current = chain;
     const next = () => {
@@ -240,7 +240,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
     next();
   // Each backend close token starts one sequential leave transaction.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.closing?.token, port]);
+  }, [state.closing?.token, host.operations, port]);
   useLayoutEffect(() => {
     const open = new Set(state.files.map(editorSessionKey));
     const active = state.files.find(file => file.id === state.current);
@@ -410,6 +410,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
   }, [current, treeLayout.visible]);
   const openTreeFile = async (rootId: string, node: FileNode, replace = false) => {
     if (closing.current || tabClosing.current || !port.openTreeFile) return;
+    host.operations.assertIdle();
     if (replace && activeFile) {
       const job = { id: activeFile.id, cancel: () => {} };
       tabClosing.current = job;
@@ -484,7 +485,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
           <span className="workbench-tree-heading-actions" ref={setTreeHeadingActions} />
           <button type="button" className="btn-icon" aria-label="在文件树中显示当前文件" title="在文件树中显示当前文件" disabled={!activeFile || activeFile.file.untitled} onClick={() => { void revealInTree().catch(report); }}><ToolbarIcon name="focus" /></button>
         </div>
-        <EditorDirectoryTree headingActions={treeHeadingActions} active={treeLayout.visible} locating={!treeBehindTab} settings={settings} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
+        <EditorDirectoryTree workspace={host.workspace} headingActions={treeHeadingActions} active={treeLayout.visible} locating={!treeBehindTab} settings={settings} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
       </aside>, treeContent)}
       {treeLayout.visible && !dockedTreeHost && <div className="workbench-tree-divider" role="separator" aria-label="文件树宽度" aria-orientation="vertical"
         aria-valuemin={168} aria-valuemax={520} aria-valuenow={treeLayout.width} tabIndex={0}

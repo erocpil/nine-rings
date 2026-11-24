@@ -14,6 +14,8 @@ export interface BrowserQueuePersistence {
 }
 
 export const browserOperationTitles = { copy: "复制到另一栏", move: "移动到另一栏", rename: "重命名", "batch-rename": "批量重命名", file: "新建文件", directory: "新建文件夹", trash: "移入系统回收站" } as const;
+export const browserOperationTitle = (operation: BrowserOperation) =>
+  operation.kind === "move" && operation.pickedDirectory ? "移动到目录" : browserOperationTitles[operation.kind];
 export interface BrowserJob {
   readonly id: number; readonly operation: BrowserOperation; readonly name: string;
   readonly status: "queued" | "running" | "waiting" | "completed" | "stopped" | "failed";
@@ -133,7 +135,7 @@ export class BrowserOperationQueueCore {
 
 export function browserQueueReport(jobs: readonly BrowserJob[]) {
   return jobs.map(job => [
-    `#${job.id} ${browserOperationTitles[job.operation.kind]} · ${job.status}`,
+    `#${job.id} ${browserOperationTitle(job.operation)} · ${job.status}`,
     `来源：${[job.operation.rootName, job.operation.parent].filter(Boolean).join("/")}`,
     ...(["copy", "move"].includes(job.operation.kind) ? [`目标：${operationTarget(job.operation)}`] : []),
     ...job.items.map(item => `${item.status}\t${item.node || item.targetName} → ${item.targetName}${item.error ? `\t${item.error}` : ""}`),

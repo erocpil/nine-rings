@@ -1,3 +1,4 @@
+import { isLocalFileReadOnly, subscribeLocalFileAccess } from "../../lib/local-files/access";
 import { navigationKey } from "../../lib/document-navigation";
 import { MarkdownLinkCheckDialog } from "./MarkdownLinkCheckDialog";
 import { applyMarkdownLinkEdits } from "../../lib/local-files/markdown-link-repair";
@@ -43,7 +44,7 @@ import { FileBrowserMarkdownMode } from "../../components/FileBrowserMarkdownMod
 import { FileBrowserFileDetails } from "../../components/FileBrowserFileDetails";
 import type { BrowserDirectoryProvider } from "../../lib/local-files/browser-contract";
 import type { WorkbenchCloseDecision, WorkbenchCloseRequest } from "./native-lifecycle";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo, type MutableRefObject, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo, useSyncExternalStore, type MutableRefObject, type ReactNode } from "react";
 import type { EditorState } from "@codemirror/state";
 import { selectAll as selectCodeMirrorDocument } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
@@ -235,7 +236,10 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
   if (!renderMarkdown || !sourceMounted) sourceProjection.current = source;
   const [base, setBase] = useState<LocalFileSnapshot | null>(null), baseRef = useRef<LocalFileSnapshot | null>(null);
   const [preferredReadonly, setReadonlyState] = useState(initialView.readonly ?? initialReadonly), [loading, setLoading] = useState(true);
-  const readonly = preferredReadonly || diskChangePending || replacementPending;
+  const accessRoot = linkOrigin?.rootId ?? file.rootId;
+  const accessNode = linkOrigin?.node ?? file.node.id;
+  const accessLocked = useSyncExternalStore(subscribeLocalFileAccess, () => isLocalFileReadOnly(accessRoot, accessNode));
+  const readonly = preferredReadonly || accessLocked || diskChangePending || replacementPending;
   const setReadonly = useCallback((value: boolean | ((previous: boolean) => boolean)) => {
     const next = typeof value === "function" ? value(preferredReadonly) : value;
     try { saveWorkbenchFileView(settings, identity, { readonly: next }); readonlyCurrent.current = next; setReadonlyState(next); }
@@ -473,6 +477,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
   }, [candidate, checkpoint, current, draftAvailable, finishClose, onClose, loading, onCloseCancelled, untitled, relocation, leave, handle, host, file.rootId, file.node.id, file.node.name, documentPath, diskChangeId, changeStore, changeId]);
   useEffect(() => { closeRequest.current = requestClose; return () => { closeRequest.current = null; }; }, [closeRequest, requestClose]);
   const save = useCallback(async () => {
+    if (isLocalFileReadOnly(accessRoot, accessNode)) { setNotice("此目录被设置为只读。未保存编辑仍保留。"); return false; }
     const baseline = baseRef.current;
     if (relocation || busy.current || !baseline) return false;
     if (candidate) { setNotice("请先处理已有恢复草稿，未执行保存。"); return false; }
@@ -518,7 +523,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
       } else setError(String(cause));
       return false;
     } finally { busy.current = false; setSaving(false); }
-  }, [current, host, file.rootId, file.node.id, identity, candidate, untitled, relocation, changeStore, diskChanges, changeId, file.node.name, documentPath, diskChangeId, leave, onCloseCancelled]);
+  }, [accessRoot, accessNode, current, host, file.rootId, file.node.id, identity, candidate, untitled, relocation, changeStore, diskChanges, changeId, file.node.name, documentPath, diskChangeId, leave, onCloseCancelled]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (!active || event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey || document.querySelector("dialog[open], [role=dialog]")) return;
@@ -588,17 +593,17 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
   const setMoreTools = useFocusEditorTools(state => state.setExpanded);
   const moreTools = toolsPreference ?? true;
   const [navigationTarget, setNavigationTarget] = useState<HTMLSpanElement | null>(null);
-  const accessToggle = <DocumentAccessToggle readonly={readonly} aria-label={readonly ? "允许编辑" : "设为只读"} title={readonly ? "允许编辑" : "设为只读"} disabled={!editable || diskChangePending || replacementPending} onClick={() => setReadonly(value => !value)} />;
+  const accessToggle = <DocumentAccessToggle readonly={readonly} aria-label={readonly ? "允许编辑" : "设为只读"} title={readonly ? "允许编辑" : "设为只读"} disabled={!editable || accessLocked || diskChangePending || replacementPending} onClick={() => setReadonly(value => !value)} />;
   const unsupported = !base && /UTF-8|二进制/.test(error);
   const loadFileDetails=useCallback((signal:AbortSignal)=>provider.details ? provider.details(file.rootId,file.node.id,signal) : provider.properties(file.rootId,file.node.id,signal),[provider,file.rootId,file.node.id]);
   const fileDetails = useLocalFileDetails(identity, loadFileDetails, base, active || Boolean(onInspectProperties));
   const titleInfo = useMemo(() => ({
     title: file.node.name, tags: [], path: documentPath ?? fileDetails?.path ?? file.node.id,
-    readonly: preferredReadonly || diskChangePending,
+    readonly: preferredReadonly || accessLocked || diskChangePending,
     contentBytes: base?.size ?? fileDetails?.size ?? file.node.size,
     ...localFileInfoTimes(fileDetails, base),
     format: DOCUMENT_LANGUAGE_OPTIONS.find(option => option.value === language)?.label ?? language,
-  }), [base, documentPath, diskChangePending, fileDetails, file.node.id, file.node.name, file.node.size, language, preferredReadonly]);
+  }), [base, documentPath, accessLocked, diskChangePending, fileDetails, file.node.id, file.node.name, file.node.size, language, preferredReadonly]);
   useLayoutEffect(() => {
     if (diskChangeId) onInspectProperties?.(diskChangeId, titleInfo);
   }, [diskChangeId, onInspectProperties, titleInfo]);
@@ -695,7 +700,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
     }}><ToolbarIcon name="linkCheck" /></button>}
     <button className="btn-icon" type="button" aria-label="编辑器设置" title="编辑器设置" onClick={() => setSettingsOpen(true)}><ToolbarIcon name="sliders" /></button>
     {onNavigate && <><button className="btn-icon" type="button" aria-label="上一文件" title="上一文件（←，只读预览）" disabled={!previous} onClick={() => requestClose(() => onNavigate(-1))}><ToolbarIcon name="filePrevious" /></button><button className="btn-icon" type="button" aria-label="下一文件" title="下一文件（→，只读预览）" disabled={!next} onClick={() => requestClose(() => onNavigate(1))}><ToolbarIcon name="fileNext" /></button></>}
-    <button className="btn-icon" type="button" aria-label="保存文件" title={diskChangePending ? "保存前处理磁盘变更（⌘/Ctrl+S）" : "保存文件（⌘/Ctrl+S）"} disabled={Boolean(relocation) || loading || saving || !(diskChangePending || (dirty && canSaveOriginal))} onClick={() => void save()}><ToolbarIcon name="save" /></button>
+    <button className="btn-icon" type="button" aria-label="保存文件" title={accessLocked ? "此目录已设置为只读" : diskChangePending ? "保存前处理磁盘变更（⌘/Ctrl+S）" : "保存文件（⌘/Ctrl+S）"} disabled={accessLocked || Boolean(relocation) || loading || saving || !(diskChangePending || (dirty && canSaveOriginal))} onClick={() => void save()}><ToolbarIcon name="save" /></button>
     <button className="btn-icon" type="button" aria-label="导出副本" title="导出副本" disabled={loading || !base} onClick={() => void copy()}><ToolbarIcon name="download" /></button>
     <button className="btn-icon" type="button" aria-label="重新读取原文件" title="重新读取原文件" disabled={diskChangePending || untitled || loading || saving} onClick={() => { if (dirty) setLeave("reload"); else void read(); }}><ToolbarIcon name="refresh" /></button>
     {headerActions}
@@ -764,7 +769,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
     {!loading && base && markdown && renderMounted && <div className="workbench-rendered-session" hidden={!renderMarkdown}>
       <DocumentImageLibraryContext.Provider value={false}>
         <Suspense fallback={<p role="status">正在加载 Markdown 编辑器…</p>}><MarkdownWorkspace key={renderEpoch} identity={`workbench:${identity}`} editorSessionId={renderedSession.current} onCreateDocument={onCreateDocument} createDocumentLabel="新建文件" onError={setError} modified={dirty} source={source} title={file.node.name} active={active && renderMarkdown} readonly={readonly || !editable || !renderMarkdown || !active} focusMode={false} fontSize={typography.note_font_size} vimModeEnabled={false} useCustomContextMenu={editorSettings.use_custom_context_menu} showStatusBlockNumber={editorSettings.editor_show_status_block_number} highlightActiveLine={editorSettings.highlight_active_line} showLineNumbers={editorSettings.editor_show_line_numbers} onEditorConfigChange={async patch => { setEditorSettings(saveWorkbenchEditorSettings(settings, readWorkbenchEditorSettings(settings), patch)); }} showStatusBar={editorSettings.editor_show_status_bar} defaultCodeBlockWrap cjkLatinSpacing={typography.editor_cjk_spacing} readonlyHeadingFoldInFocusMode={false}
-          bookmarks={lineBookmarks.map(item => ({ id: item.id, offset: item.position, line: source.slice(0, item.position).split("\n").length, label: item.label || item.preview }))} onBookmarksChange={items => setLineBookmarks(items.map(item => ({ id: item.id, position: item.offset, label: item.label, preview: item.label })))} onSourceChange={renderedChange} onPending={() => setRenderPending(true)} onRegisterFlush={registerRenderedFlush} onEditorReady={bindRendered} separateTitle afterTitle={renderMarkdown ? diskNoticeSlot : null} titleRevealOnClick={false} onExportMarkdown={copy} onClick={() => {}} onOpenLink={href => void followLink(href)} canOpenLink={canFollowMarkdownLink} bindHeadingNavigation={bindHeadingNavigation} onReadonlyChange={editable && !diskChangePending && !replacementPending ? setReadonly : undefined} resolveResource={resolveResource} saveStatus={saving ? "saving" : dirty ? "dirty" : "clean"}
+          bookmarks={lineBookmarks.map(item => ({ id: item.id, offset: item.position, line: source.slice(0, item.position).split("\n").length, label: item.label || item.preview }))} onBookmarksChange={items => setLineBookmarks(items.map(item => ({ id: item.id, position: item.offset, label: item.label, preview: item.label })))} onSourceChange={renderedChange} onPending={() => setRenderPending(true)} onRegisterFlush={registerRenderedFlush} onEditorReady={bindRendered} separateTitle afterTitle={renderMarkdown ? diskNoticeSlot : null} titleRevealOnClick={false} onExportMarkdown={copy} onClick={() => {}} onOpenLink={href => void followLink(href)} canOpenLink={canFollowMarkdownLink} bindHeadingNavigation={bindHeadingNavigation} onReadonlyChange={editable && !accessLocked && !diskChangePending && !replacementPending ? setReadonly : undefined} resolveResource={resolveResource} saveStatus={saving ? "saving" : dirty ? "dirty" : "clean"}
           info={titleProperties ? undefined : titleInfo} titleProperties={titleProperties} titleActions={titleActions} panelSideToggle={false} viewToggle={<FileBrowserMarkdownMode rendered onChange={changePreviewMode} />} />
         </Suspense>
       </DocumentImageLibraryContext.Provider>
