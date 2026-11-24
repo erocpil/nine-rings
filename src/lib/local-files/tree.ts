@@ -1,4 +1,5 @@
 import type { FileNode, FilePage } from "./file-model";
+import { fileListMatcher, type FileListFilter } from "./file-list-filter";
 
 export type LocalFileSort = "name" | "name-desc" | "type" | "type-desc" | "size" | "size-desc" | "modified" | "modified-desc";
 export const isLocalFileSort = (value: unknown): value is LocalFileSort => typeof value === "string" && ["name", "name-desc", "type", "type-desc", "size", "size-desc", "modified", "modified-desc"].includes(value);
@@ -8,9 +9,10 @@ export interface LocalFileListOptions {
   query: string;
   includeLinks?: boolean;
   filterDirectories?: boolean;
+  filter?: FileListFilter;
 }
 export interface ListedFilePage extends FilePage { listingKey: string }
-export const localFileListKey = (options: LocalFileListOptions) => JSON.stringify([options.sort, options.showHidden, options.query.trim().toLowerCase(), Boolean(options.includeLinks), Boolean(options.filterDirectories)]);
+export const localFileListKey = (options: LocalFileListOptions) => JSON.stringify([options.sort, options.showHidden, (options.filter?.matchCase ? options.query.trim() : options.query.trim().toLowerCase()), Boolean(options.includeLinks), Boolean(options.filterDirectories), options.filter]);
 export const appendLocalFileNodes = (previous: readonly FileNode[], next: readonly FileNode[]) => [...new Map([...previous, ...next].map(node => [node.id, node])).values()];
 export const DEFAULT_LOCAL_FILE_LIST: LocalFileListOptions = { sort: "name", showHidden: true, query: "" };
 const KEY = "nr:local-files-tree-preferences";
@@ -28,8 +30,8 @@ export const localFileExtension = (name: string) => { const index = name.lastInd
 const compare = (left: string, right: string) => left === right ? 0 : left < right ? -1 : 1;
 /** Apply before pagination so matching files beyond the first page remain discoverable. */
 export function localFileTreeNodes(nodes: Iterable<FileNode>, options: LocalFileListOptions): FileNode[] {
-  const query = options.query.trim().toLowerCase();
-  return [...nodes].filter(node => (options.showHidden || !node.name.startsWith(".")) && (!query || (node.directory && !options.filterDirectories) || node.name.toLowerCase().includes(query)))
+  const matches = fileListMatcher(options.query, options.filterDirectories, options.filter);
+  return [...nodes].filter(node => (options.showHidden || !node.name.startsWith(".")) && matches(node))
     .sort((a, b) => Number(b.directory) - Number(a.directory)
       || ((options.sort === "type" || options.sort === "type-desc") && !a.directory ? compare(localFileExtension(a.name), localFileExtension(b.name)) * (options.sort === "type-desc" ? -1 : 1) : 0)
       || (!a.directory && options.sort.startsWith("size") ? (a.size - b.size) * (options.sort === "size-desc" ? -1 : 1) : 0)

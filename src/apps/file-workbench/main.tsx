@@ -340,6 +340,6 @@ async function bootstrap() {
     try { removeNativeViewMenu = await installWorkbenchViewMenu(host.viewMenu, cause => nativeError ? nativeError(cause) : console.error(cause)); nativeViewMenuAvailable = true; }
     catch (cause) { console.error("View menu unavailable", cause); }
   }
-  createRoot(document.getElementById("root")!).render(<ErrorBoundary><QuickTooltips /><SelectionHoverToolbar /><Workbench /></ErrorBoundary>);
+  createRoot(document.getElementById("root")!).render(<ErrorBoundary><QuickTooltips pathHoverDelay={350} /><SelectionHoverToolbar /><Workbench /></ErrorBoundary>);
 }
 void bootstrap();

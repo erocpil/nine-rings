@@ -4,18 +4,18 @@ import type {
   LocalFileSnapshot,
 } from "../lib/local-files/file-model";
 
-interface RevisionCheck {
+interface RevisionCheck<Snapshot extends LocalFileFingerprint & { revision: string }> {
   identity: string;
   enabled: boolean;
   background?: boolean;
-  baseline(): LocalFileSnapshot | null;
+  baseline(): Snapshot | null;
   canCheck(): boolean;
   /** Null identifies a static snapshot. Omit stat for files with only a read capability. */
   stat?(): Promise<LocalFileFingerprint | null>;
-  read(): Promise<LocalFileSnapshot>;
+  read(): Promise<Snapshot>;
   onChecked(
-    change: LocalFileSnapshot | null,
-    baseline: LocalFileSnapshot,
+    change: Snapshot | null,
+    baseline: Snapshot,
   ): void;
   onError(cause: unknown): void;
 }
@@ -27,7 +27,7 @@ function enqueueBackgroundCheck(check: () => Promise<void>) {
 }
 
 /** Check the disk revision without taking ownership of the editor buffer. */
-export function useLocalFileRevisionCheck(options: RevisionCheck) {
+export function useLocalFileRevisionCheck<Snapshot extends LocalFileFingerprint & { revision: string } = LocalFileSnapshot>(options: RevisionCheck<Snapshot>) {
   const latest = useRef(options);
   useLayoutEffect(() => {
     latest.current = options;

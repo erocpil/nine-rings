@@ -1,5 +1,6 @@
 import { bindViewportEdgeSwipe, swipeViewport } from "../lib/edge-swipe";
 import { DocumentPanelDrawer } from "./DocumentPanelDrawer";
+import type { DockSide } from "../lib/document-dock-layout";
 import { sourceVimOwnsEscape } from "../lib/vim-escape";
 import { saveCompactPanel, type DocumentWorkspaceOrigin } from "../lib/document-workspace-layout";
 import { OutlineJumpControls, SourceSymbolSearch, SourceSymbolTools } from "./DocumentNavigationTools";
@@ -61,6 +62,7 @@ export function DocumentNavigationWorkspace({
   language,
   className = "",
   origin = "database",
+  panelSide,
   active: hostActive = true,
   currentOffset,
   bookmarkItems,
@@ -78,6 +80,7 @@ export function DocumentNavigationWorkspace({
   language?: string;
   className?: string;
   origin?: DocumentWorkspaceOrigin;
+  panelSide?: DockSide;
   active?: boolean;
   currentOffset?: number;
   bookmarkItems?: NavigationBookmark[];
@@ -263,7 +266,7 @@ export function DocumentNavigationWorkspace({
   const currentSourceBlock = local ? undefined : revision.blockAt(offset);
   const currentLineStart = offset > 0 ? revision.source.lastIndexOf("\n", offset - 1) + 1 : 0;
   const currentBookmark = local ? bookmarks.find(bookmark => bookmark.offset === currentLineStart) : bookmarks.find(bookmark => bookmark.position === (currentSourceBlock?.position ?? -2) + 1);
-  const controller = useDesktopDocumentPanels(!mobile, outline, bookmarks, [], symbolOutline ? 35 : undefined, origin, local && narrow, outlineEnabled, sourceWordEnabled, documentActive);
+  const controller = useDesktopDocumentPanels(!mobile, outline, bookmarks, [], symbolOutline ? 35 : undefined, origin, local && narrow, outlineEnabled, sourceWordEnabled, documentActive, panelSide);
   const matchesOpen = controller.dock
     ? Boolean(controller.dockActive?.some(group => group.panels.includes("matches")))
     : legacyMatchesOpen;

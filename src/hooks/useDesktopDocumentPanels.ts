@@ -10,7 +10,7 @@ import {
   DEFAULT_WORKSPACE_LAYOUT,
   saveWorkspaceLayout,
 } from "../lib/workspace-layout";
-import { openDockPanel, visibleDockGroups, type DockPanel, type DocumentDockLayout } from "../lib/document-dock-layout";
+import { openDockPanel, visibleDockGroups, type DockPanel, type DockSide, type DocumentDockLayout } from "../lib/document-dock-layout";
 
 export type DocumentPanelKind = "outline" | "bookmark";
 const EMPTY_ITEMS: never[] = [];
@@ -25,6 +25,7 @@ export function useDesktopDocumentPanels(
   outlineEnabled = true,
   matchesEnabled = false,
   attachFileTree = true,
+  fixedSide?: DockSide,
 ) {
   const active = useDocumentActive();
   enabled = enabled && active;
@@ -32,7 +33,10 @@ export function useDesktopDocumentPanels(
   const preferences = useDocumentWorkspace();
   const mode = compactOnly ? "compact" : preferences[origin];
   const compact = preferences.compact[origin];
-  const dock = preferences.docks?.[origin];
+  const savedDock = preferences.docks?.[origin];
+  const dock = useMemo(() => savedDock && fixedSide ? {
+    ...savedDock, groups: savedDock.groups.map(group => ({ ...group, side: fixedSide })),
+  } : savedDock, [savedDock, fixedSide]);
   const tree = useContext(DocumentDockFileTreeContext);
   const fileTree = enabled && attachFileTree && tree?.visible ? tree : null;
   const available = (kind: DockPanel) => kind === "outline" ? outlineEnabled : kind === "matches" ? matchesEnabled : kind === "files" ? Boolean(fileTree) : true;
@@ -47,7 +51,8 @@ export function useDesktopDocumentPanels(
     if (enabled && available(kind)) dragHandler.current?.(kind, event);
   };
   const layout = useMemo(() => {
-    const next = mode === "compact" ? { ...baseLayout, panelsArrangement: "vertical" as const, outlinePinned: compact.active === "outline", bookmarkPinned: compact.active === "bookmark", panelWidth: compact.width } : baseLayout;
+    const placement = fixedSide ? { ...baseLayout, panelsSide: fixedSide } : baseLayout;
+    const next = mode === "compact" ? { ...placement, panelsArrangement: "vertical" as const, outlinePinned: compact.active === "outline", bookmarkPinned: compact.active === "bookmark", panelWidth: compact.width } : placement;
     if (dock) return {
       ...next, panelsArrangement: "vertical" as const,
       outlinePinned: outlineEnabled && dock.groups.some(group => group.panels.includes("outline")) && !dock.closed.includes("outline"),
@@ -55,7 +60,7 @@ export function useDesktopDocumentPanels(
     };
     // Mask unavailable navigation without destroying the user's pinned preference.
     return outlineEnabled ? next : { ...next, outlinePinned: false };
-  }, [baseLayout, compact.active, compact.width, dock, mode, outlineEnabled]);
+  }, [baseLayout, compact.active, compact.width, dock, mode, outlineEnabled, fixedSide]);
   const [preview, setPreview] = useState<DocumentPanelKind | null>(null);
   const [error, setError] = useState("");
   const changeDock = useCallback((change: (current: DocumentDockLayout | undefined) => DocumentDockLayout | undefined) => {
@@ -226,6 +231,7 @@ export function useDesktopDocumentPanels(
   }, [preview, dismiss]);
   return {
     enabled,
+    fixedSide,
     dock,
     dockActive,
     fileTree,

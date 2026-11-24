@@ -195,7 +195,7 @@ export function DesktopDocumentPanels({
     const top = standalone ? 0 : parseFloat(css.getPropertyValue("--document-dock-top")) || 0;
     return new DOMRect(side === "left" ? body.left : body.right - width, body.top + top, width, body.height - top);
   };
-  const { begin, target } = useDocumentDockDrag(root, controller.enabled, movePanel, () => {
+  const { begin, target } = useDocumentDockDrag(root, controller.enabled && !controller.fixedSide, movePanel, () => {
     setPlacementMenu(undefined);
     controller.dismiss();
   }, sideBounds, fileTree?.scope, canPlace);
@@ -228,7 +228,7 @@ export function DesktopDocumentPanels({
     ];
   };
   const openPlacementMenu = (source: DockPanel, event: MouseEvent, trigger: HTMLElement) => {
-    if (!controller.enabled || !placementActions(source).length) return;
+    if (!controller.enabled || controller.fixedSide || !placementActions(source).length) return;
     event.preventDefault();
     event.stopPropagation();
     const bounds = trigger.getBoundingClientRect();

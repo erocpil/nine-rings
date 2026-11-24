@@ -403,6 +403,9 @@ export const localFileService = {
         dir = await dir.getDirectoryHandle(part);
       let count = 0;
       const propertyReads: Array<{ node: FileNode; handle: FileHandle }> = [];
+      const { minBytes, maxBytes, modifiedFrom, modifiedBefore } = options?.filter ?? {};
+      const needsProperties = options?.sort.startsWith("size") || options?.sort.startsWith("modified")
+        || [minBytes, maxBytes, modifiedFrom, modifiedBefore].some(value => value !== undefined);
       for await (const child of dir.values()) {
         if (++count > 10000)
           throw new Error("单目录超过 10000 项，请选择更具体的目录");
@@ -414,7 +417,7 @@ export const localFileService = {
           size: 0,
         };
         nodes.set(child.name, value);
-        if (child.kind === "file" && (options?.sort.startsWith("size") || options?.sort.startsWith("modified"))) propertyReads.push({ node: value, handle: child });
+        if (child.kind === "file" && needsProperties) propertyReads.push({ node: value, handle: child });
       }
       let index = 0;
       await Promise.all(Array.from({ length: Math.min(4, propertyReads.length) }, async () => {

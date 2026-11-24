@@ -12,9 +12,10 @@ import { fileSegments, localFileLinkLabel, type FileNode, type FileRoot, type Lo
 import type { BrowserDirectoryProvider } from "../lib/local-files/browser-contract";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { ParentDirectoryButton } from "./ParentDirectoryButton";
-import { NotesContextMenu, type NotesMenuTarget } from "./NotesContextMenu";
+import type { NotesMenuTarget } from "./NotesContextMenu";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { browserNavigationIndex, browserRowScroll, browserTypeahead, type BrowserTypeahead } from "../lib/local-files/browser-keyboard";
+import { compileFileListFilter, DEFAULT_FILE_LIST_FILTER_INPUT, type FileListFilterInput } from "../lib/local-files/file-list-filter";
 import { FileBrowserLocations } from "./FileBrowserLocations";
 import { FileBrowserContextMenu, type FileBrowserMenuAction } from "./FileBrowserContextMenu";
 import { browserFullPath, clampBrowserColumn, DEFAULT_BROWSER_COLUMNS, parseBrowserColumns, type BrowserColumn } from "../lib/local-files/browser-preferences";
@@ -36,7 +37,7 @@ interface Props {
   revealNode?: string;
   row?: number;
   target?: boolean;
-  rowControl?: ReactNode;
+  rowControl?: { count: number; change(count: number): void };
   tabBar?: ReactNode;
   previewRef: Ref<BrowserPreviewNavigation>;
   side: 0 | 1;
@@ -81,6 +82,18 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     return () => { live = false; };
   }, [workspace, rootId, node, visible]);
   const [query, setQuery] = useState("");
+  const [filterSettings, setFilterSettings] = useState(DEFAULT_FILE_LIST_FILTER_INPUT);
+  const hasFilterOptions = Object.keys(filterSettings).some(key => filterSettings[key as keyof FileListFilterInput] !== DEFAULT_FILE_LIST_FILTER_INPUT[key as keyof FileListFilterInput]);
+  const filterActive = Boolean(query.trim()) || hasFilterOptions;
+  const clearFilter = () => { setQuery(""); setFilterSettings(DEFAULT_FILE_LIST_FILTER_INPUT); };
+  const resetListPosition = () => {
+    setScroll(0);
+    onChange(current => updateBrowserLocation(current, { scrollTop: 0, selected: [] }));
+  };
+  const listOptions = useMemo(() => ({
+    sort: pane.sort, showHidden: pane.showHidden, query, includeLinks: true,
+    ...(hasFilterOptions ? compileFileListFilter(filterSettings) : {}),
+  }), [pane.sort, pane.showHidden, query, hasFilterOptions, filterSettings]);
   const [nodes, setNodes] = useState<FileNode[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -100,6 +113,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
   const listId = useId();
   const rowId = (id: string) => `${listId}-${encodeURIComponent(id)}`;
   const scrollRef = useRef<HTMLDivElement>(null);
+  const pendingReveal = useRef<number | null>(null);
   const measuredModifiedWidth = useBrowserModifiedWidth(scrollRef, nodes, metadata, display);
   const layoutColumns = { ...columns, modified: columns.autoModified ? measuredModifiedWidth : columns.modified };
   const visibleColumns = browserDisplayColumns(display, compact);
@@ -121,7 +135,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
   const cursor = useRef<string | null>(null);
   const restoring = useRef(false);
   const refreshPosition = useRef<number | null>(null);
-  const key = JSON.stringify([rootId, node, pane.sort, pane.showHidden, query, refresh, revision, revealNode]);
+  const key = JSON.stringify([rootId, node, listOptions, refresh, revision, revealNode]);
   const selected = useMemo(() => location?.selected ?? [], [location?.selected]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const linkIds = useMemo(() => new Set(nodes.filter(item => item.link).map(item => item.id)), [nodes]);
@@ -134,7 +148,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
   const end = Math.min(nodes.length, start + visibleRows + 10);
   useFileBrowserRefresh({
     enabled: visible && Boolean(root) && workspace.supportsDirectoryChanges(rootId) && !refreshPaused && !menu,
-    identity: key, rootId, node, options: { sort: pane.sort, showHidden: pane.showHidden, query, includeLinks: true }, provider,
+    identity: key, rootId, node, options: listOptions, provider,
     canRead: () => Boolean(scrollRef.current?.getClientRects().length) && !restoring.current
       && !(document.activeElement instanceof HTMLElement && document.activeElement.matches("input, textarea, select, [contenteditable='true']"))
       && ![...document.querySelectorAll<HTMLElement>("[role='menu'], [role='dialog']")].some(element => element.getClientRects().length > 0),
@@ -185,7 +199,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
   }, [typeahead]);
   const navigateChange = (update: (pane: BrowserPaneState) => BrowserPaneState) => {
     if (!browserTabAllows(pane as BrowserWorkspaceTab, browserLocation(update(pane)))) { showMessage("此标签限制在固定目录内；可新建标签或关闭该限制后浏览其它位置。", "error"); return; }
-    setQuery(""); onChange(update);
+    clearFilter(); onChange(update);
   };
   const navigate = (path: string) => {
     try { fileSegments(path); navigateChange(current => navigateBrowserPane(current, rootId, path)); }
@@ -200,7 +214,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     void workspace.displayPath(rootId, node).then(path => { if (live) setMenu(current => current?.target === menuTarget ? { ...current, path } : current); }).catch(() => {});
     return () => { live = false; };
   }, [menuTarget, rootId, node, workspace]);
-  useEffect(() => { anchor.current = null; cursor.current = null; setFocused(null); setTypeahead({ query: "", at: 0 }); onCurrentChange(side, tabId, rootId, null); }, [rootId, node, side, tabId, onCurrentChange]);
+  useEffect(() => { anchor.current = null; cursor.current = null; pendingReveal.current = null; setFocused(null); setTypeahead({ query: "", at: 0 }); onCurrentChange(side, tabId, rootId, null); }, [rootId, node, side, tabId, onCurrentChange]);
   useEffect(() => { setTypeahead({ query: "", at: 0 }); }, [query, pane.sort, pane.showHidden]);
   useEffect(() => {
     if (!loading && loadedKey.current === key && focused && !nodes.some(item => item.id === focused)) { cursor.current = null; setFocused(null); onCurrentChange(side, tabId, rootId, null); }
@@ -208,7 +222,16 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
   useEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => { setHeight(element.clientHeight || 400); if (element.clientWidth) setWidth(element.clientWidth); });
+    const observer = new ResizeObserver(() => {
+      if (!element.clientHeight) return;
+      setHeight(element.clientHeight);
+      if (element.clientWidth) setWidth(element.clientWidth);
+      if (pendingReveal.current !== null) {
+        element.scrollTop = pendingReveal.current;
+        pendingReveal.current = null;
+        setScroll(element.scrollTop); setScrollLeft(element.scrollLeft);
+      }
+    });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -221,13 +244,13 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     setAutoFailed(false); setPaging(false);
     metadataCache.current.clear(); setMetadata({});
     setLoading(true); setError(""); setNodes([]); setNext(null);
-    void provider.page(rootId, node, 0, { sort: pane.sort, showHidden: pane.showHidden, query, includeLinks: true }, controller.signal)
+    void provider.page(rootId, node, 0, listOptions, controller.signal)
       .then(async page => {
         const top = location?.scrollTop ?? 0;
         const entries = [...page.nodes];
         let nextPage = page.next;
         while (nextPage !== null && (revealNode ? !entries.some(item => item.id === revealNode) : entries.length * ROW < top + height) && entries.length < 10000) {
-          const more = await provider.page(rootId, node, nextPage, { sort: pane.sort, showHidden: pane.showHidden, query, includeLinks: true }, controller.signal);
+          const more = await provider.page(rootId, node, nextPage, listOptions, controller.signal);
           entries.push(...more.nodes); nextPage = more.next;
         }
         if (controller.signal.aborted) return;
@@ -273,7 +296,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     const controller = request.current;
     pageBusy.current = controller; setPaging(true); if (manual) { setAutoFailed(false); setError(""); }
     try {
-      const page = await provider.page(rootId, node, next, { sort: pane.sort, showHidden: pane.showHidden, query, includeLinks: true }, controller.signal);
+      const page = await provider.page(rootId, node, next, listOptions, controller.signal);
       if (page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= next)) throw new Error("目录分页游标未前进，请刷新后重试");
       if (!controller.signal.aborted) {
         for (const item of page.nodes) if (!item.directory && item.modifiedMs !== undefined) metadataCache.current.set(item.id, { size: item.size, modifiedMs: item.modifiedMs });
@@ -281,7 +304,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
       }
     } catch (reason) { if (!controller.signal.aborted) { setAutoFailed(true); setError(String(reason)); } }
     finally { if (pageBusy.current === controller) pageBusy.current = null; if (request.current === controller && !controller.signal.aborted) setPaging(false); }
-  }, [next, autoFailed, rootId, node, pane.sort, pane.showHidden, query, provider]);
+  }, [next, autoFailed, rootId, node, listOptions, provider]);
   useEffect(() => { if (visible && !loading && !paging && nodes.length && scroll + height >= nodes.length * ROW - ROW * 3) void more(); }, [visible, loading, paging, nodes.length, scroll, height, more, ROW]);
   const selectAll = useCallback(() => {
     if (loading || loadedKey.current !== key) return;
@@ -303,6 +326,10 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
   const revealIndex = (index: number) => {
     const list = scrollRef.current;
     if (list) {
+      if (!list.clientHeight) {
+        pendingReveal.current = browserRowScroll(pendingReveal.current ?? scroll, height, index, ROW);
+        return;
+      }
       list.scrollTop = browserRowScroll(list.scrollTop, list.clientHeight, index, ROW);
       // A restored DOM position can already equal this target and emit no scroll
       // event. Keep the virtual rows synchronized even on that no-op assignment.
@@ -396,22 +423,30 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
   const canGoUp = Boolean(root && node && browserTabAllows(pane as BrowserWorkspaceTab, { rootId, node: parent }));
   const fixedDirectory = browserTabAnchor(pane as BrowserWorkspaceTab);
   const away = fixedDirectory && (fixedDirectory.missing || rootId !== fixedDirectory.rootId || node !== fixedDirectory.node);
-  const [rootMenu, setRootMenu] = useState<NotesMenuTarget | null>(null);
   const chooseRoot = (id: string) => navigateChange(current => navigateBrowserPane(current, id, ""));
   const paneTools = <>
-    <button type="button" className="btn-icon" aria-label="后退目录" title="后退目录" disabled={pane.index <= 0} onClick={() => { setQuery(""); onChange(current => moveBrowserHistory(current, -1)); }}><ToolbarIcon name="chevronLeft" /></button>
-    <button type="button" className="btn-icon" aria-label="前进目录" title="前进目录" disabled={pane.index >= pane.history.length - 1} onClick={() => { setQuery(""); onChange(current => moveBrowserHistory(current, 1)); }}><ToolbarIcon name="chevronRight" /></button>
+    <button type="button" className="btn-icon" aria-label="后退目录" title="后退目录" disabled={pane.index <= 0} onClick={() => { clearFilter(); onChange(current => moveBrowserHistory(current, -1)); }}><ToolbarIcon name="chevronLeft" /></button>
+    <button type="button" className="btn-icon" aria-label="前进目录" title="前进目录" disabled={pane.index >= pane.history.length - 1} onClick={() => { clearFilter(); onChange(current => moveBrowserHistory(current, 1)); }}><ToolbarIcon name="chevronRight" /></button>
     <button type="button" className="btn-icon" aria-label="上级目录" title="上级目录" disabled={!node} onClick={() => navigate(parent)}><span aria-hidden="true">↑</span></button>
     {compact && away && <button type="button" className="btn-icon" aria-label="返回固定目录" title={fixedDirectory.missing ? "固定目录已失效" : "返回固定目录（Alt+Home）"} disabled={fixedDirectory.missing} onClick={() => navigateChange(current => navigateBrowserPane(current, fixedDirectory.rootId, fixedDirectory.node))}><ToolbarIcon name="pageTop" /></button>}
   </>;
+  const refreshDirectory = () => { onRefreshRoots(); setRefresh(value => value + 1); };
   const listingTools = <>
     <button type="button" className="btn-icon" aria-label="文件列表展示" title="文件列表展示" onClick={() => setDisplaySettings(true)}><ToolbarIcon name="sliders" /></button>
-    <button type="button" className="btn-icon" aria-label="刷新目录" title="刷新目录" onClick={() => { onRefreshRoots(); setRefresh(value => value + 1); }}><ToolbarIcon name="refresh" /></button>{rowControl}
+    <button type="button" className="btn-icon" aria-label="刷新目录" title="刷新目录" onClick={refreshDirectory}><ToolbarIcon name="refresh" /></button>
   </>;
-  const rootsButton = <button type="button" className="btn-icon" aria-label="选择已授权目录" title="选择已授权目录" aria-haspopup="menu" aria-expanded={Boolean(rootMenu)} onClick={event => {
-    const trigger = event.currentTarget, rect = trigger.getBoundingClientRect();
-    setRootMenu(rootMenu ? null : { id: "granted-roots", title: "选择已授权目录", x: rect.left, y: rect.bottom, trigger });
-  }}><ToolbarIcon name="folder" /></button>;
+  const directoryTools: FileBrowserMenuAction[] = [
+    { label: "选择已授权目录", children: [
+      { label: "添加授权目录", run: onChoose },
+      ...roots.map(item => ({ label: item.name + (item.transient ? "（本次授权）" : ""), checked: item.id === rootId, separator: item === roots[0], run: () => chooseRoot(item.id) })),
+    ] },
+    { label: "刷新目录", run: refreshDirectory },
+    { label: "文件列表展示", run: () => setDisplaySettings(true) },
+    ...(rowControl ? [{ label: "纵向目录数", children: [1, 2, 3, 4].map(value => ({
+      label: `${value} 个目录`, checked: value === rowControl.count, run: () => rowControl.change(value),
+    })) }] : []),
+    ...(onShell ? [{ label: "在当前目录执行命令", disabled: !root, run: () => onShell(rootId, node) }] : []),
+  ];
   const badge = <span className="file-browser-pane-badge">{side === 0 ? "左栏" : "右栏"} · {active ? "来源" : target === false ? "待选" : "目标"}</span>;
   const breadcrumbs = <nav className="file-browser-breadcrumb" aria-label="目录路径">
       <button type="button" disabled={!rootId} onClick={() => navigate("")}>{root?.name ?? "未选择目录"}</button>
@@ -431,12 +466,12 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
       <button type="button" className="btn-icon" aria-label="添加授权目录" title="添加授权目录" onClick={onChoose}><ToolbarIcon name="folder" /></button>
       {listingTools}
     </header>}
-    {compact && visible && rootMenu && <NotesContextMenu ignoreTrigger label="选择已授权目录" target={rootMenu} close={() => setRootMenu(null)} actions={[
-      { label: "添加授权目录", run: onChoose },
-      ...roots.map(item => ({ label: item.name + (item.transient ? "（本次授权）" : ""), checked: item.id === rootId, separator: item === roots[0], run: () => chooseRoot(item.id) })),
-    ]} />}
     {!compact && breadcrumbs}
-    <FileBrowserLocations compact={compact} leading={compact ? <>{badge}{paneTools}</> : undefined} trailing={compact ? <>{rootsButton}{listingTools}{onShell && <button type="button" className="btn-icon" aria-label="在当前目录执行命令" title="在当前目录执行命令（!）" disabled={!root} onClick={() => onShell(rootId, node)}><ToolbarIcon name="commandPrompt" /></button>}</> : undefined} breadcrumbs={compact ? breadcrumbs : undefined} filter={compact ? { value: query, onChange: value => { setQuery(value); setScroll(0); onChange(current => updateBrowserLocation(current, { scrollTop: 0, selected: [] })); } } : undefined} pane={pane} roots={roots} visible={visible} provider={provider} onError={setError} onNavigate={(id, path) => { navigateChange(current => navigateBrowserPane(current, id, path)); }} onHistory={index => { navigateChange(current => ({ ...current, index })); }} />
+    <FileBrowserLocations compact={compact} leading={compact ? <>{badge}{paneTools}</> : undefined} directoryTools={compact ? directoryTools : undefined} breadcrumbs={compact ? breadcrumbs : undefined} filter={compact ? { value: query, settings: filterSettings, active: filterActive,
+      onChange: value => { setQuery(value); resetListPosition(); },
+      onSettings: settings => { setFilterSettings(settings); resetListPosition(); },
+      onClear: () => { clearFilter(); resetListPosition(); },
+    } : undefined} pane={pane} roots={roots} visible={visible} provider={provider} onError={setError} onNavigate={(id, path) => { navigateChange(current => navigateBrowserPane(current, id, path)); }} onHistory={index => { navigateChange(current => ({ ...current, index })); }} />
     {!compact && <div className="file-browser-options">
       {!compact && <input type="search" aria-label="过滤文件名称" placeholder="过滤名称" value={query} onKeyDown={event => { if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); setQuery(""); } }} onChange={event => { setQuery(event.target.value); setScroll(0); onChange(current => updateBrowserLocation(current, { scrollTop: 0, selected: [] })); }} />}
       <select aria-label="文件排序" title="大小/时间在完整目录中排序，会读取文件属性" value={pane.sort} onChange={event => { const sort = event.target.value as BrowserPaneState["sort"]; onChange(current => ({ ...updateBrowserLocation(current, { scrollTop: 0 }), sort })); }}><option value="name">名称 ↑</option><option value="name-desc">名称 ↓</option><option value="type">类型</option><option value="size">大小 ↑</option><option value="size-desc">大小 ↓</option><option value="modified">修改时间 ↑</option><option value="modified-desc">修改时间 ↓</option></select>
@@ -483,8 +518,8 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
         if (index !== null) { chooseItem(nodes[index], false, event.shiftKey); revealIndex(index); }
       } else if (event.key === "Insert" || (event.key === " " && (event.ctrlKey || event.metaKey))) {
         event.preventDefault(); event.stopPropagation(); const item = nodes.find(item => item.id === cursor.current); if (item) chooseItem(item, true);
-      } else if (event.key === "Escape" && query) {
-        event.preventDefault(); event.stopPropagation(); setQuery("");
+      } else if (event.key === "Escape" && filterActive) {
+        event.preventDefault(); event.stopPropagation(); clearFilter(); resetListPosition();
       } else if (event.key === "Escape" && typeahead.query) {
         event.preventDefault(); event.stopPropagation(); setTypeahead({ query: "", at: 0 });
       } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && event.key !== " ") {
@@ -508,10 +543,10 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
         {display.modified && <span data-browser-column="modified">{browserDateText(metadata[item.id]?.modifiedMs ?? item.modifiedMs, display.dateFormat)}</span>}
       </div>)}
       <div style={{ height: Math.max(0, nodes.length - end) * ROW }} aria-hidden="true" />
-      {!nodes.length && <p className="file-browser-empty">{loading ? "正在读取目录…" : rootId ? error ? "目录暂不可用，可返回上级或重新授权" : query.trim() ? "没有匹配的文件或目录" : "空目录" : "选择或添加一个本地目录"}</p>}
+      {!nodes.length && <p className="file-browser-empty">{loading ? "正在读取目录…" : rootId ? error ? "目录暂不可用，可返回上级或重新授权" : filterActive ? "没有匹配的文件或目录" : "空目录" : "选择或添加一个本地目录"}</p>}
     </div>
     {error && <div className="file-browser-error" role="alert">{error}<button type="button" aria-label="关闭目录错误" onClick={() => setError("")}>×</button></div>}
-    <footer className="file-browser-pane-status">{query && <span className="file-browser-active-filter" title={`名称过滤：${query}`}><span>过滤：{query}</span><button type="button" aria-label="清除名称过滤" title="清除名称过滤（Esc）" onClick={() => { setQuery(""); scrollRef.current?.focus({ preventScroll: true }); }}>×</button></span>}<span title="选择操作最多 2000 项；目录数量不包含其内部文件">{selected.length ? `选中 ${selected.length} 项 · ` : ""}{nodes.length} 项{next !== null ? "（已加载）" : ""} · {nodes.filter(item => item.directory).length} 目录 / {nodes.filter(item => !item.directory).length} 文件</span>{selected.length > 0 && <span className="file-browser-selection-size" aria-label="选中大小" title={`已知 ${selectionSummary.files} 个文件，共 ${selectionSummary.bytes} bytes；不扫描目录正文或子项`}>已知文件 {sizeText(selectionSummary.bytes)}{selectionSummary.directories ? ` · ${selectionSummary.directories} 目录未统计内部` : ""}{selectionSummary.unknown ? ` · ${selectionSummary.unknown} 项大小未知` : ""}</span>}{typeahead.query && <span className="file-browser-typeahead" role="status">定位：{typeahead.query}（已加载）</span>}{next !== null && <button type="button" disabled={paging} onClick={() => void more(true)}>{paging ? "加载中…" : "加载更多"}</button>}</footer>
+    <footer className="file-browser-pane-status">{filterActive && <span className="file-browser-active-filter" title={query ? `名称过滤：${query}` : "已应用筛选选项"}><span>{query ? `过滤：${query}` : "已筛选"}</span><button type="button" aria-label="清除名称过滤" title="清除名称过滤（Esc）" onClick={() => { clearFilter(); resetListPosition(); scrollRef.current?.focus({ preventScroll: true }); }}>×</button></span>}<span title="选择操作最多 2000 项；目录数量不包含其内部文件">{selected.length ? `选中 ${selected.length} 项 · ` : ""}{nodes.length} 项{next !== null ? "（已加载）" : ""} · {nodes.filter(item => item.directory).length} 目录 / {nodes.filter(item => !item.directory).length} 文件</span>{selected.length > 0 && <span className="file-browser-selection-size" aria-label="选中大小" title={`已知 ${selectionSummary.files} 个文件，共 ${selectionSummary.bytes} bytes；不扫描目录正文或子项`}>已知文件 {sizeText(selectionSummary.bytes)}{selectionSummary.directories ? ` · ${selectionSummary.directories} 目录未统计内部` : ""}{selectionSummary.unknown ? ` · ${selectionSummary.unknown} 项大小未知` : ""}</span>}{typeahead.query && <span className="file-browser-typeahead" role="status">定位：{typeahead.query}（已加载）</span>}{next !== null && <button type="button" disabled={paging} onClick={() => void more(true)}>{paging ? "加载中…" : "加载更多"}</button>}</footer>
     {menu && visible && <FileBrowserContextMenu target={menu.target} close={() => setMenu(null)} actions={menuActions} />}
     {message && <div className="file-browser-notice" role="status">{message}</div>}
   </section>;

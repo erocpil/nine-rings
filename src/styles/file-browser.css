@@ -335,3 +335,31 @@
 .file-browser-path[data-merged] { align-items: center; flex-wrap: wrap; }
 .file-browser-path[data-merged] .file-browser-address { flex-basis: 74px; }
 .file-browser-path[data-merged] .file-browser-pane-badge { min-width: 0; }
+
+.file-browser-filter-tool { display: flex; align-items: center; }
+.file-browser-filter-settings { display: grid; gap: 10px; padding: 0 14px 14px; overflow: auto; min-height: 0; }
+.file-browser-filter-settings label { display: flex; align-items: center; gap: 8px; }
+.file-browser-filter-settings fieldset { display: grid; gap: 10px; min-width: 0; border: 1px solid var(--border); }
+.file-browser-filter-settings p { margin: 0; }
+.file-browser-filter-settings .settings-input { min-width: 0; max-width: 100%; }
+.file-browser-filter-bounds { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; margin-top: 8px; }
+.file-browser-filter-bounds label { flex-direction: column; align-items: start; }
+.file-browser-filter-settings footer { display: flex; justify-content: end; gap: 8px; flex-wrap: wrap; }
+.file-browser-quick-preview { position: relative; }
+.file-browser-quick-preview > header { flex-shrink: 0; }
+.file-browser-quick-preview .file-browser-preview-title { display: flex; align-items: baseline; min-width: 0; }
+.file-browser-preview-title > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-browser-preview-title > small { flex: none; white-space: pre; color: var(--text-secondary); font-size: .82em; font-weight: 500; }
+.file-browser-preview-title > .is-stale, .file-browser-preview-refresh { color: var(--warning, var(--accent)); }
+.file-browser-quick-preview > .file-browser-preview-pending { position: absolute; inset-block-start: 42px; inset-inline-end: 8px; z-index: 3; margin: 0; }
+.file-browser-pane-slot[hidden], .file-browser-splitter[hidden] { display: none; }
+/* Dragging browser chrome must not create a text range across both panes. */
+.file-browser-compact :is(.file-browser-actions, .file-browser-panes, .file-browser-mobile-tabs) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.file-browser-compact .file-browser-panes :is(input, textarea, [contenteditable="true"], .cm-content, .markdown-preview-scroll > .ProseMirror, pre, .textLayer, .reader-footnote, .file-browser-file-details dd) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+@media (max-width: 768px) { .file-browser-quick-preview .file-browser-preview-list-toggle { display: none; } }

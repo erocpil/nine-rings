@@ -8,7 +8,7 @@ function suppressExpandedHint(element: HTMLElement) {
 }
 
 /** Delegate hover hints so newly opened toolbars/settings share the same short delay. */
-export function QuickTooltips() {
+export function QuickTooltips({ pathHoverDelay = 120 }: { pathHoverDelay?: number } = {}) {
   const id = useId();
   const [hint, setHint] = useState<{
     text: string;
@@ -149,7 +149,8 @@ export function QuickTooltips() {
           host: element.closest<HTMLElement>("dialog[open], .workspace-dialog-backdrop") ?? document.body,
         });
       };
-      timer = setTimeout(show, event.type === "focusin" ? 0 : 120);
+      const delay = pathTarget ? pathHoverDelay : 120;
+      timer = setTimeout(show, event.type === "focusin" ? 0 : delay);
     };
     const leave = (event: MouseEvent | FocusEvent) => {
       if (
@@ -205,7 +206,7 @@ export function QuickTooltips() {
       stopWindowDismiss();
       window.removeEventListener("resize", dismiss);
     };
-  }, [id]);
+  }, [id, pathHoverDelay]);
   if (!hint) return null;
   const inDialog = hint.host !== document.body;
   return createPortal(

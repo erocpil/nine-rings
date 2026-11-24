@@ -1,4 +1,4 @@
-import { isBrowserImagePath, QUICK_TEXT_PREVIEW_LENGTH, releaseBrowserPreview } from "./browser-preview";
+import { isBrowserImagePath, previewDiskVersion, QUICK_TEXT_PREVIEW_LENGTH, releaseBrowserPreview } from "./browser-preview";
 import type { BrowserDirectoryHost, BrowserDirectoryProvider, BrowserPreview } from "./browser-contract";
 import { MAX_SOURCE_BYTES } from "./file-model";
 import type { LocalFileListOptions } from "./tree";
@@ -28,30 +28,34 @@ export function createBrowserDirectoryProvider(host: BrowserDirectoryHost): Brow
       const snapshot = await textSnapshot(rootId, node, signal);
       return { size: snapshot.size, modifiedMs: snapshot.modifiedMs, digest: snapshot.revision };
     },
-    async preview(rootId: string, node: string, signal: AbortSignal): Promise<BrowserPreview> {
+    async preview(rootId: string, node: string, signal: AbortSignal, watchDisk = false): Promise<BrowserPreview> {
       check(signal);
-      if (/\.epub$/i.test(node)) {
-        if (!host.files.readEpubPreview) throw new Error("当前宿主不支持 EPUB 预览");
-        const value = await host.files.readEpubPreview(rootId, node, signal); check(signal);
-        return { kind: "epub", value, truncated: false };
-      }
-      if (/\.pdf$/i.test(node)) {
-        if (!host.files.readPdfPreview) throw new Error("当前宿主不支持 PDF 预览");
-        const value = await host.files.readPdfPreview(rootId, node, signal);
+      const media = /\.epub$/i.test(node) ? "epub" : /\.pdf$/i.test(node) ? "pdf" : null;
+      if (media) {
+        const read = media === "pdf" ? host.files.readPdfPreview : host.files.readEpubPreview;
+        if (!read) throw new Error(`当前宿主不支持 ${media.toUpperCase()} 预览`);
+        const disk = watchDisk ? previewDiskVersion(await host.files.stat(rootId, node)) : undefined;
         check(signal);
-        return { kind: "pdf", value, truncated: false };
+        const value = await read.call(host.files, rootId, node, signal);
+        check(signal);
+        return { kind: media, value, truncated: false, ...(disk ? { disk } : {}) };
       }
       const image = isBrowserImagePath(node);
       const fingerprint = await host.files.stat(rootId, node);
       check(signal);
       if (!image && fingerprint.size > 1024 * 1024) throw new Error("此文本超过快速预览范围，可直接打开文件");
-      const value = image ? await (host.files.readImagePreview?.(rootId, node, signal) ?? host.files.readImageAsset(rootId, node, signal)) : (await host.files.readSnapshot(rootId, node)).source;
-      try { check(signal); }
-      catch (cause) { if (image) releaseBrowserPreview({ kind: "image", value }); throw cause; }
-      if (image) return { kind: "image", value, truncated: false };
+      if (image) {
+        const value = await (host.files.readImagePreview?.(rootId, node, signal) ?? host.files.readImageAsset(rootId, node, signal));
+        try { check(signal); }
+        catch (cause) { releaseBrowserPreview({ kind: "image", value }); throw cause; }
+        return { kind: "image", value, truncated: false, ...(watchDisk ? { disk: previewDiskVersion(fingerprint) } : {}) };
+      }
+      const { source: value, size, modifiedMs, revision } = await host.files.readSnapshot(rootId, node);
+      check(signal);
       const truncated = value.length > QUICK_TEXT_PREVIEW_LENGTH;
       return {
         kind: "text", value: value.slice(0, QUICK_TEXT_PREVIEW_LENGTH), truncated,
+        ...(watchDisk ? { disk: { size, modifiedMs, revision } } : {}),
         ...(truncated && /\.(?:md|markdown)$/i.test(node) ? { markdownSource: value } : {}),
       };
     },

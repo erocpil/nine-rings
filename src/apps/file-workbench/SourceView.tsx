@@ -740,7 +740,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   }}>
     {!renderMarkdown && <DocumentTitleBar className="local-files-toolbar local-file-titlebar">{accessToggle}<DocumentTitleField title={file.node.name} modified={dirty} preview revealOnClick={false} readonly={readonly} properties={titleProperties} info={titleProperties ? undefined : titleInfo} />
       {markdown && <FileBrowserMarkdownMode rendered={renderMarkdown} disabled={!base} onChange={changePreviewMode} />}
-      {markdown && base && !mobile && <DocumentPreviewControls state={split} buttonClassName="btn-icon" />}
+      {markdown && base && !mobile && <DocumentPreviewControls state={split} iconButtons />}
       <span ref={setNavigationTarget} className="workbench-navigation-actions" /><MoreToolsButton className="btn-icon" expanded={moreTools} onToggle={() => setMoreTools(!moreTools)} />
       {titleActions}
     </DocumentTitleBar>}

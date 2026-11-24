@@ -1,5 +1,9 @@
 import type { FileNode, LocalFileFingerprint } from "./file-model";
 
+export function previewDiskVersion({ size, modifiedMs }: LocalFileFingerprint) {
+  return { size, modifiedMs, revision: JSON.stringify([size, modifiedMs]) };
+}
+
 export interface PreviewMatch { from: number; to: number }
 export const QUICK_TEXT_PREVIEW_LENGTH = 65_536;
 /** Literal Unicode search; never run user-supplied regex or derive offsets from

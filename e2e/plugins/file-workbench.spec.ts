@@ -4,7 +4,7 @@ import { expectFoldContextSubmenu } from "../helpers/context-submenu";
 import { settingsBackdropFilter } from "../helpers/settings";
 import { replaceSource, sourceInfo, selectDocumentLanguage, selectSource } from "../helpers/source-editor";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { strToU8, zipSync } from "fflate";
@@ -12,13 +12,19 @@ import { strToU8, zipSync } from "fflate";
 // Exercise real native scrollbar hit testing, including edge-only reveal.
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
 
+async function directoryTool(pane: Locator, name: string, checked = false) {
+  await pane.getByRole("button", { name: "目录工具", exact: true }).click();
+  await pane.page().getByRole("menu", { name: "目录工具", exact: true })
+    .getByRole(checked ? "menuitemcheckbox" : "menuitem", { name, exact: true }).click();
+}
+
 async function chooseGrantedRoot(pane: Locator, name?: string) {
   if (await pane.getByRole("combobox", { name: "选择授权目录", exact: true }).count()) {
     const select = pane.getByRole("combobox", { name: "选择授权目录", exact: true });
     await select.selectOption(name ? { label: name } : { index: 1 });
     return;
   }
-  await pane.getByRole("button", { name: "选择已授权目录", exact: true }).click();
+  await directoryTool(pane, "选择已授权目录");
   const menu = pane.page().getByRole("menu", { name: "选择已授权目录", exact: true });
   await expect(menu.getByRole("menuitem").first()).toHaveText("添加授权目录");
   const roots = menu.getByRole("menuitemcheckbox", name ? { name, exact: true } : {});
@@ -26,7 +32,7 @@ async function chooseGrantedRoot(pane: Locator, name?: string) {
 }
 
 async function addGrantedRoot(pane: Locator) {
-  await pane.getByRole("button", { name: "选择已授权目录", exact: true }).click();
+  await directoryTool(pane, "选择已授权目录");
   await pane.page().getByRole("menuitem", { name: "添加授权目录", exact: true }).click();
 }
 
@@ -171,17 +177,17 @@ test("工具栏配置分组图标与 Unicode 持久化，目录区可叠放并�
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
   await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
   const first = browser.getByRole("region", { name: "左侧目录", exact: true });
-  await first.getByRole("button", { name: "纵向目录数", exact: true }).click();
-  await page.getByRole("menuitem", { name: "2 个目录", exact: true }).click();
+  await directoryTool(first, "纵向目录数");
+  await page.getByRole("menu", { name: "纵向目录数" }).getByRole("menuitemcheckbox", { name: "2 个目录", exact: true }).click();
   const second = browser.getByRole("region", { name: "左侧目录 2", exact: true });
   await second.getByRole("option", { name: /^sub/ }).dblclick();
   await expect(second.getByRole("option", { name: /guide.md/ })).toBeVisible();
   await expect(first.getByRole("option", { name: /alpha.c/ })).toBeVisible();
-  await second.getByRole("button", { name: "纵向目录数", exact: true }).click();
-  await page.getByRole("menuitem", { name: "1 个目录", exact: true }).click();
+  await directoryTool(second, "纵向目录数");
+  await page.getByRole("menu", { name: "纵向目录数" }).getByRole("menuitemcheckbox", { name: "1 个目录", exact: true }).click();
   await expect(second).toHaveCount(0);
-  await first.getByRole("button", { name: "纵向目录数", exact: true }).click();
-  await page.getByRole("menuitem", { name: "2 个目录", exact: true }).click();
+  await directoryTool(first, "纵向目录数");
+  await page.getByRole("menu", { name: "纵向目录数" }).getByRole("menuitemcheckbox", { name: "2 个目录", exact: true }).click();
   await expect(second.getByRole("option", { name: /guide.md/ })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("stacked-directories.png") });
   await first.getByRole("button", { name: "新建目录标签", exact: true }).click();
@@ -639,14 +645,14 @@ test("桌面目录复制、重命名和移动走确认队列，运行中不退�
   expect(await page.evaluate(() => (window as any).__workbenchOps.tree["refs.md"].content)).toBe('[![题图](package/figure.svg "图题")](package/guide.md#part "标题")\n\n![引用图][figure]\n\n[figure]: package/figure.svg\n\n`[示例](folder/guide.md)`');
   expect(await page.evaluate(() => (window as any).__workbenchOps.tree["stale.md"].content)).toBe("![旧图片](folder/figure.svg)\n外部编辑");
   await links.getByRole("button", { name: "关闭预览 Markdown 引用更新", exact: true }).click();
-  await left.getByRole("button", { name: "纵向目录数", exact: true }).click();
-  await page.getByRole("menuitem", { name: "2 个目录", exact: true }).click();
+  await directoryTool(left, "纵向目录数");
+  await page.getByRole("menu", { name: "纵向目录数" }).getByRole("menuitemcheckbox", { name: "2 个目录", exact: true }).click();
   const leftSecond = browser.getByRole("region", { name: "左侧目录 2", exact: true });
   await left.getByRole("option", { name: /^package/ }).dblclick({ modifiers: ["ControlOrMeta"] });
   await expect(left.getByRole("option", { name: /^a.c/ })).toBeVisible();
   await chooseGrantedRoot(rightFirst, "Native");
-  await rightFirst.getByRole("button", { name: "纵向目录数", exact: true }).click();
-  await page.getByRole("menuitem", { name: "2 个目录", exact: true }).click();
+  await directoryTool(rightFirst, "纵向目录数");
+  await page.getByRole("menu", { name: "纵向目录数" }).getByRole("menuitemcheckbox", { name: "2 个目录", exact: true }).click();
   const right = browser.getByRole("region", { name: "右侧目录 2", exact: true });
   await right.getByRole("option", { name: /^target/ }).dblclick({ modifiers: ["ControlOrMeta"] });
   await leftSecond.getByRole("option", { name: /^package/ }).click({ button: "right" });
@@ -726,7 +732,7 @@ test("工作台全选只作用于焦点所在的文件栏或文本框", async ({
   await address.press("ControlOrMeta+a");
   await expect.poll(() => address.evaluate((element: HTMLInputElement) => [element.selectionStart, element.selectionEnd])).toEqual([0, 14]);
   await address.press("Escape");
-  const toolbarButton = left.getByRole("button", { name: "选择已授权目录", exact: true });
+  const toolbarButton = left.getByRole("button", { name: "目录工具", exact: true });
   await toolbarButton.focus();
   await page.evaluate(() => document.getSelection()?.removeAllRanges());
   await page.keyboard.press("ControlOrMeta+a");
@@ -785,7 +791,7 @@ test("独立入口用真实目录快照浏览、预览和返回，不启动数�
   await expect(left.getByRole("option", { name: /alpha.c/ })).toBeVisible();
   for (const label of ["复制到另一栏", "移动到另一栏", "新建文件", "新建文件夹", "移入系统回收站"])
     await expect(browser.getByRole("button", { name: label, exact: true })).toBeDisabled();
-  await left.getByRole("button", { name: "收藏当前目录", exact: true }).click();
+  await directoryTool(left, "收藏当前目录", true);
   await left.getByRole("option", { name: /alpha.c/ }).dblclick();
   const preview = page.getByRole("region", { name: "文件源码工作区", exact: true });
   await expect(preview).toContainText("int alpha(void)");
@@ -1129,7 +1135,7 @@ test("独立工作台使用图标工具栏、统一地址栏与列表前的标�
   await filter.click(); await expect(input).toBeFocused();
   await input.press("Escape"); await expect(alpha).toHaveAttribute("aria-selected", "true");
   await filter.click(); await expect(input).toBeFocused();
-  const fieldBox = await input.boundingBox(), filterBox = await filter.boundingBox(), historyBox = await left.getByRole("button", { name: "路径历史", exact: true }).boundingBox();
+  const fieldBox = await input.boundingBox(), filterBox = await filter.boundingBox(), historyBox = await left.getByRole("button", { name: "目录工具", exact: true }).boundingBox();
   expect(fieldBox!.x + fieldBox!.width).toBeLessThanOrEqual(filterBox!.x);
   expect(filterBox!.x + filterBox!.width).toBeLessThanOrEqual(historyBox!.x);
   await input.fill("alpha");
@@ -1453,6 +1459,235 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
   await page.goto("/file-workbench.html");
 }
 
+test("快速预览切换保留上一个正文，收起任一侧列表后仍可浏览并固定源码符号", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, {
+    "from/alpha.c": "int alpha(void) { return 1; }",
+    "from/beta.c": "int beta(void) { return 2; }",
+    "to/gamma.c": "int gamma(void) { return 3; }",
+  });
+  await page.evaluate(() => {
+    const bridge = (window as any).__TAURI_INTERNALS__;
+    const invoke = bridge.invoke.bind(bridge);
+    const gate = new Promise<void>(resolve => { (window as any).releasePreviewRead = resolve; });
+    bridge.invoke = async (command: string, args: any) => {
+      if (command === "local_files_read" && args.node === "from/beta.c") await gate;
+      return invoke(command, args);
+    };
+  });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  const preview = page.getByRole("region", { name: "快速预览", exact: true });
+  const content = preview.locator(".cm-content");
+  const symbols = preview.getByRole("button", { name: "源码符号", exact: true });
+  const separator = page.getByRole("separator", { name: "双栏宽度", exact: true });
+  const togglePreview = () => page.getByRole("button", { name: "快速预览", exact: true }).click();
+  await left.getByRole("option", { name: /^alpha\.c/ }).click();
+  await togglePreview();
+  await expect(content).toContainText("int alpha");
+  const codeTop = (await content.boundingBox())!.y;
+  await preview.getByRole("button", { name: "预览下一文件" }).click();
+  await expect(preview.getByRole("button", { name: "中断加载" })).toBeVisible();
+  await expect(preview).toContainText("正在切换到 beta.c");
+  await expect(preview.locator(":scope > header strong > span")).toHaveText("预览 · alpha.c");
+  await expect(content).toContainText("int alpha");
+  expect((await content.boundingBox())!.y).toBe(codeTop);
+  const collapse = preview.getByRole("button", { name: "收起左侧文件列表" });
+  const close = preview.getByRole("button", { name: "关闭快速预览" });
+  expect((await collapse.boundingBox())!.x).toBeLessThan((await close.boundingBox())!.x);
+  await collapse.click();
+  await expect(left).toBeHidden();
+  await expect(separator).toBeHidden();
+  await expect(preview.getByRole("button", { name: "恢复左侧文件列表" })).toHaveAttribute("aria-expanded", "false");
+  expect(Math.abs((await preview.boundingBox())!.width - (await page.locator(".file-browser-panes").boundingBox())!.width)).toBeLessThan(1);
+  await preview.getByRole("button", { name: "预览上一文件" }).click();
+  await expect(preview.getByText("正在切换到 beta.c")).toHaveCount(0);
+  await page.evaluate(() => (window as any).releasePreviewRead());
+  await expect(content).toContainText("int alpha");
+  await preview.getByRole("button", { name: "预览下一文件" }).click();
+  await expect(content).toContainText("int beta");
+  await preview.getByRole("button", { name: "恢复左侧文件列表" }).click();
+  await expect(left.getByRole("option", { name: /^beta\.c/ })).toHaveAttribute("aria-selected", "true");
+  await expect(separator).toBeVisible();
+  await symbols.click();
+  await expect(preview.locator('[data-dock-side="right"] [data-panel="outline"]')).toBeVisible();
+  await close.click();
+
+  await right.getByRole("option", { name: /^gamma\.c/ }).click();
+  await togglePreview();
+  await expect(content).toContainText("int gamma");
+  await expect(preview.locator('[data-dock-side="left"] [data-panel="outline"]')).toBeVisible();
+  await preview.getByRole("button", { name: "收起右侧文件列表" }).click();
+  await expect(right).toBeHidden();
+  await expect(preview.locator('[data-dock-side="left"] [data-panel="outline"]')).toBeVisible();
+  await close.click();
+  await expect(right).toBeVisible();
+  await expect(right.getByRole("listbox")).toBeFocused();
+  await togglePreview();
+  await expect(preview.getByRole("button", { name: "收起右侧文件列表" })).toBeVisible();
+});
+
+test("快速预览和目录栏边缘拖动不产生跨栏文本选区，正文仍可拖选", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, {
+    "from/alpha.txt": "Selectable source text for the preview.",
+    "from/beta.md": "# Guide\n\nSelectable rendered text for the preview.",
+    "to/gamma.txt": "Other list",
+  });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  await left.getByRole("option", { name: /^alpha\.txt/ }).click();
+  await page.getByRole("button", { name: "快速预览", exact: true }).click();
+  const preview = page.getByRole("region", { name: "快速预览", exact: true });
+  const content = preview.locator(".cm-content");
+  await expect(content).toContainText("Selectable source text");
+  const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 12 });
+    await page.mouse.up();
+  };
+  const splitter = page.getByRole("separator", { name: "双栏宽度", exact: true });
+  const bounds = (await splitter.boundingBox())!;
+  const title = (await preview.locator(":scope > header strong").boundingBox())!;
+  const label = (await left.locator(".file-browser-pane-badge").boundingBox())!;
+  const selection = () => page.evaluate(() => document.getSelection()?.toString());
+  await drag({ x: title.x + 3, y: title.y + title.height / 2 }, { x: label.x + 3, y: label.y + label.height / 2 });
+  expect(await selection()).toBe("");
+  await drag({ x: bounds.x + bounds.width / 2, y: bounds.y + 150 }, { x: bounds.x - 100, y: bounds.y + 230 });
+  expect(await selection()).toBe("");
+  await expect(splitter).toHaveAttribute("aria-valuenow", /^4\d$/);
+  await sourceInfo(content);
+  const points = await content.evaluate(element => {
+    const view = (window as any).sourceCM.EditorView.findFromDOM(element);
+    return [0, 10].map(offset => {
+      const rect = view.coordsAtPos(offset);
+      return { x: rect.left + 1, y: (rect.top + rect.bottom) / 2 };
+    });
+  });
+  await drag(points[0], points[1]);
+  expect((await sourceInfo(content)).selectionEnd).toBeGreaterThan((await sourceInfo(content)).selectionStart);
+  await left.getByRole("option", { name: /^beta\.md/ }).click();
+  const rendered = preview.locator(".markdown-preview-scroll .ProseMirror p");
+  await expect(rendered).toHaveText("Selectable rendered text for the preview.");
+  const firstWord = await rendered.evaluate(element => {
+    const range = document.createRange();
+    const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()!;
+    range.setStart(text, 0);
+    range.setEnd(text, 10);
+    const rect = range.getBoundingClientRect();
+    return { left: rect.left, right: rect.right, y: rect.y + rect.height / 2 };
+  });
+  await drag({ x: firstWord.left + 1, y: firstWord.y }, { x: firstWord.right, y: firstWord.y });
+  expect(await selection()).toContain("Selectable");
+});
+
+test("快速预览标题显示只读和外部变化，刷新前保留旧内容", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/alpha.c": "int alpha = 1;", "from/other.txt": "other" });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  await left.getByRole("option", { name: /^alpha\.c/ }).click();
+  await page.getByRole("button", { name: "快速预览", exact: true }).click();
+  const preview = page.getByRole("region", { name: "快速预览", exact: true });
+  const title = preview.locator(".file-browser-preview-title");
+  const content = preview.locator(".cm-content");
+  const refresh = preview.getByRole("button", { name: "刷新预览", exact: true });
+  await expect(title).toHaveText("预览 · alpha.c · 已保存 · 只读");
+  await expect(content).toHaveText("int alpha = 1;");
+  await expect(preview.locator(":scope > p")).toHaveCount(0);
+  await page.evaluate(() => {
+    (window as any).__roadmapFiles["from/other.txt"] = "unrelated change";
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(refresh).toHaveCount(0);
+  await preview.getByRole("button", { name: "收起左侧文件列表" }).click();
+  await page.evaluate(() => {
+    // The fixture leaves both the size and timestamp the same.
+    (window as any).__roadmapFiles["from/alpha.c"] = "int alpha = 2;";
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(title).toContainText("磁盘已变化");
+  await expect(content).toHaveText("int alpha = 1;");
+  await refresh.click();
+  await expect(content).toHaveText("int alpha = 2;");
+  await expect(title).toHaveText("预览 · alpha.c · 已保存 · 只读");
+  await expect(refresh).toHaveCount(0);
+  await page.evaluate(() => {
+    delete (window as any).__roadmapFiles["from/alpha.c"];
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(title).toContainText("无法核验磁盘");
+  await refresh.click();
+  await expect(title).toContainText("刷新失败");
+  await expect(content).toHaveText("int alpha = 2;");
+  await expect(refresh).toBeEnabled();
+});
+
+test("两栏目录工具并入单个下拉菜单，给长路径留出宽度", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/Very long directory name in the left column": null, "to/Very long directory name in the right column": null });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  for (const pane of [left, right]) {
+    await pane.getByRole("option", { name: /^Very long directory/ }).dblclick();
+    const address = pane.locator(".file-browser-address");
+    const trigger = pane.getByRole("button", { name: "目录工具", exact: true });
+    await expect(trigger).toBeVisible();
+    expect((await address.boundingBox())!.width).toBeGreaterThan(380);
+    await expect(pane.getByRole("button", { name: "刷新目录", exact: true })).toHaveCount(0);
+    await trigger.press("Enter");
+    const menu = page.getByRole("menu", { name: "目录工具", exact: true });
+    await expect(menu.getByRole("menuitem", { name: "选择已授权目录", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("menu", { name: "选择已授权目录", exact: true }).getByRole("menuitem", { name: "添加授权目录", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+  }
+});
+
+test("文件列表筛选可组合名称、文件类型、扩展名和元数据，并保持另一侧列表", async ({ page }) => {
+  const fixture = await mkdtemp(join(tmpdir(), "nr-workbench-advanced-filter-"));
+  try {
+    await mkdir(join(fixture, "docs"));
+    await writeFile(join(fixture, "docs", "inside.md"), "Directory must be included in the snapshot");
+    const modified = new Date(2026, 10, 20, 18);
+    for (const [name, bytes] of [["Report.md", 2048], ["report.MARKDOWN", 1024], ["Report.txt", 10], ["Report.c", 4096]] as const) {
+      await writeFile(join(fixture, name), "x".repeat(bytes));
+      await utimes(join(fixture, name), modified, modified);
+    }
+    await page.goto("/file-workbench.html");
+    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(fixture);
+    const left = page.getByRole("region", { name: "左侧目录", exact: true });
+    const right = page.getByRole("region", { name: "右侧目录", exact: true });
+    const list = left.getByRole("listbox");
+    await expect(list.getByRole("option")).toHaveCount(5);
+    await chooseGrantedRoot(right);
+    const input = left.getByRole("searchbox", { name: "过滤文件名称" });
+    const dialog = page.getByRole("dialog", { name: "筛选选项" });
+    await list.press("ControlOrMeta+f");
+    await input.fill("R?port.*");
+    await left.getByRole("button", { name: "筛选选项" }).click();
+    await dialog.getByLabel("名称匹配").selectOption("glob");
+    await dialog.getByLabel("区分大小写").check();
+    await dialog.getByLabel("项目类型").selectOption("file");
+    await dialog.getByLabel("扩展名").fill(".MD, TXT, Markdown");
+    await dialog.getByText("大小和修改时间", { exact: true }).click();
+    await dialog.getByLabel("最小大小（KiB）").fill("3");
+    await dialog.getByLabel("最大大小（KiB）").fill("2");
+    await dialog.getByRole("button", { name: "应用筛选" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("最小大小不能大于最大大小");
+    await dialog.getByLabel("最小大小（KiB）").fill("1");
+    await dialog.getByLabel("修改起始日期").fill("2026-11-20");
+    await dialog.getByLabel("修改结束日期").fill("2026-11-20");
+    await dialog.getByRole("button", { name: "应用筛选" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(list.getByRole("option")).toHaveCount(1);
+    await expect(list.getByRole("option")).toContainText("Report.md");
+    await expect(right.getByRole("listbox").getByRole("option")).toHaveCount(5);
+    await left.getByRole("button", { name: "清除名称过滤" }).click();
+    await expect(list.getByRole("option")).toHaveCount(5);
+    await expect(list).toBeFocused();
+  } finally { await rm(fixture, { recursive: true, force: true }); }
+});
+
 test("目录比较复制计划经确认后只入队已选的可复制差异", async ({ page }) => {
   await setupRoadmapFileBrowser(page, { "from/one.txt": "copy me", "to/unknown.txt": "other side", "from/both.txt": "one", "to/both.txt": "two" });
   await page.getByRole("button", { name: "比较目录", exact: true }).click();
@@ -1514,8 +1749,8 @@ test("命名工作区重开后恢复多行目录、固定标签和分栏比例",
   await leftTab.click({ button: "right" });
   await page.getByRole("menuitem", { name: "固定标签", exact: true }).click();
   const changeRows = async (count: number) => {
-    await left.getByRole("button", { name: "纵向目录数", exact: true }).click();
-    await page.getByRole("menuitem", { name: `${count} 个目录`, exact: true }).click();
+    await directoryTool(left, "纵向目录数");
+    await page.getByRole("menu", { name: "纵向目录数" }).getByRole("menuitemcheckbox", { name: `${count} 个目录`, exact: true }).click();
   };
   const separator = page.getByRole("separator", { name: "双栏宽度" });
   await separator.press("ArrowRight");
@@ -1691,20 +1926,20 @@ test("大量文件删除后刷新夹紧滚动，剩余条目完整显示并可�
   await expect(list.getByRole("option", { name: /^004.txt/ })).toHaveAttribute("aria-selected", "true");
   // A manual refresh takes the same full-reload path after external deletion.
   await page.evaluate(() => { (window as any).__largeDeletion.names = Array.from({ length: 205 }, (_, n) => `${String(n).padStart(3, "0")}.txt`); });
-  await left.getByRole("button", { name: "刷新目录", exact: true }).click();
+  await directoryTool(left, "刷新目录");
   await expect(left.locator(".file-browser-pane-status")).toContainText("200 项");
   await list.evaluate(element => { element.scrollTop = element.scrollHeight; });
   await expect(left.locator(".file-browser-pane-status")).toContainText("205 项");
   await list.focus(); await list.press("End");
   await expect.poll(() => list.evaluate(element => element.scrollTop)).toBeGreaterThan(1000);
   await page.evaluate(() => { (window as any).__largeDeletion.names = (window as any).__largeDeletion.names.slice(0, 5); });
-  await left.getByRole("button", { name: "刷新目录", exact: true }).click();
+  await directoryTool(left, "刷新目录");
   await expect(left.locator(".file-browser-pane-status")).toContainText("5 项");
   await expect(list.getByRole("option")).toHaveCount(5);
   await expect.poll(() => list.evaluate(element => element.scrollTop)).toBe(0);
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("file-workbench:nr:local-file-browser")!).groups[0].tabs[0].history.at(-1).scrollTop)).toBe(0);
   await page.evaluate(() => { (window as any).__largeDeletion.names = []; });
-  await left.getByRole("button", { name: "刷新目录", exact: true }).click();
+  await directoryTool(left, "刷新目录");
   await expect(list.getByText("空目录", { exact: true })).toBeVisible();
   await expect(list.getByRole("option")).toHaveCount(0);
 });
@@ -2120,7 +2355,7 @@ for (const locale of ["en-US", "de-DE"]) test.describe(`日期列测量 ${locale
   });
 });
 
-test("路径提示滚动时隐藏，停止后按光标下的新条目恢复并优先单行", async ({ page }) => {
+test("文件与目录路径延迟显示，滚动停止后按光标下的新条目恢复", async ({ page }) => {
   await page.addInitScript(() => {
     let id = 1;
     (window as any).__TAURI_INTERNALS__ = {
@@ -2141,8 +2376,24 @@ test("路径提示滚动时隐藏，停止后按光标下的新条目恢复并�
   const first = left.getByRole("option", { name: /^item_000/ });
   await expect(first).toHaveAttribute("data-tooltip-path", /authorized/);
   const box = (await first.boundingBox())!, x = box.x + 80, y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
   const hint = page.locator(".quick-tooltip-path");
+  const second = left.getByRole("option", { name: /^item_001/ });
+  const secondBox = (await second.boundingBox())!;
+  await page.clock.install();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500));
+  await page.mouse.move(x, y);
+  await page.clock.runFor(250);
+  await expect(hint).toHaveCount(0);
+  await page.mouse.move(x, secondBox.y + secondBox.height / 2);
+  await page.clock.runFor(250);
+  await expect(hint).toHaveCount(0);
+  await page.clock.runFor(150);
+  await expect(hint).toHaveText(/item_001_long_name\.txt$/);
+  await page.mouse.move(x, y);
+  await page.clock.runFor(250);
+  await expect(hint).toHaveCount(0);
+  await page.clock.runFor(150);
+  await page.clock.resume();
   await expect(hint).toHaveText("/authorized/Directory with spaces/Quite a long directory name/item_000_long_name.txt");
   await expect.poll(async () => {
     const name = (await first.locator(".file-browser-name-text").boundingBox())!;
@@ -3129,7 +3380,7 @@ test("目录大小仅手动扫描，包含隐藏项和子目录，复用缓存�
   await expect(dialog.getByRole("status")).toContainText("统计完成");
   expect(await pages()).toBe(2);
   await dialog.getByRole("button", { name: "关闭目录大小", exact: true }).click();
-  await browser.getByRole("region", { name: "左侧目录", exact: true }).getByRole("button", { name: "刷新目录", exact: true }).click();
+  await directoryTool(browser.getByRole("region", { name: "左侧目录", exact: true }), "刷新目录");
   await open();
   await expect(dialog.getByRole("button", { name: "开始统计", exact: true })).toBeVisible();
   await page.evaluate(() => { (window as any).__sizeFixture.hold = true; });
@@ -4684,11 +4935,12 @@ test("Markdown 相对图片在快速预览中随来源目录切换", async ({ pa
   }
 });
 
-test("Editor 并排预览按钮使用相同的标题栏尺寸和选中样式", async ({ page }) => {
+test("Editor 并排预览和同步滚动按钮使用相同的标题栏样式", async ({ page }) => {
   await setupIndependentEditor(page, { "guide.md": "# Guide\n\nPreview body." }, "guide.md");
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
   const title = page.locator(".workbench-source-view:visible > .document-title-bar");
   const preview = title.getByRole("button", { name: "并排预览", exact: true });
+  const sync = title.getByRole("button", { name: "同步滚动", exact: true });
   const render = title.getByRole("button", { name: "切换到 Markdown 渲染", exact: true });
   const more = title.getByRole("button", { name: "更多工具", exact: true });
   const source = page.locator(".cm-content:visible");
@@ -4699,6 +4951,7 @@ test("Editor 并排预览按钮使用相同的标题栏尺寸和选中样式", a
       radius: buttonStyle.borderRadius, color: buttonStyle.color, background: buttonStyle.backgroundColor, icon: iconStyle.width };
   });
   await expect(source).not.toBeEditable();
+  await expect(sync).toHaveCount(0);
   await page.mouse.move(0, 0);
   const inactive = await style(render);
   await expect.poll(() => style(preview)).toEqual(inactive);
@@ -4707,7 +4960,13 @@ test("Editor 并排预览按钮使用相同的标题栏尺寸和选中样式", a
   await expect(preview).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => style(preview)).toEqual(await style(more));
   expect((await style(preview)).background).not.toBe(inactive.background);
+  await expect(sync).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => style(sync)).toEqual(await style(preview));
+  await sync.press("Space");
+  await expect(sync).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => style(sync)).toEqual(inactive);
   await preview.click();
+  await expect(sync).toHaveCount(0);
 
   const settings = await openWorkbenchEditorSettings(page);
   await settings.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("paper");
@@ -4722,7 +4981,15 @@ test("Editor 并排预览按钮使用相同的标题栏尺寸和选中样式", a
   await preview.click();
   await page.mouse.move(0, 0);
   await expect.poll(() => style(preview)).toEqual(await style(more));
+  await expect(sync).toHaveAttribute("aria-pressed", "false");
+  await expect(sync.locator("svg")).toHaveCSS("width", "22px");
+  await sync.press("Enter");
+  await expect(sync).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => style(sync)).toEqual(await style(preview));
   await expect(page.locator(".markdown-preview-scroll:visible")).toContainText("Preview body.");
+  await sync.press("Enter");
+  await page.reload();
+  await expect(sync).toHaveAttribute("aria-pressed", "false");
 });
 
 test("Workbench Markdown 源码复用并排预览，实时更新且双向同步滚动", async ({ page }) => {
@@ -4747,7 +5014,9 @@ test("Workbench Markdown 源码复用并排预览，实时更新且双向同步�
   await preview.hover();
   await page.mouse.wheel(0, 1200);
   await expect.poll(async () => (await sourceInfo(source)).scrollTop).toBeGreaterThan(before + 150);
-  await page.getByRole("checkbox", { name: "同步滚动", exact: true }).uncheck();
+  const sync = page.getByRole("button", { name: "同步滚动", exact: true });
+  await sync.click();
+  await expect(sync).toHaveAttribute("aria-pressed", "false");
   const frozen = (await sourceInfo(source)).scrollTop;
   const previewTop = await preview.evaluate(element => element.scrollTop);
   await preview.hover();
@@ -4762,6 +5031,7 @@ test("Workbench Markdown 源码复用并排预览，实时更新且双向同步�
   expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
   await page.setViewportSize({ width: 660, height: 760 });
   await expect(toggle).toHaveCount(0);
+  await expect(sync).toHaveCount(0);
   await expect(preview).toHaveCount(0);
   expect((await sourceInfo(source)).value).toBe(edited);
 });
@@ -5183,7 +5453,7 @@ test("列表展示默认值与左右栏覆盖独立持久化，调整行高不�
   await expect(left.locator(".file-browser-row").first()).toBeVisible();
   await left.getByRole("button", { name: "按大小排序", exact: true }).click();
   const widths = await page.evaluate(() => localStorage.getItem("file-workbench:nr:file-browser-columns:0"));
-  await left.getByRole("button", { name: "文件列表展示", exact: true }).click();
+  await directoryTool(left, "文件列表展示");
   const settings = page.getByRole("dialog", { name: "文件列表展示", exact: true });
   await settings.getByLabel("列表字体").selectOption("mono");
   await settings.getByLabel("列表字号").fill("16");
@@ -5200,7 +5470,7 @@ test("列表展示默认值与左右栏覆盖独立持久化，调整行高不�
   await expect(row).toHaveCSS("font-family", /monospace/);
   await expect(row).toHaveCSS("height", "40px"); await expect(row).toHaveCSS("font-size", "16px");
   await expect(row.locator('[data-browser-column="modified"]')).toHaveText(/\d{4}-\d{2}-\d{2}|—/);
-  await right.getByRole("button", { name: "文件列表展示", exact: true }).click();
+  await directoryTool(right, "文件列表展示");
   await settings.getByLabel("使用统一默认设置").uncheck();
   await settings.getByLabel("列表字体").selectOption("serif");
   await settings.getByLabel("列表字号").fill("14");
@@ -5210,12 +5480,12 @@ test("列表展示默认值与左右栏覆盖独立持久化，调整行高不�
   await expect(left.getByRole("button", { name: "按大小排序", exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("file-workbench:nr:file-browser-columns:0"))).toBe(widths);
   await page.reload();
-  await left.getByRole("button", { name: "文件列表展示", exact: true }).click();
+  await directoryTool(left, "文件列表展示");
   await expect(settings.getByLabel("列表字号")).toHaveValue("16");
   await settings.getByLabel("大小", { exact: true }).check();
   await page.keyboard.press("Escape");
   await expect(left.getByRole("button", { name: "按大小排序", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await right.getByRole("button", { name: "文件列表展示", exact: true }).click();
+  await directoryTool(right, "文件列表展示");
   await expect(settings.getByLabel("列表字体")).toHaveValue("serif");
   await expect(settings.getByLabel("列表字号")).toHaveValue("14");
   await settings.getByLabel("使用统一默认设置").check();
@@ -5346,7 +5616,7 @@ test("长列表调整行高保持顶部条目、选择和键盘导航一致", as
   await expect(left.getByRole("option", { name: /^item-000.c/ })).toBeVisible();
   await list.evaluate(element => { element.scrollTop = 80 * 32; element.dispatchEvent(new Event("scroll")); });
   await left.getByRole("option", { name: /^item-085.c/ }).click();
-  await left.getByRole("button", { name: "文件列表展示", exact: true }).click();
+  await directoryTool(left, "文件列表展示");
   await page.getByRole("dialog", { name: "文件列表展示", exact: true }).getByLabel("列表行高").fill("40");
   await page.keyboard.press("Escape");
   await expect.poll(() => list.evaluate(element => Math.floor(element.scrollTop / 40))).toBe(80);
@@ -5630,7 +5900,8 @@ for (const { width, palette } of [{ width: 1280, palette: "light" }, { width: 39
     const left = page.getByRole("region", { name: "左侧目录", exact: true });
     await expect(left.getByRole("option", { name: /^alpha.c/ })).toBeVisible();
     for (const [trigger, title] of [["文件列表展示", "文件列表展示"], ["文件浏览快捷键", "文件浏览快捷键"], ["添加工具", "工具栏工具"]]) {
-      await page.getByRole("button", { name: trigger, exact: true }).first().click();
+      if (trigger === "文件列表展示") await directoryTool(left, trigger);
+      else await page.getByRole("button", { name: trigger, exact: true }).first().click();
       const dialog = page.getByRole("dialog", { name: title, exact: true });
       await expectSettingsBackgroundPreview(page, dialog);
       if (title === "工具栏工具") {
@@ -5641,6 +5912,9 @@ for (const { width, palette } of [{ width: 1280, palette: "light" }, { width: 39
       }
       await dialog.getByRole("button", { name: `关闭${title}`, exact: true }).click();
     }
+    await left.getByRole("button", { name: "过滤名称", exact: true }).click();
+    await left.getByRole("button", { name: "筛选选项", exact: true }).click();
+    await expectSettingsBackgroundPreview(page, page.getByRole("dialog", { name: "筛选选项", exact: true }));
   });
 
   test(`Editor 各设置弹层可预览背景并保留草稿，${width}px ${palette}`, async ({ page }) => {
@@ -6842,7 +7116,6 @@ test("目录命令捕获当前栏工作目录，最小化后完成提示，关�
   });
   await page.goto("/file-workbench.html");
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
-  const entry = left.getByRole("button", { name: "在当前目录执行命令" });
   await left.getByRole("button", { name: "过滤名称" }).click();
   await page.keyboard.press("!");
   await expect(left.getByRole("searchbox", { name: "过滤文件名称" })).toHaveValue("!");
@@ -6881,7 +7154,7 @@ test("目录命令捕获当前栏工作目录，最小化后完成提示，关�
   await page.evaluate(() => (window as any).finishDirectoryShell());
   await expect(dialog).toContainText("退出状态 0");
   await close.click();
-  await entry.click();
+  await directoryTool(left, "在当前目录执行命令");
   await command.fill("printf second");
   await command.press("Enter");
   await expect(dialog).toContainText("working");

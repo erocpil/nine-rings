@@ -6,6 +6,7 @@ export interface FileBrowserMenuAction {
   label: string;
   run?: () => void;
   disabled?: boolean;
+  checked?: boolean;
   separator?: boolean;
   danger?: boolean;
   hint?: string;
@@ -13,8 +14,8 @@ export interface FileBrowserMenuAction {
 }
 /** Shared file menu for both hosts. Keep OS launch actions explicit and separate
  * from content editing/queue actions; no platform operation is inferred by CSS. */
-export function FileBrowserContextMenu({ target, actions, close }: {
-  target: NotesMenuTarget; actions: FileBrowserMenuAction[]; close: () => void;
+export function FileBrowserContextMenu({ target, actions, close, label = "文件菜单", ignoreTrigger = false }: {
+  target: NotesMenuTarget; actions: FileBrowserMenuAction[]; close: () => void; label?: string; ignoreTrigger?: boolean;
 }) {
   const layer = useRef<HTMLDivElement>(null), root = useRef<HTMLDivElement>(null), child = useRef<HTMLDivElement>(null);
   const focusChild = useRef(false);
@@ -39,12 +40,15 @@ export function FileBrowserContextMenu({ target, actions, close }: {
     if (focusChild.current) { focusChild.current = false; buttons(menu)[0]?.focus({ preventScroll: true }); }
   }, [expanded, actions]);
   useEffect(() => {
-    const outside = (event: Event) => { if (!layer.current?.contains(event.target as Node)) close(); };
+    const outside = (event: Event) => {
+      if (ignoreTrigger && event.type === "pointerdown" && target.trigger.contains(event.target as Node)) return;
+      if (!layer.current?.contains(event.target as Node)) close();
+    };
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("scroll", outside, true);
     window.addEventListener("resize", close);
     return () => { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("scroll", outside, true); window.removeEventListener("resize", close); };
-  }, [close]);
+  }, [close, ignoreTrigger, target.trigger]);
   const expand = (index: number, focus = false) => {
     if (focus) {
       if (expanded === index && child.current) buttons(child.current)[0]?.focus({ preventScroll: true });
@@ -71,16 +75,16 @@ export function FileBrowserContextMenu({ target, actions, close }: {
   };
   const render = (entries: FileBrowserMenuAction[], submenu = false) => entries.map((action, index) => <span className="file-browser-menu-entry" key={action.label}>
     {action.separator && index > 0 && <span role="separator" className="file-browser-menu-separator" />}
-    <button type="button" role="menuitem" data-action-index={index} className={`doc-context-item${action.danger ? " doc-context-danger" : ""}`} disabled={action.disabled}
+    <button type="button" role={action.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={action.checked} data-action-index={index} className={`doc-context-item${action.danger ? " doc-context-danger" : ""}`} disabled={action.disabled}
       aria-haspopup={action.children ? "menu" : undefined} aria-expanded={action.children ? expanded === index : undefined}
       onPointerEnter={event => { if (action.disabled) return; event.currentTarget.focus({ preventScroll: true }); if (!submenu) setExpanded(action.children ? index : null); }}
-      onClick={() => { if (action.children) { expand(index, true); return; } close(); action.run?.(); }}>
-      <span>{action.label}</span>{action.children && <span className="file-browser-menu-arrow" aria-hidden="true">▸</span>}
+      onClick={() => { if (action.children) { expand(index, true); return; } close(); if (ignoreTrigger) restore(); action.run?.(); }}>
+      <span>{action.checked !== undefined && <span aria-hidden="true">{action.checked ? "✓ " : "　"}</span>}{action.label}</span>{action.children && <span className="file-browser-menu-arrow" aria-hidden="true">▸</span>}
       {action.hint && <span className="file-browser-menu-hint">{action.hint}</span>}
     </button>
   </span>);
   return createPortal(<div ref={layer} className="file-browser-menu-layer" data-sidebar-owned onContextMenu={event => event.preventDefault()}>
-    <div ref={root} className="doc-context-menu file-browser-context-menu" role="menu" aria-label="文件菜单" style={{ left: target.x, top: target.y }} onKeyDown={event => key(event, false)}>{render(actions)}</div>
+    <div ref={root} className="doc-context-menu file-browser-context-menu" role="menu" aria-label={label} style={{ left: target.x, top: target.y }} onKeyDown={event => key(event, false)}>{render(actions)}</div>
     {expanded !== null && actions[expanded]?.children && <div ref={child} className="doc-context-menu file-browser-context-menu" role="menu" aria-label={actions[expanded].label} onKeyDown={event => key(event, true)}>{render(actions[expanded].children!, true)}</div>}
   </div>, document.body);
 }

@@ -12,6 +12,10 @@ import {
   MAX_SOURCE_BYTES,
 } from "../../src/lib/local-files/service";
 import * as environment from "../../src/lib/runtime";
+import {
+  compileFileListFilter,
+  DEFAULT_FILE_LIST_FILTER_INPUT,
+} from "../../src/lib/local-files/file-list-filter";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke,
@@ -186,6 +190,61 @@ it("requires separate file permission; selected snapshots paginate without impor
   ).toBe("crlf");
   await localFileService.remove(root.id);
   await expect(localFileService.read(root.id, "src/a0.c")).rejects.toThrow();
+});
+it("filters the whole directory before paging and respects each name matching mode", async () => {
+  activate();
+  const root = localFileService.addFiles([
+    ...Array.from({ length: 205 }, (_, index) => file(`a-${index}.c`, "")),
+    file("report-directory/guide.md", ""),
+    file("Report😀.tar.gz", "abc"),
+    file("report.tar.gz", "ab"),
+    file("zReport.tgz", "abc"),
+  ])!;
+  const names = async (
+    query: string,
+    filter: Partial<typeof DEFAULT_FILE_LIST_FILTER_INPUT>,
+  ) => {
+    const page = await localFileService.list(root.id, "", 0, {
+      sort: "name",
+      showHidden: false,
+      query,
+      ...compileFileListFilter({
+        ...DEFAULT_FILE_LIST_FILTER_INPUT,
+        ...filter,
+      }),
+    });
+    expect(page.next).toBeNull();
+    return page.nodes.map((node) => node.name);
+  };
+  expect(
+    await names("report😀.tar.gz", { nameMatch: "exact", entryType: "file" }),
+  ).toEqual(["Report😀.tar.gz"]);
+  expect(
+    await names("report😀.tar.gz", {
+      nameMatch: "exact",
+      entryType: "file",
+      matchCase: true,
+    }),
+  ).toEqual([]);
+  expect(
+    await names("report", { nameMatch: "prefix", entryType: "directory" }),
+  ).toEqual(["report-directory"]);
+  expect(
+    await names(".tgz", { nameMatch: "suffix", filterDirectories: true }),
+  ).toEqual(["zReport.tgz"]);
+  expect(
+    await names("report?.*", {
+      nameMatch: "glob",
+      extensions: ".tar.gz, md",
+      minSize: "0.002",
+    }),
+  ).toEqual(["report-directory", "Report😀.tar.gz"]);
+  expect(() =>
+    compileFileListFilter({
+      ...DEFAULT_FILE_LIST_FILTER_INPUT,
+      minSize: "-0.00001",
+    }),
+  ).toThrow("非负");
 });
 it("rejects a read that completes after activation revocation", async () => {
   activate();

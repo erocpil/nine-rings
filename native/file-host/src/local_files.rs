@@ -1351,6 +1351,119 @@ enum FileSort {
     Modified,
     ModifiedDesc,
 }
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum FileNameMatch {
+    #[default]
+    Contains,
+    Exact,
+    Prefix,
+    Suffix,
+    Glob,
+}
+
+#[derive(Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum FileEntryType {
+    #[default]
+    All,
+    File,
+    Directory,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct FileListFilter {
+    match_case: bool,
+    name_match: FileNameMatch,
+    entry_type: FileEntryType,
+    extensions: Vec<String>,
+    min_bytes: Option<u64>,
+    max_bytes: Option<u64>,
+    modified_from: Option<i64>,
+    modified_before: Option<i64>,
+}
+
+fn file_name_glob(name: &str, pattern: &[char]) -> bool {
+    let letters: Vec<_> = name.chars().collect();
+    let (mut at, mut part, mut restart) = (0, 0, 0);
+    let mut star = None;
+    while at < letters.len() {
+        match pattern.get(part) {
+            Some('*') => {
+                star = Some(part);
+                part += 1;
+                restart = at;
+            }
+            Some(c) if *c == '?' || *c == letters[at] => {
+                part += 1;
+                at += 1;
+            }
+            _ => match star {
+                Some(previous) => {
+                    part = previous + 1;
+                    restart += 1;
+                    at = restart;
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern[part..].iter().all(|token| *token == '*')
+}
+
+impl FileListFilter {
+    fn matches(&self, item: &Node, query: &str, glob: &[char], filter_directories: bool) -> bool {
+        if (self.entry_type == FileEntryType::File && item.directory)
+            || (self.entry_type == FileEntryType::Directory && !item.directory)
+        {
+            return false;
+        }
+        if !query.is_empty()
+            && (!item.directory
+                || filter_directories
+                || self.entry_type == FileEntryType::Directory)
+        {
+            let name = if self.match_case {
+                std::borrow::Cow::Borrowed(item.name.as_str())
+            } else {
+                std::borrow::Cow::Owned(item.name.to_lowercase())
+            };
+            let matches = match self.name_match {
+                FileNameMatch::Contains => name.contains(query),
+                FileNameMatch::Exact => name == query,
+                FileNameMatch::Prefix => name.starts_with(query),
+                FileNameMatch::Suffix => name.ends_with(query),
+                FileNameMatch::Glob => file_name_glob(&name, glob),
+            };
+            if !matches {
+                return false;
+            }
+        }
+        if item.directory {
+            return true;
+        }
+        if !self.extensions.is_empty() {
+            let name = item.name.to_lowercase();
+            if !self.extensions.iter().any(|extension| {
+                name.strip_suffix(extension)
+                    .and_then(|stem| stem.strip_suffix('.'))
+                    .is_some_and(|stem| !stem.is_empty())
+            }) {
+                return false;
+            }
+        }
+        self.min_bytes.is_none_or(|min| item.size >= min)
+            && self.max_bytes.is_none_or(|max| item.size <= max)
+            && self.modified_from.is_none_or(|from| {
+                item.modified_ms != 0 && item.modified_ms as i128 >= i128::from(from)
+            })
+            && self.modified_before.is_none_or(|before| {
+                item.modified_ms != 0 && (item.modified_ms as i128) < i128::from(before)
+            })
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ListOptions {
@@ -1359,6 +1472,7 @@ pub struct ListOptions {
     query: String,
     include_links: bool,
     filter_directories: bool,
+    filter: FileListFilter,
 }
 impl Default for ListOptions {
     fn default() -> Self {
@@ -1368,6 +1482,7 @@ impl Default for ListOptions {
             query: String::new(),
             include_links: false,
             filter_directories: false,
+            filter: FileListFilter::default(),
         }
     }
 }
@@ -1380,7 +1495,16 @@ fn list_with_options(
     if options.query.len() > 1024 {
         return Err("文件名过滤条件过长".into());
     }
-    let query = options.query.trim().to_lowercase();
+    let query = if options.filter.match_case {
+        options.query.trim().to_owned()
+    } else {
+        options.query.trim().to_lowercase()
+    };
+    let glob = if matches!(options.filter.name_match, FileNameMatch::Glob) {
+        query.chars().collect()
+    } else {
+        Vec::new()
+    };
     let path = checked_path(root, node)?;
     let mut nodes = Vec::new();
     for (count, item) in fs::read_dir(path).map_err(|e| e.to_string())?.enumerate() {
@@ -1416,23 +1540,18 @@ fn list_with_options(
         if !options.show_hidden && hidden {
             continue;
         }
-        if (!meta.is_dir() || options.filter_directories)
-            && !query.is_empty()
-            && !name.to_lowercase().contains(&query)
-        {
-            continue;
-        }
         let id = if node.is_empty() {
             name.clone()
         } else {
             format!("{node}/{name}")
         };
-        nodes.push(local_node(
-            id,
-            name,
-            &meta,
-            link.then_some(FileLink::Unsupported),
-        ));
+        let item = local_node(id, name, &meta, link.then_some(FileLink::Unsupported));
+        if options
+            .filter
+            .matches(&item, &query, &glob, options.filter_directories)
+        {
+            nodes.push(item);
+        }
     }
     nodes.sort_by(|a, b| {
         let extension = |item: &Node| {
@@ -2241,6 +2360,45 @@ mod tests {
         assert_eq!(names(&options), ["other", "report-sub", "report.txt"]);
         options.filter_directories = true;
         assert_eq!(names(&options), ["report-sub", "report.txt"]);
+    }
+
+    #[test]
+    fn listing_combines_glob_extensions_type_and_metadata() {
+        let fixture = TransferFixture::new();
+        let root = fixture.0.join("dest");
+        fs::create_dir(root.join("directory")).unwrap();
+        let allowed = root.join("报告😀.MD");
+        fs::write(&allowed, "abc").unwrap();
+        for (name, bytes) in [("报告a.md", "ab"), ("报告xy.md", "abc"), ("报告b.c", "abc")] {
+            fs::write(root.join(name), bytes).unwrap();
+        }
+        let stamp = fs::metadata(&allowed)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let mut options: ListOptions = serde_json::from_value(serde_json::json!({
+            "query": "报告?.*",
+            "filter": {
+                "nameMatch": "glob", "entryType": "file", "extensions": ["md", "txt"],
+                "minBytes": 3, "maxBytes": 3, "modifiedFrom": stamp, "modifiedBefore": stamp + 1,
+            },
+        }))
+        .unwrap();
+        let names = |options: &ListOptions| {
+            list_with_options(&root, "", 0, options)
+                .unwrap()
+                .nodes
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&options), ["报告😀.MD"]);
+        options.filter.entry_type = FileEntryType::All;
+        options.filter.modified_before = Some(stamp);
+        assert_eq!(names(&options), ["directory"]);
     }
 
     #[cfg(unix)]

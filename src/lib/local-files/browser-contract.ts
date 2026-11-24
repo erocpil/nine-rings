@@ -1,7 +1,10 @@
 import type { FileNode, FilePage, LocalFileDigest, LocalFileFingerprint, LocalFileDetails, LocalFileSnapshot } from "./file-model";
 import type { LocalFileListOptions } from "./tree";
 
-export type BrowserPreview = { kind: "text"; value: string; truncated: boolean; markdownSource?: string } | { kind: "image"; value: string; truncated: false } | { kind: "pdf"; value: Blob; truncated: false } | { kind: "epub"; value: Blob; truncated: false };
+export type BrowserPreviewDiskVersion = LocalFileFingerprint & { revision: string };
+export type BrowserPreview = ({ kind: "text"; value: string; truncated: boolean; markdownSource?: string } | { kind: "image"; value: string; truncated: false } | { kind: "pdf"; value: Blob; truncated: false } | { kind: "epub"; value: Blob; truncated: false }) & {
+  disk?: BrowserPreviewDiskVersion;
+};
 export interface BrowserTextLocation { from: number; to: number; revision: string }
 export interface BrowserFileOpen { rootId: string; rootName: string; node: FileNode; location?: BrowserTextLocation; headingFragment?: string; siblings?: readonly FileNode[] }
 
@@ -31,7 +34,7 @@ export interface BrowserDirectoryProvider {
   textSnapshot?(rootId: string, node: string, signal: AbortSignal): Promise<LocalFileSnapshot>;
   digestByteLimit(): number;
   contentDigest(rootId: string, node: string, signal: AbortSignal, binary?: boolean): Promise<LocalFileDigest>;
-  preview(rootId: string, node: string, signal: AbortSignal): Promise<BrowserPreview>;
+  preview(rootId: string, node: string, signal: AbortSignal, watchDisk?: boolean): Promise<BrowserPreview>;
   page(rootId: string, node: string, offset: number, options: LocalFileListOptions, signal: AbortSignal): Promise<FilePage>;
   details?(rootId: string, node: string, signal: AbortSignal): Promise<LocalFileDetails>;
   properties(rootId: string, node: string, signal: AbortSignal): Promise<LocalFileFingerprint>;

@@ -13,6 +13,7 @@ import { DocumentSourceSurface } from "./DocumentSourceSurface";
 import { DocumentNavigationWorkspace } from "./DocumentNavigationWorkspace";
 import { DocumentActiveBoundary } from "./RetainedDocument";
 import { EditorFoldIconContext } from "./EditorFoldIconContext";
+import type { DockSide } from "../lib/document-dock-layout";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { SourceNavigationDocument } from "../lib/markdown-source-navigation";
 import { documentLanguageFromFilename } from "../lib/document-language";
@@ -43,6 +44,7 @@ export function FileBrowserTextReader({
   name,
   settings,
   toolsTarget,
+  panelSide,
   onReady,
   searchSession,
 }: {
@@ -51,6 +53,7 @@ export function FileBrowserTextReader({
   name: string;
   settings: BrowserSettingsStore;
   toolsTarget: HTMLElement | null;
+  panelSide?: DockSide;
   onReady: (handle: TextReaderHandle | null) => void;
   searchSession: MutableRefObject<SourceSearchPresentation | null>;
 }) {
@@ -359,6 +362,7 @@ export function FileBrowserTextReader({
         <div className="file-browser-text-reader" aria-label="只读文本浏览">
           <DocumentNavigationWorkspace
             origin="local"
+            panelSide={panelSide}
             revision={revision}
             sourceHandle={handle}
             bookmarkItems={bookmarks.map((mark) => ({
