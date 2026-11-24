@@ -269,6 +269,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
   const movePosition = useRef<LinkViewPosition>();
   const acknowledgedRelocation = useRef<number>();
   const [diskNoticeTarget, setDiskNoticeTarget] = useState<HTMLDivElement | null>(null);
+  const [diskResolutionRequest, setDiskResolutionRequest] = useState(0);
   const diskNoticeSlot = active ? <div className="disk-change-slot" ref={setDiskNoticeTarget} /> : null;
   const [diskIssue, setDiskIssue] = useState("");
   const changeId = diskChangeId ?? identity;
@@ -443,15 +444,33 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
   }, [candidate, checkpoint, current, draftAvailable, finishClose, onClose, loading, onCloseCancelled, untitled]);
   useEffect(() => { closeRequest.current = requestClose; return () => { closeRequest.current = null; }; }, [closeRequest, requestClose]);
   const save = useCallback(async () => {
-    if (relocation || busy.current || !baseRef.current) return false;
+    const baseline = baseRef.current;
+    if (relocation || busy.current || !baseline) return false;
     if (candidate) { setNotice("请先处理已有恢复草稿，未执行保存。"); return false; }
-    try { if (!untitled && current() === baseRef.current.source) return true; }
+    let submitted: string;
+    try { submitted = current(); }
     catch (cause) { setError(String(cause)); return false; }
-    if (diskChanges?.snapshot().some(item => item.id === changeId)) return false;
+    const reportConflict = (snapshot: LocalFileSnapshot | null) => {
+      if (pendingClose.current || leave) {
+        pendingClose.current = null;
+        setLeave(null);
+        onCloseCancelled?.();
+      }
+      if (mounted.current && changeStore.actions.has(changeId)) {
+        changeStore.reportSaveConflict({ id: changeId, name: file.node.name, path: documentPath ?? diskChangeId ?? file.node.id }, snapshot);
+      }
+    };
+    const pendingChange = diskChanges?.snapshot().find(item => item.id === changeId);
+    if (pendingChange) {
+      if (submitted !== baseline.source) reportConflict(pendingChange.disk);
+      else setDiskResolutionRequest(request => request + 1);
+      return false;
+    }
+    if (!untitled && submitted === baseline.source) return true;
     if (!host.canSaveOriginal(file.rootId)) { setNotice("目录快照不能保存原文件，请导出副本。"); return false; }
     busy.current = true; setSaving(true); setError("");
     try {
-      const result = await saveLocalSource({ submitted: current(), base: baseRef.current, currentSource: current,
+      const result = await saveLocalSource({ submitted, base: baseline, currentSource: current,
         write: (text, snapshot) => host.write(file.rootId, file.node.id, text, snapshot),
         committed: saved => { baseRef.current = saved; setBase(saved); changeStore.clear(changeId); changeStore.dismissSaveConflict(changeId); setDiskIssue(""); },
         clearDraft: () => host.drafts.remove(identity),
@@ -463,15 +482,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
     } catch (cause) {
       if (cause instanceof BufferSaveCancelled) return false;
       if (String(cause).includes("STALE_REVISION")) {
-        const snapshot = await host.read(file.rootId, file.node.id).catch(() => null);
-        if (pendingClose.current || leave) {
-          pendingClose.current = null;
-          setLeave(null);
-          onCloseCancelled?.();
-        }
-        if (mounted.current && changeStore.actions.has(changeId)) {
-          changeStore.reportSaveConflict({ id: changeId, name: file.node.name, path: documentPath ?? diskChangeId ?? file.node.id }, snapshot);
-        }
+        reportConflict(await host.read(file.rootId, file.node.id).catch(() => null));
       } else setError(String(cause));
       return false;
     } finally { busy.current = false; setSaving(false); }
@@ -535,8 +546,9 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
   }, [current, onSourceReady, handle, restoreReloadPosition]);
   const discardUntitled = untitled && leave === "close" && pendingClose.current?.allowDiscard;
   const editable = !relocation && !loading && Boolean(base) && !candidate && draftAvailable;
+  const canSaveOriginal = host.canSaveOriginal(file.rootId);
   useNativeMenuActions({
-    "document.save": { run: () => save(), enabled: editable && !readonly && dirty && !saving && host.canSaveOriginal(file.rootId) },
+    "document.save": { run: () => save(), enabled: editable && !saving && (diskChangePending || (!readonly && dirty && canSaveOriginal)) },
     "workbench.export-copy": { run: copy },
     "document.source": { run: () => changePreviewMode(!renderMarkdown), enabled: markdown, checked: !renderMarkdown },
   }, active && Boolean(base) && !loading);
@@ -642,7 +654,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
     }}><ToolbarIcon name="linkCheck" /></button>}
     <button className="btn-icon" type="button" aria-label="编辑器设置" title="编辑器设置" onClick={() => setSettingsOpen(true)}><ToolbarIcon name="sliders" /></button>
     {onNavigate && <><button className="btn-icon" type="button" aria-label="上一文件" title="上一文件（←，只读预览）" disabled={!previous} onClick={() => requestClose(() => onNavigate(-1))}><ToolbarIcon name="filePrevious" /></button><button className="btn-icon" type="button" aria-label="下一文件" title="下一文件（→，只读预览）" disabled={!next} onClick={() => requestClose(() => onNavigate(1))}><ToolbarIcon name="fileNext" /></button></>}
-    <button className="btn-icon" type="button" aria-label="保存文件" title="保存文件（⌘/Ctrl+S）" disabled={diskChangePending || Boolean(relocation) || loading || !dirty || saving || !host.canSaveOriginal(file.rootId)} onClick={() => void save()}><ToolbarIcon name="save" /></button>
+    <button className="btn-icon" type="button" aria-label="保存文件" title={diskChangePending ? "保存前处理磁盘变更（⌘/Ctrl+S）" : "保存文件（⌘/Ctrl+S）"} disabled={Boolean(relocation) || loading || saving || !(diskChangePending || (dirty && canSaveOriginal))} onClick={() => void save()}><ToolbarIcon name="save" /></button>
     <button className="btn-icon" type="button" aria-label="导出副本" title="导出副本" disabled={loading || !base} onClick={() => void copy()}><ToolbarIcon name="download" /></button>
     <button className="btn-icon" type="button" aria-label="重新读取原文件" title="重新读取原文件" disabled={diskChangePending || untitled || loading || saving} onClick={() => { if (dirty) setLeave("reload"); else void read(); }}><ToolbarIcon name="refresh" /></button>
     {headerActions}
@@ -686,7 +698,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
     {!renderMarkdown && diskNoticeSlot}
     {loading && <p role="status">正在读取文件…</p>}
     {active && <DiskChangeNotice store={changeStore} active={!diskChanges || !(leave || error || notice || settingsOpen || linkNotice || linkCheck !== null || relocation)}
-      activeId={changeId} target={diskNoticeTarget} activeFileOnly={Boolean(diskChanges)} />}
+      activeId={changeId} target={diskNoticeTarget} activeFileOnly={Boolean(diskChanges)} reopenRequest={diskResolutionRequest} />}
     {diskIssue && <div className="workbench-source-notice" role="status">{diskIssue}<button type="button" aria-label="关闭磁盘读取提示" onClick={() => setDiskIssue("")}>×</button></div>}
     {error && !base && <>{unsupported && <p>此文件暂时无法内置预览，可使用其它应用打开。</p>}<FileBrowserFileDetails rootId={file.rootId} node={file.node.id} provider={provider} /></>}
     {error && !unsupported && !leave && active && <WorkspaceDialog title="文件操作异常" onClose={() => setError("")}><p role="alert">{error}</p></WorkspaceDialog>}

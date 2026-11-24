@@ -7,15 +7,16 @@ import { TextDiffView } from "./TextDiffView";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import "../styles/disk-changes.css";
 
-export function DiskChangeNotice({ store, active = true, activeId, target, activeFileOnly = false }: {
+export function DiskChangeNotice({ store, active = true, activeId, target, activeFileOnly = false, reopenRequest = 0 }: {
   store: DiskChanges; active?: boolean; activeId?: string; target?: HTMLElement | null; activeFileOnly?: boolean;
+  reopenRequest?: number;
 }) {
   const changes = useDiskChanges(store);
   const failedSave = useSyncExternalStore(store.subscribe, store.conflict);
   const conflict = failedSave && failedSave.id === activeId ? failedSave : null;
   const conflictChange = conflict && changes.find(item => item.id === conflict.id);
   const [confirm, setConfirm] = useState<"discard" | "overwrite">();
-  const [deferredRevision, setDeferredRevision] = useState<string>();
+  const [dismissed, setDismissed] = useState<{ revision: string; request: number }>();
   const [list, setList] = useState(false);
   const [excluded, setExcluded] = useState<Set<string>>(() => new Set());
   const [comparison, setComparison] = useState<{ id: string; revision: string; source: string }>();
@@ -72,7 +73,7 @@ export function DiskChangeNotice({ store, active = true, activeId, target, activ
   };
   if (!active) return null;
   const current = changes.find(item => item.id === activeId && (activeFileOnly || !item.later));
-  const deferred = current && current.disk.revision === deferredRevision;
+  const deferred = current && current.disk.revision === dismissed?.revision && dismissed.request === reopenRequest;
   const expanded = changes.some(item => !item.later);
   const selected = changes.filter(item => !item.dirty && !excluded.has(item.id));
   const compared = comparison && changes.find(item => item.id === comparison.id);
@@ -82,7 +83,7 @@ export function DiskChangeNotice({ store, active = true, activeId, target, activ
   const deferCurrent = () => {
     if (!current) return;
     focusDeferred.current = true;
-    setDeferredRevision(current.disk.revision);
+    setDismissed({ revision: current.disk.revision, request: reopenRequest });
   };
   const returnToEditor = () => {
     compareRequest.current++;
@@ -104,7 +105,7 @@ export function DiskChangeNotice({ store, active = true, activeId, target, activ
       if (!button || !focusDeferred.current) return;
       focusDeferred.current = false;
       button.focus({ preventScroll: true });
-    }} onClick={() => setDeferredRevision(undefined)}>处理磁盘变更</button>
+    }} onClick={() => setDismissed(undefined)}>处理磁盘变更</button>
   </section> : !!changes.length && <section className="disk-change-notice" data-document-dock-chrome data-expanded={expanded} aria-label="磁盘文件变更">
     {expanded ? <>
       <span role="status">{current ? `${current.name} 的磁盘版本已变化。${current.dirty ? "当前编辑已保留。" : ""}` : `${changes.length} 个打开的文件有磁盘变更。`}</span>
@@ -123,11 +124,11 @@ export function DiskChangeNotice({ store, active = true, activeId, target, activ
       <div className="disk-save-conflict">
         <strong>{conflict.name}</strong>
         <small>{conflict.path}</small>
-        <p role="alert">磁盘文件已被外部修改。这次保存已暂停，当前编辑已保留。</p>
+        <p role="alert">磁盘文件已被外部修改。这次保存已暂停，当前编辑已保留{activeFileOnly ? "，尚未保存到原文件。" : "。"}</p>
         {!conflictChange && <p>暂时无法读取磁盘版本。可以另存副本或返回编辑。</p>}
         {message && <p role="status">{message}</p>}
         <div className="disk-change-controls">
-          <button type="button" disabled={!conflictChange || !conflictActions} onClick={() => { if (conflictChange) void compare(conflictChange, true); }}>查看差异</button>
+          <button className={activeFileOnly ? "disk-change-primary" : undefined} type="button" disabled={!conflictChange || !conflictActions} onClick={() => { if (conflictChange) void compare(conflictChange, true); }}>查看差异</button>
           {conflictActions?.saveCopy && <button type="button" onClick={() => { returnToEditor(); conflictActions.saveCopy?.(); }}>另存为副本</button>}
           <button type="button" onClick={returnToEditor}>{activeFileOnly && conflictChange ? "稍后处理" : "返回编辑"}</button>
         </div>

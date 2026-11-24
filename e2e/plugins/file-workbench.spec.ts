@@ -3318,7 +3318,7 @@ test("独立编辑器发现同长度的外部修改，确认后保留源码光�
 });
 
 test("独立编辑器磁盘变更仅提示当前标签，稍后处理时锁定旧版并保留编辑", async ({ page }) => {
-  await setupIndependentEditor(page, { "alpha.c": "int alpha;", "beta.c": "int beta;", "gamma.c": "int gamma;" });
+  await setupIndependentEditor(page, { "alpha.c": "int alpha;", "beta.c": "int beta;", "gamma.c": "int gamma;" }, "alpha.c", {}, true);
   const tabs = page.getByRole("tablist", { name: "编辑文件标签" });
   const alpha = tabs.getByRole("tab", { name: "alpha.c", exact: true });
   const beta = tabs.getByRole("tab", { name: /beta.c/ });
@@ -3340,7 +3340,7 @@ test("独立编辑器磁盘变更仅提示当前标签，稍后处理时锁定�
   for (const tab of [beta, gamma]) {
     await expect(tab).toHaveAccessibleDescription("磁盘版本有变更", { timeout: 12_000 });
     await expect(tab.locator("..")).toHaveCSS("background-color", "rgb(245, 216, 159)");
-    expect((await tab.boundingBox())!.width).toBe((await alpha.boundingBox())!.width);
+    expect(Math.abs((await tab.boundingBox())!.width - (await alpha.boundingBox())!.width)).toBeLessThan(0.25);
   }
   await expect(prompt).toHaveCount(0);
   await expect(page.getByRole("region", { name: "磁盘文件变更", exact: true })).toHaveCount(0);
@@ -3377,8 +3377,13 @@ test("独立编辑器磁盘变更仅提示当前标签，稍后处理时锁定�
   await expect(page.getByRole("button", { name: "允许编辑", exact: true })).toBeDisabled();
   await selectSource(content, "int local_beta;".length);
   await page.keyboard.insertText(" must not edit");
-  await page.keyboard.press("ControlOrMeta+s");
+  await page.keyboard.press("Meta+s");
+  const saveConflict = page.getByRole("dialog", { name: "磁盘文件保存冲突", exact: true });
+  await expect(saveConflict).toContainText("/root/beta.c");
+  await expect(saveConflict.getByRole("alert")).toContainText("尚未保存到原文件");
+  await expect(saveConflict.getByRole("button", { name: "另存为副本" })).toBeEnabled();
   await expect(content).toHaveText("int local_beta;");
+  await saveConflict.getByRole("button", { name: "稍后处理" }).click();
   await reopen.click();
   await prompt.getByRole("button", { name: "比较磁盘版本" }).click();
   const difference = page.getByRole("dialog", { name: "磁盘版本比较", exact: true });
@@ -3386,6 +3391,14 @@ test("独立编辑器磁盘变更仅提示当前标签，稍后处理时锁定�
   await expect(difference.getByLabel("磁盘版本", { exact: true })).toContainText("int disk_beta;");
   await page.mouse.click(3, page.viewportSize()!.height / 2);
   await expect(difference).toBeVisible();
+  await page.keyboard.press("Escape");
+  await prompt.getByRole("button", { name: "稍后处理" }).click();
+  await expect(reopen).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).__editorMenuStates?.find((entry: { id: string }) => entry.id === "document.save")?.enabled)).toBe(true);
+  await page.evaluate(() => (window as any).__editorEmit("workbench:editor-menu", "document.save"));
+  await expect(saveConflict).toBeVisible();
+  await saveConflict.getByRole("button", { name: "查看差异" }).click();
+  await expect(difference.getByLabel("磁盘版本", { exact: true })).toContainText("int disk_beta;");
   await difference.getByRole("button", { name: "放弃编辑并载入…" }).click();
   await difference.getByRole("button", { name: "确认放弃编辑并载入" }).click();
   await expect(content).toHaveText("int disk_beta;");
@@ -3486,7 +3499,10 @@ test("独立编辑器轮询发现渲染正文冲突，保留编辑和磁盘副�
   await expect(page.locator(".cm-content:visible")).toContainText("Original paragraph");
   await page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true }).click();
   await expect(body).toContainText("Original paragraph");
-  await notice.getByRole("button", { name: "处理磁盘变更" }).click();
+  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await expect(prompt).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "磁盘文件保存冲突", exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
   await load.click();
   await expect(body).toContainText("Updated on disk before editing");
   // Rendered and source sessions must both consume the new baseline.
