@@ -93,9 +93,9 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
     const host = dockedTreeHost ?? standaloneTreeHost.current;
     if (!host || host === treeContent.parentElement) return;
     const list = treeContent.querySelector(".workbench-tree-list");
-    const scrollTop = list?.scrollTop ?? 0;
+    const position = list && { left: list.scrollLeft, top: list.scrollTop };
     host.append(treeContent);
-    if (list) list.scrollTop = scrollTop;
+    if (position) list.scrollTo(position);
   }, [dockedTreeHost, treeContent]);
   useEffect(() => {
     treeRevealSerial.current++;

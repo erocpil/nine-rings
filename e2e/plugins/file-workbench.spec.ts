@@ -3277,13 +3277,15 @@ test("Editor 文件树自动定位随标签更新，目录浏览复用同目录�
   expect((await directoryReads()).filter(read => read.node === parent)).toEqual(beforeReveal);
 });
 
-test("Editor 文件树滚动条和定位只滚动文件列表", async ({ page }) => {
+test("Editor 文件树横纵向细滚动条和定位只滚动文件列表", async ({ page }) => {
+  const filename = `这是用于验证文件树滚动的文件名-${"long-name-".repeat(12)}end.txt`;
   const paths = Array.from({ length: 45 }, (_, index) => [`docs/${index}.txt`, `file ${index}`]);
-  await setupIndependentEditor(page, Object.fromEntries(paths), "docs/44.txt", {}, false, 50);
+  paths.push([`docs/${filename}`, "long file name"]);
+  await setupIndependentEditor(page, Object.fromEntries(paths), `docs/${filename}`, {}, false, 50);
   const tree = page.getByRole("complementary", { name: "文件树" });
   await page.getByRole("button", { name: "文件树", exact: true }).click();
   const list = tree.getByRole("list", { name: "已授权目录", exact: true });
-  const active = list.getByRole("button", { name: "44.txt", exact: true });
+  const active = list.getByRole("button", { name: filename, exact: true });
   const reveal = tree.getByRole("button", { name: "在文件树中显示当前文件", exact: true });
   const filter = tree.getByRole("searchbox", { name: "过滤文件树名称", exact: true });
   const positions = async () => ({
@@ -3293,7 +3295,18 @@ test("Editor 文件树滚动条和定位只滚动文件列表", async ({ page })
   });
   await expect(active).toBeInViewport();
   await expect.poll(() => list.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollTop > 0)).toBe(true);
+  const bars = await list.evaluate(element => {
+    const style = getComputedStyle(element, "::-webkit-scrollbar");
+    return { width: style.width, height: style.height, canScrollAcross: element.scrollWidth > element.clientWidth };
+  });
+  expect(bars).toEqual({ width: "4px", height: "4px", canScrollAcross: true });
   const fixed = await positions();
+  await list.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  const horizontal = await list.evaluate(element => element.scrollLeft);
+  expect(horizontal).toBeGreaterThan(0);
+  const visibleRight = await list.evaluate(element => element.getBoundingClientRect().left + element.clientWidth);
+  const label = (await active.getByText(filename, { exact: true }).boundingBox())!;
+  expect(label.x + label.width).toBeLessThanOrEqual(visibleRight + 1);
   await list.evaluate(el => { el.scrollTop = 0; });
   await expect(active).not.toBeInViewport();
   await reveal.click();
@@ -3304,6 +3317,14 @@ test("Editor 文件树滚动条和定位只滚动文件列表", async ({ page })
   await reveal.click();
   await expect(active).toBeFocused();
   expect(await list.evaluate(el => el.scrollTop)).toBe(offset);
+  expect(await list.evaluate(el => el.scrollLeft)).toBe(horizontal);
+  const browse = tree.getByRole("button", { name: "浏览此目录" });
+  await browse.click();
+  const siblings = tree.getByRole("list", { name: "此目录内容" });
+  await expect.poll(() => siblings.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  expect(await siblings.evaluate(element => element.scrollLeft)).toBe(0);
+  await browse.click();
+  await expect.poll(() => list.evaluate(element => element.scrollLeft)).toBe(horizontal);
 });
 
 test("Editor 关闭当前标签回到上一个查看的文件，关闭后台标签保留当前文件", async ({ page }) => {

@@ -61,7 +61,7 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
   const [browsing, setBrowsing] = useState<{ parent: string; node: string }>();
   const browseListId = useId();
   const rows = useRef<HTMLUListElement>(null);
-  const treeScroll = useRef(0);
+  const treeScroll = useRef({ left: 0, top: 0 });
   const pending = useRef(new Set<string>());
   const pendingReads = useRef(new Map<string, Promise<ListedFilePage>>());
   const consumedReveal = useRef<number>();
@@ -93,7 +93,7 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
   latestPages.current = pages;
 
   useLayoutEffect(() => {
-    if (browsedKey === undefined && rows.current) rows.current.scrollTop = treeScroll.current;
+    if (browsedKey === undefined) rows.current?.scrollTo(treeScroll.current);
   }, [browsedKey, active]);
 
   useEffect(() => {
@@ -254,10 +254,11 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
     setRevealTarget(undefined);
     if (!row) return;
     const viewport = list.getBoundingClientRect();
+    const bottom = viewport.top + list.clientHeight;
     const position = row.getBoundingClientRect();
     if (position.top < viewport.top) list.scrollTop += position.top - viewport.top;
-    else if (position.bottom > viewport.bottom) list.scrollTop += position.bottom - viewport.bottom;
-    treeScroll.current = list.scrollTop;
+    else if (position.bottom > bottom) list.scrollTop += position.bottom - bottom;
+    treeScroll.current = { left: list.scrollLeft, top: list.scrollTop };
     if (revealTarget.focus) row.focus({ preventScroll: true });
   }, [active, locating, revealTarget]);
 
@@ -357,13 +358,16 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
     </div>
     {error && <p className="workbench-tree-note" role="status">{error}</p>}
     {ready && !roots.length && <p className="workbench-tree-note">在文件浏览中授权目录后即可查看。 <button type="button" onClick={onShowBrowser}>打开文件浏览</button></p>}
-    {currentFile && browsedNode !== undefined ? <ul id={browseListId} className="workbench-tree-list" aria-label="此目录内容">
+    {currentFile && browsedNode !== undefined ? <ul key={browsedKey} id={browseListId} className="workbench-tree-list" aria-label="此目录内容">
       <li>
         <button type="button" className="workbench-tree-row" onClick={() => setBrowsing(undefined)}><ToolbarIcon name="chevronLeft" /><span>返回完整文件树</span></button>
         {browsedNode !== parentNode && <button type="button" className="workbench-tree-row" onClick={() => browseDirectory(currentFile.rootId, browsedNode.split("/").slice(0, -1).join("/"))}>返回上一级</button>}
       </li>
       {renderEntries(currentFile.rootId, browsedNode, true)}
-    </ul> : <ul ref={rows} className="workbench-tree-list" aria-label="已授权目录" onScroll={event => { treeScroll.current = event.currentTarget.scrollTop; }}>
+    </ul> : <ul key="tree" ref={rows} className="workbench-tree-list" aria-label="已授权目录" onScroll={event => {
+      const { scrollLeft, scrollTop } = event.currentTarget;
+      treeScroll.current = { left: scrollLeft, top: scrollTop };
+    }}>
       {roots.map(root => renderDirectory(root.id, "", root.name))}
     </ul>}
   </>;
