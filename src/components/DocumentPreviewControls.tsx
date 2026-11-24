@@ -3,14 +3,16 @@ import type { useDocumentPreview } from "../hooks/useDocumentPreview";
 
 export function DocumentPreviewControls({
   state,
+  buttonClassName = "markdown-view-toggle",
 }: {
   state: ReturnType<typeof useDocumentPreview>;
+  buttonClassName?: string;
 }) {
   return (
     <>
       <button
         type="button"
-        className="markdown-view-toggle"
+        className={`document-preview-toggle ${buttonClassName}`}
         title="并排预览"
         aria-label="并排预览"
         aria-pressed={state.preview}

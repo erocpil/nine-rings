@@ -4684,6 +4684,47 @@ test("Markdown 相对图片在快速预览中随来源目录切换", async ({ pa
   }
 });
 
+test("Editor 并排预览按钮使用相同的标题栏尺寸和选中样式", async ({ page }) => {
+  await setupIndependentEditor(page, { "guide.md": "# Guide\n\nPreview body." }, "guide.md");
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  const title = page.locator(".workbench-source-view:visible > .document-title-bar");
+  const preview = title.getByRole("button", { name: "并排预览", exact: true });
+  const render = title.getByRole("button", { name: "切换到 Markdown 渲染", exact: true });
+  const more = title.getByRole("button", { name: "更多工具", exact: true });
+  const source = page.locator(".cm-content:visible");
+  const style = (button: Locator) => button.evaluate(element => {
+    const buttonStyle = getComputedStyle(element);
+    const iconStyle = getComputedStyle(element.querySelector("svg")!);
+    return { width: buttonStyle.width, height: buttonStyle.height, border: buttonStyle.border,
+      radius: buttonStyle.borderRadius, color: buttonStyle.color, background: buttonStyle.backgroundColor, icon: iconStyle.width };
+  });
+  await expect(source).not.toBeEditable();
+  await page.mouse.move(0, 0);
+  const inactive = await style(render);
+  await expect.poll(() => style(preview)).toEqual(inactive);
+  await preview.click();
+  await page.mouse.move(0, 0);
+  await expect(preview).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => style(preview)).toEqual(await style(more));
+  expect((await style(preview)).background).not.toBe(inactive.background);
+  await preview.click();
+
+  const settings = await openWorkbenchEditorSettings(page);
+  await settings.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("paper");
+  await settings.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
+  await settings.getByRole("combobox", { name: "工具栏图标大小", exact: true }).selectOption("22");
+  await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
+  await title.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await expect(source).toBeEditable();
+  await page.mouse.move(0, 0);
+  expect(await style(preview)).toEqual(await style(render));
+  await expect(preview.locator("svg")).toHaveCSS("width", "22px");
+  await preview.click();
+  await page.mouse.move(0, 0);
+  await expect.poll(() => style(preview)).toEqual(await style(more));
+  await expect(page.locator(".markdown-preview-scroll:visible")).toContainText("Preview body.");
+});
+
 test("Workbench Markdown 源码复用并排预览，实时更新且双向同步滚动", async ({ page }) => {
   const doc = ["# Split preview", "![Diagram](figure.svg)", ...Array.from({ length: 66 }, (_, index) =>
     `## Section ${index}\n\n${"Paragraph content for scroll synchronization. ".repeat(10)}`)].join("\n\n");
