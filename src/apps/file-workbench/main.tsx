@@ -11,7 +11,7 @@ import { useToolExecution } from "./ToolExecution";
 import { CustomTools } from "./CustomTools";
 import { parseWorkbenchTools, TOOLS_KEY } from "./custom-tools";
 import type { BrowserToolContext } from "../../lib/local-files/browser-tool-context";
-import { nextWorkbenchPreview } from "./preview-navigation";
+import { isWorkbenchMedia, nextWorkbenchPreview } from "./preview-navigation";
 import { APPEARANCE_STORAGE_KEYS, WorkbenchAppearanceButton, useWorkbenchAppearance } from "./Palette";
 import { SelectionHoverToolbar } from "../../components/SelectionHoverToolbar";
 import { QuickTooltips } from "../../components/QuickTooltips";
@@ -43,7 +43,6 @@ import { TYPOGRAPHY_KEY } from "./typography";
 import "../../styles.css";
 import "./workbench.css";
 
-const usesMediaPreview = (name: string) => /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico|tiff?|heic|heif|pdf|epub)$/i.test(name);
 const SourceView = lazy(() => import("./SourceView").then(module => ({ default: module.WorkbenchSourceView })));
 // A single host lifetime survives React renders; no builtin app bootstrap runs.
 let nativeClose: ((confirm: () => void) => void) | null = null;
@@ -89,7 +88,7 @@ function Workbench() {
   const returnTarget = useRef<HTMLElement | null>(null), restoreList = useRef(false);
   const returnScroll = useRef({ top: 0, left: 0 });
   showFile = request => {
-    if (nativeRole === "browser" && !usesMediaPreview(request.node.name)) return openWorkbenchEditor(request);
+    if (nativeRole === "browser" && !isWorkbenchMedia(request.node.name)) return openWorkbenchEditor(request);
     const active = document.activeElement;
     returnTarget.current = active instanceof HTMLElement ? active.closest<HTMLElement>(".file-browser-list") : null;
     returnTarget.current ??= document.querySelector<HTMLElement>(".file-browser-pane.is-active .file-browser-list");
@@ -161,7 +160,7 @@ function Workbench() {
   nativeError = cause => setNativeNotice(`桌面窗口操作失败：${String(cause)}`);
   nativeClose = confirm => {
     try { host.operations.assertIdle(); } catch (cause) { setNativeNotice(String(cause)); return; }
-    if (file && !usesMediaPreview(file.node.name)) {
+    if (file && !isWorkbenchMedia(file.node.name)) {
       if (closeSource.current) closeSource.current(confirm);
       else setNativeNotice("文件工作区正在加载，请稍后再关闭窗口。");
     } else confirm();
@@ -175,7 +174,7 @@ function Workbench() {
     return true;
   };
   const previous = Boolean(file?.siblings && nextWorkbenchPreview(file.siblings, file.node.id, -1)), next = Boolean(file?.siblings && nextWorkbenchPreview(file.siblings, file.node.id, 1));
-  const mediaPreview = Boolean(file && usesMediaPreview(file.node.name));
+  const mediaPreview = Boolean(file && isWorkbenchMedia(file.node.name));
   useEffect(() => {
     if (!mediaPreview) return;
     const closePreview = () => { if (!hasWorkbenchModal()) closeFile(); };

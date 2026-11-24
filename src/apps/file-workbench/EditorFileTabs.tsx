@@ -26,6 +26,8 @@ export function EditorFileTabs({ files, current, dirty, changed, widthChars, shr
   onOpenProperties(id: string, anchor: HTMLElement): void;
 }) {
   const [menu, setMenu] = useState<NotesMenuTarget | null>(null);
+  const [focusedTab, setFocusedTab] = useState<string>();
+  const tabStop = files.some(file => file.id === focusedTab) ? focusedTab : current;
   const root = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const [drop, setDrop] = useState<Drop>();
@@ -83,18 +85,23 @@ export function EditorFileTabs({ files, current, dirty, changed, widthChars, shr
       style={{ "--editor-tab-name-width": `${widthChars}ch` } as CSSProperties} onWheel={event => {
       if (!root.current || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
       root.current.scrollLeft += event.deltaY;
+    }} onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(undefined);
     }} onKeyDown={event => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || !files.length || event.altKey || event.metaKey || event.ctrlKey) return;
+      if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey ||
+          !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+      const index = tabs.findIndex(tab => tab === event.target);
+      if (index < 0) return;
+      const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
       event.preventDefault();
-      const index = Math.max(0, files.findIndex(item => item.id === current));
-      const next = event.key === "Home" ? 0 : event.key === "End" ? files.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + files.length) % files.length;
-      select(files[next].id);
+      tabs[next].focus();
     }}>
       {files.map((file, index) => {
         const hasDiskChange = changed.some(item => item.id === file.id);
         return <div className="workbench-editor-tab" key={file.id} data-editor-tab-id={file.id}
           data-disk-changed={hasDiskChange || undefined} data-active={file.id === current || undefined} data-drop-edge={drop?.anchor === file.id ? (drop.after ? "after" : "before") : undefined}>
-          <button role="tab" type="button" aria-selected={file.id === current} tabIndex={file.id === current ? 0 : -1}
+          <button role="tab" type="button" aria-selected={file.id === current} tabIndex={file.id === tabStop ? 0 : -1} onFocus={() => setFocusedTab(file.id)}
             aria-description={hasDiskChange ? "磁盘版本有变更" : undefined}
             aria-label={`${dirty[file.id] ? "未保存 " : ""}${file.file.node.name}`}
             onPointerEnter={event => { if (!drag.current && event.pointerType === "mouse") onHoverProperties(file.id, event.currentTarget); }}

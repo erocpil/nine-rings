@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import type { FileNode } from "../../src/lib/local-files/file-model";
 import {
   revokeBrowserRoot,
   selectBrowserTab,
@@ -150,16 +151,30 @@ it("tool definitions validate names, command/argument limits and safe imported i
     ),
   ).toThrow("配置过大");
 });
-it("full-view navigation follows sorted text/image/PDF siblings, skips directories/binaries and never wraps", () => {
-  const nodes = ["a.c", "folder", "b.pdf", "c.png", "d.md", "large.txt"].map(
-    (name, at) => ({
-      id: name,
-      name,
-      directory: name === "folder",
-      size: at === 5 ? 5 * 1024 * 1024 : 20,
-    }),
-  );
+it("full-view navigation follows sorted text/image/PDF siblings, skips directories, links and binaries, and never wraps", () => {
+  const nodes = [
+    "a.c",
+    "folder",
+    "alias.pdf",
+    "missing.png",
+    "b.pdf",
+    "c.png",
+    "d.md",
+    "large.txt",
+  ].map((name): FileNode => ({
+    id: name,
+    name,
+    directory: name === "folder",
+    size: name === "large.txt" ? 5 * 1024 * 1024 : 20,
+    link:
+      name === "alias.pdf"
+        ? "file"
+        : name === "missing.png"
+          ? "missing"
+          : undefined,
+  }));
   expect(nextWorkbenchPreview(nodes, "a.c", 1)?.id).toBe("b.pdf");
+  expect(nextWorkbenchPreview(nodes, "b.pdf", -1)?.id).toBe("a.c");
   expect(nextWorkbenchPreview(nodes, "c.png", 1)?.id).toBe("d.md");
   expect(nextWorkbenchPreview(nodes, "c.png", -1)?.id).toBe("b.pdf");
   expect(nextWorkbenchPreview(nodes, "d.md", 1)).toBeUndefined();

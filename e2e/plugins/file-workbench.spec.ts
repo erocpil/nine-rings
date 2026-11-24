@@ -6901,6 +6901,28 @@ test("外观可独立设置界面字体和字号并在重开后恢复", async ({
   await expect.poll(() => app.evaluate(element => getComputedStyle(element).fontFamily)).toContain("Georgia");
 });
 
+test("Editor 键盘在标签间连续移动焦点，确认后才切换文档", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "int alpha;", "beta.c": "int beta;", "gamma.c": "int gamma;" });
+  const tabs = page.getByRole("tablist", { name: "编辑文件标签", exact: true });
+  const alpha = tabs.getByRole("tab", { name: "alpha.c", exact: true });
+  const beta = tabs.getByRole("tab", { name: "beta.c", exact: true });
+  const gamma = tabs.getByRole("tab", { name: "gamma.c", exact: true });
+  await expect(page.locator(".cm-content:visible")).toHaveText("int alpha;");
+  await alpha.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(beta).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(gamma).toBeFocused();
+  await expect(alpha).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Home");
+  await expect(alpha).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(gamma).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(gamma).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".cm-content:visible")).toHaveText("int gamma;");
+});
+
 test("Editor 标签栏按访问历史前进后退，跳过关闭的文件并保留失败前的位置", async ({ page }) => {
   await setupIndependentEditor(page, { "alpha.c": "alpha", "beta.c": "beta", "gamma.c": "gamma" }, "alpha.c");
   const alpha = page.getByRole("tab", { name: "alpha.c", exact: true });

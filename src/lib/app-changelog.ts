@@ -4,7 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-11-25",
     title: "File Workbench 外观设置与文件树导航",
     changes: [
-      "File Workbench 可用系统菜单关闭媒体预览；保存菜单和工具栏使用同一套可用条件。文件树刷新时，个别目录读取失败仍会更新其它目录。",
+      "File Workbench 可用系统菜单关闭媒体预览；保存菜单和工具栏使用同一套可用条件。文件树刷新时，个别目录读取失败仍会更新其它目录。方向键可连续浏览文件标签，按回车打开。",
       "File Workbench 浏览窗口与独立 Editor 分别保存主题、字体、正文排版和工具栏图标。文件列表可选择等宽等字体。",
       "File Workbench 在目录栏按 ! 可运行命令。支持重新执行、分别复制两种输出，以及通过右上角按钮最小化。",
       "File Workbench 保留命令面板快捷键，Editor 可用快捷键切换 Markdown 源码模式与更多工具。",
