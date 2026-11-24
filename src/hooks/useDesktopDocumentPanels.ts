@@ -3,7 +3,8 @@ import { outlineLabel } from "../lib/heading-links";
 import { useDocumentWorkspace } from "./useDocumentWorkspace";
 import { saveCompactPanel, saveDocumentDock, type DocumentWorkspaceOrigin } from "../lib/document-workspace-layout";
 import { useDocumentActive } from "../components/RetainedDocument";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { DocumentDockFileTreeContext } from "../components/DocumentDockFileTree";
 import { useWorkspaceLayout } from "./useWorkspaceLayout";
 import {
   DEFAULT_WORKSPACE_LAYOUT,
@@ -23,6 +24,7 @@ export function useDesktopDocumentPanels(
   compactOnly = false,
   outlineEnabled = true,
   matchesEnabled = false,
+  attachFileTree = true,
 ) {
   const active = useDocumentActive();
   enabled = enabled && active;
@@ -31,10 +33,12 @@ export function useDesktopDocumentPanels(
   const mode = compactOnly ? "compact" : preferences[origin];
   const compact = preferences.compact[origin];
   const dock = preferences.docks?.[origin];
-  const available = (kind: DockPanel) => kind === "outline" ? outlineEnabled : kind === "matches" ? matchesEnabled : true;
+  const tree = useContext(DocumentDockFileTreeContext);
+  const fileTree = enabled && attachFileTree && tree?.visible ? tree : null;
+  const available = (kind: DockPanel) => kind === "outline" ? outlineEnabled : kind === "matches" ? matchesEnabled : kind === "files" ? Boolean(fileTree) : true;
   const dockActive = useMemo(() => dock && visibleDockGroups(
-    dock, kind => kind === "outline" ? outlineEnabled : kind === "matches" ? matchesEnabled : true,
-  ), [dock, outlineEnabled, matchesEnabled]);
+    dock, kind => kind === "outline" ? outlineEnabled : kind === "matches" ? matchesEnabled : kind === "files" ? Boolean(fileTree) : true,
+  ), [dock, outlineEnabled, matchesEnabled, fileTree]);
   const dragHandler = useRef<(kind: DockPanel, event: PointerEvent) => void>();
   const connectDockDrag = useCallback((handler?: (kind: DockPanel, event: PointerEvent) => void) => {
     dragHandler.current = handler;
@@ -135,7 +139,7 @@ export function useDesktopDocumentPanels(
     [enabled, layout],
   );
   const selected = useCallback((kind: DockPanel) =>
-    enabled && (dockActive ? dockActive.some(group => group.active === kind) : kind !== "matches" && pinned(kind)),
+    enabled && (dockActive ? dockActive.some(group => group.active === kind) : (kind === "outline" || kind === "bookmark") && pinned(kind)),
   [enabled, dockActive, pinned]);
   const cancel = useCallback(() => {
     clearTimeout(timer.current);
@@ -224,6 +228,8 @@ export function useDesktopDocumentPanels(
     enabled,
     dock,
     dockActive,
+    fileTree,
+    fileTreeDocked: Boolean(fileTree && dockActive?.some(group => group.panels.includes("files"))),
     changeDock,
     showDockPanel,
     connectDockDrag,

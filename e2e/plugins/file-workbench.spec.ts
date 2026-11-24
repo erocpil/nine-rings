@@ -3158,17 +3158,20 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
 }
 
 test("Editor 文件树展开、定位和切换标签保留草稿，宽度及展开目录可恢复", async ({ page }) => {
-  await setupIndependentEditor(page, { "alpha.c": "int alpha;", "docs/one.md": "# One", "docs/two.md": "# Two" });
+  await setupIndependentEditor(page, { "alpha.c": "int alpha;", "docs/one.md": "# One", "docs/two.md": "# Two" }, "docs/one.md");
   const tree = page.getByRole("complementary", { name: "文件树" });
   const toggle = page.getByRole("button", { name: "文件树", exact: true });
   const alpha = tree.getByRole("button", { name: "alpha.c", exact: true });
   const content = page.locator(".cm-content:visible");
   await expect(tree).toBeHidden();
+  await toggle.click();
+  await tree.getByRole("button", { name: "Root", exact: true }).click();
+  const tabs = page.getByRole("tablist", { name: "编辑文件标签" }).getByRole("tab");
+  await expect(tabs).toHaveCount(1);
+  await alpha.click();
   await expect(content).toContainText("int alpha;");
   await page.getByRole("button", { name: "允许编辑", exact: true }).click();
   await replaceSource(content, "int unsaved_alpha;");
-  await toggle.click();
-  await tree.getByRole("button", { name: "Root", exact: true }).click();
   await expect(alpha).toHaveAttribute("aria-current", "true");
   await tree.getByRole("button", { name: "加载更多", exact: true }).click();
   await tree.getByRole("button", { name: "docs", exact: true }).click();
@@ -3185,7 +3188,7 @@ test("Editor 文件树展开、定位和切换标签保留草稿，宽度及展�
   await expect(two).toBeFocused();
   await alpha.click();
   await expect(content).toContainText("int unsaved_alpha;");
-  await expect(page.getByRole("tablist", { name: "编辑文件标签" }).getByRole("tab")).toHaveCount(3);
+  await expect(tabs).toHaveCount(3);
   const divider = page.getByRole("separator", { name: "文件树宽度" });
   await divider.press("ArrowRight");
   await expect(divider).toHaveAttribute("aria-valuenow", "256");
@@ -3197,6 +3200,58 @@ test("Editor 文件树展开、定位和切换标签保留草稿，宽度及展�
   await tree.getByRole("button", { name: "one.md", exact: true }).click();
   await expect(tree).toBeHidden();
   await expect(page.getByRole("heading", { name: "One", exact: true })).toBeVisible();
+});
+
+test("Editor 文件树可与固定面板分组和拆分，切换模式和重启后恢复布局", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "int value;\nint read(void) { return value; }\n", "guide.md": "# Guide\n\nChapter.\n" });
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const dock = page.getByRole("complementary", { name: "固定阅读面板", exact: true });
+  const groups = dock.locator(".document-dock-group");
+  const treeButton = page.getByRole("button", { name: "文件树", exact: true });
+  await expect(page.locator(".cm-content:visible")).toContainText("return value");
+  await treeButton.click();
+  await tree.getByRole("button", { name: "Root" }).click();
+  await tree.getByRole("button", { name: "加载更多" }).click();
+  const guide = tree.getByRole("button", { name: "guide.md", exact: true });
+  await expect(guide).toBeVisible();
+  await page.getByRole("button", { name: "源码符号", exact: true }).click();
+  const outline = dock.locator('[data-dock-target="outline"]');
+  await dragDockPanel(page, tree.locator(".workbench-tree-heading strong"), outline, "tab", true);
+  await expect(dock.getByRole("tab", { name: "文件树" })).toHaveCount(0);
+  await dragDockPanel(page, page.getByRole("button", { name: "源码符号", exact: true }), page.locator(".workbench-editor-tree"), "tab");
+  const treeTab = dock.getByRole("tab", { name: "文件树", exact: true });
+  await treeTab.click();
+  await expect(treeTab).toHaveAttribute("aria-selected", "true");
+  await expect(dock.getByRole("complementary", { name: "文件树", exact: true })).toBeVisible();
+  await expect(guide).toBeVisible();
+  await expect(page.getByRole("separator", { name: "文件树宽度" })).toHaveCount(0);
+  await dragDockPanel(page, page.getByRole("button", { name: "书签", exact: true }), groups.first(), "after");
+  await expect(groups.nth(1)).toHaveAttribute("data-dock-target", "bookmark");
+  await dragDockPanel(page, page.getByRole("button", { name: "同词匹配", exact: true }), groups.nth(1), "tab");
+  await expect(dock.getByRole("tab", { name: "同词匹配", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(dock.getByRole("complementary", { name: "本地文件同词匹配" })).toBeVisible();
+  await dragDockPanel(page, treeTab, groups.nth(1), "after");
+  await expect(groups.nth(2)).toHaveAttribute("data-dock-target", "files");
+  await dragDockPanel(page, tree.locator(".workbench-tree-heading strong"), groups.first(), "tab");
+  await expect(treeTab).toHaveAttribute("aria-selected", "true");
+  await guide.click();
+  await expect(page.getByRole("heading", { name: /Guide$/ })).toBeVisible();
+  await expect(treeTab).toHaveAttribute("aria-selected", "true");
+  await expect(dock.getByRole("tab", { name: "同词匹配" })).toHaveCount(0);
+  await expect(guide).toHaveAttribute("aria-current", "true");
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  await expect(treeTab).toHaveAttribute("aria-selected", "true");
+  await expect(guide).toHaveAttribute("aria-current", "true");
+  const side = (await dock.getAttribute("class"))!.includes("dock-left") ? "right" : "left";
+  await page.getByRole("button", { name: "切换固定面板位置" }).click();
+  await expect(dock).toHaveClass(new RegExp(`dock-${side}`));
+  await page.reload();
+  await expect(treeTab).toHaveAttribute("aria-selected", "true");
+  await expect(dock).toHaveClass(new RegExp(`dock-${side}`));
+  await expect(guide).toHaveAttribute("aria-current", "true");
+  await page.setViewportSize({ width: 640, height: 780 });
+  await expect(dock).toBeHidden();
+  await expect(tree).toBeVisible();
 });
 
 test("编辑器全选快捷键和原生菜单遵循正文及工具栏焦点", async ({ page }) => {

@@ -1,4 +1,4 @@
-export type DockPanel = "outline" | "bookmark" | "matches";
+export type DockPanel = "outline" | "bookmark" | "matches" | "files";
 export type DockDrop = "before" | "tab" | "after";
 
 export interface DockGroup {
@@ -13,7 +13,7 @@ export interface DocumentDockLayout {
 }
 
 export function isDockPanel(value: unknown): value is DockPanel {
-  return value === "outline" || value === "bookmark" || value === "matches";
+  return value === "outline" || value === "bookmark" || value === "matches" || value === "files";
 }
 
 export function normalizeDocumentDock(

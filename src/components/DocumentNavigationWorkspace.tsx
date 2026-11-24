@@ -263,7 +263,7 @@ export function DocumentNavigationWorkspace({
   const currentSourceBlock = local ? undefined : revision.blockAt(offset);
   const currentLineStart = offset > 0 ? revision.source.lastIndexOf("\n", offset - 1) + 1 : 0;
   const currentBookmark = local ? bookmarks.find(bookmark => bookmark.offset === currentLineStart) : bookmarks.find(bookmark => bookmark.position === (currentSourceBlock?.position ?? -2) + 1);
-  const controller = useDesktopDocumentPanels(!mobile, outline, bookmarks, [], symbolOutline ? 35 : undefined, origin, local && narrow, outlineEnabled, sourceWordEnabled);
+  const controller = useDesktopDocumentPanels(!mobile, outline, bookmarks, [], symbolOutline ? 35 : undefined, origin, local && narrow, outlineEnabled, sourceWordEnabled, documentActive);
   const matchesOpen = controller.dock
     ? Boolean(controller.dockActive?.some(group => group.panels.includes("matches")))
     : legacyMatchesOpen;

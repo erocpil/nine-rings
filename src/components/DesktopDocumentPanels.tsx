@@ -30,6 +30,7 @@ export function desktopPanelClass(
     ((hasOutline && controller.pinned("outline")) ||
     controller.pinned("bookmark")
       || (hasTransientPanel && controller.enabled)
+      || controller.fileTreeDocked
       ? `document-panels-pinned document-panels-${controller.layout.panelsSide}`
       : "")
   );
@@ -126,6 +127,7 @@ export function DesktopDocumentPanels({
   const compactBookmarks = Boolean(second && bookmarkEmpty);
   const compactMain = compactBookmarks && !first;
   const showMatches = controller.enabled && matchesOpen && matches;
+  const fileTree = controller.fileTree;
   // Seed the first move from the panels actually docked in the old layout.
   const legacyDock = (): DocumentDockLayout => {
     const mainWeight = showMatches && hasPinned ? 1 - controller.layout.matchesRatio : 1;
@@ -138,17 +140,31 @@ export function DesktopDocumentPanels({
   const movePanel = (source: DockPanel, destination: { panel: DockPanel; drop: DockDrop }) => {
     controller.dismiss();
     controller.changeDock(current => {
-      const layout = current ?? legacyDock();
+      let layout = current ?? legacyDock();
+      if (fileTree && (source === "files" || destination.panel === "files")
+        && !layout.groups.some(group => group.panels.includes("files"))) {
+        layout = { ...layout, groups: [...layout.groups, { panels: ["files"], active: "files", weight: 1 }] };
+      }
       const next = moveDockPanel(layout, source, destination.panel, destination.drop);
       return next === layout ? current : next;
     });
   };
-  const { begin, target } = useDocumentDockDrag(root, controller.enabled, movePanel, controller.dismiss);
+  const { begin, target } = useDocumentDockDrag(root, controller.enabled, movePanel, controller.dismiss, fileTree?.scope);
   const { connectDockDrag } = controller;
   useLayoutEffect(() => {
     connectDockDrag(begin);
     return () => connectDockDrag();
   }, [begin, connectDockDrag]);
+  useLayoutEffect(() => {
+    if (!fileTree) return;
+    fileTree.connectDrag(event => begin("files", event));
+    return () => fileTree.connectDrag();
+  }, [begin, fileTree]);
+  useLayoutEffect(() => {
+    if (!fileTree || controller.fileTreeDocked) return;
+    fileTree.showDropTarget(target?.row === "files" ? target.drop : undefined);
+    return () => fileTree.showDropTarget(undefined);
+  }, [controller.fileTreeDocked, fileTree, target]);
   const hint = (panel: DockPanel) => target?.row === panel ? target.drop : undefined;
 
   const saveRatio = (value: number) => {
@@ -262,7 +278,7 @@ export function DesktopDocumentPanels({
     <>
       {!controller.pinned("outline") && outline}
       {!controller.pinned("bookmark") && bookmark}
-      {(hasPinned || showMatches) && (
+      {(hasPinned || showMatches || controller.fileTreeDocked) && (
         <aside
           ref={root}
           className={`document-panel-dock dock-${controller.layout.panelsSide} dock-${horizontal ? "horizontal" : "vertical"}`}
@@ -309,8 +325,8 @@ export function DesktopDocumentPanels({
           />
           {controller.dock ? <CustomDocumentDock
             controller={controller} layout={controller.dock}
-            panels={{ outline: first, bookmark: second, matches: showMatches }}
-            labels={{ outline: outlineLabel, bookmark: "书签", matches: "同词匹配" }}
+            panels={{ outline: first, bookmark: second, matches: showMatches, files: controller.fileTreeDocked && fileTree && <div className="workbench-docked-tree" ref={fileTree.mount} /> }}
+            labels={{ outline: outlineLabel, bookmark: "书签", matches: "同词匹配", files: "文件树" }}
             hint={hint}
           /> : <>
           {hasPinned && <div

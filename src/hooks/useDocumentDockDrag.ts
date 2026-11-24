@@ -12,7 +12,7 @@ import {
 } from "../lib/document-dock-layout";
 
 export const DOCUMENT_DOCK_HEADER =
-  ".document-outline-header, .document-bookmark-header, .vr-panel > h3";
+  ".document-outline-header, .document-bookmark-header, .vr-panel > h3, .workbench-tree-heading";
 
 interface DockTarget {
   panel: DockPanel;
@@ -59,6 +59,7 @@ export function useDocumentDockDrag(
   enabled: boolean,
   movePanel: (source: DockPanel, target: DockTarget) => void,
   onDragStart: () => void,
+  scope?: RefObject<HTMLElement>,
 ) {
   const [target, setTarget] = useState<DockTarget | null>(null);
   const stop = useRef<() => void>();
@@ -70,7 +71,7 @@ export function useDocumentDockDrag(
 
   const begin = useCallback(
     (source: DockPanel, down: PointerEvent) => {
-      if (down.button !== 0 || down.pointerType === "touch" || !root.current)
+      if (!enabled || down.button !== 0 || down.pointerType === "touch" || !(scope?.current ?? root.current))
         return;
       stop.current?.();
       clearClick.current?.();
@@ -94,9 +95,10 @@ export function useDocumentDockDrag(
         window.removeEventListener("blur", releaseClick);
         clearClick.current = undefined;
       };
-      const findTarget = (event: PointerEvent) =>
-        root.current &&
-        dockTarget(root.current, source, event.clientX, event.clientY);
+      const findTarget = (event: PointerEvent) => {
+        const container = scope?.current ?? root.current;
+        return container && dockTarget(container, source, event.clientX, event.clientY);
+      };
       const move = (event: PointerEvent) => {
         if (event.pointerId !== pointer) return;
         if (
@@ -156,7 +158,7 @@ export function useDocumentDockDrag(
       window.addEventListener("keydown", key, true);
       window.addEventListener("blur", finish);
     },
-    [root],
+    [enabled, root, scope],
   );
   useEffect(
     () => () => {
