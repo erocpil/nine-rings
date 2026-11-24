@@ -13,13 +13,17 @@ function filePath({ id, file }: WorkbenchEditorSession) {
 type Drop = { anchor: string; after: boolean };
 type Drag = { id: string; pointerId: number; startX: number; startY: number; x: number; y: number; moved: boolean; drop?: Drop };
 
-export function EditorFileTabs({ files, current, dirty, changed, widthChars, shrinkShortTabs, select, close, closeMany, discard, reorder, reveal, report }: {
+export function EditorFileTabs({ files, current, dirty, changed, widthChars, shrinkShortTabs, select, close, closeMany, discard, reorder, reveal, report, onHoverProperties, onLeaveProperties, onDismissProperties, onOpenProperties }: {
   files: WorkbenchEditorSession[]; current: string | null; dirty: Record<string, boolean>; changed: DiskChange[];
   widthChars: number;
   shrinkShortTabs: boolean;
   select: (id: string) => void; close: (id: string) => void; closeMany: (ids: string[]) => void;
   discard: (id: string) => void; reorder: (id: string, anchor: string, after: boolean) => void;
   reveal: (id: string) => void; report: (error: unknown) => void;
+  onHoverProperties(id: string, anchor: HTMLElement): void;
+  onLeaveProperties(): void;
+  onDismissProperties(): void;
+  onOpenProperties(id: string, anchor: HTMLElement): void;
 }) {
   const [menu, setMenu] = useState<NotesMenuTarget | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -93,9 +97,10 @@ export function EditorFileTabs({ files, current, dirty, changed, widthChars, shr
           <button role="tab" type="button" aria-selected={file.id === current} tabIndex={file.id === current ? 0 : -1}
             aria-description={hasDiskChange ? "磁盘版本有变更" : undefined}
             aria-label={`${dirty[file.id] ? "未保存 " : ""}${file.file.node.name}`}
-            data-tooltip-label={file.file.node.name} data-tooltip-detail={containingDirectory(filePath(file)) ?? "尚未保存到磁盘"}
-            data-tooltip-align="start"
+            onPointerEnter={event => { if (!drag.current && event.pointerType === "mouse") onHoverProperties(file.id, event.currentTarget); }}
+            onPointerLeave={onLeaveProperties}
             onPointerDown={event => {
+              onDismissProperties();
               if (event.button !== 0 || event.pointerType === "touch") return;
               clearTimeout(clickTimer.current);
               suppressClick.current = false;
@@ -124,7 +129,7 @@ export function EditorFileTabs({ files, current, dirty, changed, widthChars, shr
               const neighbor = files[index + (after ? 1 : -1)];
               if (neighbor) reorder(file.id, neighbor.id, after);
             }}
-            onContextMenu={event => { event.preventDefault(); setMenu({ id: file.id, x: event.clientX, y: event.clientY, title: file.file.node.name, trigger: event.currentTarget }); }}>
+            onContextMenu={event => { onDismissProperties(); event.preventDefault(); setMenu({ id: file.id, x: event.clientX, y: event.clientY, title: file.file.node.name, trigger: event.currentTarget }); }}>
             {dirty[file.id] && <span aria-hidden="true">●</span>}{hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}<span className="workbench-editor-tab-name">{file.file.node.name}</span>
           </button>
           <button type="button" className="btn-icon" aria-label={`关闭 ${file.file.node.name}`} onClick={() => close(file.id)}><ToolbarIcon name="close" /></button>
@@ -132,6 +137,7 @@ export function EditorFileTabs({ files, current, dirty, changed, widthChars, shr
       })}
     </div>
     {menu && menuFile && <NotesContextMenu label="编辑文件标签菜单" target={menu} close={() => setMenu(null)} actions={[
+      { label: "文档属性", run: () => { if (menu.trigger) onOpenProperties(menuFile.id, menu.trigger); } },
       { label: "在文件浏览中显示", disabled: !path, run: () => reveal(menuFile.id) },
       { label: "复制文件名", run: () => copy(menuFile.file.node.name) },
       { label: "复制路径", disabled: !directory, run: () => { if (directory) copy(directory); } },

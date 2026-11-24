@@ -25,6 +25,7 @@ import { DocumentDockFileTreeContext } from "../../components/DocumentDockFileTr
 import { useDocumentWorkspace } from "../../hooks/useDocumentWorkspace";
 import { saveDocumentDock } from "../../lib/document-workspace-layout";
 import { openDockPanel, type DockDrop, type DockSide } from "../../lib/document-dock-layout";
+import { useWorkbenchFileProperties, WorkbenchFileProperties } from "./WorkbenchFileProperties";
 const BufferView = lazy(() => import("./BufferSourceView").then(module => ({ default: module.BufferSourceView })));
 const SourceView = lazy(() => import("./SourceView").then(module => ({ default: module.WorkbenchSourceView })));
 const treeLayoutKey = "editor-tree-layout";
@@ -45,11 +46,19 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
   const history = useRef(new LinkHistory<string>());
   const [link, setLink] = useState<{ id: string; request: LinkRequest }>();
   const [current, setCurrent] = useState<string | null>(null), [error, setError] = useState("");
+  const properties = useWorkbenchFileProperties();
+  const propertyTarget = properties.target;
+  const propertyFile = state.files.find(file => file.id === propertyTarget?.id);
+  const closeProperties = properties.close;
+  useEffect(() => {
+    if (propertyTarget && (!propertyFile || !propertyTarget.anchor.isConnected)) closeProperties();
+  }, [closeProperties, current, propertyFile, propertyTarget]);
   const [dirty, setDirty] = useState<Record<string, boolean>>({});
   const closeRefs = useRef(new Map<string, MutableRefObject<WorkbenchCloseRequest | null>>());
   const container = useRef<HTMLDivElement>(null);
   const closing = useRef<{ token: number; ids: string[]; index: number; discardUntitled: string[] } | null>(null);
   const tabClosing = useRef<{ id: string; cancel: () => void } | null>(null);
+  const [replacingTab, setReplacingTab] = useState<string | null>(null);
   const settings = host.workspace.settings;
   const [treeLayout, setTreeLayout] = useState<{ visible: boolean; width: number; side: DockSide }>(() => {
     try {
@@ -230,6 +239,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
   }, [state.closing?.token, port]);
   const select = (id: string) => {
     if (closing.current || tabClosing.current) return;
+    closeProperties();
     // The native state publishes selection only after saving the session.
     void port.select(id).catch(report);
   };
@@ -269,7 +279,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
       navigateLink(target.file, target);
     } finally { linkInFlight.current = false; }
   };
-  const createDocument = () => { if (!closing.current) void bufferDocumentPort.create().catch(report); };
+  const createDocument = () => { if (!closing.current && !tabClosing.current) void bufferDocumentPort.create().catch(report); };
   const closeTabs = (ids: readonly string[]) => {
     if (closing.current || tabClosing.current || !ids.length) return;
     const job = { id: "", cancel: () => {} };
@@ -328,10 +338,32 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
     setTreeLayout(layout => ({ ...layout, visible }));
   };
   const treeBehindTab = Boolean(dockedTreeHost && savedTreeGroup?.active !== "files");
-  const openTreeFile = async (rootId: string, node: FileNode) => {
+  const openTreeFile = async (rootId: string, node: FileNode, replace = false) => {
     if (closing.current || tabClosing.current || !port.openTreeFile) return;
-    const target = node.link ? await localFileService.resolveLink(rootId, node.id) : node;
-    await port.openTreeFile(rootId, target.id);
+    if (replace && activeFile) {
+      const job = { id: activeFile.id, cancel: () => {} };
+      tabClosing.current = job;
+      setReplacingTab(job.id);
+      try {
+        const target = node.link ? await localFileService.resolveLink(rootId, node.id) : node;
+        const path = await localFileService.displayPath(rootId, target.id);
+        if (path === (activeFile.file.bufferPath ?? activeFile.id)) return;
+        const requestClose = closeRefs.current.get(job.id)?.current;
+        if (!requestClose) throw new Error("文件仍在加载，请稍后替换标签");
+        const decision = await new Promise<WorkbenchCloseDecision | null>(resolve => {
+          job.cancel = () => resolve(null);
+          requestClose(resolve, true, "replace");
+        });
+        if (!decision) return;
+        await port.openTreeFile(rootId, target.id, { id: job.id, discardUntitled: decision === "discard" });
+      } finally {
+        tabClosing.current = null;
+        setReplacingTab(null);
+      }
+    } else {
+      const target = node.link ? await localFileService.resolveLink(rootId, node.id) : node;
+      await port.openTreeFile(rootId, target.id);
+    }
     if (mobile) {
       treeToggle.current?.focus({ preventScroll: true });
       showTree(false);
@@ -347,13 +379,17 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
     {quitHint && <div className="workbench-quit-overlay"><div className="workbench-quit-card" role="status"><kbd>⌘Q</kbd><strong>{quitHint}</strong><span>继续使用则无需操作</span></div></div>}
     {error && <WorkspaceDialog title="编辑器操作异常" onClose={() => setError("")}><p role="alert">{error}</p></WorkspaceDialog>}
     <div className="workbench-editor-tabbar">
-      <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title="显示或隐藏文件树" aria-expanded={treeLayout.visible && !treeBehindTab} aria-controls="workbench-editor-tree" onClick={() => showTree(!treeLayout.visible || treeBehindTab)}><ToolbarIcon name="folder" /></button>
-      <EditorFileTabs files={state.files} current={current} dirty={dirty} changed={pendingDiskChanges} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report} />
+      <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title="显示或隐藏文件树" data-tooltip-always="true" aria-expanded={treeLayout.visible && !treeBehindTab} aria-controls="workbench-editor-tree" onClick={() => showTree(!treeLayout.visible || treeBehindTab)}><ToolbarIcon name="folder" /></button>
+      <EditorFileTabs files={state.files} current={current} dirty={dirty} changed={pendingDiskChanges} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report}
+        onHoverProperties={properties.hover} onLeaveProperties={properties.leave} onDismissProperties={properties.dismissHover} onOpenProperties={properties.toggle} />
     </div>
+    {propertyTarget && propertyFile && <WorkbenchFileProperties key={propertyTarget.id} target={propertyTarget} info={properties.info} title={propertyFile.file.node.name}
+      close={closeProperties} leave={properties.leave} keep={properties.cancelTimer} hold={properties.hold} />}
     <div ref={body} className="workbench-editor-body" data-tree-drawer={mobile || undefined} data-file-tree-side={treeLayout.side} style={{ "--workbench-tree-width": `${treeLayout.width}px` } as CSSProperties}>
       <div ref={standaloneTreeHost} className="workbench-editor-tree" data-dock-target="files" data-dock-drop={treeDropTarget}
         hidden={!treeLayout.visible || Boolean(dockedTreeHost)} />
       {createPortal(<aside id="workbench-editor-tree" className="workbench-tree-panel" aria-label="文件树"
+        onContextMenu={event => event.preventDefault()}
         onKeyDown={event => {
           if (event.key !== "Escape" || !mobile || document.querySelector("dialog[open], [role=dialog]")) return;
           event.preventDefault();
@@ -402,13 +438,16 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
           const trigger = event.currentTarget, rect = trigger.getBoundingClientRect();
           setFileMenu({ id: "workbench-editor-files", title: "切换编辑文件", x: rect.left, y: rect.bottom, trigger });
         }}><ToolbarIcon name="fileStack" /></button>{!item.file.bufferId && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用系统默认应用打开磁盘原文件" onClick={() => { void host.workspace.externalOpen!.open(item.file.rootId, item.file.node.id, false).catch(report); }}><ToolbarIcon name="externalOpen" /></button>}</>} file={item.file}
+          documentPath={item.file.bufferId ? item.file.bufferPath : item.id}
+          titleProperties={{ open: propertyTarget?.id === item.id && propertyTarget.mode === "click" && propertyTarget.anchor.matches(".note-title"), toggle: anchor => properties.toggle(item.id, anchor) }}
+          onInspectProperties={propertyTarget?.id === item.id ? properties.publish : undefined}
           onFollowFile={(target, position) => followLink(item, target, position)}
           linkRequest={link?.id === item.id ? link.request : undefined}
           linkHistory={{ back: history.current.back, forward: history.current.forward }}
           onLinkHistory={(direction, position) => { void traverseLinks(direction, position).catch(report); }}
           relocation={state.relocation?.id === item.id ? state.relocation : undefined}
           relocationReply={port.relocationReply}
-          navigationRequest={item.openRevision} active={current === item.id && !state.closing} closeLabel="关闭当前文件" closeRequest={closeRequest} onClose={decision => { void port.remove(item.id, decision === "discard").catch(report); }} onCloseCancelled={() => { if (tabClosing.current?.id === item.id) tabClosing.current.cancel(); cancelClosing(); }} onDirtyChange={value => setDirty(previous => previous[item.id] === value ? previous : { ...previous, [item.id]: value })} host={host.source} provider={host.workspace.provider} settings={host.workspace.settings} /></Suspense>
+          navigationRequest={item.openRevision} active={current === item.id && !state.closing} replacementPending={replacingTab === item.id} closeLabel="关闭当前文件" closeRequest={closeRequest} onClose={decision => { void port.remove(item.id, decision === "discard").catch(report); }} onCloseCancelled={() => { if (tabClosing.current?.id === item.id) tabClosing.current.cancel(); cancelClosing(); }} onDirtyChange={value => setDirty(previous => previous[item.id] === value ? previous : { ...previous, [item.id]: value })} host={host.source} provider={host.workspace.provider} settings={host.workspace.settings} /></Suspense>
       </ParkedDocument>;
     })}</DocumentDockFileTreeContext.Provider>
     {discard && <WorkspaceDialog title="删除本机编辑草稿" onClose={() => { if (!discarding) setDiscard(null); }}><p>删除后无法恢复此编辑文档的未保存内容，已经保存的磁盘文件不会删除。</p><button type="button" disabled={discarding} onClick={() => setDiscard(null)}>取消</button><button type="button" disabled={discarding} onClick={() => {

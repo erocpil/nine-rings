@@ -1,6 +1,6 @@
 import { createQuitConfirmation, QUIT_CONFIRMATION_MS } from "../../lib/quit-confirmation";
 export type WorkbenchCloseDecision = "keep" | "discard";
-export type WorkbenchCloseRequest = (afterLeave?: (decision: WorkbenchCloseDecision) => void, allowDiscard?: boolean) => void;
+export type WorkbenchCloseRequest = (afterLeave?: (decision: WorkbenchCloseDecision) => void, allowDiscard?: boolean, reason?: "replace") => void;
 export interface WorkbenchCloseTransport {
   listen(request: () => void): Promise<() => void>;
   listenQuit?(request: () => void): Promise<() => void>;

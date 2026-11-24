@@ -390,6 +390,7 @@ export function DocumentNavigationWorkspace({
         aria-expanded={(controller.dock ? controller.selected("matches") : matchesOpen) || matchesPreview}
         aria-pressed={matchesOpen}
         data-document-panel-trigger="matches"
+        data-tooltip-always={controller.dock ? controller.selected("matches") : matchesOpen}
         onPointerDown={event => { cancelMatchesPreview(); setMatchesPreview(false); controller.startDockDrag("matches", event.nativeEvent); }}
         onPointerEnter={event => { if (controller.mode === "compact" || event.pointerType !== "mouse" || matchesOpen) return; cancelMatchesPreview(); matchesTimer.current = setTimeout(() => { dismissPanelPreview(); setMatchesPreview(true); }, 140); }}
         onPointerLeave={leaveMatchesPreview}

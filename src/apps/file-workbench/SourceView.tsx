@@ -43,7 +43,7 @@ import { FileBrowserMarkdownMode } from "../../components/FileBrowserMarkdownMod
 import { FileBrowserFileDetails } from "../../components/FileBrowserFileDetails";
 import type { BrowserDirectoryProvider } from "../../lib/local-files/browser-contract";
 import type { WorkbenchCloseDecision, WorkbenchCloseRequest } from "./native-lifecycle";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, useMemo, type MutableRefObject, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo, type MutableRefObject, type ReactNode } from "react";
 import type { EditorState } from "@codemirror/state";
 import { selectAll as selectCodeMirrorDocument } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
@@ -65,8 +65,11 @@ import "../../styles/local-files.css";
 
 const MarkdownWorkspace = lazy(() => import("../../components/LocalMarkdownWorkspace").then(module => ({ default: module.LocalMarkdownWorkspace })));
 
-export function WorkbenchSourceView({ file, host, provider, settings, onClose, closeRequest, onNavigate, headerActions, previous = false, next = false, active = true, closeLabel = "返回文件浏览", onCloseCancelled, onDirtyChange, navigationRequest, beforeCloseActions, onCreateDocument, untitled = false, initialReadonly = true, documentPath, persistDocument = false, onFollowFile, linkRequest, onLinkHistory, linkHistory, linkOrigin, relocation, relocationReply, diskChanges, diskChangeId, diskChangePending = false }: {
+export function WorkbenchSourceView({ file, host, provider, settings, onClose, closeRequest, onNavigate, headerActions, previous = false, next = false, active = true, closeLabel = "返回文件浏览", onCloseCancelled, onDirtyChange, navigationRequest, beforeCloseActions, onCreateDocument, untitled = false, initialReadonly = true, documentPath, persistDocument = false, onFollowFile, linkRequest, onLinkHistory, linkHistory, linkOrigin, relocation, relocationReply, diskChanges, diskChangeId, diskChangePending = false, replacementPending = false, titleProperties, onInspectProperties }: {
   diskChangePending?: boolean;
+  replacementPending?: boolean;
+  titleProperties?: import("../../components/DocumentTitlePreview").DocumentTitleProperties;
+  onInspectProperties?: (id: string, info: import("../../components/DocumentInfoCard").DocumentInfoCardProps) => void;
   diskChanges?: DiskChanges;
   diskChangeId?: string;
   relocation?: WorkbenchRelocationRequest;
@@ -232,7 +235,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
   if (!renderMarkdown || !sourceMounted) sourceProjection.current = source;
   const [base, setBase] = useState<LocalFileSnapshot | null>(null), baseRef = useRef<LocalFileSnapshot | null>(null);
   const [preferredReadonly, setReadonlyState] = useState(initialView.readonly ?? initialReadonly), [loading, setLoading] = useState(true);
-  const readonly = preferredReadonly || diskChangePending;
+  const readonly = preferredReadonly || diskChangePending || replacementPending;
   const setReadonly = useCallback((value: boolean | ((previous: boolean) => boolean)) => {
     const next = typeof value === "function" ? value(preferredReadonly) : value;
     try { saveWorkbenchFileView(settings, identity, { readonly: next }); readonlyCurrent.current = next; setReadonlyState(next); }
@@ -429,18 +432,45 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
     pending?.finish(decision);
   }, []);
   const cancelLeave = () => { pendingClose.current = null; setLeave(null); setError(""); setNotice(""); onCloseCancelled?.(); };
-  const requestClose = useCallback<WorkbenchCloseRequest>((afterLeave, allowDiscard = !afterLeave) => {
+  const requestClose = useCallback<WorkbenchCloseRequest>((afterLeave, allowDiscard = !afterLeave, reason) => {
     if (busy.current || loading) { setNotice("文件正在加载或保存，请等待完成后再关闭。"); onCloseCancelled?.(); return; }
-    let text: string;
-    try { text = current(); } catch (cause) { setError(String(cause)); onCloseCancelled?.(); return; }
-    pendingClose.current = { finish: afterLeave ?? onClose, allowDiscard };
-    if (baseRef.current && (untitled || text !== baseRef.current.source)) setLeave("close");
-    else if (candidate || !draftAvailable) finishClose();
-    else void checkpoint().then(() => {
-      if (baseRef.current && current() !== baseRef.current.source) setLeave("close");
-      else finishClose();
-    }).catch(cause => { setError(String(cause)); onCloseCancelled?.(); });
-  }, [candidate, checkpoint, current, draftAvailable, finishClose, onClose, loading, onCloseCancelled, untitled]);
+    const proceed = () => {
+      let text: string;
+      try { text = current(); } catch (cause) { setError(String(cause)); onCloseCancelled?.(); return; }
+      pendingClose.current = { finish: afterLeave ?? onClose, allowDiscard };
+      if (baseRef.current && (untitled || text !== baseRef.current.source)) setLeave("close");
+      else if (candidate || !draftAvailable) finishClose();
+      else void checkpoint().then(() => {
+        if (baseRef.current && current() !== baseRef.current.source) setLeave("close");
+        else finishClose();
+      }).catch(cause => { pendingClose.current = null; setError(String(cause)); onCloseCancelled?.(); });
+    };
+    if (reason !== "replace") { proceed(); return; }
+    const baseline = baseRef.current;
+    if (reading.current || relocation || leave || !baseline || handle.current?.view.composing || renderedEditor.current?.view.composing) {
+      setNotice("当前文件尚未就绪，请完成手头操作后再替换标签。");
+      onCloseCancelled?.();
+      return;
+    }
+    if (untitled) { proceed(); return; }
+    reading.current = true;
+    void host.read(file.rootId, file.node.id).then(disk => {
+      if (baseRef.current !== baseline) throw new Error("原文件版本已变化，请重新操作。");
+      if (disk.revision !== baseline.revision) {
+        changeStore.record({ id: changeId, name: file.node.name, path: documentPath ?? diskChangeId ?? file.node.id, disk, dirty: current() !== baseline.source });
+        changeStore.resume(changeId);
+        setDiskResolutionRequest(request => request + 1);
+        onCloseCancelled?.();
+        return;
+      }
+      changeStore.clear(changeId);
+      changeStore.dismissSaveConflict(changeId);
+      proceed();
+    }).catch(cause => {
+      setNotice(`无法核对当前文件的磁盘版本，已保留标签。${String(cause)}`);
+      onCloseCancelled?.();
+    }).finally(() => { reading.current = false; });
+  }, [candidate, checkpoint, current, draftAvailable, finishClose, onClose, loading, onCloseCancelled, untitled, relocation, leave, handle, host, file.rootId, file.node.id, file.node.name, documentPath, diskChangeId, changeStore, changeId]);
   useEffect(() => { closeRequest.current = requestClose; return () => { closeRequest.current = null; }; }, [closeRequest, requestClose]);
   const save = useCallback(async () => {
     const baseline = baseRef.current;
@@ -558,11 +588,20 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
   const setMoreTools = useFocusEditorTools(state => state.setExpanded);
   const moreTools = toolsPreference ?? true;
   const [navigationTarget, setNavigationTarget] = useState<HTMLSpanElement | null>(null);
-  const accessToggle = <DocumentAccessToggle readonly={readonly} aria-label={readonly ? "允许编辑" : "设为只读"} title={readonly ? "允许编辑" : "设为只读"} disabled={!editable || diskChangePending} onClick={() => setReadonly(value => !value)} />;
+  const accessToggle = <DocumentAccessToggle readonly={readonly} aria-label={readonly ? "允许编辑" : "设为只读"} title={readonly ? "允许编辑" : "设为只读"} disabled={!editable || diskChangePending || replacementPending} onClick={() => setReadonly(value => !value)} />;
   const unsupported = !base && /UTF-8|二进制/.test(error);
   const loadFileDetails=useCallback((signal:AbortSignal)=>provider.details ? provider.details(file.rootId,file.node.id,signal) : provider.properties(file.rootId,file.node.id,signal),[provider,file.rootId,file.node.id]);
-  const fileDetails=useLocalFileDetails(identity,loadFileDetails,base,active);
-  const titleInfo = { title: file.node.name, tags: [], path: documentPath ?? file.node.id, readonly, contentBytes: base?.size ?? file.node.size, ...localFileInfoTimes(fileDetails,base), format: DOCUMENT_LANGUAGE_OPTIONS.find(option => option.value === language)?.label ?? language };
+  const fileDetails = useLocalFileDetails(identity, loadFileDetails, base, active || Boolean(onInspectProperties));
+  const titleInfo = useMemo(() => ({
+    title: file.node.name, tags: [], path: documentPath ?? fileDetails?.path ?? file.node.id,
+    readonly: preferredReadonly || diskChangePending,
+    contentBytes: base?.size ?? fileDetails?.size ?? file.node.size,
+    ...localFileInfoTimes(fileDetails, base),
+    format: DOCUMENT_LANGUAGE_OPTIONS.find(option => option.value === language)?.label ?? language,
+  }), [base, documentPath, diskChangePending, fileDetails, file.node.id, file.node.name, file.node.size, language, preferredReadonly]);
+  useLayoutEffect(() => {
+    if (diskChangeId) onInspectProperties?.(diskChangeId, titleInfo);
+  }, [diskChangeId, onInspectProperties, titleInfo]);
   const renderedNavigation = useRef<((fragment: string) => boolean) | null>(null);
   const [renderedLinkReady, setRenderedLinkReady] = useState(false);
   const bindHeadingNavigation = useCallback((navigate: ((fragment: string) => boolean) | null) => {
@@ -691,7 +730,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
     event.preventDefault(); event.stopPropagation();
     if (event.key === "ArrowLeft" ? previous : next) requestClose(() => onNavigate(event.key === "ArrowLeft" ? -1 : 1));
   }}>
-    {!renderMarkdown && <DocumentTitleBar className="local-files-toolbar local-file-titlebar">{accessToggle}<DocumentTitleField title={file.node.name} modified={dirty} preview revealOnClick={false} readonly={readonly} info={titleInfo} />
+    {!renderMarkdown && <DocumentTitleBar className="local-files-toolbar local-file-titlebar">{accessToggle}<DocumentTitleField title={file.node.name} modified={dirty} preview revealOnClick={false} readonly={readonly} properties={titleProperties} info={titleProperties ? undefined : titleInfo} />
       {markdown && <FileBrowserMarkdownMode rendered={renderMarkdown} disabled={!base} onChange={changePreviewMode} />}
       {markdown && base && !mobile && <DocumentPreviewControls state={split} />}
       <span ref={setNavigationTarget} className="workbench-navigation-actions" /><MoreToolsButton className="btn-icon" expanded={moreTools} onToggle={() => setMoreTools(!moreTools)} />
@@ -725,8 +764,8 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
     {!loading && base && markdown && renderMounted && <div className="workbench-rendered-session" hidden={!renderMarkdown}>
       <DocumentImageLibraryContext.Provider value={false}>
         <Suspense fallback={<p role="status">正在加载 Markdown 编辑器…</p>}><MarkdownWorkspace key={renderEpoch} identity={`workbench:${identity}`} editorSessionId={renderedSession.current} onCreateDocument={onCreateDocument} createDocumentLabel="新建文件" onError={setError} modified={dirty} source={source} title={file.node.name} active={active && renderMarkdown} readonly={readonly || !editable || !renderMarkdown || !active} focusMode={false} fontSize={typography.note_font_size} vimModeEnabled={false} useCustomContextMenu={editorSettings.use_custom_context_menu} showStatusBlockNumber={editorSettings.editor_show_status_block_number} highlightActiveLine={editorSettings.highlight_active_line} showLineNumbers={editorSettings.editor_show_line_numbers} onEditorConfigChange={async patch => { setEditorSettings(saveWorkbenchEditorSettings(settings, readWorkbenchEditorSettings(settings), patch)); }} showStatusBar={editorSettings.editor_show_status_bar} defaultCodeBlockWrap cjkLatinSpacing={typography.editor_cjk_spacing} readonlyHeadingFoldInFocusMode={false}
-          bookmarks={lineBookmarks.map(item => ({ id: item.id, offset: item.position, line: source.slice(0, item.position).split("\n").length, label: item.label || item.preview }))} onBookmarksChange={items => setLineBookmarks(items.map(item => ({ id: item.id, position: item.offset, label: item.label, preview: item.label })))} onSourceChange={renderedChange} onPending={() => setRenderPending(true)} onRegisterFlush={registerRenderedFlush} onEditorReady={bindRendered} separateTitle afterTitle={renderMarkdown ? diskNoticeSlot : null} titleRevealOnClick={false} onExportMarkdown={copy} onClick={() => {}} onOpenLink={href => void followLink(href)} canOpenLink={canFollowMarkdownLink} bindHeadingNavigation={bindHeadingNavigation} onReadonlyChange={editable && !diskChangePending ? setReadonly : undefined} resolveResource={resolveResource} saveStatus={saving ? "saving" : dirty ? "dirty" : "clean"}
-          info={titleInfo} titleActions={titleActions} panelSideToggle={false} viewToggle={<FileBrowserMarkdownMode rendered onChange={changePreviewMode} />} />
+          bookmarks={lineBookmarks.map(item => ({ id: item.id, offset: item.position, line: source.slice(0, item.position).split("\n").length, label: item.label || item.preview }))} onBookmarksChange={items => setLineBookmarks(items.map(item => ({ id: item.id, position: item.offset, label: item.label, preview: item.label })))} onSourceChange={renderedChange} onPending={() => setRenderPending(true)} onRegisterFlush={registerRenderedFlush} onEditorReady={bindRendered} separateTitle afterTitle={renderMarkdown ? diskNoticeSlot : null} titleRevealOnClick={false} onExportMarkdown={copy} onClick={() => {}} onOpenLink={href => void followLink(href)} canOpenLink={canFollowMarkdownLink} bindHeadingNavigation={bindHeadingNavigation} onReadonlyChange={editable && !diskChangePending && !replacementPending ? setReadonly : undefined} resolveResource={resolveResource} saveStatus={saving ? "saving" : dirty ? "dirty" : "clean"}
+          info={titleProperties ? undefined : titleInfo} titleProperties={titleProperties} titleActions={titleActions} panelSideToggle={false} viewToggle={<FileBrowserMarkdownMode rendered onChange={changePreviewMode} />} />
         </Suspense>
       </DocumentImageLibraryContext.Provider>
     </div>}

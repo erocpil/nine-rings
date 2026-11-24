@@ -95,6 +95,32 @@ impl Session {
         self.activation_order.push(id.clone());
         self.current = Some(id);
     }
+    fn replace_current(&mut self, id: &str, file: EditorFile) -> Result<bool, String> {
+        if self.closing.is_some()
+            || self.relocation.is_some()
+            || self.current.as_deref() != Some(id)
+        {
+            return Err("当前标签已变化，请重新替换".into());
+        }
+        if file.id == id {
+            return Ok(false);
+        }
+        let index = self
+            .files
+            .iter()
+            .position(|old| old.id == id)
+            .ok_or("当前标签已关闭")?;
+        let target = file.id.clone();
+        let target_precedes_old = self.files[..index].iter().any(|item| item.id == target);
+        self.close(id)?;
+        self.open(file)?;
+        if let Some(opened) = self.files.iter().position(|item| item.id == target) {
+            let item = self.files.remove(opened);
+            self.files
+                .insert(index - usize::from(target_precedes_old), item);
+        }
+        Ok(true)
+    }
     fn finish(&mut self, token: u64, cancelled: bool) -> Result<Option<bool>, String> {
         let close = self
             .closing
@@ -345,7 +371,18 @@ pub async fn workbench_editor_open_tree_file(
     window: tauri::WebviewWindow,
     root_id: String,
     node: String,
+    replace: Option<TreeTabReplacement>,
 ) -> Result<(), String> {
+    if replace.is_some() {
+        editor(&window)?;
+        local_files::local_files_read(
+            window.clone(),
+            window.state(),
+            root_id.clone(),
+            node.clone(),
+        )
+        .await?;
+    }
     tauri::async_runtime::spawn_blocking(move || {
         editor(&window)?;
         let app = window.app_handle().clone();
@@ -353,10 +390,23 @@ pub async fn workbench_editor_open_tree_file(
         let _restore = owner.4.lock().map_err(|_| "编辑器恢复状态不可用")?;
         let label = window.label().to_owned();
         let file = disk_editor_file(window, &app, root_id, node, None)?;
-        publish_restored_file(&app, file, true, EditorOpenOrigin::Tree(&label)).map(|_| ())
+        publish_restored_file(
+            &app,
+            file,
+            true,
+            EditorOpenOrigin::Tree(&label, replace.as_ref()),
+        )
+        .map(|_| ())
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TreeTabReplacement {
+    id: String,
+    discard_untitled: bool,
 }
 
 fn editor_link_origin(
@@ -460,7 +510,7 @@ pub fn publish_file(app: &tauri::AppHandle, file: EditorFile, protect: bool) -> 
 enum EditorOpenOrigin<'a> {
     External,
     Link(&'a str),
-    Tree(&'a str),
+    Tree(&'a str, Option<&'a TreeTabReplacement>),
 }
 fn publish_restored_file(
     app: &tauri::AppHandle,
@@ -492,7 +542,7 @@ fn publish_restored_file(
     // The creation mutex serializes publication while WebView construction runs off the UI thread.
     let access = app.state::<FileWindowAccess>();
     let existing = self::window(app);
-    if let EditorOpenOrigin::Tree(label) = origin {
+    if let EditorOpenOrigin::Tree(label, _) = origin {
         if !existing
             .as_ref()
             .is_some_and(|window| window.label() == label)
@@ -547,6 +597,18 @@ fn publish_restored_file(
             }
         }
         let mut next = state.clone();
+        if let EditorOpenOrigin::Tree(_, Some(replace)) = origin {
+            if next.replace_current(&replace.id, file)? {
+                let window = existing.as_ref().ok_or("编辑器窗口已关闭")?;
+                let removal = if replace.discard_untitled {
+                    BufferRemoval::DiscardUntitled
+                } else {
+                    BufferRemoval::Close
+                };
+                publish_session_removal(window, &mut state, next, &replace.id, removal)?;
+            }
+            return Ok(());
+        }
         next.open(file)?;
         next.persist(app)?;
         *state = next;
@@ -740,6 +802,18 @@ fn remove_session_file(
     id: &str,
     removal: BufferRemoval,
 ) -> Result<(), String> {
+    let mut next = value.clone();
+    next.close(id)?;
+    publish_session_removal(window, value, next, id, removal)
+}
+
+fn publish_session_removal(
+    window: &tauri::WebviewWindow,
+    value: &mut Session,
+    next: Session,
+    id: &str,
+    removal: BufferRemoval,
+) -> Result<(), String> {
     let file = value
         .files
         .iter()
@@ -751,8 +825,6 @@ fn remove_session_file(
         return Err("只有尚未保存的未命名文档可以丢弃".into());
     }
     let protected = path.unwrap_or(id).to_owned();
-    let mut next = value.clone();
-    next.close(id)?;
     next.persist(window.app_handle())?;
     if let Some(buffer) = buffer {
         let documents = window.state::<super::buffers::BufferDocuments>();
@@ -1065,6 +1137,38 @@ mod tests {
         state.close("a").unwrap();
         assert_eq!(state.current.as_deref(), Some("b"));
         assert!(state.close("a").is_err());
+    }
+    #[test]
+    fn replace_keeps_the_slot_reuses_the_target_and_rejects_a_stale_active_tab() {
+        let mut state = Session::default();
+        for id in ["a", "b", "c", "d"] {
+            state.open(file(id)).unwrap();
+        }
+        state.activate("b".into());
+        assert!(state.replace_current("a", file("new")).is_err());
+        assert!(!state.replace_current("b", file("b")).unwrap());
+        assert!(state.replace_current("b", file("new")).unwrap());
+        assert_eq!(state.files[1].id, "new");
+        assert_eq!(state.current.as_deref(), Some("new"));
+        assert!(state.replace_current("new", file("d")).unwrap());
+        assert_eq!(
+            state
+                .files
+                .iter()
+                .map(|file| file.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "d", "c"]
+        );
+        assert_eq!(state.current.as_deref(), Some("d"));
+        assert!(state.replace_current("d", file("a")).unwrap());
+        assert_eq!(
+            state
+                .files
+                .iter()
+                .map(|file| file.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "c"]
+        );
     }
     #[test]
     fn close_active_tab_uses_activation_order_even_after_reordering() {

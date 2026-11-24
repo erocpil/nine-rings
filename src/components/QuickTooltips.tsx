@@ -2,6 +2,11 @@ import { watchWindowHoverDismiss } from "../lib/window-hover-lifecycle";
 import { useEffect, useId, useState, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 
+function suppressExpandedHint(element: HTMLElement) {
+  const pinnedPanel = Boolean(element.dataset.documentPanelTrigger) && element.dataset.pinned === "true";
+  return element.getAttribute("aria-expanded") === "true" && element.dataset.tooltipAlways !== "true" && !pinnedPanel;
+}
+
 /** Delegate hover hints so newly opened toolbars/settings share the same short delay. */
 export function QuickTooltips() {
   const id = useId();
@@ -103,7 +108,7 @@ export function QuickTooltips() {
       )
         return;
       clear();
-      if (!element || !(element.dataset.tooltipLabel || element.dataset.tooltipPath || element.title).trim() || (element.getAttribute("aria-expanded") === "true" && element.dataset.tooltipAlways !== "true") || (element.dataset.tooltipPath && Date.now() < scrollingUntil)) return;
+      if (!element || !(element.dataset.tooltipLabel || element.dataset.tooltipPath || element.title).trim() || suppressExpandedHint(element) || (element.dataset.tooltipPath && Date.now() < scrollingUntil)) return;
       const suppressDocumentPanelHint =
         // Hover previews provide their own context; click-only panels need a hint.
         ["outline", "bookmark"].includes(element.dataset.documentPanelTrigger ?? "") &&
@@ -125,7 +130,7 @@ export function QuickTooltips() {
       if (titleRemoved) element.removeAttribute("title");
       if (suppressDocumentPanelHint) return;
       const show = () => {
-        if (!element.isConnected || (element.getAttribute("aria-expanded") === "true" && element.dataset.tooltipAlways !== "true") ||
+        if (!element.isConnected || suppressExpandedHint(element) ||
             (pathTarget && !element.dataset.tooltipPath) || (detailTarget && !element.dataset.tooltipLabel)) {
           clear();
           return;
@@ -159,8 +164,13 @@ export function QuickTooltips() {
       if (target?.closest("dialog") === event.target) dismiss();
     };
     const scroll = (event: Event) => {
-      clear(); clearTimeout(scrollTimer);
-      if (!(event.target instanceof Element) || !event.target.closest(".file-browser-list")) return;
+      const source = event.target;
+      const fileList = source instanceof Element ? source.closest(".file-browser-list") : null;
+      const owner = event.type === "wheel" ? fileList ?? source : source;
+      // Other panes can scroll without changing a stationary toolbar anchor.
+      if (target && (owner === document || owner === window || (owner instanceof Element && owner.contains(target)))) clear();
+      if (!fileList) return;
+      clearTimeout(scrollTimer);
       scrollingUntil = Date.now() + 240;
       scrollTimer = setTimeout(() => {
         if (!pointer || document.querySelector("[role='menu'], .workspace-dialog-backdrop")) return;

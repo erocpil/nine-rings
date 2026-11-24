@@ -7,9 +7,10 @@ export interface LocalFileListOptions {
   showHidden: boolean;
   query: string;
   includeLinks?: boolean;
+  filterDirectories?: boolean;
 }
 export interface ListedFilePage extends FilePage { listingKey: string }
-export const localFileListKey = (options: LocalFileListOptions) => JSON.stringify([options.sort, options.showHidden, options.query.trim().toLowerCase(), Boolean(options.includeLinks)]);
+export const localFileListKey = (options: LocalFileListOptions) => JSON.stringify([options.sort, options.showHidden, options.query.trim().toLowerCase(), Boolean(options.includeLinks), Boolean(options.filterDirectories)]);
 export const appendLocalFileNodes = (previous: readonly FileNode[], next: readonly FileNode[]) => [...new Map([...previous, ...next].map(node => [node.id, node])).values()];
 export const DEFAULT_LOCAL_FILE_LIST: LocalFileListOptions = { sort: "name", showHidden: true, query: "" };
 const KEY = "nr:local-files-tree-preferences";
@@ -28,7 +29,7 @@ const compare = (left: string, right: string) => left === right ? 0 : left < rig
 /** Apply before pagination so matching files beyond the first page remain discoverable. */
 export function localFileTreeNodes(nodes: Iterable<FileNode>, options: LocalFileListOptions): FileNode[] {
   const query = options.query.trim().toLowerCase();
-  return [...nodes].filter(node => (options.showHidden || !node.name.startsWith(".")) && (node.directory || !query || node.name.toLowerCase().includes(query)))
+  return [...nodes].filter(node => (options.showHidden || !node.name.startsWith(".")) && (!query || (node.directory && !options.filterDirectories) || node.name.toLowerCase().includes(query)))
     .sort((a, b) => Number(b.directory) - Number(a.directory)
       || ((options.sort === "type" || options.sort === "type-desc") && !a.directory ? compare(localFileExtension(a.name), localFileExtension(b.name)) * (options.sort === "type-desc" ? -1 : 1) : 0)
       || (!a.directory && options.sort.startsWith("size") ? (a.size - b.size) * (options.sort === "size-desc" ? -1 : 1) : 0)

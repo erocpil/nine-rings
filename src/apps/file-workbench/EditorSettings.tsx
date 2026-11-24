@@ -4,6 +4,7 @@ import { EditorAppearancePanel } from "../../components/EditorAppearancePanel";
 import { EditorSettingsContent } from "../../components/EditorSettingsContent";
 import { DocumentWorkspaceModeControl } from "../../components/DocumentWorkspaceModeControl";
 import { Field } from "../../components/SettingsFields";
+import { SettingsNumberInput } from "../../components/SettingsNumberInput";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { useWorkspaceLayout } from "../../hooks/useWorkspaceLayout";
 import { DEFAULT_CONFIG } from "../../lib/storage/types";
@@ -13,8 +14,6 @@ import type { AppConfig } from "../../types/models";
 import { WorkbenchAppearanceFields } from "./Palette";
 import { DEFAULT_TYPOGRAPHY, saveWorkbenchTypography, type WorkbenchTypography } from "./typography";
 import { readWorkbenchEditorSettings, saveWorkbenchEditorSettings, WORKBENCH_TAB_WIDTH, type WorkbenchEditorSettings } from "./editor-settings";
-
-const tabWidthOptions = Array.from({ length: WORKBENCH_TAB_WIDTH.max - WORKBENCH_TAB_WIDTH.min + 1 }, (_, index) => WORKBENCH_TAB_WIDTH.min + index);
 
 export function WorkbenchEditorSettingsDialog({ typography, config, store, onClose }: {
   typography: WorkbenchTypography;
@@ -31,6 +30,10 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, onClo
     catch { setError("无法保存编辑器设置，请检查本地存储后重试。"); }
   };
   const closeAppearance = () => setDraft(null);
+  const tabWidth = config.tab_width_chars;
+  const changeTabWidth = (width: number) => update(() => {
+    saveWorkbenchEditorSettings(store, readWorkbenchEditorSettings(store), { tab_width_chars: width });
+  });
 
   if (draft) return createPortal(<EditorAppearancePanel
       config={{ ...editorConfig, ...draft }}
@@ -49,11 +52,15 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, onClo
   return <WorkspaceDialog title="编辑器设置" onClose={onClose} previewBackdrop>
     <div className="workbench-editor-settings">
       {error && <p role="alert">{error}</p>}
-      <Field label="文件标签宽度" desc="按半角字符数计算文件名区域。空间不足的文件名会省略，悬停可看全名。">
-        <select className="settings-input" aria-label="文件标签宽度" value={config.tab_width_chars}
-          onChange={event => update(() => { saveWorkbenchEditorSettings(store, readWorkbenchEditorSettings(store), { tab_width_chars: Number(event.target.value) }); })}>
-          {tabWidthOptions.map(width => <option key={width} value={width}>{width} 个半角字符{width === WORKBENCH_TAB_WIDTH.default ? "（默认）" : ""}</option>)}
-        </select>
+      <Field label="文件标签宽度" desc={`按半角字符数计算，可填写 ${WORKBENCH_TAB_WIDTH.min}–${WORKBENCH_TAB_WIDTH.max} 的整数，默认 ${WORKBENCH_TAB_WIDTH.default}。悬停标签可查看完整文件名。`}>
+        <div className="settings-stepper workbench-tab-width">
+          <button type="button" className="settings-step-btn" aria-label="减小文件标签宽度"
+            disabled={tabWidth <= WORKBENCH_TAB_WIDTH.min} onClick={() => changeTabWidth(tabWidth - 1)}>−</button>
+          <SettingsNumberInput className="workbench-tab-width-input" label="文件标签宽度"
+            value={tabWidth} min={WORKBENCH_TAB_WIDTH.min} max={WORKBENCH_TAB_WIDTH.max} onChange={changeTabWidth} />
+          <button type="button" className="settings-step-btn" aria-label="增大文件标签宽度"
+            disabled={tabWidth >= WORKBENCH_TAB_WIDTH.max} onClick={() => changeTabWidth(tabWidth + 1)}>+</button>
+        </div>
       </Field>
       <Field label="短文件名标签" desc="收缩模式下，短文件名可占用更少空间，较长的标签仍以设置的宽度为上限。">
         <select className="settings-input" aria-label="短文件名标签" value={config.shrink_short_tabs ? "shrink" : "fixed"}

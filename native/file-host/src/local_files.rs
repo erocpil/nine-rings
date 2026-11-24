@@ -1363,6 +1363,7 @@ pub struct ListOptions {
     show_hidden: bool,
     query: String,
     include_links: bool,
+    filter_directories: bool,
 }
 impl Default for ListOptions {
     fn default() -> Self {
@@ -1371,6 +1372,7 @@ impl Default for ListOptions {
             show_hidden: true,
             query: String::new(),
             include_links: false,
+            filter_directories: false,
         }
     }
 }
@@ -1419,7 +1421,10 @@ fn list_with_options(
         if !options.show_hidden && hidden {
             continue;
         }
-        if !meta.is_dir() && !query.is_empty() && !name.to_lowercase().contains(&query) {
+        if (!meta.is_dir() || options.filter_directories)
+            && !query.is_empty()
+            && !name.to_lowercase().contains(&query)
+        {
             continue;
         }
         let id = if node.is_empty() {
@@ -2217,6 +2222,31 @@ pub fn write_selected_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listing_filters_directory_names_only_when_requested() {
+        let fixture = TransferFixture::new();
+        let root = fixture.0.join("dest");
+        fs::create_dir(root.join("report-sub")).unwrap();
+        fs::create_dir(root.join("other")).unwrap();
+        fs::write(root.join("report.txt"), "").unwrap();
+        fs::write(root.join("unrelated.txt"), "").unwrap();
+        let mut options = ListOptions {
+            query: " REPORT ".into(),
+            ..ListOptions::default()
+        };
+        let names = |options: &ListOptions| {
+            list_with_options(&root, "", 0, options)
+                .unwrap()
+                .nodes
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&options), ["other", "report-sub", "report.txt"]);
+        options.filter_directories = true;
+        assert_eq!(names(&options), ["report-sub", "report.txt"]);
+    }
 
     #[cfg(unix)]
     #[test]

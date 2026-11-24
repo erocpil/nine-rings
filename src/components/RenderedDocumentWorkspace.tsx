@@ -250,6 +250,7 @@ export interface RenderedWorkspaceHost {
   savedLabel?: string;
   onRename?: (title: string) => Promise<void>;
   onOpenProperties?: () => void;
+  titleProperties?: import("./DocumentTitlePreview").DocumentTitleProperties;
   info?: import("./DocumentInfoCard").DocumentInfoCardProps;
   sourceCopy?: { label: string; read: () => string };
   onClick?: (event: React.MouseEvent<HTMLDivElement>) => void;
@@ -4329,6 +4330,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
             <span className="note-readonly-badge" data-document-readonly="true" title="只读"><ToolbarIcon name="lock" /></span>
           ) : null}
           <DocumentTitleField modified={workspaceHost?.modified} title={title || "无标题"} value={localTitle} inputRef={titleInputRef}
+            properties={workspaceHost?.titleProperties}
             revealOnClick={workspaceHost?.titleRevealOnClick}
             preview={workspaceHost?.titleEditable === false || mobileTitleBar && (focusMode || Boolean(readonly))}
             readonly={Boolean(readonly) || unifiedTitleBar && focusMode}

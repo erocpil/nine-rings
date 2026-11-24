@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-11-24",
     title: "File Workbench 用户手册与磁盘变更提醒",
     changes: [
+      "File Workbench Editor 的标签和标题共用可复制的文档属性卡；标签宽度可填写，文件树支持 Command 单击替换当前标签。",
       "File Workbench 接入 Nine Rings 的七种非经典界面风格，独立选择浅色或深色，并支持宽幅、标准、窄幅正文。",
       "File Workbench Editor 的默认停靠位置改在编辑器设置中调整，面板仍可通过拖拽或右键单独移动。",
       "文件图标用颜色区分目录、普通文件、符号链接和异常链接。双栏浏览和 File Workbench Editor 文件树可双击「..」返回上一级。",

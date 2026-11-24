@@ -9,13 +9,16 @@ export function BufferSourceView(props: Props) {
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => { let live = true; void bufferDocumentPort.read(props.bufferId).then(value => { if (live) setRecord(value); }, cause => { if (live) setError(String(cause)); }); return () => { live = false; }; }, [props.bufferId, attempt]);
-  const { closeRequest, onClose } = props;
+  const { closeRequest, onClose, onCloseCancelled } = props;
   useEffect(() => {
     if (!error) return;
     // No editable view was mounted. A window close can keep the native record as-is.
-    closeRequest.current = afterLeave => (afterLeave ?? onClose)("keep");
+    closeRequest.current = (afterLeave, _allowDiscard, reason) => {
+      if (reason === "replace") onCloseCancelled?.();
+      else (afterLeave ?? onClose)("keep");
+    };
     return () => { closeRequest.current = null; };
-  }, [error, closeRequest, onClose]);
+  }, [error, closeRequest, onClose, onCloseCancelled]);
   if (error) return <div className="workbench-source-view"><p role="alert">本机编辑文档读取失败：{error}</p><button type="button" onClick={() => { setError(""); setAttempt(value => value + 1); }}>重试</button></div>;
   if (!record) return <p role="status">正在恢复本机编辑文档…</p>;
   return <LoadedBuffer {...props} initial={record} />;

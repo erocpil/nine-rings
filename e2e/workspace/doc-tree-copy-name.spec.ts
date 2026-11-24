@@ -90,14 +90,22 @@ test("标题悬停信息卡允许选择并复制文本，标题输入焦点不�
   await expect(card).toHaveCount(0);
   await page.locator(".note-title-field").hover({ position: { x: 12, y: 15 } });
   await expect(card).toBeVisible();
-  await expect(card).toHaveCSS("user-select", "text");
   const cardBox = await card.boundingBox();
   const lockBox = await page.locator(".note-readonly-badge").boundingBox();
   expect(cardBox).not.toBeNull();
   expect(lockBox).not.toBeNull();
   expect(Math.abs(cardBox!.x - lockBox!.x)).toBeLessThan(2);
   const heading = card.locator(".document-info-card-title");
-  await heading.selectText();
+  const bounds = await heading.evaluate(element => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const { left, right, top, height } = range.getBoundingClientRect();
+    return { left, right, y: top + height / 2 };
+  });
+  await page.mouse.move(bounds.left, bounds.y);
+  await page.mouse.down();
+  await page.mouse.move(bounds.right + 1, bounds.y, { steps: 8 });
+  await page.mouse.up();
   await expect
     .poll(() => page.evaluate(() => window.getSelection()?.toString() ?? ""))
     .toBe(title);

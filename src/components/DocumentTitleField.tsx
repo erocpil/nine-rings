@@ -1,6 +1,6 @@
 import { MOBILE_VIEWPORT_QUERY } from "../hooks/useEdgeDrawer";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { DocumentTitlePreview } from "./DocumentTitlePreview";
+import { DocumentTitlePreview, type DocumentTitleProperties } from "./DocumentTitlePreview";
 import {
   DocumentInfoCard,
   type DocumentInfoCardProps,
@@ -20,6 +20,7 @@ export function DocumentTitleField({
   readonly = false,
   className = "",
   info,
+  properties,
   onValueChange,
   onFinish,
   onCommit,
@@ -43,6 +44,7 @@ export function DocumentTitleField({
   onCommit?: (value: string) => Promise<void>;
   onEnter?: () => void;
   onOpenProperties?: () => void;
+  properties?: DocumentTitleProperties;
 }) {
   const [open, setOpen] = useState(false),
     [error, setError] = useState("");
@@ -87,7 +89,7 @@ export function DocumentTitleField({
         className="note-title-field"
         onPointerMove={(event) => {
           if (
-            event.pointerType === "touch" ||
+            !info || event.pointerType === "touch" ||
             (preview && window.matchMedia(MOBILE_VIEWPORT_QUERY).matches)
           )
             return;
@@ -98,7 +100,7 @@ export function DocumentTitleField({
         }}
         onPointerEnter={(event) => {
           if (
-            event.pointerType !== "touch" &&
+            info && event.pointerType !== "touch" &&
             !(preview && window.matchMedia(MOBILE_VIEWPORT_QUERY).matches) &&
             isPointerOverTitleText(event.currentTarget, event.clientX)
           ) {
@@ -125,6 +127,7 @@ export function DocumentTitleField({
             revealOnClick={revealOnClick}
             className={className}
             onOpenProperties={onOpenProperties}
+            properties={properties}
           />
         ) : (
           <input

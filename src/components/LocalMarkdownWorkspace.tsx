@@ -94,6 +94,7 @@ export function LocalMarkdownWorkspace({
   saveStatus,
   onRename,
   onOpenProperties,
+  titleProperties,
   info,
   titleRevealOnClick,
   separateTitle = false,
@@ -150,6 +151,7 @@ export function LocalMarkdownWorkspace({
   saveStatus: "clean" | "dirty" | "saving" | "saved" | "error";
   onRename?: (title: string) => Promise<void>;
   onOpenProperties?: () => void;
+  titleProperties?: import("./DocumentTitlePreview").DocumentTitleProperties;
   info?: DocumentInfoCardProps;
 }) {
   const [initial] = useState(() => ({
@@ -376,6 +378,7 @@ export function LocalMarkdownWorkspace({
               titleRevealOnClick,
               onRename,
               onOpenProperties,
+              titleProperties,
               info,
               embedImages: true,
               savedLabel: "已保存到磁盘；不参与数据库备份",

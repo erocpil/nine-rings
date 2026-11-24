@@ -165,6 +165,23 @@ html[data-workbench-palette] .workspace-dialog:has(.workbench-tool-execution) { 
 .workbench-editor-settings { padding: 12px 16px 16px; }
 .workbench-editor-settings .settings-field > :is(.settings-desc, .settings-control) { min-width: 0; }
 .workbench-editor-settings .settings-control > select { max-width: 100%; color: var(--text); background: var(--surface); }
+.workbench-tab-width-input { appearance: textfield; box-sizing: border-box; width: 3rem; height: 28px; padding: 0 4px; border: 0; border-radius: 0; background: var(--surface); color: var(--text); font: inherit; font-variant-numeric: tabular-nums; text-align: center; }
+.workbench-tab-width-input::-webkit-inner-spin-button,
+.workbench-tab-width-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.workbench-tab-width .settings-step-btn { padding: 0; border-radius: 0; }
+.workbench-tab-width :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.workbench-document-properties {
+  position: fixed; z-index: 10020; width: min(380px, calc(100vw - 16px)); max-height: calc(100dvh - 16px);
+  overflow: auto; box-sizing: border-box; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: var(--ui-shadow-popover, 0 8px 28px color-mix(in srgb, var(--text) 18%, transparent));
+  font: 13px/1.45 var(--font);
+}
+.workbench-document-properties:focus { outline: none; }
+.workbench-document-properties .document-info-card { position: static; width: auto; border: 0; background: none; box-shadow: none; }
+.workbench-document-properties > p { margin: 12px 16px; }
+.workbench-document-properties-actions { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-top: 1px solid var(--border); }
+.workbench-document-properties-actions > span { flex: 1; color: var(--text-secondary); font-size: 12px; }
 @media (max-width: 760px) {
   html[data-workbench-palette] .editor-appearance-overlay { padding: max(8px, var(--safe-top, 0px)) 8px max(8px, var(--safe-bottom, 0px)); }
   html[data-workbench-palette] .editor-appearance-panel { border: 1px solid var(--border); border-radius: 14px; }
@@ -265,6 +282,8 @@ html:where([data-workbench-palette]) :where(.workspace-dialog, dialog[open], [ro
 .workbench-tree-heading, .workbench-tree-toolbar { display: flex; align-items: center; flex: none; gap: 4px; padding: 3px 7px; }
 .workbench-tree-heading { justify-content: space-between; border-bottom: 1px solid var(--border); }
 .workbench-tree-toolbar input { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: inherit; font: inherit; }
+.workbench-tree-toolbar .btn-icon { flex: none; }
+.workbench-tree-scope[aria-pressed="true"] { color: var(--accent); background: var(--active-bg); }
 .workbench-tree-list, .workbench-tree-list ul { margin: 0; padding: 0; list-style: none; }
 .workbench-tree-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 4px 5px; }
 html[data-edge-scrollbars] .workbench-tree-list { --edge-scrollbar-thumb: var(--text-secondary); scrollbar-color: var(--text-secondary) transparent; }
@@ -281,15 +300,15 @@ html[data-edge-scrollbars] .workbench-tree-list { --edge-scrollbar-thumb: var(--
 .workbench-tree-list .workbench-tree-row { width: max-content; min-width: 100%; }
 .workbench-tree-list .workbench-tree-row > span:last-child { overflow: visible; text-overflow: clip; }
 .workbench-tree-file { padding-inline-start: 20px; }
-.workbench-tree-row:hover:not(:disabled) { background: var(--hover-bg); }
+.workbench-tree-row:hover:not(:disabled, [aria-disabled="true"]) { background: var(--hover-bg); }
 .workbench-tree-row[aria-current="true"] { color: var(--accent); background: var(--active-bg); }
-.workbench-tree-row:disabled { opacity: .6; cursor: default; }
+.workbench-tree-row:is(:disabled, [aria-disabled="true"]) { opacity: .6; cursor: default; }
 .workbench-tree-note { margin: 4px 7px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .workbench-tree-divider { flex: 0 0 5px; cursor: col-resize; touch-action: none; background: linear-gradient(90deg, var(--border) 1px, transparent 1px); }
 .workbench-tree-divider:hover, .workbench-tree-divider:focus-visible { background: var(--active-bg); }
 [data-tree-drawer] > .workbench-editor-tree { position: absolute; inset-block: 0; inset-inline-start: 0; width: min(var(--workbench-tree-width), 80%); z-index: 30; border-inline-end: 1px solid var(--border); box-shadow: 3px 0 12px rgb(0 0 0 / 14%); }
 [data-tree-drawer] > .workbench-tree-divider { display: none; }
-.workbench-tree-content, .workbench-tree-panel, .workbench-docked-tree { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.workbench-tree-content, .workbench-tree-panel, .workbench-tree-body, .workbench-docked-tree { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .workbench-tree-heading > .document-panel-title { flex: none; padding: 3px 0; border: 0; border-radius: 4px; color: inherit; background: transparent; font: inherit; text-align: start; cursor: pointer; }
 .workbench-tree-heading > .document-panel-title:hover { background: var(--hover-bg); }
 [data-file-tree-side="right"] > .workbench-editor-tree { order: 2; }
@@ -299,9 +318,3 @@ html[data-edge-scrollbars] .workbench-tree-list { --edge-scrollbar-thumb: var(--
 @media (min-width: 761px) and (pointer: fine) {
   .workbench-tree-heading, .workbench-tree-heading > .document-panel-title { cursor: grab; user-select: none; }
 }
-
-.workbench-current-file { flex: none; min-width: 0; padding: 4px 5px; border-bottom: 1px solid var(--border); }
-.workbench-current-directory > span:last-child { flex: 1; text-align: start; }
-.workbench-current-directory > span[dir="rtl"] { text-align: left; }
-.workbench-current-file [aria-current="location"] { color: var(--accent); background: var(--active-bg); cursor: default; }
-.workbench-current-file [aria-current="location"]:hover { background: var(--active-bg); }

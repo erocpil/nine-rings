@@ -146,6 +146,14 @@ it("type labels and extension sorting are bounded metadata; directories always c
     }).map((item) => item.name),
   ).toEqual(["folder", "a.c", "z.c", "a.txt"]);
   expect(
+    localFileTreeNodes(values, {
+      sort: "name",
+      showHidden: true,
+      query: " C ",
+      filterDirectories: true,
+    }).map((item) => item.name),
+  ).toEqual(["a.c", "z.c"]);
+  expect(
     parseBrowserColumns(JSON.stringify({ name: 230, size: 80, modified: 150 }))
       .type,
   ).toBe(90);
