@@ -325,7 +325,26 @@ pub async fn workbench_follow_editor_link(
             return Err("来源授权目录已变化，请重新打开链接".into());
         }
         let file = disk_editor_file(window, &app, root, node, None)?;
-        publish_restored_file(&app, file, true, Some(&source_id))
+        publish_restored_file(&app, file, true, EditorOpenOrigin::Link(&source_id))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn workbench_editor_open_tree_file(
+    window: tauri::WebviewWindow,
+    root_id: String,
+    node: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        editor(&window)?;
+        let app = window.app_handle().clone();
+        let owner = app.state::<EditorWindows>();
+        let _restore = owner.4.lock().map_err(|_| "编辑器恢复状态不可用")?;
+        let label = window.label().to_owned();
+        let file = disk_editor_file(window, &app, root_id, node, None)?;
+        publish_restored_file(&app, file, true, EditorOpenOrigin::Tree(&label)).map(|_| ())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -427,13 +446,18 @@ pub fn publish_file(app: &tauri::AppHandle, file: EditorFile, protect: bool) -> 
     if window(app).is_none() {
         restore_locked(app)?;
     }
-    publish_restored_file(app, file, protect, None).map(|_| ())
+    publish_restored_file(app, file, protect, EditorOpenOrigin::External).map(|_| ())
+}
+enum EditorOpenOrigin<'a> {
+    External,
+    Link(&'a str),
+    Tree(&'a str),
 }
 fn publish_restored_file(
     app: &tauri::AppHandle,
     mut file: EditorFile,
     protect: bool,
-    source_id: Option<&str>,
+    origin: EditorOpenOrigin<'_>,
 ) -> Result<String, String> {
     let owner = app.state::<EditorWindows>();
     let _creation = owner.1.lock().map_err(|_| "编辑器创建状态不可用")?;
@@ -459,6 +483,14 @@ fn publish_restored_file(
     // The creation mutex serializes publication while WebView construction runs off the UI thread.
     let access = app.state::<FileWindowAccess>();
     let existing = self::window(app);
+    if let EditorOpenOrigin::Tree(label) = origin {
+        if !existing
+            .as_ref()
+            .is_some_and(|window| window.label() == label)
+        {
+            return Err("编辑器窗口已关闭".into());
+        }
+    }
     let label = existing
         .as_ref()
         .map(|window| window.label().to_string())
@@ -500,8 +532,10 @@ fn publish_restored_file(
     let opened_id = file.id.clone();
     let opened = (|| {
         let mut state = state.0.lock().map_err(|_| "编辑器状态不可用")?;
-        if source_id.is_some_and(|id| state.current.as_deref() != Some(id)) {
-            return Err("来源文件已切换，请重新打开链接".into());
+        if let EditorOpenOrigin::Link(id) = origin {
+            if state.current.as_deref() != Some(id) {
+                return Err("来源文件已切换，请重新打开链接".into());
+            }
         }
         let mut next = state.clone();
         next.open(file)?;
@@ -546,7 +580,7 @@ fn publish_restored_file(
     grant.0 = None;
     publish_presence(app);
     changed(app);
-    if source_id.is_none() {
+    if matches!(origin, EditorOpenOrigin::External) {
         target.unminimize().map_err(|e| e.to_string())?;
         target.show().map_err(|e| e.to_string())?;
         target.set_focus().map_err(|e| e.to_string())?;
@@ -896,7 +930,7 @@ fn restore_locked(app: &tauri::AppHandle) -> Result<(), String> {
                 file = record.session();
             }
             let protect = file.file["bufferId"].is_null() || file.file["bufferPath"].is_string();
-            publish_restored_file(app, file, protect, None)?;
+            publish_restored_file(app, file, protect, EditorOpenOrigin::External)?;
         }
         let owner = app.state::<EditorWindows>();
         let mut state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;

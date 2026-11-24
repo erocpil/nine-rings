@@ -7,17 +7,22 @@ import { bufferDocumentPort } from "./buffer-documents";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { useEdgeScrollbars } from "../../hooks/useEdgeScrollbars";
 import { NotesContextMenu, type NotesMenuTarget } from "../../components/NotesContextMenu";
-import { lazy, Suspense, useEffect, useRef, useState, type MutableRefObject } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { ParkedDocument } from "../../components/RetainedDocument";
 import { useWorkbenchPalette } from "./Palette";
 import type { createWorkbenchHost } from "./host";
 import { installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision } from "./native-lifecycle";
-import { editorSessionKey, editorWindowPort, watchWorkbenchEditor, type WorkbenchEditorPort, type WorkbenchEditorState } from "./editor-window";
+import { editorSessionKey, editorWindowPort, readWorkbenchLinkOrigin, watchWorkbenchEditor, type WorkbenchEditorPort, type WorkbenchEditorState } from "./editor-window";
 import { moveWorkbenchFilePreferences } from "./file-path-state";
 import { EDITOR_SETTINGS_EVENT, readWorkbenchEditorSettings } from "./editor-settings";
+import { EditorDirectoryTree, type TreeLocation } from "./EditorDirectoryTree";
+import type { FileNode } from "../../lib/local-files/file-model";
+import { localFileService } from "../../lib/local-files/service";
 const BufferView = lazy(() => import("./BufferSourceView").then(module => ({ default: module.BufferSourceView })));
 const SourceView = lazy(() => import("./SourceView").then(module => ({ default: module.WorkbenchSourceView })));
+const treeLayoutKey = "editor-tree-layout";
+const treeWidth = (width: number) => Math.max(168, Math.min(520, Math.round(width)));
 
 export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host: ReturnType<typeof createWorkbenchHost>; port?: WorkbenchEditorPort }) {
   useEdgeScrollbars();
@@ -39,6 +44,21 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
   const closing = useRef<{ token: number; ids: string[]; index: number; discardUntitled: string[] } | null>(null);
   const tabClosing = useRef<{ id: string; cancel: () => void } | null>(null);
   const settings = host.workspace.settings;
+  const [treeLayout, setTreeLayout] = useState(() => {
+    try {
+      const value = JSON.parse(settings.getItem(treeLayoutKey) ?? "null");
+      if (value && typeof value.width === "number" && Number.isFinite(value.width)) return { visible: value.visible === true, width: treeWidth(value.width) };
+    } catch { /* Fall back to the default layout. */ }
+    return { visible: false, width: 240 };
+  });
+  const [treeReveal, setTreeReveal] = useState<TreeLocation & { request: number }>();
+  const treeRevealSerial = useRef(0);
+  const treeToggle = useRef<HTMLButtonElement>(null);
+  const treeDrag = useRef<{ start: number; width: number }>();
+  useEffect(() => {
+    try { settings.setItem(treeLayoutKey, JSON.stringify(treeLayout)); }
+    catch { /* Window layout remains available during this session. */ }
+  }, [settings, treeLayout]);
   const [tabWidth, setTabWidth] = useState(() => readWorkbenchEditorSettings(settings).tab_width_chars);
   const [shrinkShortTabs, setShrinkShortTabs] = useState(() => readWorkbenchEditorSettings(settings).shrink_short_tabs);
   useEffect(() => {
@@ -227,11 +247,69 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
   const reorderTab = (id: string, anchor: string, after: boolean) => {
     if (!closing.current && !tabClosing.current) void port.reorder(id, anchor, after).catch(report);
   };
+  const activeFile = state.files.find(item => item.id === current);
+  const treeSelection = activeFile && !activeFile.file.bufferId
+    ? { rootId: activeFile.file.rootId, node: activeFile.file.node.id } : undefined;
+  const revealInTree = async () => {
+    if (!activeFile) return;
+    const request = ++treeRevealSerial.current;
+    const location = treeSelection ?? await readWorkbenchLinkOrigin(activeFile.id);
+    if (request !== treeRevealSerial.current) return;
+    if (!location) throw new Error("此文件没有可在文件树中定位的授权路径。");
+    setTreeLayout(layout => ({ ...layout, visible: true }));
+    setTreeReveal({ ...location, request });
+  };
+  const showTree = (visible: boolean) => setTreeLayout(layout => ({ ...layout, visible }));
+  const openTreeFile = async (rootId: string, node: FileNode) => {
+    if (closing.current || tabClosing.current || !port.openTreeFile) return;
+    const target = node.link ? await localFileService.resolveLink(rootId, node.id) : node;
+    await port.openTreeFile(rootId, target.id);
+    if (window.matchMedia("(max-width: 760px)").matches) {
+      treeToggle.current?.focus({ preventScroll: true });
+      showTree(false);
+    }
+  };
+  const resizeTree = (width: number) => setTreeLayout(layout => ({ ...layout, width: treeWidth(width) }));
   return <main className="file-workbench-app workbench-editor-window">
     {quitHint && <div className="workbench-quit-overlay"><div className="workbench-quit-card" role="status"><kbd>⌘Q</kbd><strong>{quitHint}</strong><span>继续使用则无需操作</span></div></div>}
     {error && <WorkspaceDialog title="编辑器操作异常" onClose={() => setError("")}><p role="alert">{error}</p></WorkspaceDialog>}
-    <EditorFileTabs files={state.files} current={current} dirty={dirty} changed={pendingDiskChanges} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report} />
-    <div ref={container} className="file-workbench-content workbench-editor-sessions" />
+    <div className="workbench-editor-tabbar">
+      <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title="显示或隐藏文件树" aria-expanded={treeLayout.visible} aria-controls="workbench-editor-tree" onClick={() => showTree(!treeLayout.visible)}><ToolbarIcon name="folder" /></button>
+      <EditorFileTabs files={state.files} current={current} dirty={dirty} changed={pendingDiskChanges} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report} />
+    </div>
+    <div className="workbench-editor-body" style={{ "--workbench-tree-width": `${treeLayout.width}px` } as CSSProperties}>
+      <aside id="workbench-editor-tree" className="workbench-editor-tree" aria-label="文件树" hidden={!treeLayout.visible}
+        onKeyDown={event => {
+          if (event.key !== "Escape" || !window.matchMedia("(max-width: 760px)").matches || document.querySelector("dialog[open], [role=dialog]")) return;
+          event.preventDefault();
+          showTree(false);
+          treeToggle.current?.focus();
+        }}>
+        <div className="workbench-tree-heading">
+          <strong>文件树</strong>
+          <button type="button" className="btn-icon" aria-label="在文件树中显示当前文件" title="在文件树中显示当前文件" disabled={!activeFile || activeFile.file.untitled} onClick={() => { void revealInTree().catch(report); }}><ToolbarIcon name="focus" /></button>
+        </div>
+        {<EditorDirectoryTree active={treeLayout.visible} settings={settings} selection={treeSelection} reveal={treeReveal} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />}
+      </aside>
+      {treeLayout.visible && <div className="workbench-tree-divider" role="separator" aria-label="文件树宽度" aria-orientation="vertical"
+        aria-valuemin={168} aria-valuemax={520} aria-valuenow={treeLayout.width} tabIndex={0}
+        onPointerDown={event => {
+          if (event.button !== 0) return;
+          treeDrag.current = { start: event.clientX, width: treeLayout.width };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={event => {
+          if (treeDrag.current && event.currentTarget.hasPointerCapture(event.pointerId)) resizeTree(treeDrag.current.width + event.clientX - treeDrag.current.start);
+        }}
+        onLostPointerCapture={() => { treeDrag.current = undefined; }}
+        onDoubleClick={() => resizeTree(240)}
+        onKeyDown={event => {
+          if (!["ArrowLeft", "ArrowRight", "Home"].includes(event.key)) return;
+          event.preventDefault();
+          resizeTree(event.key === "Home" ? 240 : treeLayout.width + (event.key === "ArrowLeft" ? -16 : 16));
+        }} />}
+      <div ref={container} className="file-workbench-content workbench-editor-sessions" />
+    </div>
     {state.files.map(item => {
       let closeRequest = closeRefs.current.get(item.id);
       if (!closeRequest) { closeRequest = { current: null }; closeRefs.current.set(item.id, closeRequest); }

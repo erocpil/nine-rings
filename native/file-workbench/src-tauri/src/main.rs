@@ -328,6 +328,7 @@ fn main() {
             editor_window::relocation::workbench_editor_relocation_reply,
             editor_window::relocation::workbench_editor_relocation_preferences_done,
             editor_window::workbench_follow_editor_link,
+            editor_window::workbench_editor_open_tree_file,
             editor_window::workbench_editor_link_origin,
             editor_window::workbench_editor_state,
             editor_window::workbench_editor_select,

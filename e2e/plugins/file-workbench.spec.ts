@@ -3089,6 +3089,14 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           if (fixture.rejectSelection) throw new Error("标签清单写入失败");
           state.current = args.id; persistSession(); state.revision++; emit("workbench:editor-changed"); return;
         }
+        if (command === "workbench_editor_open_tree_file") {
+          const existing = state.files.find(item => item.id === `/root/${args.node}`);
+          if (!existing) {
+            if (args.rootId !== "root" || sources[args.node] === undefined) throw new Error("文件未授权");
+            state.files.push({ id: `/root/${args.node}`, file: { rootId: "root", rootName: "Root", node: { id: args.node, name: args.node.split("/").pop(), size: sources[args.node].length, directory: false } } });
+          }
+          state.current = `/root/${args.node}`; persistSession(); state.revision++; emit("workbench:editor-changed"); return;
+        }
         if (command === "workbench_editor_reorder") {
           const source = state.files.findIndex(file => file.id === args.id), anchor = state.files.findIndex(file => file.id === args.anchor);
           if (source < 0 || anchor < 0) throw new Error("文件标签已变化");
@@ -3129,6 +3137,18 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
         }
         if (command === "local_files_write") { fixture.writes.push(args.node); sources[args.node] = args.source; return snapshot(args.node); }
         if (command === "local_files_roots") return [{ id: "root", name: "Root" }];
+        if (command === "local_files_list") {
+          const prefix = args.node ? `${args.node}/` : "";
+          const children = new Map<string, { id: string; name: string; directory: boolean; size: number }>();
+          for (const path of Object.keys(sources).filter(path => path.startsWith(prefix))) {
+            const [name, rest] = path.slice(prefix.length).split("/");
+            if (rest === undefined && args.options?.query && !name.includes(args.options.query)) continue;
+            children.set(name, { id: prefix + name, name, directory: rest !== undefined, size: 0 });
+          }
+          const page = [...children.values()];
+          const offset = args.offset ?? 0;
+          return { nodes: page.slice(offset, offset + 1), next: offset + 1 < page.length ? offset + 1 : null };
+        }
         if (command === "local_files_display_path") return `/root/${args.node}`;
         return;
       },
@@ -3136,6 +3156,48 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
   }, { sources, initial, images, macMenu });
   await page.goto("/file-workbench.html");
 }
+
+test("Editor 文件树展开、定位和切换标签保留草稿，宽度及展开目录可恢复", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "int alpha;", "docs/one.md": "# One", "docs/two.md": "# Two" });
+  const tree = page.getByRole("complementary", { name: "文件树" });
+  const toggle = page.getByRole("button", { name: "文件树", exact: true });
+  const alpha = tree.getByRole("button", { name: "alpha.c", exact: true });
+  const content = page.locator(".cm-content:visible");
+  await expect(tree).toBeHidden();
+  await expect(content).toContainText("int alpha;");
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await replaceSource(content, "int unsaved_alpha;");
+  await toggle.click();
+  await tree.getByRole("button", { name: "Root", exact: true }).click();
+  await expect(alpha).toHaveAttribute("aria-current", "true");
+  await tree.getByRole("button", { name: "加载更多", exact: true }).click();
+  await tree.getByRole("button", { name: "docs", exact: true }).click();
+  const filter = tree.getByRole("searchbox", { name: "过滤文件树名称", exact: true });
+  await filter.fill("two.md");
+  const two = tree.getByRole("button", { name: "two.md", exact: true });
+  await expect(two).toBeVisible();
+  await expect(tree.getByRole("button", { name: "one.md", exact: true })).toHaveCount(0);
+  await two.click();
+  await expect(page.getByRole("heading", { name: "Two", exact: true })).toBeVisible();
+  await expect(two).toHaveAttribute("aria-current", "true");
+  await tree.getByRole("button", { name: "在文件树中显示当前文件", exact: true }).click();
+  await expect(filter).toHaveValue("");
+  await expect(two).toBeFocused();
+  await alpha.click();
+  await expect(content).toContainText("int unsaved_alpha;");
+  await expect(page.getByRole("tablist", { name: "编辑文件标签" }).getByRole("tab")).toHaveCount(3);
+  const divider = page.getByRole("separator", { name: "文件树宽度" });
+  await divider.press("ArrowRight");
+  await expect(divider).toHaveAttribute("aria-valuenow", "256");
+  await page.reload();
+  await expect(divider).toHaveAttribute("aria-valuenow", "256");
+  await expect(tree.getByRole("button", { name: "docs", exact: true })).toHaveAttribute("aria-expanded", "true");
+  await page.setViewportSize({ width: 640, height: 780 });
+  await expect(divider).toBeHidden();
+  await tree.getByRole("button", { name: "one.md", exact: true }).click();
+  await expect(tree).toBeHidden();
+  await expect(page.getByRole("heading", { name: "One", exact: true })).toBeVisible();
+});
 
 test("编辑器全选快捷键和原生菜单遵循正文及工具栏焦点", async ({ page }) => {
   await setupIndependentEditor(page, { "alpha.c": "int alpha;\nint beta;" });

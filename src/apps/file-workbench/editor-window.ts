@@ -11,6 +11,7 @@ export interface WorkbenchEditorPort {
   select(id: string): Promise<void>;
   reorder(id: string, anchor: string, after: boolean): Promise<void>;
   followLink?(sourceId: string, rootId: string, node: string): Promise<string>;
+  openTreeFile?(rootId: string, node: string): Promise<void>;
   remove(id: string, discardUntitled?: boolean): Promise<void>;
   confirm(token: number, id: string): Promise<void>;
   finish(token: number, cancelled: boolean, discardUntitled?: string[]): Promise<void>;
@@ -26,6 +27,7 @@ export const editorWindowPort: WorkbenchEditorPort = {
   select: id => invoke("workbench_editor_select", { id }),
   reorder: (id, anchor, after) => invoke("workbench_editor_reorder", { id, anchor, after }),
   followLink: (sourceId, rootId, node) => invoke("workbench_follow_editor_link", { sourceId, rootId, node }),
+  openTreeFile: (rootId, node) => invoke("workbench_editor_open_tree_file", { rootId, node }),
   remove: (id, discardUntitled) => invoke("workbench_editor_remove", { id, ...(discardUntitled ? { discardUntitled } : {}) }),
   confirm: (token, id) => invoke("workbench_editor_confirm_file", { token, id }),
   finish: (token, cancelled, discardUntitled) => invoke("workbench_editor_finish_close", { token, cancelled, ...(discardUntitled?.length ? { discardUntitled } : {}) }),
