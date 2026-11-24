@@ -457,7 +457,7 @@ function CodeBlockView({ node, editor, updateAttributes, getPos, extension }: No
             ><ToolbarIcon name="lineBreak" /></button>
             <button type="button" className="block-workspace-open" title={isFlow ? "放大阅读流程块" : "放大阅读代码块"} aria-label={isFlow ? "放大阅读流程块" : "放大阅读代码块"}
               onMouseDown={event => event.preventDefault()}
-              onClick={event => openBlockWorkspace(editor, getPos(), event.currentTarget)}><ToolbarIcon name="expand" /></button>
+              onClick={event => openBlockWorkspace(editor, getPos(), event.currentTarget)}><ToolbarIcon name={isFlow ? "expand" : "expandDiagonal"} /></button>
             <button
               className="code-block-collapse-toggle"
               onMouseDown={(event) => event.preventDefault()}

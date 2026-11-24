@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { test, expect, type Locator } from "@playwright/test";
-import { createBlankDocument, measureDocumentRail } from "../helpers/document";
+import { createBlankDocument, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
 import { openWritableLocalDirectory } from "../helpers/local-files";
 import { replaceSource, selectSource, sourceInfo } from "../helpers/source-editor";
 
@@ -279,16 +279,19 @@ test("桌面磁盘 Markdown 正文和三条横线共用阅读宽度", async ({ p
 
 test("磁盘 Markdown 共用渲染编辑器，原文往返、撤销、立即保存、相对资源与只读门禁", async ({ page }) => {
   await createBlankDocument(page);
-  const { workspace } = await openWritableLocalDirectory(page, { "note.md": original, "pic.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>' }, "note.md");
+  const source = original + "\n```js\nconst answer = 42;\n```\n";
+  const { workspace } = await openWritableLocalDirectory(page, { "note.md": source, "pic.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>' }, "note.md");
   const disk = () => page.evaluate(() => (window as any).__localWorkspaceFixture.nodes.get("note.md").read() as string);
   const writes = () => page.evaluate(() => (window as any).__localWorkspaceFixture.nodes.get("note.md").writes as number);
   await workspace.getByRole("button", { name: "渲染", exact: true }).click();
   const editor = workspace.locator(".ProseMirror:visible");
   await expect(editor).toHaveAttribute("contenteditable", "true");
+  await expectCompactCodeActions(editor.locator(".code-block-wrap"));
   await expect(editor.locator("img")).toHaveJSProperty("naturalWidth", 20);
-  expect(await disk()).toBe(original); expect(await writes()).toBe(0);
+  expect(await disk()).toBe(source); expect(await writes()).toBe(0);
   await workspace.getByRole("button", { name: "显示源码", exact: true }).click();
-  await expect.poll(async () => (await sourceInfo(workspace.locator(".cm-content"))).value).toBe(original);
+  await expect.poll(async () => (await sourceInfo(workspace.locator(".cm-content"))).value).toBe(source);
+  await expect(workspace.getByRole("button", { name: "放大阅读代码块", exact: true })).toHaveCount(0);
   await workspace.getByRole("button", { name: "并排预览", exact: true }).click();
   await expect(workspace.locator(".markdown-preview-pane")).toBeVisible();
   await workspace.getByRole("button", { name: "并排预览", exact: true }).click();
@@ -298,7 +301,7 @@ test("磁盘 Markdown 共用渲染编辑器，原文往返、撤销、立即保�
   await page.keyboard.press("End"); await page.keyboard.insertText(" 可撤销");
   await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
   await workspace.getByRole("button", { name: "显示源码", exact: true }).click();
-  await expect.poll(async () => (await sourceInfo(workspace.locator(".cm-content"))).value).toBe(original);
+  await expect.poll(async () => (await sourceInfo(workspace.locator(".cm-content"))).value).toBe(source);
   await workspace.getByRole("button", { name: "渲染", exact: true }).click();
   await paragraph.click(); await page.keyboard.press("End"); await page.keyboard.insertText(" 已编辑");
   await workspace.getByRole("button", { name: "保存文件", exact: true }).click();

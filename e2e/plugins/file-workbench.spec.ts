@@ -1,5 +1,5 @@
 import { clickOutlineRowWithoutCentering, dragDockPanel, dragDockPanelToSide, expectNarrowDocumentDock } from "../helpers/document-dock";
-import { expectCodeCopyBeforeLineNumbers, measureDocumentRail } from "../helpers/document";
+import { expectCodeCopyBeforeLineNumbers, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
 import { expectFoldContextSubmenu } from "../helpers/context-submenu";
 import { settingsBackdropFilter } from "../helpers/settings";
 import { replaceSource, sourceInfo, selectDocumentLanguage, selectSource } from "../helpers/source-editor";
@@ -3532,11 +3532,13 @@ test("Editor 渲染代码块的复制按钮在行号开关左边并复制原文"
     } });
   });
   await expectCodeCopyBeforeLineNumbers(block);
+  await expectCompactCodeActions(block);
   await block.getByRole("button", { name: "复制代码", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-copied-code", source);
   await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
   await expect(block.getByRole("button", { name: "复制代码", exact: true })).toBeVisible();
   await expectCodeCopyBeforeLineNumbers(block);
+  await expectCompactCodeActions(block);
 });
 
 test("Editor 文件树横纵向细滚动条和定位只滚动文件列表", async ({ page }) => {

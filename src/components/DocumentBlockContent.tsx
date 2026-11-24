@@ -245,22 +245,25 @@ export function renderReadonlyBlock(
             {isFlow && <button type="button" aria-label={showFlow ? "显示 Flow 源码" : "显示 Flow 流程"} aria-pressed={showFlow} onClick={() => update(pos, { diagram: !showFlow })}>{showFlow ? "源码" : "流程"}</button>}
             {isMermaid && <button type="button" aria-label={showDiagram ? "显示 Mermaid 源码" : "显示 Mermaid 图形"} aria-pressed={showDiagram} onClick={() => update(pos, { diagram: !showDiagram })}>{showDiagram ? "源码" : "图形"}</button>}
             {isMermaid && <span data-mermaid-controls hidden={!showDiagram || collapsed} />}
-            <button type="button" onClick={() => void copyToClipboard(node.textContent)}>
-              {isFlow ? "复制流程源码" : "复制代码"}
+            <button type="button" className="code-block-copy" title={isFlow ? "复制流程源码" : "复制代码"} aria-label={isFlow ? "复制流程源码" : "复制代码"} onClick={() => void copyToClipboard(node.textContent)}>
+              <ToolbarIcon name="copy" />
             </button>
-            <button hidden={isMermaid && showDiagram || isFlow && showFlow} type="button" aria-label={lineNumbers ? "隐藏代码行号" : "显示代码行号"} aria-pressed={lineNumbers} onClick={() => saveBlockWorkspacePreferences({ lineNumbers: !lineNumbers })}>行号</button>
+            <button hidden={isMermaid && showDiagram || isFlow && showFlow} type="button" className={`code-block-wrap-toggle ${lineNumbers ? "active" : ""}`} title="代码行号（仅改变显示）" aria-label={lineNumbers ? "隐藏代码行号" : "显示代码行号"} aria-pressed={lineNumbers} onClick={() => saveBlockWorkspacePreferences({ lineNumbers: !lineNumbers })}><ToolbarIcon name="listChars" /></button>
             <button
               type="button"
+              className={`code-block-wrap-toggle ${wrap ? "active" : ""}`}
+              title="代码软换行（仅改变显示）"
               aria-pressed={wrap}
               aria-label={wrap ? "关闭代码软换行" : "开启代码软换行"}
               hidden={isMermaid && showDiagram || isFlow && showFlow}
               onClick={() => update(pos, { wrap: !wrap })}
             >
-              换行
+              <ToolbarIcon name="lineBreak" />
             </button>
-            <button type="button" className="block-workspace-open" data-workspace-position={pos} title={isFlow ? "放大阅读流程块" : "放大阅读代码块"} aria-label={isFlow ? "放大阅读流程块" : "放大阅读代码块"}><ToolbarIcon name="expand" /></button>
+            <button type="button" className="block-workspace-open" data-workspace-position={pos} title={isFlow ? "放大阅读流程块" : "放大阅读代码块"} aria-label={isFlow ? "放大阅读流程块" : "放大阅读代码块"}><ToolbarIcon name={isFlow ? "expand" : "expandDiagonal"} /></button>
             <button
               type="button"
+              className="code-block-collapse-toggle"
               aria-label={collapsed ? `展开${isFlow ? "流程" : "代码"}块` : `折叠${isFlow ? "流程" : "代码"}块`}
               aria-expanded={!collapsed}
               onClick={() => update(pos, { collapsed: !collapsed })}

@@ -78,6 +78,7 @@ const paths = {
   pageTop: <path d="M4 4h16M12 20V8m-5 5 5-5 5 5" />,
   pageBottom: <path d="M4 20h16M12 4v12m-5-5 5 5 5-5" />,
   expand: <path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6" />,
+  expandDiagonal: <><path d="M15 3h6v6M21 3l-7 7" /><path d="M9 21H3v-6M3 21l7-7" /></>,
   compress: <path d="M3 9h6V3m6 0v6h6M9 21v-6H3m12 6v-6h6" />,
   plus: <path d="M12 5v14M5 12h14" />,
   close: <path d="m6 6 12 12M6 18 18 6" />,

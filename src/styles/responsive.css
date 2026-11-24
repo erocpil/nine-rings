@@ -350,8 +350,7 @@
   .code-block-title { min-width: 40px; }
   .code-block-actions { max-width: 100%; margin-left: auto; }
   .code-block-actions > button { flex-shrink: 0; }
-  .code-block-collapse-toggle,
-  .vr-code-toolbar > button:last-child {
+  :is(.code-block-actions, .vr-code-toolbar) > .code-block-collapse-toggle {
     border: 0;
     background: transparent;
   }

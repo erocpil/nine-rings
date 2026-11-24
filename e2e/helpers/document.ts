@@ -118,3 +118,30 @@ export async function expectCodeCopyBeforeLineNumbers(block: Locator) {
   expect(left!.x + left!.width).toBeLessThanOrEqual(right!.x + 0.5);
   expect(Math.abs(left!.y + left!.height / 2 - right!.y - right!.height / 2)).toBeLessThan(2);
 }
+
+export async function expectCompactCodeActions(block: Locator) {
+  const copy = block.getByRole("button", { name: "复制代码", exact: true });
+  const expand = block.getByRole("button", { name: "放大阅读代码块", exact: true });
+  await expect(expand.locator("svg > path")).toHaveCount(2);
+  const style = (button: Locator) => button.evaluate(element => {
+    const { width, height } = element.getBoundingClientRect();
+    const icon = element.querySelector("svg")!.getBoundingClientRect();
+    const css = getComputedStyle(element);
+    return {
+      width, height, iconWidth: icon.width, iconHeight: icon.height,
+      border: css.borderTop, radius: css.borderTopLeftRadius,
+      background: css.backgroundColor, color: css.color,
+    };
+  });
+  const neutral = block.locator("pre code");
+  await neutral.hover();
+  const resting = await style(copy);
+  expect(resting).toMatchObject({ width: 22, height: 22, iconWidth: 14, iconHeight: 14 });
+  await expect.poll(() => style(expand)).toEqual(resting);
+  await copy.hover();
+  const hovered = await style(copy);
+  expect(hovered).not.toEqual(resting);
+  await expand.hover();
+  await expect.poll(() => style(expand)).toEqual(hovered);
+  await neutral.hover();
+}

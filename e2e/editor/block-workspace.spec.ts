@@ -1,4 +1,5 @@
 import { toolbarAction } from "../helpers/editor-toolbar";
+import { expectCompactCodeActions } from "../helpers/document";
 import { pressLineBoundary } from "../helpers/keyboard";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -209,6 +210,29 @@ test("局部只读渲染全选直接切换完整正文", async ({ page }) => {
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toContain("const answer = 42;");
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toContain("前文");
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toContain("后文");
+});
+
+test("代码块放大阅读与复制按钮的尺寸和视觉状态一致", async ({ page }) => {
+  await fixture(page);
+  const checkStyles = async (selector: string) => {
+    for (const style of ["classic", "calm", "calm-compact", "paper", "minimal", "nine-rings", "mono-aware", "yugen", "wabi-sabi"]) {
+      await test.step(style, async () => {
+        await page.locator("html").evaluate((element, style) => element.setAttribute("data-interface-style", style), style);
+        await expectCompactCodeActions(page.locator(selector));
+      });
+    }
+  };
+  await checkStyles(".note-editor .code-block-wrap");
+  await page.getByRole("button", { name: "点击设为只读", exact: true }).click();
+  await expectCompactCodeActions(page.locator(".note-editor .code-block-wrap"));
+  await page.evaluate(async () => {
+    const load = (path: string) => import(/* @vite-ignore */ path);
+    const { setReadonlyRenderingEnabled } = await load("/src/lib/readonly-rendering.ts") as typeof import("../../src/lib/readonly-rendering");
+    setReadonlyRenderingEnabled(true);
+  });
+  await checkStyles(".vr-note .code-block-wrap");
+  await page.getByRole("button", { name: "放大阅读代码块", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "代码块工作区" })).toBeVisible();
 });
 
 test("只读引用弹层没有编辑入口且粘贴无效", async ({ page }) => {

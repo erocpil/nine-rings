@@ -17,7 +17,10 @@ test("硬换行混合中文、emoji 和自动折行时，代码行号对齐首�
     "", "最后一行", "",
   ];
   await source.evaluate((el, code) => (el as HTMLElement & { editor: Editor }).editor.commands.setContent({ type: "doc", content: [{ type: "codeBlock", attrs: { language: "javascript", wrap: true }, content: [{ type: "text", text: code }] }] }), [...lines, ...lines].join("\n"));
-  await page.getByRole("button", { name: "放大阅读代码块" }).tap();
+  const expand = page.getByRole("button", { name: "放大阅读代码块" });
+  await expect(expand).toHaveCSS("width", "32px");
+  await expect(expand).toHaveCSS("height", "32px");
+  await expand.tap();
   const dialog = page.getByRole("dialog", { name: "代码块工作区" });
   await dialog.getByRole("button", { name: "显示代码行号", exact: true }).click();
   for (const width of [390, 760, 430]) {

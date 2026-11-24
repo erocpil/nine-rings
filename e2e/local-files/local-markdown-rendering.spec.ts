@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createBlankDocument } from "../helpers/document";
+import { createBlankDocument, expectCompactCodeActions } from "../helpers/document";
 import { closeDocumentSidebar } from "../helpers/workspace";
 import { sourceInfo, selectSource } from "../helpers/source-editor";
 
@@ -85,6 +85,7 @@ for (const width of [1280, 390]) test(`本地 Markdown 渲染复用目录、脚�
   await rendered.locator(".nr-details-summary").click();
   await expect(rendered.locator("details")).toHaveAttribute("open", "");
   const code = rendered.locator(".code-block-wrap").filter({ hasText: "int main" });
+  if (width === 1280) await expectCompactCodeActions(code);
   const numbers = code.locator(".code-block-gutter > span");
   const initiallyNumbered = await numbers.count() > 0;
   await code.getByRole("button", { name: initiallyNumbered ? "隐藏代码行号" : "显示代码行号", exact: true }).click();
