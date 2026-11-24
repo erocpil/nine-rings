@@ -220,6 +220,11 @@ test("双击预览左右键跨文本与图片，只读可切换，编辑方向�
     const image = page.getByRole("region", { name: "快速预览", exact: true });
     const picture = image.getByRole("img", { name: "b.png", exact: true });
     await expect(picture).toBeVisible();
+    const fileInfo = image.getByRole("button", { name: "预览文件信息", exact: true });
+    const previous = image.getByRole("button", { name: "上一文件", exact: true });
+    const next = image.getByRole("button", { name: "下一文件", exact: true });
+    expect((await fileInfo.boundingBox())!.x).toBeLessThan((await previous.boundingBox())!.x);
+    expect((await previous.boundingBox())!.x).toBeLessThan((await next.boundingBox())!.x);
     const imageUrl = await picture.getAttribute("src");
     expect(imageUrl).toMatch(/^blob:/);
     await page.keyboard.press("ArrowRight"); await expect(text.getByRole("heading", { name: "Last", exact: true })).toBeVisible();
@@ -1484,6 +1489,11 @@ test("快速预览切换保留上一个正文，收起任一侧列表后仍可�
   await left.getByRole("option", { name: /^alpha\.c/ }).click();
   await togglePreview();
   await expect(content).toContainText("int alpha");
+  const fileInfo = preview.getByRole("button", { name: "预览文件信息", exact: true });
+  const previous = preview.getByRole("button", { name: "预览上一文件", exact: true });
+  const next = preview.getByRole("button", { name: "预览下一文件", exact: true });
+  expect((await fileInfo.boundingBox())!.x).toBeLessThan((await previous.boundingBox())!.x);
+  expect((await previous.boundingBox())!.x).toBeLessThan((await next.boundingBox())!.x);
   const codeTop = (await content.boundingBox())!.y;
   await preview.getByRole("button", { name: "预览下一文件" }).click();
   await expect(preview.getByRole("button", { name: "中断加载" })).toBeVisible();
@@ -6080,7 +6090,28 @@ for (const { width, palette } of [{ width: 1280, palette: "light" }, { width: 39
     }
     await left.getByRole("button", { name: "过滤名称", exact: true }).click();
     await left.getByRole("button", { name: "筛选选项", exact: true }).click();
-    await expectSettingsBackgroundPreview(page, page.getByRole("dialog", { name: "筛选选项", exact: true }));
+    const filter = page.getByRole("dialog", { name: "筛选选项", exact: true });
+    await expectSettingsBackgroundPreview(page, filter);
+    await expect(filter.getByRole("group", { name: "匹配规则", exact: true })).toBeVisible();
+    await expect(filter.getByRole("group", { name: "文件条件", exact: true })).toBeVisible();
+    const nameBounds = (await filter.getByLabel("名称匹配").boundingBox())!;
+    const typeBounds = (await filter.getByLabel("项目类型").boundingBox())!;
+    if (width > 480) {
+      expect(nameBounds.y).toBe(typeBounds.y);
+      expect(typeBounds.x).toBeGreaterThan(nameBounds.x + nameBounds.width);
+    } else {
+      expect(typeBounds.y).toBeGreaterThan(nameBounds.y + nameBounds.height);
+      expect(typeBounds.x).toBe(nameBounds.x);
+    }
+    await filter.getByText("大小和修改时间", { exact: true }).click();
+    await page.setViewportSize({ width, height: 410 });
+    const content = filter.locator(".file-browser-filter-content");
+    const apply = filter.getByRole("button", { name: "应用筛选", exact: true });
+    await expect(apply).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => content.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+    await content.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await expect(filter.getByLabel("修改结束日期")).toBeInViewport({ ratio: 1 });
+    await expect(apply).toBeInViewport({ ratio: 1 });
   });
 
   test(`Editor 各设置弹层可预览背景并保留草稿，${width}px ${palette}`, async ({ page }) => {

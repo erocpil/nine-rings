@@ -19,7 +19,7 @@ const TextReader = lazy(() => import("./FileBrowserTextReader").then(module => (
 const EpubPreview = lazy(() => import("./FileBrowserPreviewEpub").then(module => ({ default: module.FileBrowserPreviewEpub })));
 const PdfPreview = lazy(() => import("./FileBrowserPreviewPdf").then(module => ({ default: module.FileBrowserPreviewPdf })));
 const MarkdownPreview = lazy(() => import("./FileBrowserPreviewMarkdown").then(module => ({ default: module.FileBrowserPreviewMarkdown })));
-export function FileBrowserQuickPreview({ rootId, node, provider, active, revision, onClose, onNavigate, headerActions, panelSide, watchDisk = false, closeLabel = "关闭快速预览", autoFocus = false, navigationAxis = "vertical", previous = true, next = true, settings: suppliedSettings }: { settings?: BrowserSettingsStore; headerActions?: ReactNode; panelSide?: DockSide; watchDisk?: boolean; rootId: string; node?: string; provider: BrowserDirectoryProvider; active: boolean; revision: number; onClose: () => void; closeLabel?: string; autoFocus?: boolean; navigationAxis?: "vertical" | "horizontal"; previous?: boolean; next?: boolean; onNavigate?: (direction: -1 | 1) => boolean }) {
+export function FileBrowserQuickPreview({ rootId, node, provider, active, revision, onClose, onNavigate, headerActions, panelSide, watchDisk = false, navigationAfterInfo = false, closeLabel = "关闭快速预览", autoFocus = false, navigationAxis = "vertical", previous = true, next = true, settings: suppliedSettings }: { settings?: BrowserSettingsStore; headerActions?: ReactNode; panelSide?: DockSide; watchDisk?: boolean; navigationAfterInfo?: boolean; rootId: string; node?: string; provider: BrowserDirectoryProvider; active: boolean; revision: number; onClose: () => void; closeLabel?: string; autoFocus?: boolean; navigationAxis?: "vertical" | "horizontal"; previous?: boolean; next?: boolean; onNavigate?: (direction: -1 | 1) => boolean }) {
   const defaultSettings = useMemo(() => browserSettings(), []);
   const settings = suppliedSettings ?? defaultSettings;
   const textReader = useRef<TextReaderHandle | null>(null);
@@ -144,6 +144,13 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
       if (!controller.signal.aborted) setOpening(false);
     }
   };
+  const horizontalNavigation = navigationAxis === "horizontal";
+  const navigation = onNavigate && <>
+    <button type="button" className="btn-icon" aria-label={horizontalNavigation ? "上一文件" : "预览上一文件"}
+      disabled={!previous} title={`上一文件（${horizontalNavigation ? "←" : "↑"}，当前已加载范围）`} onClick={() => step(-1)}><ToolbarIcon name="chevronLeft" /></button>
+    <button type="button" className="btn-icon" aria-label={horizontalNavigation ? "下一文件" : "预览下一文件"}
+      disabled={!next} title={`下一文件（${horizontalNavigation ? "→" : "↓"}，当前已加载范围）`} onClick={() => step(1)}><ToolbarIcon name="chevronRight" /></button>
+  </>;
   return <section ref={host} tabIndex={0} className="file-browser-quick-preview" aria-label="快速预览"
     data-reader-focus={readerFocus ? media : undefined} data-reader-tools={focusTools} onKeyDown={event => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
@@ -157,13 +164,14 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
   }}>
     <header><strong className="file-browser-preview-title" title={shownNode}><span>预览 · {filename || "未选择文件"}</span>{preview && <small> · 已保存 · 只读</small>}{status && <small className={stale || refreshFailed ? "is-stale" : undefined} role="status" title={status}> · {status}</small>}</strong>
     {(stale || refreshFailed) && <button type="button" className="btn-icon file-browser-preview-refresh" title="刷新预览，读取当前磁盘版本" aria-label="刷新预览" onClick={refreshPreview}><ToolbarIcon name="refresh" /></button>}
-    {onNavigate && <><button type="button" className="btn-icon" aria-label={navigationAxis === "horizontal" ? "上一文件" : "预览上一文件"} disabled={!previous} title={`上一文件（${navigationAxis === "horizontal" ? "←" : "↑"}，当前已加载范围）`} onClick={() => step(-1)}><ToolbarIcon name="chevronLeft" /></button><button type="button" className="btn-icon" aria-label={navigationAxis === "horizontal" ? "下一文件" : "预览下一文件"} disabled={!next} title={`下一文件（${navigationAxis === "horizontal" ? "→" : "↓"}，当前已加载范围）`} onClick={() => step(1)}><ToolbarIcon name="chevronRight" /></button></>}{preview?.kind === "text" && markdown && <FileBrowserMarkdownMode rendered={renderMarkdown} disabled={!ready} onChange={changeMarkdownMode} />}{preview?.kind === "text" && markdown && <button type="button" className="btn-icon" aria-label="预览自动换行" title="自动换行" disabled={!ready} aria-pressed={wrap} onClick={() => setWrap(value => !value)}><ToolbarIcon name="wrap" /></button>}{preview?.kind === "text" && markdown && <button type="button" className="btn-icon" aria-label="查找预览" title="查找预览（⌘/Ctrl+F）" aria-pressed={findOpen} disabled={!ready} onClick={() => findOpen ? closeFind() : find()}><ToolbarIcon name="search" /></button>}{preview?.kind === "text" && !markdown && <span className="file-browser-text-tools" ref={setTextTools} />}{((preview?.kind === "text" && (!markdown || preview.truncated)) || (markdown && error)) && <button type="button" className="btn-icon" title="打开完整文件" aria-label={markdown ? "打开完整 Markdown" : "打开完整文本"} disabled={(!ready && !error) || opening} onClick={() => {
+    {!navigationAfterInfo && navigation}{preview?.kind === "text" && markdown && <FileBrowserMarkdownMode rendered={renderMarkdown} disabled={!ready} onChange={changeMarkdownMode} />}{preview?.kind === "text" && markdown && <button type="button" className="btn-icon" aria-label="预览自动换行" title="自动换行" disabled={!ready} aria-pressed={wrap} onClick={() => setWrap(value => !value)}><ToolbarIcon name="wrap" /></button>}{preview?.kind === "text" && markdown && <button type="button" className="btn-icon" aria-label="查找预览" title="查找预览（⌘/Ctrl+F）" aria-pressed={findOpen} disabled={!ready} onClick={() => findOpen ? closeFind() : find()}><ToolbarIcon name="search" /></button>}{preview?.kind === "text" && !markdown && <span className="file-browser-text-tools" ref={setTextTools} />}{((preview?.kind === "text" && (!markdown || preview.truncated)) || (markdown && error)) && <button type="button" className="btn-icon" title="打开完整文件" aria-label={markdown ? "打开完整 Markdown" : "打开完整文本"} disabled={(!ready && !error) || opening} onClick={() => {
       if (!node) return;
       const controller = request.current;
       if (!controller || controller.signal.aborted) return;
       setOpening(true);
       void provider.properties(rootId, node, controller.signal).then(details => provider.open(rootId, "本地文件", { id: node, name: node.split("/").pop()!, directory: false, ...details }, controller.signal)).catch(cause => { if (!controller.signal.aborted) setNavigationMessage(String(cause)); }).finally(() => { if (!controller.signal.aborted && request.current === controller) setOpening(false); });
     }}><ToolbarIcon name="document" /></button>}{node && <button type="button" className="btn-icon" title="文件信息" aria-label="预览文件信息" disabled={Boolean(retaining)} onClick={() => setProperties(true)}><ToolbarIcon name="info" /></button>}
+    {navigationAfterInfo && navigation}
     {media === "epub" && readerFocus && <button type="button" className="btn-icon file-reader-focus-control" aria-label="EPUB 阅读工具" title="EPUB 阅读工具" aria-expanded={focusTools} onClick={() => setFocusTools(value => !value)}><ToolbarIcon name="sliders" /></button>}
     {media && <button ref={focusButton} type="button" className="btn-icon file-reader-focus-control"
       aria-label={media === "pdf" ? readerFocus ? "退出 PDF 全屏阅读" : "进入 PDF 全屏阅读" : readerFocus ? "退出 EPUB 专注模式" : "进入 EPUB 专注模式"}

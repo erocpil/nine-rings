@@ -427,6 +427,7 @@ function FileBrowserWorkspaceBody({ workspace, active, initialRootId, revealFile
           setQuickPreview(false);
           focusTab(targetSide);
         }} onSelect={(index, close, confirmed) => { setState(current => selectBrowserTab(activate(current), side, index, close, confirmed)); focusTab(side); }} onAdd={() => { tabCause.current = "new-tab-button"; setState(current => addBrowserTab(activate(current), side)); focusTab(side); }} onAction={(id, action, confirmed) => { setState(current => modifyBrowserTabs(activate(current), side, id, action, confirmed)); focusTab(side); }} onReorder={(id, target) => setState(current => reorderBrowserTab(activate(current), side, id, target))} />} />; })}</div>{quickPreview && state.active !== side && <FileBrowserQuickPreview settings={workspace.settings} rootId={currentLocation?.rootId ?? ""} node={previewNode} provider={provider} active={active} revision={compact ? 0 : listingRevision + previewRevision} onNavigate={direction => previewNavigation.current[state.active]?.step(direction) ?? false} onClose={closePreview}
+      navigationAfterInfo={compact}
       watchDisk={compact && Boolean(currentLocation && workspace.supportsDirectoryChanges(currentLocation.rootId))}
       panelSide={compact ? side === 0 ? "left" : "right" : undefined}
       headerActions={compact && <button type="button" className="btn-icon file-browser-preview-list-toggle"

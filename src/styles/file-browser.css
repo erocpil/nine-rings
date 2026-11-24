@@ -337,14 +337,55 @@
 .file-browser-path[data-merged] .file-browser-pane-badge { min-width: 0; }
 
 .file-browser-filter-tool { display: flex; align-items: center; }
-.file-browser-filter-settings { display: grid; gap: 10px; padding: 0 14px 14px; overflow: auto; min-height: 0; }
-.file-browser-filter-settings label { display: flex; align-items: center; gap: 8px; }
-.file-browser-filter-settings fieldset { display: grid; gap: 10px; min-width: 0; border: 1px solid var(--border); }
-.file-browser-filter-settings p { margin: 0; }
-.file-browser-filter-settings .settings-input { min-width: 0; max-width: 100%; }
-.file-browser-filter-bounds { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; margin-top: 8px; }
-.file-browser-filter-bounds label { flex-direction: column; align-items: start; }
-.file-browser-filter-settings footer { display: flex; justify-content: end; gap: 8px; flex-wrap: wrap; }
+.workspace-dialog.file-browser-filter-dialog { width: min(548px, 100%); overflow: hidden; }
+.file-browser-filter-dialog > .workspace-dialog-heading { flex-shrink: 0; }
+.file-browser-filter-settings { display: flex; flex-direction: column; min-height: 0; }
+.file-browser-filter-content {
+  display: grid; gap: 12px; min-height: 0; padding: 14px 16px 16px;
+  overflow: auto; overscroll-behavior: contain; font-size: 13px;
+}
+.file-browser-filter-content fieldset {
+  margin: 0; min-inline-size: 0; padding: 10px 12px 12px;
+  background: var(--bg-secondary, var(--surface)); border: 1px solid var(--border); border-radius: 10px;
+}
+.file-browser-filter-content fieldset:disabled { opacity: .66; }
+.file-browser-filter-content legend { padding: 0 6px; font-weight: 650; }
+.file-browser-filter-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+.file-browser-filter-fields label, .file-browser-filter-field { display: grid; gap: 4px; min-width: 0; }
+.file-browser-filter-content .settings-input {
+  box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; min-height: 32px;
+  background: var(--surface); color: var(--text);
+}
+.file-browser-filter-toggles { display: flex; flex-wrap: wrap; gap: 7px 20px; margin-top: 10px; }
+.file-browser-filter-toggles label { display: flex; align-items: center; gap: 6px; min-height: 26px; }
+.file-browser-filter-toggles input { margin: 0; accent-color: var(--accent); }
+.file-browser-filter-toggles label:has(input:disabled) { color: var(--text-secondary); }
+.file-browser-filter-hint { margin: 6px 0 0; color: var(--text-secondary); font-size: 12px; }
+.file-browser-filter-content details { margin-top: 10px; border-top: 1px solid var(--border); }
+.file-browser-filter-content summary { width: fit-content; padding: 8px 2px 2px; cursor: pointer; }
+.file-browser-filter-content details[open] summary { margin-bottom: 8px; }
+.file-browser-filter-error {
+  flex: none; margin: 0 16px 8px; padding: 8px 10px; border-radius: 6px; color: var(--text);
+  background: color-mix(in srgb, var(--danger, #b33b36) 12%, var(--surface));
+  border-inline-start: 3px solid var(--danger, #b33b36);
+}
+.file-browser-filter-actions {
+  display: flex; flex: none; align-items: center; justify-content: flex-end; flex-wrap: wrap;
+  gap: 8px; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--surface);
+}
+.file-browser-filter-actions button { min-height: 32px; }
+.file-browser-filter-actions .file-browser-filter-reset { margin-inline-end: auto; border-color: transparent; }
+.file-browser-filter-actions .file-browser-filter-apply {
+  display: inline-flex; align-items: center; gap: 5px; font-weight: 650;
+  color: var(--text); background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--border));
+}
+.file-browser-filter-actions .file-browser-filter-apply:hover { background: color-mix(in srgb, var(--accent) 28%, var(--surface)); }
+.file-browser-filter-apply svg { width: 15px; height: 15px; }
+@media (max-width: 480px) {
+  .file-browser-filter-fields { grid-template-columns: minmax(0, 1fr); }
+  .file-browser-filter-content, .file-browser-filter-actions { padding-inline: 12px; }
+}
 .file-browser-quick-preview { position: relative; }
 .file-browser-quick-preview[data-reader-focus] {
   position: fixed;
