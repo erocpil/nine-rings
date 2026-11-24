@@ -19,6 +19,7 @@ export function DiskChangeNotice({ store, active = true, activeId, target, activ
   const [dismissed, setDismissed] = useState<{ revision: string; request: number }>();
   const [list, setList] = useState(false);
   const [excluded, setExcluded] = useState<Set<string>>(() => new Set());
+  const [batchSkipped, setBatchSkipped] = useState<string[]>([]);
   const [comparison, setComparison] = useState<{ id: string; revision: string; source: string }>();
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
@@ -26,6 +27,7 @@ export function DiskChangeNotice({ store, active = true, activeId, target, activ
   const compareRequest = useRef(0);
   const trigger = useRef<HTMLElement | null>(null);
   const focusDeferred = useRef(false);
+  const focusBatch = useRef(false);
   useEffect(() => () => { compareRequest.current++; }, []);
 
   const close = () => {
@@ -57,11 +59,14 @@ export function DiskChangeNotice({ store, active = true, activeId, target, activ
     setWorking(true);
     setMessage("");
     let loaded = 0;
+    const skipped: string[] = [];
     for (const item of items) {
       const latest = store.snapshot().find(change => change.id === item.id);
-      if (!latest || latest.disk.revision !== item.disk.revision || (!discard && latest.dirty)) continue;
-      if (await store.actions.get(item.id)?.load(item.disk.revision, discard)) loaded++;
+      if (latest?.disk.revision === item.disk.revision && (discard || !latest.dirty)
+        && await store.actions.get(item.id)?.load(item.disk.revision, discard)) loaded++;
+      else skipped.push(item.id);
     }
+    if (activeFileOnly && list && !comparison) setBatchSkipped(skipped);
     if (loaded) {
       setComparison(undefined);
       setConfirm(undefined);
@@ -73,7 +78,8 @@ export function DiskChangeNotice({ store, active = true, activeId, target, activ
   };
   if (!active) return null;
   const current = changes.find(item => item.id === activeId && (activeFileOnly || !item.later));
-  const deferred = current && current.disk.revision === dismissed?.revision && dismissed.request === reopenRequest;
+  const deferred = current && (current.later || (current.disk.revision === dismissed?.revision && dismissed.request === reopenRequest));
+  const showBatch = activeFileOnly && (changes.length > 1 || changes.some(item => item.later));
   const expanded = changes.some(item => !item.later);
   const selected = changes.filter(item => !item.dirty && !excluded.has(item.id));
   const compared = comparison && changes.find(item => item.id === comparison.id);
@@ -94,18 +100,29 @@ export function DiskChangeNotice({ store, active = true, activeId, target, activ
     setList(false);
     setMessage("");
   };
-  const openList = () => { setExcluded(new Set()); setList(true); setMessage(""); };
+  const openList = () => { setExcluded(new Set()); setBatchSkipped([]); setList(true); setMessage(""); };
+  const batchButton = showBatch && <button type="button" disabled={working} ref={button => {
+    if (!button || !focusBatch.current || list) return;
+    focusBatch.current = false;
+    button.focus({ preventScroll: true });
+  }} onClick={event => {
+    trigger.current = event.currentTarget;
+    openList();
+  }}>查看磁盘变更（{changes.length}）</button>;
   const feedback = toast && <div className={list || comparison ? "disk-change-toast is-inline" : "disk-change-toast"}>
     <span role="status">{toast}</span>
     <button type="button" aria-label="关闭重新载入提示" onClick={clearToast}>×</button>
   </div>;
-  const banner = activeFileOnly ? deferred && <section className="disk-change-notice disk-change-deferred" data-document-dock-chrome aria-label="磁盘文件变更">
-    <span role="status">磁盘版本已变化，当前内容暂时只读。</span>
-    <button type="button" ref={button => {
-      if (!button || !focusDeferred.current) return;
-      focusDeferred.current = false;
-      button.focus({ preventScroll: true });
-    }} onClick={() => setDismissed(undefined)}>处理磁盘变更</button>
+  const banner = activeFileOnly ? (deferred || (!current && showBatch)) && <section className="disk-change-notice disk-change-deferred" data-document-dock-chrome aria-label={deferred ? "磁盘文件变更" : "待处理的磁盘变更"}>
+    {deferred && <>
+      <span role="status">磁盘版本已变化，当前内容暂时只读。</span>
+      <button type="button" ref={button => {
+        if (!button || !focusDeferred.current) return;
+        focusDeferred.current = false;
+        button.focus({ preventScroll: true });
+      }} onClick={() => { store.resume(current.id); setDismissed(undefined); }}>处理磁盘变更</button>
+    </>}
+    {batchButton}
   </section> : !!changes.length && <section className="disk-change-notice" data-document-dock-chrome data-expanded={expanded} aria-label="磁盘文件变更">
     {expanded ? <>
       <span role="status">{current ? `${current.name} 的磁盘版本已变化。${current.dirty ? "当前编辑已保留。" : ""}` : `${changes.length} 个打开的文件有磁盘变更。`}</span>
@@ -155,7 +172,7 @@ export function DiskChangeNotice({ store, active = true, activeId, target, activ
       </> : <p role="status">{compared ? "磁盘版本又发生了变化。" : "该文件的磁盘变更已处理。"} {compared && <button type="button" onClick={() => void compare(compared)}>比较最新版本</button>}</p>}
       {message && <p role="status">{message}</p>}
       {feedback}
-    </WorkspaceDialog> : activeFileOnly && current && !deferred ? <WorkspaceDialog key="active-file" title="磁盘文件变更" className="disk-change-dialog" dismissOnBackdrop={false}
+    </WorkspaceDialog> : activeFileOnly && current && !deferred && !list ? <WorkspaceDialog key="active-file" title="磁盘文件变更" className="disk-change-dialog" dismissOnBackdrop={false}
       onClose={() => { if (!working) { deferCurrent(); close(); } }}>
       <div className="disk-change-file">
         <strong>{current.name}</strong>
@@ -169,8 +186,11 @@ export function DiskChangeNotice({ store, active = true, activeId, target, activ
         <button type="button" disabled={working} onClick={() => { deferCurrent(); close(); }}>稍后处理</button>
         <button className={current.dirty ? "disk-change-primary" : undefined} type="button" disabled={working} onClick={() => void compare(current)}>比较磁盘版本</button>
         {!current.dirty && <button className="disk-change-primary" type="button" disabled={working} onClick={() => void load([current])}>载入磁盘版本</button>}
+        {batchButton}
       </div>
-    </WorkspaceDialog> : list && <WorkspaceDialog key="list" title="磁盘文件变更" onClose={close} restoreFocusRef={trigger}>
+    </WorkspaceDialog> : list && <WorkspaceDialog key="list" title={activeFileOnly ? "待处理的磁盘变更" : "磁盘文件变更"}
+      onClose={() => { if (!activeFileOnly || !working) close(); }} restoreFocusRef={trigger}
+      className={activeFileOnly ? "disk-change-dialog" : undefined} dismissOnBackdrop={!activeFileOnly}>
       {changes.length ? <ul className="disk-change-list">{changes.map(item => <li key={item.id}>
         <label><input type="checkbox" checked={!item.dirty && !excluded.has(item.id)} disabled={item.dirty || working}
           onChange={event => {
@@ -181,13 +201,17 @@ export function DiskChangeNotice({ store, active = true, activeId, target, activ
               else next.add(item.id);
               return next;
             });
-          }} /><span>{item.name}{item.dirty && "（有未保存编辑）"}<small title={item.path}>{item.path}</small></span></label>
+          }} /><span>{item.name}{item.dirty && "（有未保存编辑）"}{batchSkipped.includes(item.id) && "（本次未载入）"}<small title={item.path}>{item.path}</small></span></label>
         <button type="button" disabled={working} onClick={() => void compare(item)}>比较磁盘版本</button>
       </li>)}</ul> : <p>当前没有待处理的磁盘变更。</p>}
       {message && <p role="status">{message}</p>}
       <div className="disk-change-controls">
-        <button type="button" disabled={working || !selected.length} onClick={() => void load(selected)}>载入所选磁盘版本（{selected.length}）</button>
-        <button type="button" onClick={() => { store.defer(); close(); }}>稍后</button>
+        <button className={activeFileOnly ? "disk-change-primary" : undefined} type="button" disabled={working || !selected.length} onClick={() => void load(selected)}>载入所选磁盘版本（{selected.length}）</button>
+        <button type="button" disabled={activeFileOnly && working} onClick={() => {
+          if (activeFileOnly) focusBatch.current = true;
+          store.defer(activeFileOnly ? changes : undefined);
+          close();
+        }}>{activeFileOnly ? "全部稍后处理" : "稍后"}</button>
       </div>
       {feedback}
     </WorkspaceDialog>}

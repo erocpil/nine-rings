@@ -65,7 +65,13 @@ export class DiskChanges {
     if (this.changes.some(item => item.id === id)) this.update(this.changes.filter(item => item.id !== id));
   }
 
-  defer() {
-    this.update(this.changes.map(item => item.later ? item : { ...item, later: true }));
+  defer(observed = this.changes) {
+    const revisions = new Map(observed.map(item => [item.id, item.disk.revision]));
+    this.update(this.changes.map(item => item.later || revisions.get(item.id) !== item.disk.revision ? item : { ...item, later: true }));
+  }
+
+  resume(id: string) {
+    if (!this.changes.some(item => item.id === id && item.later)) return;
+    this.update(this.changes.map(item => item.id === id ? { ...item, later: false } : item));
   }
 }

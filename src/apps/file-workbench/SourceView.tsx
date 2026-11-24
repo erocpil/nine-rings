@@ -463,7 +463,10 @@ export function WorkbenchSourceView({ file, host, provider, settings, onClose, c
     const pendingChange = diskChanges?.snapshot().find(item => item.id === changeId);
     if (pendingChange) {
       if (submitted !== baseline.source) reportConflict(pendingChange.disk);
-      else setDiskResolutionRequest(request => request + 1);
+      else {
+        changeStore.resume(changeId);
+        setDiskResolutionRequest(request => request + 1);
+      }
       return false;
     }
     if (!untitled && submitted === baseline.source) return true;

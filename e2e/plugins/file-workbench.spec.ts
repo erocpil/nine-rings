@@ -3524,6 +3524,74 @@ test("独立编辑器磁盘变更仅提示当前标签，稍后处理时锁定�
   expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
 });
 
+test("Editor 批量磁盘变更只载入未编辑文件，延后后仍可比较并报告更新过的版本", async ({ page }) => {
+  await setupIndependentEditor(page, {
+    "alpha.c": "int alpha;", "beta.c": "int beta;", "gamma.c": "int gamma;", "delta.c": "int delta;",
+  });
+  const tabs = page.getByRole("tablist", { name: "编辑文件标签" });
+  const tab = (name: string) => tabs.getByRole("tab", { name: new RegExp(name) });
+  const body = page.locator(".cm-content:visible");
+  const filePrompt = page.getByRole("dialog", { name: "磁盘文件变更", exact: true });
+  const batch = page.getByRole("dialog", { name: "待处理的磁盘变更", exact: true });
+  const summary = (count: number) => page.getByRole("button", { name: `查看磁盘变更（${count}）`, exact: true });
+  for (const name of ["gamma", "delta", "beta"]) {
+    await tab(name).click();
+    await expect(body).toHaveText(`int ${name};`);
+  }
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await replaceSource(body, "int draft_beta;");
+  await tab("alpha").click();
+  await page.evaluate(() => {
+    const { sources } = (window as any).__editorFixture;
+    for (const name of ["beta", "gamma", "delta"]) sources[`${name}.c`] = `int disk_${name};`;
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(summary(3)).toBeVisible({ timeout: 12_000 });
+  await expect(filePrompt).toHaveCount(0);
+  await summary(3).click();
+  const item = (name: string) => batch.getByRole("listitem").filter({ hasText: `${name}.c` });
+  const selection = (name: string) => item(name).getByRole("checkbox");
+  await expect(selection("gamma")).toBeChecked();
+  await expect(selection("delta")).toBeChecked();
+  await expect(selection("beta")).toBeDisabled();
+  await expect(selection("beta")).not.toBeChecked();
+  await batch.getByRole("button", { name: "全部稍后处理", exact: true }).click();
+  await expect(batch).toHaveCount(0);
+  await expect(summary(3)).toBeFocused();
+  await tab("gamma").click();
+  await expect(body).toHaveText("int gamma;");
+  await expect(filePrompt).toHaveCount(0);
+  await expect(tab("gamma")).toHaveAccessibleDescription("磁盘版本有变更");
+  await summary(3).click();
+  await selection("gamma").uncheck();
+  await expect(batch.getByRole("button", { name: "载入所选磁盘版本（1）" })).toBeEnabled();
+  await selection("gamma").check();
+
+  const load = batch.getByRole("button", { name: "载入所选磁盘版本（2）", exact: true });
+  await load.evaluate(button => {
+    (window as any).__editorFixture.sources["delta.c"] = "int fresher_delta;";
+    (button as HTMLButtonElement).click();
+  });
+  await expect(batch).toContainText("1 个文件未载入");
+  await expect(item("gamma")).toHaveCount(0);
+  await expect(item("delta")).toContainText("本次未载入");
+  await expect(tab("gamma")).not.toHaveAccessibleDescription("磁盘版本有变更");
+  await expect(body).toHaveText("int disk_gamma;");
+  await expect(item("beta")).toContainText("有未保存编辑");
+  await item("beta").getByRole("button", { name: "比较磁盘版本" }).click();
+  const diff = page.getByRole("dialog", { name: "磁盘版本比较", exact: true });
+  await expect(diff.getByLabel("当前内容", { exact: true })).toContainText("int draft_beta;");
+  await expect(diff.getByLabel("磁盘版本", { exact: true })).toContainText("int disk_beta;");
+  await expect(diff.getByRole("button", { name: "另存为副本", exact: true })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(batch).toBeVisible();
+  await page.keyboard.press("Escape");
+  await tab("delta").click();
+  await expect(filePrompt).toContainText("/root/delta.c");
+  await expect(body).toHaveText("int delta;");
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+});
+
 test("独立编辑器分别载入两个磁盘版本并保留后台标签的源码选区和滚动", async ({ page }) => {
   const longSource = Array.from({ length: 220 }, (_, index) => `// beta line ${index + 1}`).join("\n");
   await setupIndependentEditor(page, { "alpha.c": "int old_alpha;", "beta.c": longSource });
