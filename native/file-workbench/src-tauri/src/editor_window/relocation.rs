@@ -192,6 +192,11 @@ fn relocate_open_file(
         }
         let mut next = state.clone();
         journal.apply(&mut next.files, &mut next.current);
+        for id in &mut next.activation_order {
+            if *id == journal.source {
+                *id = journal.target.id.clone();
+            }
+        }
         let sync = local_files::sync_relocation_paths(&source, &target);
         next.unsynced_move = if sync.is_err() {
             Some((source.clone(), target.clone()))

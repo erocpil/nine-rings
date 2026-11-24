@@ -1520,10 +1520,10 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
     }
   }, [outlineOpen, editor, documentOutline]);
 
-  // 目录打开后在首次绘制前完成溢出判断和当前项居中。快速滚动按钮始终
-  // 保留相同占位，因此状态切换不会改变标题栏或列表高度。
+  // Center the current heading once when opening the outline. Later
+  // selection changes are followed by the list without centering again.
   useLayoutEffect(() => {
-    if (!outlineOpen || activeOutlineIndex < 0) return;
+    if (!outlineOpen || !editor || editor.isDestroyed) return;
     const list = outlineListRef.current;
     if (!list) return;
     let userInteracted = false;
@@ -1531,9 +1531,10 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
     const interactionEvents = ["pointerdown", "touchstart", "wheel", "keydown", OUTLINE_SCROLL_EVENT];
     interactionEvents.forEach(name => list.addEventListener(name, stopCentering, { passive: true }));
     const centerActiveItem = () => {
-      if (userInteracted) return;
+      if (userInteracted || editor.isDestroyed) return;
+      const index = documentOutlineIndexAtPosition(documentOutlineRef.current, editor.state.selection.from);
       const activeItem = list.querySelector<HTMLElement>(
-        `[data-outline-index="${activeOutlineIndex}"]`,
+        `[data-outline-index="${index}"]`,
       );
       const overflowing = list.scrollHeight > list.clientHeight + 1;
       setOutlineOverflow((current) => current === overflowing ? current : overflowing);
@@ -1571,7 +1572,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       observer?.disconnect();
       interactionEvents.forEach(name => list.removeEventListener(name, stopCentering));
     };
-  }, [activeOutlineIndex, outlineOpen, panelPresentation]);
+  }, [editor, noteId, outlineOpen, panelPresentation]);
 
   useLayoutEffect(() => {
     const list = outlineListRef.current;

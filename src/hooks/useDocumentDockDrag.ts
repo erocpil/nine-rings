@@ -19,6 +19,7 @@ export interface DockPlacement {
   panel: DockPanel;
   drop: DockDrop;
   tabPosition?: DockTabPosition;
+  standaloneSide?: "left" | "right";
 }
 
 export interface DockTarget extends DockPlacement {
@@ -35,6 +36,13 @@ function dockTarget(
 ): DockTarget | null {
   const hit = document.elementFromPoint(x, y);
   if (!hit || !root.contains(hit)) return null;
+  const side = hit.closest<HTMLElement>("[data-tree-drop-side]")?.dataset.treeDropSide;
+  if (source === "files" && (side === "left" || side === "right")) {
+    const body = root.getBoundingClientRect();
+    const width = Math.min(body.width * 0.42, Number.parseFloat(getComputedStyle(root).getPropertyValue("--workbench-tree-width")) || 240);
+    const left = side === "left" ? body.left : body.right - width;
+    return { panel: "files", row: "files", drop: "tab", standaloneSide: side, bounds: new DOMRect(left, body.top, width, body.height) };
+  }
   let row = hit.closest<HTMLElement>("[data-dock-target]");
   if (!row && hit.closest(".document-panel-divider")) {
     // A splitter belongs to the two panels beside it. Give the gap a
@@ -142,6 +150,7 @@ export function useDocumentDockDrag(
           current?.panel === found?.panel &&
           current?.drop === found?.drop &&
           current?.tabPosition === found?.tabPosition &&
+          current?.standaloneSide === found?.standaloneSide &&
           current?.tabEdge === found?.tabEdge &&
           current?.bounds.x === found?.bounds.x &&
           current?.bounds.y === found?.bounds.y &&
@@ -163,7 +172,7 @@ export function useDocumentDockDrag(
           return;
         if (!dragging) {
           dragStart.current();
-          document.documentElement.setAttribute("data-document-dock-dragging", "");
+          document.documentElement.setAttribute("data-document-dock-dragging", source);
           clearClick.current = releaseClick;
           window.addEventListener("click", swallow, true);
           window.addEventListener("pointerdown", releaseClick, true);

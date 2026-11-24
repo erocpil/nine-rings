@@ -1,4 +1,4 @@
-import { dragDockPanel, expectNarrowDocumentDock } from "../helpers/document-dock";
+import { clickOutlineRowWithoutCentering, dragDockPanel, expectNarrowDocumentDock } from "../helpers/document-dock";
 import { measureDocumentRail } from "../helpers/document";
 import { expectFoldContextSubmenu } from "../helpers/context-submenu";
 import { settingsBackdropFilter } from "../helpers/settings";
@@ -2996,8 +2996,8 @@ test("目录大小仅手动扫描，包含隐藏项和子目录，复用缓存�
   await expect(dialog.getByRole("button", { name: "开始统计", exact: true })).toBeVisible();
 });
 
-async function setupIndependentEditor(page: Page, sources: Record<string, string> = { "alpha.c": "int alpha(void) { return 1; }\n", "beta.c": "int beta(void) { return 2; }\n" }, initial = "alpha.c", images: Record<string, string> = {}, macMenu = false) {
-  await page.addInitScript(({ sources, initial, images, macMenu }) => {
+async function setupIndependentEditor(page: Page, sources: Record<string, string> = { "alpha.c": "int alpha(void) { return 1; }\n", "beta.c": "int beta(void) { return 2; }\n" }, initial = "alpha.c", images: Record<string, string> = {}, macMenu = false, treePageSize = 1) {
+  await page.addInitScript(({ sources, initial, images, macMenu, treePageSize }) => {
     if (macMenu) Object.defineProperty(navigator, "platform", { value: "MacIntel" });
     let next = 1;
     const callbacks = new Map<number, (event: unknown) => void>();
@@ -3009,6 +3009,17 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
     for (const record of Object.values(records)) { const item = session(record); state.files.push(item as any); state.current = item.id; }
     const savedSession = localStorage.getItem("fixture-editor-session");
     if (savedSession) { const saved = JSON.parse(savedSession); state.files = saved.files; state.current = saved.current; }
+    let activationOrder = state.files.map(file => file.id).filter(id => id !== state.current);
+    const activate = (id: string) => {
+      activationOrder = [...activationOrder.filter(previous => previous !== id), id];
+      state.current = id;
+    };
+    activate(state.current);
+    const closeFiles = (ids: string[]) => {
+      activationOrder = activationOrder.filter(id => !ids.includes(id));
+      state.files = state.files.filter(file => !ids.includes(file.id));
+      if (ids.includes(state.current)) state.current = activationOrder.at(-1) ?? "";
+    };
     const persistSession = () => localStorage.setItem("fixture-editor-session", JSON.stringify({ files: state.files, current: state.current }));
     const persist = () => { localStorage.setItem("fixture-editor-buffers", JSON.stringify(records)); persistSession(); };
     const discardUntitled = (ids: string[]) => {
@@ -3016,8 +3027,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
       const bufferIds = entries.map(entry => (entry?.file as { bufferId?: string } | undefined)?.bufferId);
       if (bufferIds.some(id => !id || !records[id] || records[id].path)) throw new Error("只能丢弃未命名文档");
       for (const id of bufferIds) delete records[id!];
-      state.files = state.files.filter(item => !ids.includes(item.id));
-      if (ids.includes(state.current)) state.current = state.files[0]?.id ?? "";
+      closeFiles(ids);
     };
 
     const fixture = { state, sources, writes: [] as string[], relocations: [] as { revision?: string; reason?: string }[], finished: [] as unknown[], revealed: [] as string[], quit: 0, records, cancelSave: true, rejectSelection: false, rejectBufferRead: false, saves: [] as string[], assetReads: [] as string[], stats: [] as string[], directoryReads: [] as Array<{ node: string; offset: number }>, bufferFiles: {} as Record<string, string> };
@@ -3037,7 +3047,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
         if (command === "workbench_new_document") {
           const number = Object.keys(records).length + 1, id = `buffer-${number}`;
           records[id] = { id, name: number === 1 ? "未命名" : `未命名 ${number}`, source: "", version: 1, path: null, baseSource: "", baseRevision: "", createdAt: number, bom: false, lineEnding: "lf" };
-          const item = session(records[id]); state.files.push(item as any); state.current = item.id; persist(); state.revision++; emit("workbench:editor-changed"); return;
+          const item = session(records[id]); state.files.push(item as any); activate(item.id); persist(); state.revision++; emit("workbench:editor-changed"); return;
         }
         if (command === "workbench_buffer_read") {
           if (fixture.rejectBufferRead) throw new Error("本机记录暂时无法读取");
@@ -3068,6 +3078,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
             delete sources[oldNode];
             item.id = `/root/${pending.targetNode}`;
             Object.assign(item.file.node, { id: pending.targetNode, name: pending.targetNode.split("/").pop() });
+            activationOrder = activationOrder.map(id => id === pending.id ? item.id : id);
             state.current = item.id;
             persistSession();
           }
@@ -3083,11 +3094,11 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           const id = `/root/${args.node}`, source = sources[args.node];
           if (source === undefined) throw new Error("目标文件不存在");
           if (!state.files.some(item => item.id === id)) state.files.push({ id, file: { rootId: "root", rootName: "Root", node: { id: args.node, name: args.node.split("/").pop(), size: source.length, directory: false } } });
-          state.current = id; persistSession(); state.revision++; emit("workbench:editor-changed"); return id;
+          activate(id); persistSession(); state.revision++; emit("workbench:editor-changed"); return id;
         }
         if (command === "workbench_editor_select") {
           if (fixture.rejectSelection) throw new Error("标签清单写入失败");
-          state.current = args.id; persistSession(); state.revision++; emit("workbench:editor-changed"); return;
+          activate(args.id); persistSession(); state.revision++; emit("workbench:editor-changed"); return;
         }
         if (command === "workbench_editor_open_tree_file") {
           const existing = state.files.find(item => item.id === `/root/${args.node}`);
@@ -3095,7 +3106,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
             if (args.rootId !== "root" || sources[args.node] === undefined) throw new Error("文件未授权");
             state.files.push({ id: `/root/${args.node}`, file: { rootId: "root", rootName: "Root", node: { id: args.node, name: args.node.split("/").pop(), size: sources[args.node].length, directory: false } } });
           }
-          state.current = `/root/${args.node}`; persistSession(); state.revision++; emit("workbench:editor-changed"); return;
+          activate(`/root/${args.node}`); persistSession(); state.revision++; emit("workbench:editor-changed"); return;
         }
         if (command === "workbench_editor_reorder") {
           const source = state.files.findIndex(file => file.id === args.id), anchor = state.files.findIndex(file => file.id === args.anchor);
@@ -3107,7 +3118,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
         if (command === "workbench_show_browser") { if (args.id) fixture.revealed.push(args.id); return; }
         if (command === "workbench_editor_remove") {
           if (args.discardUntitled) { discardUntitled([args.id]); persist(); }
-          else { state.files = state.files.filter(file => file.id !== args.id); state.current = state.files[0]?.id ?? ""; persistSession(); }
+          else { closeFiles([args.id]); persistSession(); }
           state.revision++; emit("workbench:editor-changed"); return;
         }
         if (command === "workbench_editor_confirm_file") { persistSession(); return; }
@@ -3148,13 +3159,14 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           }
           const page = [...children.values()];
           const offset = args.offset ?? 0;
-          return { nodes: page.slice(offset, offset + 1), next: offset + 1 < page.length ? offset + 1 : null };
+          const end = offset + treePageSize;
+          return { nodes: page.slice(offset, end), next: end < page.length ? end : null };
         }
         if (command === "local_files_display_path") return `/root/${args.node}`;
         return;
       },
     };
-  }, { sources, initial, images, macMenu });
+  }, { sources, initial, images, macMenu, treePageSize });
   await page.goto("/file-workbench.html");
 }
 
@@ -3166,7 +3178,7 @@ test("Editor 文件树展开、定位和切换标签保留草稿，宽度及展�
   const content = page.locator(".cm-content:visible");
   await expect(tree).toBeHidden();
   await toggle.click();
-  await tree.getByRole("button", { name: "Root", exact: true }).click();
+  await expect(tree.getByRole("button", { name: "Root", exact: true })).toHaveAttribute("aria-expanded", "true");
   const tabs = page.getByRole("tablist", { name: "编辑文件标签" }).getByRole("tab");
   await expect(tabs).toHaveCount(1);
   await alpha.click();
@@ -3174,8 +3186,7 @@ test("Editor 文件树展开、定位和切换标签保留草稿，宽度及展�
   await page.getByRole("button", { name: "允许编辑", exact: true }).click();
   await replaceSource(content, "int unsaved_alpha;");
   await expect(alpha).toHaveAttribute("aria-current", "true");
-  await tree.getByRole("button", { name: "加载更多", exact: true }).click();
-  await tree.getByRole("button", { name: "docs", exact: true }).click();
+  await expect(tree.getByRole("button", { name: "docs", exact: true })).toHaveAttribute("aria-expanded", "true");
   const filter = tree.getByRole("searchbox", { name: "过滤文件树名称", exact: true });
   await filter.fill("two.md");
   const two = tree.getByRole("button", { name: "two.md", exact: true });
@@ -3196,6 +3207,11 @@ test("Editor 文件树展开、定位和切换标签保留草稿，宽度及展�
   await page.reload();
   await expect(divider).toHaveAttribute("aria-valuenow", "256");
   await expect(tree.getByRole("button", { name: "docs", exact: true })).toHaveAttribute("aria-expanded", "true");
+  await expect(content).toBeFocused();
+  await tree.getByRole("button", { name: "收起文件树", exact: true }).click();
+  await expect(tree).toBeHidden();
+  await expect(toggle).toBeFocused();
+  await toggle.click();
   await page.setViewportSize({ width: 640, height: 780 });
   await expect(divider).toBeHidden();
   await tree.getByRole("button", { name: "one.md", exact: true }).click();
@@ -3203,7 +3219,7 @@ test("Editor 文件树展开、定位和切换标签保留草稿，宽度及展�
   await expect(page.getByRole("heading", { name: "One", exact: true })).toBeVisible();
 });
 
-test("Editor 文件树两级显示随标签更新，按需浏览复用同目录分页", async ({ page }) => {
+test("Editor 文件树自动定位随标签更新，目录浏览复用同目录分页", async ({ page }) => {
   const parent = "src/a/b/c";
   await setupIndependentEditor(page, {
     "alpha.c": "int alpha;",
@@ -3216,27 +3232,30 @@ test("Editor 文件树两级显示随标签更新，按需浏览复用同目录�
   const tree = page.getByRole("complementary", { name: "文件树", exact: true });
   const current = tree.getByRole("region", { name: "当前文件", exact: true });
   const directory = current.getByRole("button", { name: "浏览此目录", exact: true });
+  const fullTree = tree.getByRole("list", { name: "已授权目录", exact: true });
+  const file = (name: string) => fullTree.getByRole("button", { name, exact: true });
   const directoryReads = () => page.evaluate(() => (window as any).__editorFixture.directoryReads as { node: string; offset: number }[]);
   await tab("one.txt").click();
   await page.getByRole("button", { name: "文件树", exact: true }).click();
   await expect(directory).toBeEnabled();
   await expect(directory).toHaveAttribute("title", "/root/src/a/b/c");
   await expect(current).toContainText("one.txt");
-  await expect(tree.getByRole("button", { name: "Root", exact: true })).toHaveAttribute("aria-expanded", "false");
-  await expect(tree.getByText("two.txt", { exact: true })).toHaveCount(0);
+  await expect(file("one.txt")).toHaveAttribute("aria-current", "true");
+  await expect(file("two.txt")).toHaveCount(0);
   await tab("three.txt").click();
   await expect(directory).toHaveAttribute("title", "/root/src/a/b/d");
+  await expect(file("three.txt")).toHaveAttribute("aria-current", "true");
   await tab("two.txt").click();
-  await expect(current).toContainText("two.txt");
+  await expect(file("two.txt")).toHaveAttribute("aria-current", "true");
+  const beforeSwitch = await directoryReads();
   await tab("one.txt").click();
   await expect(current).toContainText("one.txt");
-  expect(await directoryReads()).toEqual([]);
+  await expect(file("one.txt")).toHaveAttribute("aria-current", "true");
+  await expect(file("one.txt")).not.toBeFocused();
 
   await directory.click();
   const siblings = tree.getByRole("list", { name: "此目录内容", exact: true });
   await expect(siblings.getByRole("button", { name: "one.txt", exact: true })).toBeVisible();
-  expect(await directoryReads()).toEqual([{ node: parent, offset: 0 }]);
-  await siblings.getByRole("button", { name: "加载更多", exact: true }).click();
   await expect(siblings.getByRole("button", { name: "two.txt", exact: true })).toBeVisible();
   await tab("two.txt").click();
   await expect(siblings.getByRole("button", { name: "two.txt", exact: true })).toHaveAttribute("aria-current", "true");
@@ -3244,7 +3263,7 @@ test("Editor 文件树两级显示随标签更新，按需浏览复用同目录�
   await expect(siblings).toHaveCount(0);
   await tab("one.txt").click();
   await expect(siblings.getByRole("button", { name: "one.txt", exact: true })).toHaveAttribute("aria-current", "true");
-  expect(await directoryReads()).toEqual([{ node: parent, offset: 0 }, { node: parent, offset: 1 }]);
+  expect(await directoryReads()).toEqual(beforeSwitch);
 
   await page.evaluate(parent => {
     (window as any).__editorFixture.sources[`${parent}/added.txt`] = "added";
@@ -3258,6 +3277,107 @@ test("Editor 文件树两级显示随标签更新，按需浏览复用同目录�
   expect((await directoryReads()).filter(read => read.node === parent)).toEqual(beforeReveal);
 });
 
+test("Editor 文件树滚动条和定位只滚动文件列表", async ({ page }) => {
+  const paths = Array.from({ length: 45 }, (_, index) => [`docs/${index}.txt`, `file ${index}`]);
+  await setupIndependentEditor(page, Object.fromEntries(paths), "docs/44.txt", {}, false, 50);
+  const tree = page.getByRole("complementary", { name: "文件树" });
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const list = tree.getByRole("list", { name: "已授权目录", exact: true });
+  const active = list.getByRole("button", { name: "44.txt", exact: true });
+  const reveal = tree.getByRole("button", { name: "在文件树中显示当前文件", exact: true });
+  const filter = tree.getByRole("searchbox", { name: "过滤文件树名称", exact: true });
+  const positions = async () => ({
+    title: (await tree.getByRole("button", { name: "收起文件树" }).boundingBox())!.y,
+    filter: (await filter.boundingBox())!.y,
+    editor: (await page.locator(".cm-scroller:visible").boundingBox())!.y,
+  });
+  await expect(active).toBeInViewport();
+  await expect.poll(() => list.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollTop > 0)).toBe(true);
+  const fixed = await positions();
+  await list.evaluate(el => { el.scrollTop = 0; });
+  await expect(active).not.toBeInViewport();
+  await reveal.click();
+  await expect(active).toBeInViewport();
+  await expect(active).toBeFocused();
+  expect(await positions()).toEqual(fixed);
+  const offset = await list.evaluate(el => el.scrollTop);
+  await reveal.click();
+  await expect(active).toBeFocused();
+  expect(await list.evaluate(el => el.scrollTop)).toBe(offset);
+});
+
+test("Editor 关闭当前标签回到上一个查看的文件，关闭后台标签保留当前文件", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "int alpha;", "beta.c": "int beta;", "gamma.c": "int gamma;", "delta.c": "int delta;" });
+  const tab = (name: string) => page.getByRole("tablist", { name: "编辑文件标签" }).getByRole("tab", { name });
+  await tab("beta.c").click();
+  await tab("delta.c").click();
+  await tab("delta.c").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "关闭此文件", exact: true }).click();
+  await expect(tab("beta.c")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".cm-content:visible")).toContainText("int beta;");
+  await tab("alpha.c").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "关闭此文件", exact: true }).click();
+  await expect(tab("alpha.c")).toHaveCount(0);
+  await expect(tab("beta.c")).toHaveAttribute("aria-selected", "true");
+});
+
+test("Editor 点击目录标题只跳转正文，保留目录滚动位置", async ({ page }) => {
+  const document = Array.from({ length: 60 }, (_, index) => `# Chapter ${index}\n\nBody ${index}\n`).join("\n");
+  await setupIndependentEditor(page, { "chapters.md": document }, "chapters.md");
+  const dock = page.getByRole("complementary", { name: "固定阅读面板" });
+  const list = dock.locator(".document-outline-list");
+  const outline = page.getByRole("button", { name: "文档目录", exact: true });
+  if (await outline.getAttribute("data-pinned") !== "true") await outline.click();
+  await expect(list).toBeVisible();
+  const clickedHeading = await clickOutlineRowWithoutCentering(list);
+  await expect(page.getByRole("heading", { name: new RegExp(`${clickedHeading}$`) })).toBeInViewport();
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await clickOutlineRowWithoutCentering(list);
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  await expect(list).toBeVisible();
+  await clickOutlineRowWithoutCentering(list);
+});
+
+test("Editor Markdown 解锁后可拖动表格列宽并保存，重新打开时保留列宽", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "int alpha;", "table.md": "| ID | Description |\n| --- | --- |\n| 1 | Example content |\n" }, "alpha.c", {}, false, 50);
+  const fileTabs = page.getByRole("tablist", { name: "编辑文件标签" });
+  const tab = fileTabs.getByRole("tab", { name: "table.md" });
+  await tab.click();
+  const unlock = page.getByRole("button", { name: "点击设为可编辑", exact: true });
+  const table = page.locator(".ProseMirror:visible table");
+  const column = table.locator("col").first();
+  const dragColumn = async () => {
+    const cell = (await table.locator("th").first().boundingBox())!;
+    const x = cell.x + cell.width - 2, y = cell.y + cell.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 80, y, { steps: 12 });
+    await page.mouse.up();
+  };
+  await expect(table).toHaveAttribute("data-column-layout", "auto");
+  await dragColumn();
+  await expect(table).toHaveAttribute("data-column-layout", "auto");
+  await unlock.click();
+  await dragColumn();
+  await expect(table).toHaveAttribute("data-column-layout", "manual");
+  const width = await column.evaluate(col => (col as HTMLElement).style.width);
+  expect(parseFloat(width)).toBeGreaterThan(80);
+  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.sources["table.md"])).toContain(`<!-- nine-rings:table-widths ${parseFloat(width)},0 -->`);
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  await expect(page.locator(".cm-content:visible")).toContainText("nine-rings:table-widths");
+  await page.getByRole("button", { name: "关闭当前文件", exact: true }).click();
+  await expect(tab).toHaveCount(0);
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  await page.getByRole("complementary", { name: "文件树" }).getByRole("button", { name: "table.md", exact: true }).click();
+  const render = page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true });
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".note-editor-scroll:visible, .cm-scroller:visible").first()).toBeVisible();
+  if (await render.isVisible()) await render.click();
+  await expect(table).toHaveAttribute("data-column-layout", "manual");
+  expect(await column.evaluate(col => (col as HTMLElement).style.width)).toBe(width);
+});
+
 test("Editor 文件树可与固定面板分组和拆分，切换模式和重启后恢复布局", async ({ page }, testInfo) => {
   await setupIndependentEditor(page, { "alpha.c": "int value;\nint read(void) { return value; }\n", "guide.md": "# Guide\n\nChapter.\n" });
   const tree = page.getByRole("complementary", { name: "文件树", exact: true });
@@ -3266,7 +3386,7 @@ test("Editor 文件树可与固定面板分组和拆分，切换模式和重启�
   const treeButton = page.getByRole("button", { name: "文件树", exact: true });
   await expect(page.locator(".cm-content:visible")).toContainText("return value");
   await treeButton.click();
-  await tree.getByRole("button", { name: "Root" }).click();
+  await expect(tree.getByRole("button", { name: "Root" })).toHaveAttribute("aria-expanded", "true");
   await tree.getByRole("button", { name: "加载更多" }).click();
   const guide = tree.getByRole("button", { name: "guide.md", exact: true });
   await expect(guide).toBeVisible();
@@ -3357,10 +3477,25 @@ test("Editor 文件树可与固定面板分组和拆分，切换模式和重启�
   await expect(treeTab).toHaveAttribute("aria-selected", "true");
   await expect(dock).toHaveClass(new RegExp(`dock-${side}`));
   await expect(guide).toHaveAttribute("aria-current", "true");
-  await treeTab.click({ button: "right" });
-  await page.getByRole("menu", { name: "移动面板", exact: true }).getByRole("menuitem", { name: "文件树恢复独立侧栏" }).click();
+  const grouped = (await treeTab.boundingBox())!;
+  await page.mouse.move(grouped.x + grouped.width / 2, grouped.y + grouped.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grouped.x + grouped.width / 2, grouped.y + grouped.height / 2 + 20);
+  const rightEdge = page.locator('[data-tree-drop-side="right"]');
+  await expect(rightEdge).toBeVisible();
+  const edge = (await rightEdge.boundingBox())!;
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2, { steps: 12 });
+  await expect(preview).toHaveAttribute("data-standalone-side", "right");
+  await expect(preview.locator("[data-selected]")).toHaveText("停靠到右侧");
+  await page.mouse.up();
   await expect(dock.getByRole("tab", { name: "文件树", exact: true })).toHaveCount(0);
-  await expect(page.locator(".workbench-editor-tree").getByRole("complementary", { name: "文件树", exact: true })).toBeVisible();
+  const standalone = page.locator(".workbench-editor-tree").getByRole("complementary", { name: "文件树", exact: true });
+  await expect(standalone).toBeVisible();
+  await expect(dock).toHaveClass(new RegExp(`dock-${side}`));
+  const rightTree = (await standalone.boundingBox())!;
+  expect(rightTree.x + rightTree.width).toBeCloseTo((await page.locator(".workbench-editor-body").boundingBox())!.width, 0);
+  await page.reload();
+  await expect(page.locator(".workbench-editor-body")).toHaveAttribute("data-file-tree-side", "right");
   await expect(guide).toHaveAttribute("aria-current", "true");
   await page.setViewportSize({ width: 640, height: 780 });
   await expect(dock).toBeHidden();

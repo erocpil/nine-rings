@@ -42,6 +42,8 @@ pub struct Session {
     closing: Option<Close>,
     relocation: Option<RelocationRequest>,
     #[serde(skip)]
+    activation_order: Vec<String>,
+    #[serde(skip)]
     ready: bool,
     #[serde(skip)]
     unsynced_move: Option<(std::path::PathBuf, std::path::PathBuf)>,
@@ -84,9 +86,14 @@ impl Session {
             }
             self.files.push(file.clone());
         }
-        self.current = Some(file.id);
+        self.activate(file.id);
         self.revision += 1;
         Ok(())
+    }
+    fn activate(&mut self, id: String) {
+        self.activation_order.retain(|entry| entry != &id);
+        self.activation_order.push(id.clone());
+        self.current = Some(id);
     }
     fn finish(&mut self, token: u64, cancelled: bool) -> Result<Option<bool>, String> {
         let close = self
@@ -157,11 +164,13 @@ impl Session {
             .position(|file| file.id == id)
             .ok_or("文件会话已关闭")?;
         self.files.remove(index);
+        self.activation_order.retain(|entry| entry != id);
         if self.current.as_deref() == Some(id) {
-            self.current = self
-                .files
-                .get(index.min(self.files.len().saturating_sub(1)))
-                .map(|file| file.id.clone());
+            self.current = self.activation_order.last().cloned().or_else(|| {
+                self.files
+                    .get(index.saturating_sub(1))
+                    .map(|file| file.id.clone())
+            });
         }
         self.revision += 1;
         Ok(())
@@ -648,7 +657,7 @@ pub fn workbench_editor_select(window: tauri::WebviewWindow, id: String) -> Resu
         return Err("文件会话已变化，请重试".into());
     }
     let mut next = state.clone();
-    next.current = Some(id);
+    next.activate(id);
     next.revision += 1;
     next.persist(window.app_handle())?;
     *state = next;
@@ -938,7 +947,7 @@ fn restore_locked(app: &tauri::AppHandle) -> Result<(), String> {
             .current
             .filter(|id| state.files.iter().any(|file| &file.id == id))
         {
-            state.current = Some(id);
+            state.activate(id);
             state.revision += 1;
         }
         drop(state);
@@ -1045,7 +1054,7 @@ mod tests {
         }
     }
     #[test]
-    fn duplicate_open_preserves_session_order_and_close_selects_a_neighbor() {
+    fn duplicate_open_preserves_session_order_and_close_returns_to_previous_file() {
         let mut state = Session::default();
         state.open(file("a")).unwrap();
         state.open(file("b")).unwrap();
@@ -1056,6 +1065,24 @@ mod tests {
         state.close("a").unwrap();
         assert_eq!(state.current.as_deref(), Some("b"));
         assert!(state.close("a").is_err());
+    }
+    #[test]
+    fn close_active_tab_uses_activation_order_even_after_reordering() {
+        let mut state = Session::default();
+        for id in ["a", "b", "c", "d"] {
+            state.open(file(id)).unwrap();
+        }
+        state.activate("a".into());
+        state.activate("d".into());
+        state.reorder("d", "a", false).unwrap();
+        state.close("b").unwrap();
+        assert_eq!(state.current.as_deref(), Some("d"));
+        state.close("d").unwrap();
+        assert_eq!(state.current.as_deref(), Some("a"));
+        state.close("a").unwrap();
+        assert_eq!(state.current.as_deref(), Some("c"));
+        state.close("c").unwrap();
+        assert_eq!(state.current, None);
     }
     #[test]
     fn duplicate_open_updates_the_transient_heading_destination() {

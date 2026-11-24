@@ -151,9 +151,19 @@ export function DesktopDocumentPanels({
   };
   const movePanel = (source: DockPanel, destination: DockPlacement) => {
     controller.dismiss();
+    if (source === "files" && destination.standaloneSide && fileTree) {
+      controller.changeDock(layout => layout?.groups.some(group => group.panels.includes("files")) ? normalizeDocumentDock({
+        groups: layout.groups.map(group => ({ ...group, panels: group.panels.filter(panel => panel !== "files") })),
+        closed: layout.closed.filter(panel => panel !== "files"),
+      }) : layout);
+      fileTree.moveStandalone(destination.standaloneSide);
+      return;
+    }
     controller.changeDock(current => planMove(current, source, destination));
   };
-  const canPlace = (source: DockPanel, destination: DockPlacement) => planMove(controller.dock, source, destination) !== controller.dock;
+  const canPlace = (source: DockPanel, destination: DockPlacement) => destination.standaloneSide
+    ? source === "files" && Boolean(fileTree && (controller.fileTreeDocked || fileTree.side !== destination.standaloneSide))
+    : planMove(controller.dock, source, destination) !== controller.dock;
   const { begin, target } = useDocumentDockDrag(root, controller.enabled, movePanel, () => {
     setPlacementMenu(undefined);
     controller.dismiss();
@@ -174,13 +184,17 @@ export function DesktopDocumentPanels({
       return placements.filter(({ drop }) => canPlace(source, { panel, drop }))
         .map(({ drop, label }) => ({ label, run: () => movePanel(source, { panel, drop }) }));
     });
-    if (source === "files" && controller.fileTreeDocked) actions.unshift({
-      label: "文件树恢复独立侧栏",
-      run: () => controller.changeDock(layout => layout && normalizeDocumentDock({
-        groups: layout.groups.map(group => ({ ...group, panels: group.panels.filter(panel => panel !== "files") })),
-        closed: layout.closed.filter(panel => panel !== "files"),
-      })),
-    });
+    if (source === "files" && fileTree) {
+      if (controller.fileTreeDocked) actions.unshift({
+        label: "文件树恢复独立侧栏",
+        run: () => movePanel(source, { panel: "files", drop: "tab", standaloneSide: fileTree.side }),
+      });
+      const otherSide = fileTree.side === "left" ? "right" : "left";
+      actions.unshift({
+        label: otherSide === "right" ? "文件树停靠到右侧" : "文件树停靠到左侧",
+        run: () => movePanel(source, { panel: "files", drop: "tab", standaloneSide: otherSide }),
+      });
+    }
     return actions;
   };
   const openPlacementMenu = (source: DockPanel, event: MouseEvent, trigger: HTMLElement) => {
@@ -206,10 +220,10 @@ export function DesktopDocumentPanels({
   }, [begin, fileTree]);
   useLayoutEffect(() => {
     if (!fileTree || controller.fileTreeDocked) return;
-    fileTree.showDropTarget(target?.row === "files" ? target.drop : undefined);
+    fileTree.showDropTarget(target?.row === "files" && !target.standaloneSide ? target.drop : undefined);
     return () => fileTree.showDropTarget(undefined);
   }, [controller.fileTreeDocked, fileTree, target]);
-  const hint = (panel: DockPanel) => target?.row === panel ? target.drop : undefined;
+  const hint = (panel: DockPanel) => target?.row === panel && !target.standaloneSide ? target.drop : undefined;
 
   const saveRatio = (value: number) => {
     setError("");

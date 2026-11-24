@@ -9,13 +9,17 @@ const zones: Array<{ drop: DockDrop; label: string }> = [
 ];
 
 export function DocumentDockDropPreview({ target }: { target: DockTarget }) {
-  const { bounds, drop, tabEdge, tabPosition } = target;
+  const { bounds, drop, standaloneSide, tabEdge, tabPosition } = target;
+  const labels = standaloneSide
+    ? [{ drop, label: standaloneSide === "left" ? "停靠到左侧" : "停靠到右侧" }]
+    : zones.filter(zone => bounds.height >= 142 || zone.drop === drop);
   return createPortal(
     <div className="document-dock-drop-preview" aria-hidden="true" data-placement={drop}
+      data-standalone-side={standaloneSide}
       style={{ left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height }}>
       <div className="document-dock-drop-surface" />
       {tabEdge !== undefined && <div className="document-dock-tab-insertion" style={{ left: Math.max(1, Math.min(bounds.width - 3, tabEdge - bounds.left)) }} />}
-      {zones.filter(zone => bounds.height >= 142 || zone.drop === drop).map(zone => {
+      {labels.map(zone => {
         const selected = zone.drop === drop;
         const label = selected && tabPosition ? (tabPosition === "before" ? "插入到标签前" : "插入到标签后") : zone.label;
         return <span key={zone.drop} className="document-dock-drop-label" data-zone={zone.drop} data-selected={selected || undefined}

@@ -10,6 +10,7 @@ import { appendLocalFileNodes, localFileListKey, visibleLocalFileDirectories, ty
 export type TreeLocation = { rootId: string; node: string };
 const expandedKey = "editor-tree-expanded";
 const extentKey = "editor-tree-extent";
+const autoRevealPageLimit = 8;
 const directoryKey = (rootId: string, node: string) => `${rootId}:${node}`;
 
 function readExpanded(settings: BrowserSettingsStore): Set<string> {
@@ -33,8 +34,9 @@ function readExtents(settings: BrowserSettingsStore) {
   return result;
 }
 
-export function EditorDirectoryTree({ active, settings, selection, directoryPath, reveal, onOpen, onShowBrowser }: {
+export function EditorDirectoryTree({ active, locating, settings, selection, directoryPath, reveal, onOpen, onShowBrowser }: {
   active: boolean;
+  locating: boolean;
   settings: BrowserSettingsStore;
   selection?: TreeLocation;
   directoryPath?: string;
@@ -55,12 +57,13 @@ export function EditorDirectoryTree({ active, settings, selection, directoryPath
   const [showHidden, setShowHidden] = useState(false);
   const [opening, setOpening] = useState(false);
   const openingRef = useRef(false);
-  const [revealTarget, setRevealTarget] = useState<string>();
+  const [revealTarget, setRevealTarget] = useState<{ path: string; focus: boolean }>();
   const [browsing, setBrowsing] = useState<{ parent: string; node: string }>();
   const browseListId = useId();
   const rows = useRef<HTMLUListElement>(null);
   const treeScroll = useRef(0);
   const pending = useRef(new Set<string>());
+  const pendingReads = useRef(new Map<string, Promise<ListedFilePage>>());
   const consumedReveal = useRef<number>();
   const options = useMemo<LocalFileListOptions>(() => ({ sort: "name", showHidden, query: filter, includeLinks: true }), [filter, showHidden]);
   const listingKey = localFileListKey(options);
@@ -76,6 +79,16 @@ export function EditorDirectoryTree({ active, settings, selection, directoryPath
   const browsedKey = currentFile && browsedNode !== undefined ? directoryKey(currentFile.rootId, browsedNode) : undefined;
   const extraDirectory = browsedKey && pages[browsedKey]?.listingKey === listingKey ? browsedKey : undefined;
   const { readPage, reload } = useLocalFileTree({ active, ready, roots, expanded, pages, options, busy: opening, extraDirectory, setPages, onError: setError });
+  const readTreePage = useCallback((rootId: string, node: string, offset = 0) => {
+    const key = `${listingKey}\0${directoryKey(rootId, node)}\0${offset}`;
+    const existing = pendingReads.current.get(key);
+    if (existing) return existing;
+    const request = readPage(rootId, node, offset).finally(() => {
+      if (pendingReads.current.get(key) === request) pendingReads.current.delete(key);
+    });
+    pendingReads.current.set(key, request);
+    return request;
+  }, [listingKey, readPage]);
   const latestPages = useRef(pages);
   latestPages.current = pages;
 
@@ -125,10 +138,10 @@ export function EditorDirectoryTree({ active, settings, selection, directoryPath
     const colon = key.indexOf(":");
     const rootId = key.slice(0, colon), node = key.slice(colon + 1);
     const read = async () => {
-      let page = await readPage(rootId, node, offset);
+      let page = await readTreePage(rootId, node, offset);
       const count = offset || filter || !restoreExtent ? 0 : extents.get(key) ?? 0;
       while (page.next !== null && page.nodes.length < count) {
-        const next = await readPage(rootId, node, page.next);
+        const next = await readTreePage(rootId, node, page.next);
         page = { ...next, nodes: appendLocalFileNodes(page.nodes, next.nodes) };
       }
       return page;
@@ -143,7 +156,7 @@ export function EditorDirectoryTree({ active, settings, selection, directoryPath
     }).catch(cause => {
       if (!(cause instanceof DOMException && cause.name === "AbortError")) setFailures(previous => ({ ...previous, [token]: String(cause) }));
     }).finally(() => pending.current.delete(token));
-  }, [extents, filter, listingKey, readPage]);
+  }, [extents, filter, listingKey, readTreePage]);
 
   useEffect(() => {
     if (!active || !ready) return;
@@ -152,60 +165,101 @@ export function EditorDirectoryTree({ active, settings, selection, directoryPath
     }
   }, [active, expanded, failures, fetchPage, listingKey, pages, ready, rootIds, showHidden]);
 
+  const selectedRoot = selection?.rootId;
+  const selectedNode = selection?.node;
+  const locationRoot = reveal && consumedReveal.current !== reveal.request ? reveal.rootId : selectedRoot;
+  const locationAuthorized = locationRoot !== undefined && rootIds.has(locationRoot);
   useEffect(() => {
-    if (!active || !ready || !reveal || consumedReveal.current === reveal.request) return;
-    if (browsing) { setBrowsing(undefined); return; }
-    if (!rootIds.has(reveal.rootId)) {
-      consumedReveal.current = reveal.request;
-      setError("此文件的目录授权已失效。");
+    if (!active || !locating || !ready) return;
+    const explicit = reveal && consumedReveal.current !== reveal.request ? reveal : undefined;
+    const rootId = explicit?.rootId ?? selectedRoot;
+    const node = explicit?.node ?? selectedNode;
+    if (!rootId || !node) return;
+    if (!locationAuthorized) {
+      if (explicit) {
+        consumedReveal.current = explicit.request;
+        setError("此文件的目录授权已失效。");
+      }
       return;
     }
-    if (query || filter) { setQuery(""); setFilter(""); return; }
+    if (explicit) {
+      if (browsing) { setBrowsing(undefined); return; }
+      if (query || filter) { setQuery(""); setFilter(""); return; }
+    } else if (browsedKey || query || filter) return;
     let live = true;
-    const parts = reveal.node.split("/");
+    let remaining = explicit ? Infinity : autoRevealPageLimit;
+    const parts = node.split("/");
     const directories = parts.map((_, index) => parts.slice(0, index).join("/"));
-    void (async () => {
+    const locate = async () => {
       const loaded: Record<string, ListedFilePage> = {};
+      let closest = directoryKey(rootId, "");
       try {
         for (const [index, directory] of directories.entries()) {
+          if (!live) return;
           const target = parts.slice(0, index + 1).join("/");
-          const key = directoryKey(reveal.rootId, directory);
+          if (!showHidden && !explicit && parts[index].startsWith(".")) break;
+          const key = directoryKey(rootId, directory);
           const cached = latestPages.current[key];
-          let page = cached?.listingKey === listingKey && (cached.next !== null || cached.nodes.some(item => item.id === target))
-            ? cached : await readPage(reveal.rootId, directory);
-          while (live && !page.nodes.some(item => item.id === target) && page.next !== null) {
-            const next = await readPage(reveal.rootId, directory, page.next);
+          let page = cached?.listingKey === listingKey ? cached : undefined;
+          const contains = (page: ListedFilePage) => page.nodes.some(item => item.id === target);
+          if (!page || (explicit && page.next === null && !contains(page))) {
+            if (remaining-- <= 0) break;
+            page = await readTreePage(rootId, directory);
+          }
+          while (live && !contains(page) && page.next !== null && remaining > 0) {
+            remaining--;
+            const next = await readTreePage(rootId, directory, page.next);
             page = { ...next, nodes: appendLocalFileNodes(page.nodes, next.nodes) };
           }
           if (!live) return;
-          if (!page.nodes.some(item => item.id === target)) {
+          loaded[key] = page;
+          if (!contains(page)) {
+            if (!explicit) break;
             if (!showHidden) { setShowHidden(true); return; }
             throw new Error("此文件已移动，或无法在文件树中定位。");
           }
-          loaded[key] = page;
+          closest = directoryKey(rootId, target);
         }
-        consumedReveal.current = reveal.request;
-        setPages(previous => ({ ...previous, ...loaded }));
-        setExpanded(previous => new Set([...previous, ...Object.keys(loaded)]));
-        setRevealTarget(directoryKey(reveal.rootId, reveal.node));
-        setError("");
+        if (explicit) {
+          consumedReveal.current = explicit.request;
+          setError("");
+        }
+        setPages(previous => {
+          const next = { ...previous };
+          for (const [key, page] of Object.entries(loaded)) {
+            const before = previous[key];
+            if (before?.listingKey !== page.listingKey || before.nodes.length < page.nodes.length || (explicit && page.next === null)) next[key] = page;
+          }
+          return next;
+        });
+        setExpanded(previous => Object.keys(loaded).every(key => previous.has(key)) ? previous : new Set([...previous, ...Object.keys(loaded)]));
+        setRevealTarget({ path: closest, focus: Boolean(explicit) });
       } catch (cause) {
-        if (!live || (cause instanceof DOMException && cause.name === "AbortError")) return;
-        consumedReveal.current = reveal.request;
+        if (!live || !explicit || (cause instanceof DOMException && cause.name === "AbortError")) return;
+        consumedReveal.current = explicit.request;
         setError(String(cause));
       }
-    })();
-    return () => { live = false; };
-  }, [active, browsing, filter, listingKey, query, ready, readPage, reveal, rootIds, showHidden]);
+    };
+    // Coalesce rapid tab switches before requesting any directory pages.
+    const timer = explicit ? undefined : window.setTimeout(() => void locate(), 120);
+    if (explicit) void locate();
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [active, locating, browsedKey, browsing, filter, listingKey, locationAuthorized, query, ready, readTreePage, reveal, selectedNode, selectedRoot, showHidden]);
 
-  useEffect(() => {
-    if (!active || !revealTarget) return;
-    const row = Array.from(rows.current?.querySelectorAll<HTMLButtonElement>("button[data-tree-path]") ?? [])
-      .find(button => button.dataset.treePath === revealTarget);
-    row?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    row?.focus({ preventScroll: true });
+  useLayoutEffect(() => {
+    const list = rows.current;
+    if (!active || !locating || !revealTarget || !list) return;
+    const row = Array.from(list.querySelectorAll<HTMLButtonElement>("button[data-tree-path]"))
+      .find(button => button.dataset.treePath === revealTarget.path);
     setRevealTarget(undefined);
-  }, [active, revealTarget]);
+    if (!row) return;
+    const viewport = list.getBoundingClientRect();
+    const position = row.getBoundingClientRect();
+    if (position.top < viewport.top) list.scrollTop += position.top - viewport.top;
+    else if (position.bottom > viewport.bottom) list.scrollTop += position.bottom - viewport.bottom;
+    treeScroll.current = list.scrollTop;
+    if (revealTarget.focus) row.focus({ preventScroll: true });
+  }, [active, locating, revealTarget]);
 
   const toggle = (key: string) => setExpanded(previous => {
     const next = new Set(previous);
@@ -242,7 +296,7 @@ export function EditorDirectoryTree({ active, settings, selection, directoryPath
     const key = directoryKey(rootId, node);
     const isOpen = expanded.has(key);
     return <li key={key}>
-      <button type="button" className="workbench-tree-row" aria-expanded={isOpen} title={node || name} onClick={() => toggle(key)}>
+      <button type="button" className="workbench-tree-row" data-tree-path={key} aria-expanded={isOpen} title={node || name} onClick={() => toggle(key)}>
         <ToolbarIcon name={isOpen ? "chevronDown" : "chevronRight"} /><FileEntryIcon item={{ directory: true }} /><span>{name}</span>
       </button>
       {isOpen && <ul>{renderEntries(rootId, node)}</ul>}

@@ -208,7 +208,7 @@ export function proseMirrorToDelta(pmJson: JSONContent | null | undefined): Delt
   return { ops };
 }
 
-function tableNodeToEmbed(tableNode: JSONContent): TableEmbed {
+export function tableNodeToEmbed(tableNode: JSONContent): TableEmbed {
   const rows = (tableNode.content ?? []).map((row) => ({
     cells: (row.content ?? []).map((cell) => {
       const cellOps: DeltaOp[] = [];
@@ -231,14 +231,15 @@ function tableNodeToEmbed(tableNode: JSONContent): TableEmbed {
   const columnCount = Math.max(0, ...rows.map((row, index) => row.cells.reduce((maximum, cell, cellIndex) => Math.max(maximum, grid[index][cellIndex] + (cell.colspan ?? 1)), 0)));
   const columns = Array.from({ length: columnCount }, (_, column) => {
     let width: number | null = null;
+    let align: ReturnType<typeof normalizeTableAlignment> = null;
     for (const [index, row] of (tableNode.content ?? []).entries()) {
       const cellIndex = grid[index].findIndex((start, cell) => start <= column && start + (rows[index].cells[cell].colspan ?? 1) > column);
       const cell = row.content?.[cellIndex];
-      const align = normalizeTableAlignment(cell?.attrs?.textAlign);
+      align ??= normalizeTableAlignment(cell?.attrs?.textAlign);
       width ??= normalizeTableColumnWidth(cell?.attrs?.colwidth?.[column - (grid[index][cellIndex] ?? column)]);
-      if (align) return { align, ...(width ? { width } : {}) };
+      if (align && width) break;
     }
-    return { align: null, ...(width ? { width } : {}) };
+    return { align, ...(width ? { width } : {}) };
   });
   return { version: 1, columns, rows };
 }
@@ -832,14 +833,14 @@ function tableEmbedToProseMirror(table: TableEmbed): JSONContent {
       const column = spans ? grid[rowIndex][cellIndex] : cellIndex;
       const cell = row.cells?.[cellIndex];
       const ops = Array.isArray(cell?.content?.ops) ? cell.content.ops : [];
-      const width = normalizeTableColumnWidth(table.columns[column]?.width);
+      const widths = Array.from({ length: cell?.colspan ?? 1 }, (_, offset) => normalizeTableColumnWidth(table.columns[column + offset]?.width) ?? 0);
       return {
         type: cell?.header ? "tableHeader" : "tableCell",
         attrs: {
           colspan: cell?.colspan ?? 1,
           rowspan: cell?.rowspan ?? 1,
           backgroundColor: normalizeEditorColor(cell?.background),
-          colwidth: width ? Array.from({length: cell?.colspan ?? 1}, (_, offset) => normalizeTableColumnWidth(table.columns[column + offset]?.width) ?? width) : null,
+          colwidth: widths.some(Boolean) ? widths : null,
           textAlign: normalizeTableAlignment(table.columns[column]?.align),
         },
         content: (cell?.paragraphs ?? [{ ops }]).map(paragraph => ({ type: "paragraph", content: inlineDeltaToProseMirror(paragraph.ops) })),

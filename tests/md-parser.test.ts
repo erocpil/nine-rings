@@ -7,6 +7,7 @@
 import { getTableEmbed } from "../src/lib/table-embed";
 import { mdToDelta, extractTitle, looksLikeMarkdown } from "../src/lib/md-parser";
 import { deltaToProseMirror } from "../src/lib/delta-converter";
+import { deltaToMarkdown } from "../src/lib/markdown-serializer";
 
 let passed = 0;
 let failed = 0;
@@ -332,6 +333,17 @@ function assert(condition: boolean | undefined, msg: string): void {
     "pipe inside inline code stays in one cell");
   assert(escapedTable.rows[1].cells[1].content.ops[0].insert === "escaped | pipe",
     "escaped pipe stays in one cell");
+
+  const sized = mdToDelta("<!-- nine-rings:table-widths 145,0 -->\n\n| Code | Pipe |\n| :--- | ---: |\n| `a \\| b` | escaped \\| pipe |");
+  const saved = deltaToMarkdown(sized, { preserveTableWidths: true });
+  assert(saved.startsWith("<!-- nine-rings:table-widths 145,0 -->\n\n|"), "manual widths preserve the GFM table syntax");
+  const resized = getTableEmbed(mdToDelta(saved).ops[0].insert)!;
+  assert(resized.columns[0].width === 145 && resized.columns[1].width === undefined, "manual and auto columns round trip independently");
+  assert(JSON.stringify(resized.rows) === JSON.stringify(escapedTable.rows), "sizing keeps escaped content and marks");
+  assert(!deltaToMarkdown(sized).includes("nine-rings:table-widths"), "ordinary Markdown export retains the portable table format");
+  const spanned = mdToDelta("<!-- nine-rings:table-widths 0,180 -->\n\n<table>\n<tr><th colspan=\"2\">Title</th></tr>\n<tr><td>Auto</td><td>Fixed</td></tr>\n</table>");
+  const merged = deltaToProseMirror(mdToDelta(deltaToMarkdown(spanned, { preserveTableWidths: true })));
+  assert(JSON.stringify(merged.content[0]?.content?.[0]?.content?.[0]?.attrs?.colwidth) === "[0,180]", "a manual column inside a span keeps its own width");
 }
 
 // ═══════════════════════════════════════════════════════════════════

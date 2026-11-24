@@ -11,9 +11,10 @@ import type {
   Table,
   BlockContent,
 } from "mdast";
-import { deltaToProseMirror, isProseMirror } from "./delta-converter";
+import { deltaToProseMirror, isProseMirror, tableNodeToEmbed } from "./delta-converter";
 import { withMarkdownFrontMatter } from "./markdown-front-matter";
 import { imageDimensionPixels } from "./markdown-image-dimensions";
+import { normalizeTableColumnWidth } from "./table-embed";
 
 function mergeInline(nodes: PhrasingContent[]): PhrasingContent[] {
   const result: PhrasingContent[] = [];
@@ -224,8 +225,9 @@ function imageHTML(node: JSONContent): string {
   const title = node.attrs?.title ? ` title="${attribute(node.attrs.title)}"` : "";
   return `<img src="${attribute(node.attrs?.src)}" alt="${attribute(node.attrs?.alt)}"${title}${width ? ` width="${width}"` : ""}${height ? ` height="${height}"` : ""}>`;
 }
-function block(node: JSONContent): RootContent[] {
+function block(node: JSONContent, preserveTableWidths: boolean): RootContent[] {
   const content = node.content ?? [];
+  const serializeChild = (child: JSONContent) => block(child, preserveTableWidths);
   switch (node.type) {
     case "paragraph":
       return [{ type: "paragraph", children: inline(content) }];
@@ -252,7 +254,7 @@ function block(node: JSONContent): RootContent[] {
       ];
     }
     case "blockquote": {
-      const children = content.flatMap(block) as BlockContent[];
+      const children = content.flatMap(serializeChild) as BlockContent[];
       const callout = node.attrs?.callout;
       if (node.attrs?.alert || callout)
         children.unshift({
@@ -301,15 +303,19 @@ function block(node: JSONContent): RootContent[] {
                     !child.content?.length
                   ),
               )
-              .flatMap(block) as BlockContent[],
+              .flatMap(serializeChild) as BlockContent[],
           })),
         },
       ];
     case "horizontalRule":
       return [{ type: "thematicBreak" }];
     case "table": {
-      const extended = content.some(row => (row.content ?? []).some(cell => Number(cell.attrs?.colspan) > 1 || Number(cell.attrs?.rowspan) > 1 || cell.attrs?.backgroundColor || (cell.content?.length ?? 0) > 1));
-      if (extended) return [{ type: "html", value: `<table>\n${content.map(row => `<tr>${(row.content ?? []).map(cell => {
+      const cells = content.flatMap(row => row.content ?? []);
+      const hasWidths = preserveTableWidths && cells.some(cell => Array.isArray(cell.attrs?.colwidth) && cell.attrs.colwidth.some(normalizeTableColumnWidth));
+      const widths = hasWidths ? tableNodeToEmbed(node).columns.map(column => Math.round(column.width ?? 0)) : [];
+      const annotation: RootContent[] = widths.some(Boolean) ? [{ type: "html", value: `<!-- nine-rings:table-widths ${widths.join(",")} -->` }] : [];
+      const extended = cells.some(cell => Number(cell.attrs?.colspan) > 1 || Number(cell.attrs?.rowspan) > 1 || cell.attrs?.backgroundColor || (cell.content?.length ?? 0) > 1);
+      if (extended) return [...annotation, { type: "html", value: `<table>\n${content.map(row => `<tr>${(row.content ?? []).map(cell => {
         const tag = cell.type === "tableHeader" ? "th" : "td";
         const color = normalizeEditorColor(cell.attrs?.backgroundColor);
         const attrs = `${Number(cell.attrs?.colspan) > 1 ? ` colspan="${Number(cell.attrs?.colspan)}"` : ""}${Number(cell.attrs?.rowspan) > 1 ? ` rowspan="${Number(cell.attrs?.rowspan)}"` : ""}${color ? ` data-background-color="${color}"` : ""}${["left", "center", "right"].includes(cell.attrs?.textAlign) ? ` align="${cell.attrs?.textAlign}"` : ""}`;
@@ -339,7 +345,7 @@ function block(node: JSONContent): RootContent[] {
           })),
         })),
       };
-      return [table];
+      return [...annotation, table];
     }
     case "resizableImage":
     case "image":
@@ -350,7 +356,7 @@ function block(node: JSONContent): RootContent[] {
     case "htmlDetails": {
       const body = serialize({
         type: "root",
-        children: content.flatMap(block),
+        children: content.flatMap(serializeChild),
       }).trimEnd();
       return [
         {
@@ -366,7 +372,7 @@ function block(node: JSONContent): RootContent[] {
         type: "footnoteDefinition",
         identifier: String(definition.attrs?.id ?? "note"),
         label: String(definition.attrs?.id ?? "note"),
-        children: (definition.content ?? []).flatMap(block) as BlockContent[],
+        children: (definition.content ?? []).flatMap(serializeChild) as BlockContent[],
       }));
     default:
       return [];
@@ -453,13 +459,13 @@ function serialize(root: Root): string {
     },
   });
 }
-function markdownBody(content: unknown): string {
+function markdownBody(content: unknown, preserveTableWidths = false): string {
   const doc = isProseMirror(content)
     ? content
     : deltaToProseMirror(Array.isArray(content) ? { ops: content } : content);
   return serialize({
     type: "root",
-    children: (doc.content ?? []).flatMap(block),
+    children: (doc.content ?? []).flatMap(node => block(node, preserveTableWidths)),
   }).trimEnd();
 }
 
@@ -468,10 +474,10 @@ function sourceMetadata(content: unknown) {
 }
 
 /** One structured serializer for the UI, storage, Workers and CLI. */
-export function deltaToMarkdown(content: unknown): string {
+export function deltaToMarkdown(content: unknown, options?: { preserveTableWidths?: boolean }): string {
   const metadata = sourceMetadata(content);
   if (metadata?.sourceFormat === "text" && typeof metadata.sourceText === "string") return metadata.sourceText;
-  return withMarkdownFrontMatter(metadata?.markdownFrontMatter, markdownBody(content));
+  return withMarkdownFrontMatter(metadata?.markdownFrontMatter, markdownBody(content, options?.preserveTableWidths));
 }
 
 export function noteToMarkdown(

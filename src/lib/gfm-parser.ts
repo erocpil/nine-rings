@@ -1,5 +1,5 @@
 import { normalizeEditorColor } from "./editor-color";
-import { isTableEmbed, type TableCellEmbed } from "./table-embed";
+import { isTableEmbed, normalizeTableColumnWidth, type TableCellEmbed } from "./table-embed";
 import { deltaOpWeight } from "./delta-content-weight";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfm } from "micromark-extension-gfm";
@@ -521,7 +521,7 @@ function blocks(
 ): DeltaOp[] {
   const ops: DeltaOp[] = [];
   let skipThrough = -1;
-  for (const node of nodes) {
+  for (const [index, node] of nodes.entries()) {
     if ((node.position?.start.offset ?? 0) < skipThrough) continue;
     const fromOp = ops.length;
     let granular = false;
@@ -709,12 +709,21 @@ function blocks(
         }
         break;
       }
-      case "table":
-        ops.push({ insert: { table: table(node, context) } }, { insert: "\n" });
+      case "table": {
+        const value = table(node, context);
+        readTableWidths(value, nodes[index - 1]);
+        ops.push({ insert: { table: value } }, { insert: "\n" });
         break;
+      }
       case "html": {
+        const next = nodes[index + 1];
+        if (tableWidthAnnotation(node) && (next?.type === "table" || (next?.type === "html" && /^\s*<table[\s>]/i.test(next.value)))) break;
         const htmlTable = parseHTMLTable(node.value);
-        if (htmlTable) { ops.push({ insert: { table: htmlTable } }, { insert: "\n" }); break; }
+        if (htmlTable) {
+          readTableWidths(htmlTable, nodes[index - 1]);
+          ops.push({ insert: { table: htmlTable } }, { insert: "\n" });
+          break;
+        }
         const start = node.position?.start.offset ?? 0;
         const end = /^<details\b/i.test(node.value.trimStart())
           ? detailsEnd(context.source, start)
@@ -824,6 +833,19 @@ export function parseGFMTable(source: string): TableEmbed | null {
         references: new Map(),
       })
     : null;
+}
+
+function tableWidthAnnotation(node?: Nodes) {
+  return node?.type === "html" ? /^\s*<!-- nine-rings:table-widths (\d{1,5}(?:,\d{1,5}){0,99}) -->\s*$/.exec(node.value)?.[1] : undefined;
+}
+
+function readTableWidths(table: TableEmbed, node?: Nodes) {
+  const widths = tableWidthAnnotation(node)?.split(",");
+  if (widths?.length !== table.columns.length) return;
+  widths.forEach((raw, index) => {
+    const width = normalizeTableColumnWidth(Number(raw));
+    if (width !== null) table.columns[index].width = width;
+  });
 }
 
 /** Parse only known table structure and inline tags into data, never execute HTML. */

@@ -1,6 +1,30 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { measureDocumentRail } from "./document";
 
+export async function clickOutlineRowWithoutCentering(list: Locator) {
+  await list.evaluate(element => { element.scrollTop = 480; });
+  await expect.poll(() => list.evaluate(element => element.scrollTop)).toBeGreaterThan(400);
+  const index = await list.evaluate(element => {
+    const viewport = element.getBoundingClientRect();
+    return Array.from(element.querySelectorAll<HTMLElement>("[data-outline-index]")).find(row => {
+      const rect = row.getBoundingClientRect();
+      return row.getAttribute("aria-current") !== "location" &&
+        rect.top > viewport.top + 20 && rect.bottom < viewport.top + viewport.height / 3;
+    })?.dataset.outlineIndex;
+  });
+  expect(index).toBeDefined();
+  const row = list.locator(`[data-outline-index="${index}"]`);
+  const heading = await row.locator(".document-outline-text").innerText();
+  const before = await list.evaluate(element => element.scrollTop);
+  await row.getByRole("button", { name: `H1 ${heading}`, exact: true }).click();
+  await expect(row).toHaveAttribute("aria-current", "location");
+  const after = await list.evaluate(element => new Promise<number>(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(element.scrollTop)));
+  }));
+  expect(Math.abs(after - before)).toBeLessThanOrEqual(1);
+  return heading;
+}
+
 export async function expectNarrowDocumentDock(
   workspace: Locator,
   dock: Locator,

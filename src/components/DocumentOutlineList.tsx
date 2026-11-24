@@ -222,11 +222,16 @@ export const DocumentOutlineList = memo(function DocumentOutlineList({
     const list = listRef.current;
     if (!list || index < 0) return;
     const reveal = () => {
-      if (navigationTargetRef.current) return;
+      if (navigationTargetRef.current || !list.clientHeight) return;
       const { tops, heights } = rowLayoutRef.current;
-      const top = tops[index], height = heights[index];
-      if (top < list.scrollTop || top + height > list.scrollTop + list.clientHeight) {
-        list.scrollTop = Math.max(0, top - (list.clientHeight - height) / 2);
+      const start = list.scrollTop;
+      const viewportTop = list.getBoundingClientRect().top + list.clientTop;
+      const row = list.querySelector<HTMLElement>(`[data-outline-index="${activeOutlineIndex}"]`)?.getBoundingClientRect();
+      const top = row ? start + row.top - viewportTop : tops[index];
+      const bottom = row ? start + row.bottom - viewportTop : top + heights[index];
+      const end = start + list.clientHeight;
+      if (top < start - 0.5 || bottom > end + 0.5) {
+        list.scrollTop = top < start ? top : bottom - list.clientHeight;
         scheduleWindowUpdate();
       }
     };

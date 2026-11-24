@@ -208,10 +208,11 @@ export function LocalMarkdownWorkspace({
     if (!edit) return;
     try {
       const previous = lastProjection.current;
-      const serialized = deltaToMarkdown({ ...edit.read(), metadata: { markdownFrontMatter: markdownFrontMatter(previous) } });
+      const options = { preserveTableWidths: true };
+      const serialized = deltaToMarkdown({ ...edit.read(), metadata: { markdownFrontMatter: markdownFrontMatter(previous) } }, options);
       const baseline = canonical.current?.source === previous
         ? canonical.current.text
-        : deltaToMarkdown(previous === initial.source ? initial.content : writeDocumentSource(previous, "markdown"));
+        : deltaToMarkdown(previous === initial.source ? initial.content : writeDocumentSource(previous, "markdown"), options);
       // Folding and other presentation attributes must not canonicalize raw text.
       const next = edit.doc && rawByDocument.current.has(edit.doc)
         ? rawByDocument.current.get(edit.doc)!

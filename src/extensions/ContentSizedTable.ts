@@ -5,7 +5,7 @@ import Table, { TableView } from "@tiptap/extension-table";
 import type { Node } from "@tiptap/pm/model";
 import type { Editor } from "@tiptap/core";
 import { Plugin, TextSelection } from "@tiptap/pm/state";
-import { findTable, tableEditingKey } from "@tiptap/pm/tables";
+import { columnResizing, columnResizingPluginKey, findTable, tableEditingKey } from "@tiptap/pm/tables";
 
 export const readonlyTableTextSelection = "readonlyTableTextSelection";
 
@@ -38,7 +38,19 @@ class ContentSizedTableView extends TableView {
 /** Identical column layout in editable and readonly sessions. */
 export const ContentSizedTable = Table.extend({
   addProseMirrorPlugins() {
-    return (this.parent?.() ?? []).map(plugin => {
+    const plugins = this.parent?.() ?? [];
+    // Markdown can start locked and be unlocked without rebuilding the editor.
+    // The resize plugin checks the view's current editable state per gesture.
+    if (this.options.resizable && !plugins.some(plugin => plugin.spec.key === columnResizingPluginKey)) {
+      plugins.unshift(columnResizing({
+        handleWidth: this.options.handleWidth,
+        cellMinWidth: this.options.cellMinWidth,
+        defaultCellMinWidth: this.options.cellMinWidth,
+        View: this.options.View,
+        lastColumnResizable: this.options.lastColumnResizable,
+      }));
+    }
+    return plugins.map(plugin => {
       if (plugin.spec.key !== tableEditingKey) return plugin;
       const { appendTransaction } = plugin.spec;
       return new Plugin({
