@@ -10,6 +10,7 @@ pub struct ToolJobs(pub Arc<Mutex<BTreeMap<u64, Job>>>);
 #[derive(Default)]
 pub struct Job {
     process: Option<Arc<Mutex<std::process::Child>>>,
+    shell_pid: Option<u32>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     total: usize,
@@ -20,7 +21,11 @@ pub struct Job {
 }
 impl ToolJobs {
     pub fn active(&self) -> bool {
-        self.0.lock().unwrap().values().any(|job| !job.done)
+        self.0
+            .lock()
+            .unwrap()
+            .values()
+            .any(|job| !job.done || (job.shell_pid.is_some() && job.readers > 0))
     }
     #[cfg(test)]
     pub fn busy(&self) -> bool {
@@ -80,14 +85,44 @@ pub fn workbench_stop_tool(
     id: u64,
 ) -> Result<(), String> {
     super::main_window(&window)?;
-    let process = jobs
-        .0
-        .lock()
-        .unwrap()
-        .get(&id)
-        .and_then(|job| job.process.clone());
-    if let Some(process) = process {
+    let (process, shell_pid) = {
+        let map = jobs.0.lock().unwrap();
+        map.get(&id)
+            .filter(|job| !job.done || job.readers > 0)
+            .map(|job| (job.process.clone(), job.shell_pid))
+            .unwrap_or_default()
+    };
+    if let Some(pid) = shell_pid {
+        stop_shell_tree(pid)?;
+    } else if let Some(process) = process {
         stop_process(&process)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn stop_shell_tree(pid: u32) -> Result<(), String> {
+    // Shell commands get their own process group, including pipeline children.
+    let result = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+    if result == -1 {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::ESRCH) {
+            return Err(error.to_string());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn stop_shell_tree(pid: u32) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let result = Command::new("taskkill.exe")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(0x08000000)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !result.status.success() {
+        return Err(String::from_utf8_lossy(&result.stderr).trim().to_owned());
     }
     Ok(())
 }
@@ -317,7 +352,7 @@ pub async fn workbench_run_tool(
             Stdio::null()
         });
     // Serialize job admission with spawning; active jobs cannot be evicted.
-    let mut map = jobs.0.lock().unwrap();
+    let map = jobs.0.lock().unwrap();
     if operation == "capture"
         && map
             .values()
@@ -337,29 +372,7 @@ pub async fn workbench_run_tool(
         .map_err(|error| format!("无法启动程序：{error}"))?;
     let pid = child.id();
     if operation == "capture" {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        while map.len() >= 32 {
-            if let Some(old) = map
-                .iter()
-                .find(|(_, job)| job.done && job.readers == 0)
-                .map(|(id, _)| *id)
-            {
-                map.remove(&old);
-            } else {
-                break;
-            }
-        }
-        map.insert(
-            id,
-            Job {
-                readers: 2,
-                ..Job::default()
-            },
-        );
-        drop(map);
-        track_child(child, jobs.0.clone(), id);
-        Ok(json!({"id": id, "pid": pid}))
+        Ok(register_capture(child, &jobs, map, false))
     } else {
         drop(map);
         std::thread::spawn(move || {
@@ -368,6 +381,89 @@ pub async fn workbench_run_tool(
         });
         Ok(json!(pid))
     }
+}
+
+fn register_capture(
+    child: std::process::Child,
+    jobs: &ToolJobs,
+    mut map: std::sync::MutexGuard<'_, BTreeMap<u64, Job>>,
+    shell: bool,
+) -> Value {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let pid = child.id();
+    while map.len() >= 32 {
+        let Some(old) = map
+            .iter()
+            .find(|(_, job)| job.done && job.readers == 0)
+            .map(|(id, _)| *id)
+        else {
+            break;
+        };
+        map.remove(&old);
+    }
+    map.insert(
+        id,
+        Job {
+            shell_pid: shell.then_some(pid),
+            readers: 2,
+            ..Job::default()
+        },
+    );
+    drop(map);
+    track_child(child, jobs.0.clone(), id);
+    json!({"id": id, "pid": pid})
+}
+
+#[tauri::command]
+pub fn workbench_run_shell(
+    window: tauri::WebviewWindow,
+    library: tauri::State<'_, LocalFiles>,
+    jobs: tauri::State<'_, ToolJobs>,
+    root_id: String,
+    node: String,
+    script: String,
+) -> Result<Value, String> {
+    super::main_window(&window)?;
+    if script.trim().is_empty() || script.len() > 32768 || script.contains('\0') {
+        return Err("无效的命令".into());
+    }
+    let path = local_files::local_files_display_path(window, library, root_id, node)?;
+    if !std::path::Path::new(&path).is_dir() {
+        return Err("当前路径不是目录".into());
+    }
+    let map = jobs.0.lock().unwrap();
+    if map
+        .values()
+        .any(|job| job.shell_pid.is_some() && (!job.done || job.readers > 0))
+    {
+        return Err("已有一条目录命令正在执行".into());
+    }
+    #[cfg(unix)]
+    let mut command = {
+        use std::os::unix::process::CommandExt;
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", &script]).process_group(0);
+        command
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let mut command = Command::new("cmd.exe");
+        command
+            .args(["/D", "/S", "/C"])
+            .raw_arg(format!("\"{script}\""))
+            .creation_flags(0x08000200);
+        command
+    };
+    let child = command
+        .current_dir(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("无法启动 Shell：{error}"))?;
+    Ok(register_capture(child, &jobs, map, true))
 }
 
 #[cfg(test)]
@@ -402,6 +498,42 @@ mod tests {
         assert!(!jobs.active());
         assert!(jobs.0.lock().unwrap()[&1].process.is_none());
     }
+    #[cfg(unix)]
+    #[test]
+    fn stopping_shell_reaps_pipeline_children() {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let child = Command::new("/bin/sh")
+            .args(["-c", "{ printf ready; sleep 30; } | cat"])
+            .process_group(0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let id = child.id();
+        let jobs = super::ToolJobs::default();
+        let map = jobs.0.lock().unwrap();
+        super::register_capture(child, &jobs, map, true);
+        let start = std::time::Instant::now();
+        while jobs
+            .0
+            .lock()
+            .unwrap()
+            .values()
+            .all(|job| job.stdout != b"ready")
+        {
+            assert!(start.elapsed().as_secs() < 3);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(jobs.active());
+        super::stop_shell_tree(id).unwrap();
+        let start = std::time::Instant::now();
+        while jobs.busy() {
+            assert!(start.elapsed().as_secs() < 3);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn captured_process_streams_and_nonzero_exit_are_observable() {
         use super::{track_child, Job, ToolJobs};

@@ -5,17 +5,17 @@ import { useBrowserModifiedWidth } from "../hooks/useBrowserModifiedWidth";
 import { isMacPlatform, isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../lib/shortcuts";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { FileBrowserFileDetails } from "./FileBrowserFileDetails";
-import { browserTabAllows, type BrowserWorkspaceTab } from "../lib/local-files/browser-tabs";
+import { browserTabAnchor, browserTabAllows, type BrowserWorkspaceTab } from "../lib/local-files/browser-tabs";
 import { useCallback, useEffect, useLayoutEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Dispatch, type SetStateAction, type ReactNode, type CSSProperties, type DragEvent, type Ref } from "react";
 import { browserLocation, moveBrowserHistory, navigateBrowserPane, selectBrowserItems, updateBrowserLocation, type BrowserPaneState } from "../lib/local-files/browser-state";
 import { fileSegments, localFileLinkLabel, type FileNode, type FileRoot, type LocalFileFingerprint } from "../lib/local-files/file-model";
 import type { BrowserDirectoryProvider } from "../lib/local-files/browser-contract";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { ParentDirectoryButton } from "./ParentDirectoryButton";
+import { NotesContextMenu, type NotesMenuTarget } from "./NotesContextMenu";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { browserNavigationIndex, browserRowScroll, browserTypeahead, type BrowserTypeahead } from "../lib/local-files/browser-keyboard";
 import { FileBrowserLocations } from "./FileBrowserLocations";
-import type { NotesMenuTarget } from "./NotesContextMenu";
 import { FileBrowserContextMenu, type FileBrowserMenuAction } from "./FileBrowserContextMenu";
 import { browserFullPath, clampBrowserColumn, DEFAULT_BROWSER_COLUMNS, parseBrowserColumns, type BrowserColumn } from "../lib/local-files/browser-preferences";
 import { copyToClipboard } from "../lib/clipboard";
@@ -32,6 +32,7 @@ import { browserPreviewIndex, browserSelectionSummary, type BrowserPreviewNaviga
 const sizeText = (size: number) => size < 1024 ? `${size} B` : size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
 type Provider = BrowserDirectoryProvider;
 interface Props {
+  onShell?: (rootId: string, node: string) => void;
   revealNode?: string;
   row?: number;
   target?: boolean;
@@ -63,7 +64,7 @@ interface Props {
   canDrop: (parent: string, moving: boolean) => boolean;
   onDrop: (event: DragEvent, parent: string) => void;
 }
-export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCurrentChange, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode }: Props) {
+export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCurrentChange, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell }: Props) {
   const workspace = useFileBrowserHost();
   const { display, inherited, change: changeDisplay } = useBrowserDisplay(workspace.settings, side);
   const ROW = display.rowHeight;
@@ -393,6 +394,25 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
   const pieces = node ? node.split("/") : [];
   const parent = pieces.slice(0, -1).join("/");
   const canGoUp = Boolean(root && node && browserTabAllows(pane as BrowserWorkspaceTab, { rootId, node: parent }));
+  const fixedDirectory = browserTabAnchor(pane as BrowserWorkspaceTab);
+  const away = fixedDirectory && (fixedDirectory.missing || rootId !== fixedDirectory.rootId || node !== fixedDirectory.node);
+  const [rootMenu, setRootMenu] = useState<NotesMenuTarget | null>(null);
+  const chooseRoot = (id: string) => navigateChange(current => navigateBrowserPane(current, id, ""));
+  const paneTools = <>
+    <button type="button" className="btn-icon" aria-label="后退目录" title="后退目录" disabled={pane.index <= 0} onClick={() => { setQuery(""); onChange(current => moveBrowserHistory(current, -1)); }}><ToolbarIcon name="chevronLeft" /></button>
+    <button type="button" className="btn-icon" aria-label="前进目录" title="前进目录" disabled={pane.index >= pane.history.length - 1} onClick={() => { setQuery(""); onChange(current => moveBrowserHistory(current, 1)); }}><ToolbarIcon name="chevronRight" /></button>
+    <button type="button" className="btn-icon" aria-label="上级目录" title="上级目录" disabled={!node} onClick={() => navigate(parent)}><span aria-hidden="true">↑</span></button>
+    {compact && away && <button type="button" className="btn-icon" aria-label="返回固定目录" title={fixedDirectory.missing ? "固定目录已失效" : "返回固定目录（Alt+Home）"} disabled={fixedDirectory.missing} onClick={() => navigateChange(current => navigateBrowserPane(current, fixedDirectory.rootId, fixedDirectory.node))}><ToolbarIcon name="pageTop" /></button>}
+  </>;
+  const listingTools = <>
+    <button type="button" className="btn-icon" aria-label="文件列表展示" title="文件列表展示" onClick={() => setDisplaySettings(true)}><ToolbarIcon name="sliders" /></button>
+    <button type="button" className="btn-icon" aria-label="刷新目录" title="刷新目录" onClick={() => { onRefreshRoots(); setRefresh(value => value + 1); }}><ToolbarIcon name="refresh" /></button>{rowControl}
+  </>;
+  const rootsButton = <button type="button" className="btn-icon" aria-label="选择已授权目录" title="选择已授权目录" aria-haspopup="menu" aria-expanded={Boolean(rootMenu)} onClick={event => {
+    const trigger = event.currentTarget, rect = trigger.getBoundingClientRect();
+    setRootMenu(rootMenu ? null : { id: "granted-roots", title: "选择已授权目录", x: rect.left, y: rect.bottom, trigger });
+  }}><ToolbarIcon name="folder" /></button>;
+  const badge = <span className="file-browser-pane-badge">{side === 0 ? "左栏" : "右栏"} · {active ? "来源" : target === false ? "待选" : "目标"}</span>;
   const breadcrumbs = <nav className="file-browser-breadcrumb" aria-label="目录路径">
       <button type="button" disabled={!rootId} onClick={() => navigate("")}>{root?.name ?? "未选择目录"}</button>
       {pieces.map((part, index) => <button key={index} type="button" onClick={() => navigate(pieces.slice(0, index + 1).join("/"))}>{part}</button>)}
@@ -401,22 +421,22 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     {displaySettings && <FileBrowserDisplaySettings display={display} inherited={inherited} onChange={patch => { try { changeDisplay(patch); } catch (cause) { showMessage(`无法保存列表设置：${String(cause)}`, "error"); } }} onClose={() => setDisplaySettings(false)} />}
     {propertyNode !== null && <WorkspaceDialog title="属性" onClose={() => setPropertyNode(null)}><FileBrowserFileDetails rootId={rootId} node={propertyNode.id} directory={propertyNode.directory} provider={provider} /></WorkspaceDialog>}
     {!compact && tabBar}
-    <header className="file-browser-pane-tools">
-      <span className="file-browser-pane-badge">{side === 0 ? "左栏" : "右栏"} · {active ? "来源" : target === false ? "待选" : "目标"}</span>
-      <button type="button" className="btn-icon" aria-label="后退目录" title="后退目录" disabled={pane.index <= 0} onClick={() => { setQuery(""); onChange(current => moveBrowserHistory(current, -1)); }}><ToolbarIcon name="chevronLeft" /></button>
-      <button type="button" className="btn-icon" aria-label="前进目录" title="前进目录" disabled={pane.index >= pane.history.length - 1} onClick={() => { setQuery(""); onChange(current => moveBrowserHistory(current, 1)); }}><ToolbarIcon name="chevronRight" /></button>
-      <button type="button" className="btn-icon" aria-label="上级目录" title="上级目录" disabled={!node} onClick={() => navigate(pieces.slice(0, -1).join("/"))}><span aria-hidden="true">↑</span></button>
-      <select aria-label="选择授权目录" value={rootId} onChange={event => { const id = event.target.value; navigateChange(current => navigateBrowserPane(current, id, "")); }}>
+    {!compact && <header className="file-browser-pane-tools">
+      {badge}{paneTools}
+      <select aria-label="选择授权目录" value={rootId} onChange={event => chooseRoot(event.target.value)}>
         {!rootId && <option value="">选择目录</option>}
         {rootId && !root && <option value={rootId}>目录授权待恢复</option>}
         {roots.map(item => <option key={item.id} value={item.id}>{item.name}{item.transient ? "（本次授权）" : ""}</option>)}
       </select>
       <button type="button" className="btn-icon" aria-label="添加授权目录" title="添加授权目录" onClick={onChoose}><ToolbarIcon name="folder" /></button>
-      <button type="button" className="btn-icon" aria-label="文件列表展示" title="文件列表展示" onClick={() => setDisplaySettings(true)}><ToolbarIcon name="sliders" /></button>
-      <button type="button" className="btn-icon" aria-label="刷新目录" title="刷新目录" onClick={() => { onRefreshRoots(); setRefresh(value => value + 1); }}><ToolbarIcon name="refresh" /></button>{rowControl}
-    </header>
+      {listingTools}
+    </header>}
+    {compact && visible && rootMenu && <NotesContextMenu ignoreTrigger label="选择已授权目录" target={rootMenu} close={() => setRootMenu(null)} actions={[
+      { label: "添加授权目录", run: onChoose },
+      ...roots.map(item => ({ label: item.name + (item.transient ? "（本次授权）" : ""), checked: item.id === rootId, separator: item === roots[0], run: () => chooseRoot(item.id) })),
+    ]} />}
     {!compact && breadcrumbs}
-    <FileBrowserLocations breadcrumbs={compact ? breadcrumbs : undefined} filter={compact ? { value: query, onChange: value => { setQuery(value); setScroll(0); onChange(current => updateBrowserLocation(current, { scrollTop: 0, selected: [] })); } } : undefined} pane={pane} roots={roots} visible={visible} provider={provider} onError={setError} onNavigate={(id, path) => { navigateChange(current => navigateBrowserPane(current, id, path)); }} onHistory={index => { navigateChange(current => ({ ...current, index })); }} />
+    <FileBrowserLocations compact={compact} leading={compact ? <>{badge}{paneTools}</> : undefined} trailing={compact ? <>{rootsButton}{listingTools}{onShell && <button type="button" className="btn-icon" aria-label="在当前目录执行命令" title="在当前目录执行命令（!）" disabled={!root} onClick={() => onShell(rootId, node)}><ToolbarIcon name="commandPrompt" /></button>}</> : undefined} breadcrumbs={compact ? breadcrumbs : undefined} filter={compact ? { value: query, onChange: value => { setQuery(value); setScroll(0); onChange(current => updateBrowserLocation(current, { scrollTop: 0, selected: [] })); } } : undefined} pane={pane} roots={roots} visible={visible} provider={provider} onError={setError} onNavigate={(id, path) => { navigateChange(current => navigateBrowserPane(current, id, path)); }} onHistory={index => { navigateChange(current => ({ ...current, index })); }} />
     {!compact && <div className="file-browser-options">
       {!compact && <input type="search" aria-label="过滤文件名称" placeholder="过滤名称" value={query} onKeyDown={event => { if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); setQuery(""); } }} onChange={event => { setQuery(event.target.value); setScroll(0); onChange(current => updateBrowserLocation(current, { scrollTop: 0, selected: [] })); }} />}
       <select aria-label="文件排序" title="大小/时间在完整目录中排序，会读取文件属性" value={pane.sort} onChange={event => { const sort = event.target.value as BrowserPaneState["sort"]; onChange(current => ({ ...updateBrowserLocation(current, { scrollTop: 0 }), sort })); }}><option value="name">名称 ↑</option><option value="name-desc">名称 ↓</option><option value="type">类型</option><option value="size">大小 ↑</option><option value="size-desc">大小 ↓</option><option value="modified">修改时间 ↑</option><option value="modified-desc">修改时间 ↓</option></select>

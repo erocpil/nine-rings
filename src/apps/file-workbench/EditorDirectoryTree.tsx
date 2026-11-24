@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { FileEntryIcon } from "../../components/FileEntryIcon";
 import { NotesContextMenu, type NotesMenuTarget } from "../../components/NotesContextMenu";
@@ -41,12 +42,13 @@ function readExtents(settings: BrowserSettingsStore) {
   return result;
 }
 
-export function EditorDirectoryTree({ active, locating, settings, selection, directoryPath, reveal, onOpen, onShowBrowser }: {
+export function EditorDirectoryTree({ active, locating, settings, selection, directoryPath, reveal, headingActions, onOpen, onShowBrowser }: {
   active: boolean;
   locating: boolean;
   settings: BrowserSettingsStore;
   selection?: TreeLocation;
   directoryPath?: string;
+  headingActions?: HTMLElement | null;
   reveal?: TreeLocation & { request: number };
   onOpen(rootId: string, node: FileNode, replace?: boolean): Promise<void>;
   onShowBrowser(): void;
@@ -54,6 +56,8 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
   const [roots, setRoots] = useState<FileRoot[]>([]);
   const [ready, setReady] = useState(false);
   const [rootRefresh, setRootRefresh] = useState(0);
+  const expandRequest = useRef<AbortController>();
+  const [expanding, setExpanding] = useState(false);
   const [expanded, setExpanded] = useState(() => readExpanded(settings));
   const [extents] = useState(() => readExtents(settings));
   const unfilteredPages = useState<Record<string, ListedFilePage>>({});
@@ -110,6 +114,7 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
     pendingReads.set(key, request);
     return request;
   }, [listingKey, pendingReads, readPage]);
+  useEffect(() => () => expandRequest.current?.abort(), [active, filter, showHidden]);
   const latestPages = useRef(pages);
   latestPages.current = pages;
 
@@ -304,6 +309,63 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
     if (revealTarget.focus) row.focus({ preventScroll: true });
   }, [active, locating, revealTarget]);
 
+  const setVisibleExpansion = (next: Set<string>) => {
+    expandRequest.current?.abort();
+    setBrowsing(undefined);
+    setRevealTarget(undefined);
+    setExpanded(next);
+  };
+  const expandAll = async () => {
+    if (expandRequest.current && !expandRequest.current.signal.aborted) {
+      expandRequest.current.abort();
+      return;
+    }
+    const operation = new AbortController();
+    expandRequest.current = operation;
+    setExpanding(true);
+    setBrowsing(undefined);
+    setError("");
+    const visited: Record<string, ListedFilePage> = {};
+    const queue = roots.map(root => ({ rootId: root.id, node: "" }));
+    // Avoid scanning an unbounded filesystem from a single toolbar action.
+    let remainingPages = 300;
+    try {
+      for (let index = 0; index < queue.length && remainingPages > 0; index++) {
+        const { rootId, node } = queue[index];
+        const key = directoryKey(rootId, node);
+        let offset: number | null = 0;
+        let nodes: FileNode[] = [];
+        while (offset !== null && remainingPages > 0) {
+          operation.signal.throwIfAborted();
+          const page = await readTreePage(rootId, node, offset);
+          operation.signal.throwIfAborted();
+          remainingPages--;
+          nodes = appendLocalFileNodes(nodes, page.nodes);
+          visited[key] = { ...page, nodes };
+          offset = page.next;
+        }
+        for (const child of nodes) if (child.directory && !child.link) queue.push({ rootId, node: child.id });
+      }
+      setPages(current => ({ ...current, ...visited }));
+      setExpanded(new Set(Object.keys(visited)));
+      if (!remainingPages) showMessage("已展开可读取的目录，可继续逐个展开其余目录。");
+    } catch (cause) {
+      if (!operation.signal.aborted) setError(String(cause));
+    } finally {
+      if (expandRequest.current === operation) {
+        expandRequest.current = undefined;
+        setExpanding(false);
+      }
+    }
+  };
+  const collapseOthers = () => {
+    const path = (browsed ?? directory)?.node;
+    const rootId = (browsed ?? directory)?.rootId;
+    if (rootId && path !== undefined) {
+      const segments = path ? path.split("/") : [];
+      setVisibleExpansion(new Set(["", ...segments.map((_, index) => segments.slice(0, index + 1).join("/"))].map(node => directoryKey(rootId, node))));
+    }
+  };
   const toggle = (key: string) => setExpanded(previous => {
     const next = new Set(previous);
     if (!next.delete(key)) next.add(key);
@@ -432,8 +494,17 @@ export function EditorDirectoryTree({ active, locating, settings, selection, dir
     const trigger = event.target instanceof HTMLElement && event.target.closest<HTMLElement>("button, input");
     openMenu(trigger || event.currentTarget, undefined, { x: event.clientX, y: event.clientY });
   }}>
+    {headingActions && createPortal(<>
+      <button type="button" className="btn-icon" aria-label={expanding ? "停止展开目录" : !browsed && expanded.size ? "折叠所有目录" : "展开所有目录"}
+        title={expanding ? "停止展开目录" : !browsed && expanded.size ? "折叠所有目录" : "展开所有目录"} disabled={!roots.length || Boolean(browsed)}
+        onClick={() => { if (!expanding && !browsed && expanded.size) setVisibleExpansion(new Set()); else void expandAll(); }}>
+        <ToolbarIcon name={!browsed && expanded.size ? "chevronLeft" : "chevronDown"} />
+      </button>
+      <button type="button" className="btn-icon" aria-label="折叠其它目录" title="折叠其它目录，保留当前路径" disabled={!directory}
+        onClick={collapseOthers}><ToolbarIcon name="folderKeep" /></button>
+    </>, headingActions)}
     <div className="workbench-tree-toolbar">
-      <input type="search" aria-label={browsed ? "过滤此目录" : "过滤文件树名称"} placeholder={browsed ? "过滤此目录" : "过滤文件树"} value={query} onChange={event => changeQuery(event.target.value)} />
+      <input type="search" aria-label={browsed ? "过滤此目录" : "过滤文件树名称"} placeholder={browsed ? "过滤此目录" : "过滤文件树"} value={query} onChange={event => changeQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); changeQuery(""); } }} />
       <button type="button" className="btn-icon" aria-label="刷新文件树" title="刷新文件树" onClick={refreshTree}><ToolbarIcon name="refresh" /></button>
       <button type="button" className="btn-icon workbench-tree-scope" aria-label={directoryAction}
         aria-pressed={Boolean(browsed)} aria-controls={listId}

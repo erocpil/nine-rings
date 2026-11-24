@@ -4,6 +4,8 @@ export const APP_CHANGELOG = [
     date: "2026-11-24",
     title: "File Workbench 用户手册与磁盘变更提醒",
     changes: [
+      "File Workbench 合并双栏地址与目录工具，新增授权目录菜单、界面字体和字号，以及可最小化的当前目录命令弹层。",
+      "File Workbench Editor 文件树标题与文档标题等高，支持批量展开和折叠目录；侧栏滚动条在悬停时显示，文件标签栏可按访问历史前进或后退。",
       "File Workbench Editor 的标签和标题共用可复制的文档属性卡；标签宽度可填写，文件树支持 Command 单击替换当前标签。",
       "File Workbench 接入 Nine Rings 的七种非经典界面风格，独立选择浅色或深色，并支持宽幅、标准、窄幅正文。",
       "File Workbench Editor 的默认停靠位置改在编辑器设置中调整，面板仍可通过拖拽或右键单独移动。",

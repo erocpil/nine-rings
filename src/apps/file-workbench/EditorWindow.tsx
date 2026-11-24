@@ -47,6 +47,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
   const [link, setLink] = useState<{ id: string; request: LinkRequest }>();
   const [current, setCurrent] = useState<string | null>(null), [error, setError] = useState("");
   const properties = useWorkbenchFileProperties();
+  const [treeHeadingActions, setTreeHeadingActions] = useState<HTMLSpanElement | null>(null);
   const propertyTarget = properties.target;
   const propertyFile = state.files.find(file => file.id === propertyTarget?.id);
   const closeProperties = properties.close;
@@ -58,6 +59,9 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
   const container = useRef<HTMLDivElement>(null);
   const closing = useRef<{ token: number; ids: string[]; index: number; discardUntitled: string[] } | null>(null);
   const tabClosing = useRef<{ id: string; cancel: () => void } | null>(null);
+  const [tabVisits, setTabVisits] = useState<{ keys: string[]; cursor: number }>({ keys: [], cursor: -1 });
+  const [visitPending, setVisitPending] = useState(false);
+  const visitRequest = useRef<{ key: string; cursor: number; from: string | null }>();
   const [replacingTab, setReplacingTab] = useState<string | null>(null);
   const settings = host.workspace.settings;
   const [treeLayout, setTreeLayout] = useState<{ visible: boolean; width: number; side: DockSide }>(() => {
@@ -237,8 +241,53 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
   // Each backend close token starts one sequential leave transaction.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.closing?.token, port]);
+  useLayoutEffect(() => {
+    const open = new Set(state.files.map(editorSessionKey));
+    const active = state.files.find(file => file.id === state.current);
+    const key = active && editorSessionKey(active);
+    const request = visitRequest.current;
+    const confirmed = request?.key === key ? request : undefined;
+    if (request && (confirmed || !open.has(request.key) || request.from !== state.current)) {
+      visitRequest.current = undefined;
+      setVisitPending(false);
+    }
+    setTabVisits(previous => {
+      const cursor = confirmed?.cursor ?? previous.cursor;
+      const keys: string[] = [];
+      let retainedCursor = -1;
+      previous.keys.forEach((entry, index) => {
+        if (!open.has(entry)) return;
+        if (keys[keys.length - 1] !== entry) keys.push(entry);
+        if (index <= cursor) retainedCursor = keys.length - 1;
+      });
+      if (!key || (previous.keys[cursor] === key && keys[retainedCursor] === key)) {
+        return keys.length === previous.keys.length && retainedCursor === previous.cursor ? previous : { keys, cursor: retainedCursor };
+      }
+      const next = [...keys.slice(0, retainedCursor + 1), key].slice(-64);
+      return { keys: next, cursor: next.length - 1 };
+    });
+  }, [state]);
+  const tabVisit = (delta: -1 | 1) => {
+    const key = tabVisits.keys[tabVisits.cursor + delta];
+    return state.files.find(file => editorSessionKey(file) === key);
+  };
+  const navigateTabVisit = (delta: -1 | 1) => {
+    const file = tabVisit(delta);
+    if (!file || visitRequest.current || closing.current || tabClosing.current || state.closing) return;
+    const request = { key: editorSessionKey(file), cursor: tabVisits.cursor + delta, from: state.current };
+    visitRequest.current = request;
+    setVisitPending(true);
+    closeProperties();
+    void port.select(file.id).catch(cause => {
+      if (visitRequest.current === request) {
+        visitRequest.current = undefined;
+        setVisitPending(false);
+      }
+      report(cause);
+    });
+  };
   const select = (id: string) => {
-    if (closing.current || tabClosing.current) return;
+    if (closing.current || tabClosing.current || visitRequest.current) return;
     closeProperties();
     // The native state publishes selection only after saving the session.
     void port.select(id).catch(report);
@@ -338,6 +387,27 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
     setTreeLayout(layout => ({ ...layout, visible }));
   };
   const treeBehindTab = Boolean(dockedTreeHost && savedTreeGroup?.active !== "files");
+  useEffect(() => {
+    const scope = body.current;
+    if (!scope || !treeLayout.visible) return;
+    let observed: HTMLElement | undefined;
+    const update = () => {
+      const title = Array.from(scope.querySelectorAll<HTMLElement>(".local-file-titlebar, .note-title-row"))
+        .find(element => element.getClientRects().length > 0);
+      if (title !== observed) {
+        resize.disconnect();
+        if (title) resize.observe(title);
+        observed = title;
+      }
+      const height = title?.getBoundingClientRect().height;
+      if (height) scope.style.setProperty("--workbench-document-title-height", `${height}px`);
+    };
+    const resize = new ResizeObserver(update);
+    const mutation = new MutationObserver(update);
+    mutation.observe(scope, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
+    update();
+    return () => { resize.disconnect(); mutation.disconnect(); };
+  }, [current, treeLayout.visible]);
   const openTreeFile = async (rootId: string, node: FileNode, replace = false) => {
     if (closing.current || tabClosing.current || !port.openTreeFile) return;
     if (replace && activeFile) {
@@ -382,6 +452,12 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
       <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title="显示或隐藏文件树" data-tooltip-always="true" aria-expanded={treeLayout.visible && !treeBehindTab} aria-controls="workbench-editor-tree" onClick={() => showTree(!treeLayout.visible || treeBehindTab)}><ToolbarIcon name="folder" /></button>
       <EditorFileTabs files={state.files} current={current} dirty={dirty} changed={pendingDiskChanges} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report}
         onHoverProperties={properties.hover} onLeaveProperties={properties.leave} onDismissProperties={properties.dismissHover} onOpenProperties={properties.toggle} />
+      <div className="workbench-tab-history" role="group" aria-label="最近访问的文件">
+        <button type="button" className="btn-icon" aria-label="上一个访问的文件" title={tabVisit(-1)?.file.node.name || "上一个访问的文件"}
+          disabled={!tabVisit(-1) || visitPending || Boolean(state.closing)} onClick={() => navigateTabVisit(-1)}><ToolbarIcon name="chevronLeft" /></button>
+        <button type="button" className="btn-icon" aria-label="下一个访问的文件" title={tabVisit(1)?.file.node.name || "下一个访问的文件"}
+          disabled={!tabVisit(1) || visitPending || Boolean(state.closing)} onClick={() => navigateTabVisit(1)}><ToolbarIcon name="chevronRight" /></button>
+      </div>
     </div>
     {propertyTarget && propertyFile && <WorkbenchFileProperties key={propertyTarget.id} target={propertyTarget} info={properties.info} title={propertyFile.file.node.name}
       close={closeProperties} leave={properties.leave} keep={properties.cancelTimer} hold={properties.hold} />}
@@ -405,9 +481,10 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
             if (!button || button.matches(".document-panel-title")) openTreeDockMenu.current?.(event.nativeEvent, event.currentTarget.querySelector(".document-panel-title") ?? event.currentTarget);
           }}>
           <button type="button" className="document-panel-title" aria-label="收起文件树" title={mobile ? "收起文件树" : "点击收起，拖动或右键调整停靠位置"} onClick={closeTree}><strong>文件树</strong></button>
+          <span className="workbench-tree-heading-actions" ref={setTreeHeadingActions} />
           <button type="button" className="btn-icon" aria-label="在文件树中显示当前文件" title="在文件树中显示当前文件" disabled={!activeFile || activeFile.file.untitled} onClick={() => { void revealInTree().catch(report); }}><ToolbarIcon name="focus" /></button>
         </div>
-        <EditorDirectoryTree active={treeLayout.visible} locating={!treeBehindTab} settings={settings} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
+        <EditorDirectoryTree headingActions={treeHeadingActions} active={treeLayout.visible} locating={!treeBehindTab} settings={settings} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
       </aside>, treeContent)}
       {treeLayout.visible && !dockedTreeHost && <div className="workbench-tree-divider" role="separator" aria-label="文件树宽度" aria-orientation="vertical"
         aria-valuemin={168} aria-valuemax={520} aria-valuenow={treeLayout.width} tabIndex={0}

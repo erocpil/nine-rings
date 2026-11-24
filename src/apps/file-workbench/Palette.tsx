@@ -8,7 +8,14 @@ import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspa
 const appearanceEvent = "file-workbench:palette";
 const colorOptions = [{ value: "light", label: "浅色" }, { value: "dark", label: "深色" }] as const;
 const widthOptions = [{ value: "wide", label: "宽幅" }, { value: "standard", label: "标准" }, { value: "narrow", label: "窄幅" }] as const;
-const keys = { style: "interface-style", color: "interface-color-mode", width: "text-width" } as const;
+const fontOptions = [
+  { value: "system", label: "系统默认", family: 'system-ui, sans-serif' },
+  { value: "sans", label: "无衬线", family: 'Arial, "Noto Sans CJK SC", sans-serif' },
+  { value: "serif", label: "衬线", family: 'Georgia, "Noto Serif CJK SC", serif' },
+  { value: "mono", label: "等宽", family: 'ui-monospace, "Cascadia Mono", monospace' },
+] as const;
+const sizeOptions = [12, 13, 14, 15, 16, 17, 18, 19, 20].map(size => ({ value: String(size), label: `${size} px` }));
+const keys = { font: "interface-font", size: "interface-font-size", style: "interface-style", color: "interface-color-mode", width: "text-width" } as const;
 
 function subscribeAppearance(notify: () => void) {
   window.addEventListener(appearanceEvent, notify);
@@ -40,11 +47,17 @@ function useWorkbenchAppearanceSetting(settings: BrowserSettingsStore) {
     const value = readSetting(settings, keys.width);
     return value === "standard" || value === "narrow" ? value : "wide";
   });
-  return { style, color, width };
+  const font = useSyncExternalStore(subscribeAppearance, () =>
+    fontOptions.find(option => option.value === readSetting(settings, keys.font)) ?? fontOptions[0],
+  );
+  const size = useSyncExternalStore(subscribeAppearance, () =>
+    sizeOptions.find(option => option.value === readSetting(settings, keys.size))?.value ?? "14",
+  );
+  return { style, color, width, font, size };
 }
 
 export function useWorkbenchAppearance(settings: BrowserSettingsStore) {
-  const { style, color, width } = useWorkbenchAppearanceSetting(settings);
+  const { style, color, width, font, size } = useWorkbenchAppearanceSetting(settings);
   useLayoutEffect(() => {
     document.documentElement.dataset.workbenchPalette = style === "classic" ? color : style;
     applyInterfaceAppearance({ interface_style: style, interface_color_mode: color, theme: color });
@@ -52,16 +65,22 @@ export function useWorkbenchAppearance(settings: BrowserSettingsStore) {
   useLayoutEffect(() => {
     document.documentElement.dataset.textWidth = width;
   }, [width]);
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty("--workbench-ui-font", font.family);
+    document.documentElement.style.setProperty("--workbench-ui-font-size", `${size}px`);
+  }, [font, size]);
 }
 
 export function WorkbenchAppearanceFields({ settings, onError }: {
   settings: BrowserSettingsStore;
   onError: (message: string) => void;
 }) {
-  const { style, color, width } = useWorkbenchAppearanceSetting(settings);
+  const { style, color, width, font, size } = useWorkbenchAppearanceSetting(settings);
   const fields = [
     { key: keys.style, label: "界面风格", description: "应用于 File Workbench 的浏览、编辑和手册窗口。", value: style, options: INTERFACE_STYLES },
     { key: keys.color, label: "配色", description: "为当前风格选择浅色或深色。", value: color, options: colorOptions },
+    { key: keys.font, label: "界面字体", description: "应用于界面文字。正文使用编辑器排版设置。", value: font.value, options: fontOptions },
+    { key: keys.size, label: "界面字号", description: "调整菜单、标签和界面说明的文字大小。", value: size, options: sizeOptions },
     { key: keys.width, label: "文本宽度", description: "调整桌面编辑器与 Markdown 预览的正文宽度。", value: width, options: widthOptions },
   ];
   return <>{fields.map(field =>

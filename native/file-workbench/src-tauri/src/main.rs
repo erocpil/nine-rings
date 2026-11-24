@@ -344,6 +344,7 @@ fn main() {
             workbench_ready,
             workbench_toggle_maximize,
             tools::workbench_run_tool,
+            tools::workbench_run_shell,
             tools::workbench_tool_status,
             tools::workbench_stop_tool,
             workbench_set_view_menu,

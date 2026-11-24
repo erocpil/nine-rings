@@ -330,3 +330,7 @@
 .file-browser-zip button { max-width: 100%; overflow-wrap: anywhere; text-align: start; }
 .file-browser-zip .file-browser-plan-items { max-height: 28dvh; }
 .file-browser-zip pre { max-height: 28dvh; overflow: auto; padding: 8px; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.file-browser-path[data-merged] { align-items: center; flex-wrap: wrap; }
+.file-browser-path[data-merged] .file-browser-address { flex-basis: 74px; }
+.file-browser-path[data-merged] .file-browser-pane-badge { min-width: 0; }

@@ -7,8 +7,8 @@ import type { FileRoot } from "../lib/local-files/service";
 import { NotesContextMenu, type NotesMenuTarget } from "./NotesContextMenu";
 
 type Action = BrowserTabAction;
-export function FileBrowserTabs({ group, roots, side, targetFull, onSelect, onAdd, onAction, onReorder, onTransfer }: {
-  group: BrowserTabGroup; roots: FileRoot[]; side: 0 | 1; targetFull: boolean;
+export function FileBrowserTabs({ compact, group, roots, side, targetFull, onSelect, onAdd, onAction, onReorder, onTransfer }: {
+  compact?: boolean; group: BrowserTabGroup; roots: FileRoot[]; side: 0 | 1; targetFull: boolean;
   onSelect: (index: number, close?: boolean, confirmedPinned?: boolean) => void; onAdd: () => void;
   onAction: (id: string, action: Action, confirmedPinned?: boolean) => void; onReorder: (id: string, targetId: string) => void;
   onTransfer: (id: string, copy: boolean) => void;
@@ -58,8 +58,8 @@ export function FileBrowserTabs({ group, roots, side, targetFull, onSelect, onAd
             if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
             event.preventDefault(); event.stopPropagation(); const count = group.tabs.length;
             onSelect(event.key === "Home" ? 0 : event.key === "End" ? count - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + count) % count);
-          }} onClick={event => { if (suppressClick.current) { event.preventDefault(); event.stopPropagation(); suppressClick.current = false; return; } onSelect(index); }}>{tab.pinned && <span aria-label="固定">◆ </span>}{label}{away && <span aria-label={anchor?.missing ? "固定目录已失效" : "已离开固定目录"}> ·</span>}</button>
-        {tab.pinned && anchor && away && <button type="button" aria-label="返回固定目录" title={anchor.missing ? "固定目录已失效，请重新固定有效目录" : "返回固定目录（Alt+Home）"} disabled={anchor.missing} onClick={() => onAction(tab.tabId, "home")}><ToolbarIcon name="pageTop" /></button>}
+          }} onClick={event => { if (suppressClick.current) { event.preventDefault(); event.stopPropagation(); suppressClick.current = false; return; } onSelect(index); }}>{!compact && tab.pinned && <span aria-label="固定">◆ </span>}{label}{away && <span aria-label={anchor?.missing ? "固定目录已失效" : "已离开固定目录"}> ·</span>}</button>
+        {!compact && tab.pinned && anchor && away && <button type="button" aria-label="返回固定目录" title={anchor.missing ? "固定目录已失效，请重新固定有效目录" : "返回固定目录（Alt+Home）"} disabled={anchor.missing} onClick={() => onAction(tab.tabId, "home")}><ToolbarIcon name="pageTop" /></button>}
       </div>;
     })}
     <button type="button" aria-label="新建目录标签" title="新建目录标签" disabled={group.tabs.length >= MAX_BROWSER_TABS}
@@ -71,7 +71,7 @@ export function FileBrowserTabs({ group, roots, side, targetFull, onSelect, onAd
     {menu && tab && <NotesContextMenu label="目录标签菜单" target={menu} close={() => setMenu(null)} actions={[
       { label: tab.pinned ? "取消固定标签" : "固定标签", run: () => onAction(tab.tabId, "pin") },
       ...(tab.pinned ? [
-        { label: "返回固定目录", disabled: !browserTabAnchor(tab) || browserTabAnchor(tab)?.missing, run: () => onAction(tab.tabId, "home") },
+        ...(!compact ? [{ label: "返回固定目录", disabled: !browserTabAnchor(tab) || browserTabAnchor(tab)?.missing, run: () => onAction(tab.tabId, "home") }] : []),
         { label: "限制在固定目录内", checked: tab.restrictToAnchor === true, disabled: !browserTabAnchor(tab) || browserTabAnchor(tab)?.missing, run: () => onAction(tab.tabId, "limit") },
         { label: "切换到此标签时返回固定目录", checked: tab.returnToAnchor === true, disabled: !browserTabAnchor(tab) || browserTabAnchor(tab)?.missing, run: () => onAction(tab.tabId, "auto-home") },
       ] : []),
