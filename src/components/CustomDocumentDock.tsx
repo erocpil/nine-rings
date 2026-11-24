@@ -10,13 +10,15 @@ import {
   moveDockPanel,
   type DocumentDockLayout,
   type DockPanel,
-  visibleDockGroups,
+  type visibleDockGroups,
 } from "../lib/document-dock-layout";
 import type { DesktopDocumentPanelController } from "../hooks/useDesktopDocumentPanels";
 
 interface Props {
   controller: DesktopDocumentPanelController;
   layout: DocumentDockLayout;
+  groups: ReturnType<typeof visibleDockGroups>;
+  showReset: boolean;
   panels: Record<DockPanel, ReactNode>;
   labels: Record<DockPanel, string>;
   hint(panel: DockPanel): string | undefined;
@@ -25,11 +27,12 @@ interface Props {
 export function CustomDocumentDock({
   controller,
   layout,
+  groups,
+  showReset,
   panels,
   labels,
   hint,
 }: Props) {
-  const groups = visibleDockGroups(layout, (panel) => Boolean(panels[panel]));
   const visibleWeight = groups.reduce(
     (total, group) => total + group.weight,
     0,
@@ -253,13 +256,13 @@ export function CustomDocumentDock({
           </Fragment>
         );
       })}
-      <button
+      {showReset && <button
         className="document-dock-reset"
         type="button"
         onClick={() => controller.changeDock(() => undefined)}
       >
         恢复默认面板布局
-      </button>
+      </button>}
     </div>
   );
 }

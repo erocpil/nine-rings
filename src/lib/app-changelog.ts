@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-11-24",
     title: "File Workbench 用户手册与磁盘变更提醒",
     changes: [
+      "两款编辑器的可用阅读面板可单独拖到正文左侧或右侧，支持边缘预览和右键移动。File Workbench 的文件树标题行中，点击「文件树」文字可收起，拖动空白处可换边。",
       "点选目录中已可见的标题时，保留列表的滚动位置。",
       "File Workbench Editor 打开文件树或切换标签时自动定位当前文件。标题和过滤框固定，可拖动文件树单独停靠到左侧或右侧。",
       "File Workbench Editor 关闭当前标签后回到上一份查看过且仍打开的文件，Markdown 表格可手动调整并保存列宽。",

@@ -12,7 +12,7 @@ export function DocumentPanelTitle({
       aria-label={collapseLabel ?? `收起固定${label}`} title={collapseLabel ?? `收起固定${label}`} onClick={onCollapse}>
       {label}
     </button>
-  ) : <span>{label}</span>;
+  ) : <span className="document-panel-title">{label}</span>;
 }
 export function OutlinePanelTitle(props: { pinned: boolean; onCollapse: () => void; collapseLabel?: string }) {
   return <DocumentPanelTitle {...props} label="目录" />;

@@ -21,10 +21,10 @@ import { EDITOR_SETTINGS_EVENT, readWorkbenchEditorSettings } from "./editor-set
 import { EditorDirectoryTree, type TreeLocation } from "./EditorDirectoryTree";
 import type { FileNode } from "../../lib/local-files/file-model";
 import { localFileService } from "../../lib/local-files/service";
-import { DocumentDockFileTreeContext, type FileTreeSide } from "../../components/DocumentDockFileTree";
+import { DocumentDockFileTreeContext } from "../../components/DocumentDockFileTree";
 import { useDocumentWorkspace } from "../../hooks/useDocumentWorkspace";
 import { saveDocumentDock } from "../../lib/document-workspace-layout";
-import { openDockPanel, type DockDrop } from "../../lib/document-dock-layout";
+import { openDockPanel, type DockDrop, type DockSide } from "../../lib/document-dock-layout";
 const BufferView = lazy(() => import("./BufferSourceView").then(module => ({ default: module.BufferSourceView })));
 const SourceView = lazy(() => import("./SourceView").then(module => ({ default: module.WorkbenchSourceView })));
 const treeLayoutKey = "editor-tree-layout";
@@ -51,7 +51,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
   const closing = useRef<{ token: number; ids: string[]; index: number; discardUntitled: string[] } | null>(null);
   const tabClosing = useRef<{ id: string; cancel: () => void } | null>(null);
   const settings = host.workspace.settings;
-  const [treeLayout, setTreeLayout] = useState<{ visible: boolean; width: number; side: FileTreeSide }>(() => {
+  const [treeLayout, setTreeLayout] = useState<{ visible: boolean; width: number; side: DockSide }>(() => {
     try {
       const value = JSON.parse(settings.getItem(treeLayoutKey) ?? "null");
       if (value && typeof value.width === "number" && Number.isFinite(value.width)) return { visible: value.visible === true, width: treeWidth(value.width), side: value.side === "right" ? "right" : "left" };
@@ -78,7 +78,7 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
     beginTreeDockDrag.current = begin;
     openTreeDockMenu.current = openMenu;
   }, []);
-  const moveStandalone = useCallback((side: FileTreeSide) => setTreeLayout(layout => ({ ...layout, side })), []);
+  const moveStandalone = useCallback((side: DockSide) => setTreeLayout(layout => ({ ...layout, side })), []);
   const fileTreeDock = useMemo(() => ({
     visible: treeLayout.visible,
     scope: body,
@@ -351,10 +351,6 @@ export function WorkbenchEditorWindow({ host, port = editorWindowPort }: { host:
       <EditorFileTabs files={state.files} current={current} dirty={dirty} changed={pendingDiskChanges} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report} />
     </div>
     <div ref={body} className="workbench-editor-body" data-tree-drawer={mobile || undefined} data-file-tree-side={treeLayout.side} style={{ "--workbench-tree-width": `${treeLayout.width}px` } as CSSProperties}>
-      {!mobile && treeLayout.visible && <>
-        <div className="workbench-tree-edge" data-tree-drop-side="left" aria-hidden="true">左侧</div>
-        <div className="workbench-tree-edge" data-tree-drop-side="right" aria-hidden="true">右侧</div>
-      </>}
       <div ref={standaloneTreeHost} className="workbench-editor-tree" data-dock-target="files" data-dock-drop={treeDropTarget}
         hidden={!treeLayout.visible || Boolean(dockedTreeHost)} />
       {createPortal(<aside id="workbench-editor-tree" className="workbench-tree-panel" aria-label="文件树"

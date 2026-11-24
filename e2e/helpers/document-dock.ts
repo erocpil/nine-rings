@@ -100,3 +100,23 @@ export async function dragDockPanel(
   await page.mouse.up();
   await expect(preview).toHaveCount(0);
 }
+
+export async function dragDockPanelToSide(page: Page, source: Locator, side: "left" | "right", cancel = false) {
+  await expect(source).toBeVisible();
+  const from = (await source.boundingBox())!;
+  const x = from.x + from.width / 2;
+  const y = from.y + from.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 15);
+  const edge = page.locator(`[data-dock-side-target="${side}"]:visible`);
+  await expect(edge).toBeVisible();
+  const bounds = (await edge.boundingBox())!;
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { steps: 12 });
+  const preview = page.locator(".document-dock-drop-preview");
+  await expect(preview).toHaveAttribute("data-placement", side);
+  await expect(preview.locator("[data-selected]")).toHaveText(side === "left" ? "停靠到左侧" : "停靠到右侧");
+  if (cancel) await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(preview).toHaveCount(0);
+}

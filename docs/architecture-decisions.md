@@ -9,6 +9,16 @@
 - [手机右侧导航与应用设置的手势职责](decisions/004-mobile-edge-navigation.md)
 - [磁盘 Markdown 跨文件内容嵌入（设计稿）](planning/markdown-transclusion.md)
 
+## 2026-11-24：共享编辑器面板左右停靠
+
+目录、书签和同词匹配原本共用一个固定位置。File Workbench 的独立文件树可以换边，但组内的目录和书签无法各自选择一侧。
+
+在共享停靠组中保存可选的左右位置，沿用原来的标签、排序和闭合状态。旧布局仍随默认停靠侧，单独放置的组记录目标侧。拖向正文边缘时显示预览，拖向现有面板时继续使用其上下位置或标签区。Workbench 现有的独立文件树保留自身宽度，合并时采用目标面板的所在侧。
+
+曾考虑让两侧独立保存整套面板列表，或引入可任意嵌套的分割树。可选侧别复用现有的面板唯一性检查，以及跨源码、渲染、窗口的布局恢复。双侧同时显示时限制侧栏占宽，以正文宽度、标题分隔线、面板可见性和重启后的分组作为回归观测项。窄窗口沿用抽屉。
+
+交互设计参考了边缘停靠预览、双侧视图和标题右键移动。 [Source Insight](https://www.sourceinsight.com/doc/v4/userguide/Manual/Window_Tour/Docking_Panel_Windows.htm) · [VS Code](https://code.visualstudio.com/docs/configure/custom-layout) · [IntelliJ IDEA](https://www.jetbrains.com/help/idea/manipulating-the-tool-windows.html)
+
 ## 2026-11-15：共享文件传输进度通道
 
 背景：串行操作队列已有项数、耗时及停止等待状态，但原生复制仅整项结束才返回，目录内部处理不可见。

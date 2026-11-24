@@ -7,41 +7,42 @@ import {
 } from "react";
 import {
   isDockPanel,
+  isDockSide,
   type DockDrop,
   type DockPanel,
+  type DockSide,
   type DockTabPosition,
 } from "../lib/document-dock-layout";
 
 export const DOCUMENT_DOCK_HEADER =
   ".document-outline-header, .document-bookmark-header, .vr-panel > h3, .workbench-tree-heading";
 
-export interface DockPlacement {
+export type DockPlacement = {
   panel: DockPanel;
   drop: DockDrop;
   tabPosition?: DockTabPosition;
-  standaloneSide?: "left" | "right";
-}
+  side?: never;
+} | { side: DockSide; panel?: never; drop?: never; tabPosition?: never };
 
-export interface DockTarget extends DockPlacement {
-  row: DockPanel;
+export type DockTarget = DockPlacement & {
+  row?: DockPanel;
   bounds: DOMRect;
   tabEdge?: number;
-}
+};
 
 function dockTarget(
   root: HTMLElement,
   source: DockPanel,
   x: number,
   y: number,
+  sideBounds: (source: DockPanel, side: DockSide) => DOMRect | undefined,
 ): DockTarget | null {
   const hit = document.elementFromPoint(x, y);
   if (!hit || !root.contains(hit)) return null;
-  const side = hit.closest<HTMLElement>("[data-tree-drop-side]")?.dataset.treeDropSide;
-  if (source === "files" && (side === "left" || side === "right")) {
-    const body = root.getBoundingClientRect();
-    const width = Math.min(body.width * 0.42, Number.parseFloat(getComputedStyle(root).getPropertyValue("--workbench-tree-width")) || 240);
-    const left = side === "left" ? body.left : body.right - width;
-    return { panel: "files", row: "files", drop: "tab", standaloneSide: side, bounds: new DOMRect(left, body.top, width, body.height) };
+  const side = hit.closest<HTMLElement>("[data-dock-side-target]")?.dataset.dockSideTarget;
+  if (isDockSide(side)) {
+    const bounds = sideBounds(source, side);
+    return bounds ? { side, bounds } : null;
   }
   let row = hit.closest<HTMLElement>("[data-dock-target]");
   if (!row && hit.closest(".document-panel-divider")) {
@@ -96,6 +97,7 @@ export function useDocumentDockDrag(
   enabled: boolean,
   movePanel: (source: DockPanel, target: DockPlacement) => void,
   onDragStart: () => void,
+  sideBounds: (source: DockPanel, side: DockSide) => DOMRect | undefined,
   scope?: RefObject<HTMLElement>,
   canPlace?: (source: DockPanel, target: DockPlacement) => boolean,
 ) {
@@ -108,6 +110,8 @@ export function useDocumentDockDrag(
   dragStart.current = onDragStart;
   const canPlaceRef = useRef(canPlace);
   canPlaceRef.current = canPlace;
+  const sideBoundsRef = useRef(sideBounds);
+  sideBoundsRef.current = sideBounds;
 
   const begin = useCallback(
     (source: DockPanel, down: PointerEvent) => {
@@ -139,7 +143,7 @@ export function useDocumentDockDrag(
       const findTarget = (event: PointerEvent) => {
         const container = scope?.current ?? root.current;
         if (!container) return null;
-        const found = dockTarget(container, source, event.clientX, event.clientY);
+        const found = dockTarget(container, source, event.clientX, event.clientY, sideBoundsRef.current);
         return found && canPlaceRef.current?.(source, found) !== false ? found : null;
       };
       const refreshTarget = () => {
@@ -150,7 +154,7 @@ export function useDocumentDockDrag(
           current?.panel === found?.panel &&
           current?.drop === found?.drop &&
           current?.tabPosition === found?.tabPosition &&
-          current?.standaloneSide === found?.standaloneSide &&
+          current?.side === found?.side &&
           current?.tabEdge === found?.tabEdge &&
           current?.bounds.x === found?.bounds.x &&
           current?.bounds.y === found?.bounds.y &&

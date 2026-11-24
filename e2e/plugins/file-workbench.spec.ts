@@ -1,4 +1,4 @@
-import { clickOutlineRowWithoutCentering, dragDockPanel, expectNarrowDocumentDock } from "../helpers/document-dock";
+import { clickOutlineRowWithoutCentering, dragDockPanel, dragDockPanelToSide, expectNarrowDocumentDock } from "../helpers/document-dock";
 import { measureDocumentRail } from "../helpers/document";
 import { expectFoldContextSubmenu } from "../helpers/context-submenu";
 import { settingsBackdropFilter } from "../helpers/settings";
@@ -3470,24 +3470,14 @@ test("Editor 文件树可与固定面板分组和拆分，切换模式和重启�
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
   await expect(treeTab).toHaveAttribute("aria-selected", "true");
   await expect(guide).toHaveAttribute("aria-current", "true");
-  const side = (await dock.getAttribute("class"))!.includes("dock-left") ? "right" : "left";
+  const side = "left";
   await page.getByRole("button", { name: "切换固定面板位置" }).click();
   await expect(dock).toHaveClass(new RegExp(`dock-${side}`));
   await page.reload();
   await expect(treeTab).toHaveAttribute("aria-selected", "true");
   await expect(dock).toHaveClass(new RegExp(`dock-${side}`));
   await expect(guide).toHaveAttribute("aria-current", "true");
-  const grouped = (await treeTab.boundingBox())!;
-  await page.mouse.move(grouped.x + grouped.width / 2, grouped.y + grouped.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(grouped.x + grouped.width / 2, grouped.y + grouped.height / 2 + 20);
-  const rightEdge = page.locator('[data-tree-drop-side="right"]');
-  await expect(rightEdge).toBeVisible();
-  const edge = (await rightEdge.boundingBox())!;
-  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2, { steps: 12 });
-  await expect(preview).toHaveAttribute("data-standalone-side", "right");
-  await expect(preview.locator("[data-selected]")).toHaveText("停靠到右侧");
-  await page.mouse.up();
+  await dragDockPanelToSide(page, treeTab, "right");
   await expect(dock.getByRole("tab", { name: "文件树", exact: true })).toHaveCount(0);
   const standalone = page.locator(".workbench-editor-tree").getByRole("complementary", { name: "文件树", exact: true });
   await expect(standalone).toBeVisible();
@@ -3500,6 +3490,44 @@ test("Editor 文件树可与固定面板分组和拆分，切换模式和重启�
   await page.setViewportSize({ width: 640, height: 780 });
   await expect(dock).toBeHidden();
   await expect(tree).toBeVisible();
+});
+
+test("Editor 文件树只点击文字收起，各面板可独立停靠正文两侧", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "int value;\nint read(void) { return value; }\n" });
+  const treeToggle = page.getByRole("button", { name: "文件树", exact: true });
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  await treeToggle.click();
+  await expect(tree.getByRole("button", { name: "alpha.c", exact: true })).toBeVisible();
+  const heading = tree.locator(".workbench-tree-heading");
+  await heading.click({ position: { x: 105, y: 12 } });
+  await expect(treeToggle).toHaveAttribute("aria-expanded", "true");
+  await tree.getByText("文件树", { exact: true }).click();
+  await expect(tree).toBeHidden();
+  await treeToggle.click();
+  const body = page.locator(".workbench-editor-body");
+  const left = page.locator('[data-dock-side="left"]:visible');
+  const right = page.locator('[data-dock-side="right"]:visible');
+  const source = page.locator(".cm-scroller:visible");
+  await dragDockPanelToSide(page, heading, "right");
+  await expect(body).toHaveAttribute("data-file-tree-side", "right");
+  await dragDockPanelToSide(page, page.getByRole("button", { name: "源码符号", exact: true }), "left");
+  await dragDockPanelToSide(page, page.getByRole("button", { name: "书签", exact: true }), "right");
+  await dragDockPanelToSide(page, page.getByRole("button", { name: "同词匹配", exact: true }), "left");
+  await expect(left.getByRole("complementary", { name: "本地源码符号" })).toBeVisible();
+  await expect(left.getByRole("complementary", { name: "本地文件同词匹配" })).toBeVisible();
+  await expect(right.getByRole("complementary", { name: "本地文件书签" })).toBeVisible();
+  const center = (await source.boundingBox())!;
+  const leftBox = (await left.boundingBox())!;
+  const rightBox = (await right.boundingBox())!;
+  expect(center.x).toBeGreaterThanOrEqual(leftBox.x + leftBox.width - 1);
+  expect(center.x + center.width).toBeLessThanOrEqual(rightBox.x + 1);
+  expect(center.width).toBeGreaterThan(320);
+  await dragDockPanelToSide(page, heading, "left");
+  await expect(body).toHaveAttribute("data-file-tree-side", "left");
+  await page.reload();
+  await expect(right.getByRole("complementary", { name: "本地文件书签" })).toBeVisible();
+  await expect(left.getByRole("complementary", { name: "本地文件同词匹配" })).toBeVisible();
+  await expect(body).toHaveAttribute("data-file-tree-side", "left");
 });
 
 test("编辑器全选快捷键和原生菜单遵循正文及工具栏焦点", async ({ page }) => {

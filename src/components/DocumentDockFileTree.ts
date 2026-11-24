@@ -1,7 +1,5 @@
 import { createContext, type RefObject } from "react";
-import type { DockDrop } from "../lib/document-dock-layout";
-
-export type FileTreeSide = "left" | "right";
+import type { DockDrop, DockSide } from "../lib/document-dock-layout";
 
 export interface DocumentDockFileTree {
   visible: boolean;
@@ -9,8 +7,8 @@ export interface DocumentDockFileTree {
   mount(node: HTMLDivElement | null): void;
   connectDrag(begin?: (event: PointerEvent) => void, openMenu?: (event: MouseEvent, trigger: HTMLElement) => void): void;
   showDropTarget(drop?: DockDrop): void;
-  side: FileTreeSide;
-  moveStandalone(side: FileTreeSide): void;
+  side: DockSide;
+  moveStandalone(side: DockSide): void;
 }
 
 export const DocumentDockFileTreeContext = createContext<DocumentDockFileTree | null>(null);

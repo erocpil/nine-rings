@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  dockPanelAtSide,
   moveDockPanel,
   normalizeDocumentDock,
   openDockPanel,
@@ -77,5 +78,31 @@ describe("document dock placement", () => {
     expect(openDockPanel(initial, "matches").groups.at(-1)?.active).toBe(
       "matches",
     );
+  });
+
+  it("detaches a single tab, retains the opposite side and inherits the target side when splitting", () => {
+    const tabbed = moveDockPanel(initial, "bookmark", "outline", "tab");
+    const separated = dockPanelAtSide(tabbed, "bookmark", "left", "right");
+    expect(separated.groups).toEqual([
+      { panels: ["outline"], active: "outline", weight: 0.7 },
+      { panels: ["bookmark"], active: "bookmark", weight: 1, side: "left" },
+    ]);
+    expect(dockPanelAtSide(separated, "bookmark", "left", "right")).toBe(
+      separated,
+    );
+    const moved = moveDockPanel(separated, "outline", "bookmark", "before");
+    expect(moved.groups.map((group) => group.side)).toEqual(["left", "left"]);
+    const restored = normalizeDocumentDock({
+      ...moved,
+      widths: { left: 238, right: 900 },
+    })!;
+    expect(restored.widths).toEqual({ left: 238, right: 600 });
+    expect(normalizeDocumentDock(restored)?.groups).toEqual(moved.groups);
+    expect(
+      normalizeDocumentDock({
+        ...initial,
+        groups: [{ ...initial.groups[0], side: "top" }],
+      }),
+    ).toEqual({ groups: [initial.groups[0]], closed: [] });
   });
 });

@@ -116,6 +116,16 @@
   z-index: 25;
   background: var(--bg);
 }
+.document-dock-layer { position: absolute; inset: 0; pointer-events: none; }
+.document-dock-layer > .document-panel-dock { top: var(--document-dock-top, 0px); pointer-events: auto; }
+.document-dock-layer > .dock-left { width: var(--document-dock-left-space); }
+.document-dock-layer > .dock-right { width: var(--document-dock-right-space); }
+.desktop-document-panels {
+  --document-dock-max-share: 50%;
+  --document-dock-left-space: min(var(--document-dock-live-width-left, var(--document-dock-width-left, var(--document-dock-width, 280px))), var(--document-dock-max-share));
+  --document-dock-right-space: min(var(--document-dock-live-width-right, var(--document-dock-width-right, var(--document-dock-width, 280px))), var(--document-dock-max-share));
+}
+.document-panels-left.document-panels-right { --document-dock-max-share: 26%; }
 .document-panel-dock-main {
   display: grid;
   flex: 1 1 auto;
@@ -209,19 +219,19 @@
 }
 .document-panels-right
   > :is(.note-editor-scroll, .vr-actions, .vr-notice, .markdown-source-content, .editor-stats) {
-  margin-right: min(var(--document-dock-width, 280px), 50%);
+  margin-right: var(--document-dock-right-space);
 }
 .document-panels-left
   > :is(.note-editor-scroll, .vr-actions, .vr-notice, .markdown-source-content, .editor-stats) {
-  margin-left: min(var(--document-dock-width, 280px), 50%);
+  margin-left: var(--document-dock-left-space);
 }
 /* The source status bar is portaled into its own host, so the dock inset must
    be applied to that host as well as to the rendered editor's direct footer. */
 .document-panels-right > .markdown-source-status-host {
-  margin-right: min(var(--document-dock-width, 280px), 50%);
+  margin-right: var(--document-dock-right-space);
 }
 .document-panels-left > .markdown-source-status-host {
-  margin-left: min(var(--document-dock-width, 280px), 50%);
+  margin-left: var(--document-dock-left-space);
 }
 /* Hover previews share the tree context menu's theme-aware halo. Docked panels
    have no preview attribute and retain their flat, edge-to-edge presentation. */
@@ -666,8 +676,8 @@
    the title row, while only the editing/reading track reserves the dock width. */
 .desktop-document-panels.document-panels-right > .markdown-source-content { margin-right: 0; }
 .desktop-document-panels.document-panels-left > .markdown-source-content { margin-left: 0; }
-.desktop-document-panels.document-panels-left > .markdown-source-content > :is(.markdown-source-toolbar-host, .markdown-source-input, .markdown-split-preview, .markdown-source-status-host, .local-file-editor-shell) { margin-left: min(var(--document-dock-width, 300px), 50%); }
-.desktop-document-panels.document-panels-right > .markdown-source-content > :is(.markdown-source-toolbar-host, .markdown-source-input, .markdown-split-preview, .markdown-source-status-host, .local-file-editor-shell) { margin-right: min(var(--document-dock-width, 300px), 50%); }
+.desktop-document-panels.document-panels-left > .markdown-source-content > :is(.markdown-source-toolbar-host, .markdown-source-input, .markdown-split-preview, .markdown-source-status-host, .local-file-editor-shell) { margin-left: var(--document-dock-left-space); }
+.desktop-document-panels.document-panels-right > .markdown-source-content > :is(.markdown-source-toolbar-host, .markdown-source-input, .markdown-split-preview, .markdown-source-status-host, .local-file-editor-shell) { margin-right: var(--document-dock-right-space); }
 .local-file-view .document-workspace-compact .document-panel-dock { z-index: 5; }
 .local-file-view .document-panel-slot > :is(.document-outline-panel, .document-bookmark-panel) { border-radius: 0; }
 .local-file-workspace > .markdown-source-content { min-width: 0; overflow: hidden; }
@@ -713,7 +723,7 @@
   background: var(--active-bg);
 }
 .document-dock-tabs > button,
-[data-dock-target] :is(.document-outline-header-primary, .document-panel-title) { cursor: grab; }
+:is([data-dock-target], [data-document-preview]) :is(.document-outline-header-primary, .document-panel-title) { cursor: grab; }
 [data-dock-target] { position: relative; }
 html[data-document-dock-dragging],
 html[data-document-dock-dragging] * {
@@ -727,6 +737,29 @@ html[data-document-dock-dragging] * {
   overflow: hidden;
   --dock-guide-accent: var(--accent, Highlight);
 }
+.document-dock-side-target {
+  display: none;
+  position: absolute;
+  inset-block: var(--document-dock-top, 0px) 0;
+  width: clamp(32px, 5%, 48px);
+  z-index: 55;
+  place-items: center;
+  pointer-events: auto;
+}
+.document-dock-side-target[data-dock-side-target="left"] { left: 0; }
+.document-dock-side-target[data-dock-side-target="right"] { right: 0; }
+html[data-document-dock-dragging="files"] [data-dock-edge-for="files"],
+html[data-document-dock-dragging]:not([data-document-dock-dragging="files"]) [data-dock-edge-for="panels"] { display: grid; }
+.document-dock-side-target > span {
+  padding: 6px 3px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  color: var(--accent);
+  background: var(--surface, var(--bg));
+  font-size: 12px;
+  writing-mode: vertical-rl;
+}
+.document-dock-side-target:hover { background: var(--active-bg); }
 .document-dock-drop-surface {
   position: absolute;
   inset: 0;

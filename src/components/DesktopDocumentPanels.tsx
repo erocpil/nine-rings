@@ -7,9 +7,10 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import type { DesktopDocumentPanelController } from "../hooks/useDesktopDocumentPanels";
 import { DOCUMENT_DOCK_HEADER, useDocumentDockDrag, type DockPlacement } from "../hooks/useDocumentDockDrag";
-import { isDockPanel, moveDockPanel, normalizeDocumentDock, type DockPanel, type DocumentDockLayout } from "../lib/document-dock-layout";
+import { dockPanelAtSide, dockSides, isDockPanel, moveDockPanel, normalizeDocumentDock, type DockPanel, type DockSide, type DocumentDockLayout } from "../lib/document-dock-layout";
 import { CustomDocumentDock } from "./CustomDocumentDock";
 import { DocumentDockDropPreview } from "./DocumentDockDropPreview";
 import { NotesContextMenu, type NotesMenuTarget } from "./NotesContextMenu";
@@ -19,6 +20,10 @@ export function desktopPanelStyle(
 ): CSSProperties {
   return {
     "--document-dock-width": `${controller.dockWidth}px`,
+    ...Object.fromEntries(dockSides.flatMap(side => {
+      const width = controller.dock?.widths?.[side];
+      return width ? [[`--document-dock-width-${side}`, `${width}px`]] : [];
+    })),
   } as CSSProperties;
 }
 export function desktopPanelClass(
@@ -27,15 +32,15 @@ export function desktopPanelClass(
   hasTransientPanel = false,
 ): string {
   if (!controller.enabled) return "";
-  return (
-    `desktop-document-panels document-workspace-${controller.mode} ` +
-    ((hasOutline && controller.pinned("outline")) ||
-    controller.pinned("bookmark")
-      || (hasTransientPanel && controller.enabled)
-      || controller.fileTreeDocked
-      ? `document-panels-pinned document-panels-${controller.layout.panelsSide}`
-      : "")
-  );
+  const defaultSide = controller.layout.panelsSide;
+  const sides = controller.dockActive
+    ? [...new Set(controller.dockActive.map(group => group.side ?? defaultSide))]
+    : ((hasOutline && controller.pinned("outline")) || controller.pinned("bookmark") || hasTransientPanel) ? [defaultSide] : [];
+  return [
+    "desktop-document-panels",
+    `document-workspace-${controller.mode}`,
+    ...(sides.length ? ["document-panels-pinned", ...sides.map(side => `document-panels-${side}`)] : []),
+  ].join(" ");
 }
 
 function visibleChromeElement(root: HTMLElement, selector: string): HTMLElement | null {
@@ -43,6 +48,13 @@ function visibleChromeElement(root: HTMLElement, selector: string): HTMLElement 
     const style = getComputedStyle(element);
     return element.getClientRects().length > 0 && style.display !== "none" && style.visibility !== "hidden";
   }) ?? null;
+}
+
+function dockHeader(target: EventTarget | null) {
+  if (!(target instanceof Element)) return;
+  const header = target.closest<HTMLElement>(DOCUMENT_DOCK_HEADER);
+  const control = target.closest("button, input, select, textarea");
+  if (header && (!control || control.matches(".document-panel-title"))) return header;
 }
 
 export function DesktopDocumentPanels({
@@ -66,7 +78,6 @@ export function DesktopDocumentPanels({
   const cleanup = useRef<() => void>();
   const [ratio, setRatio] = useState(controller.layout.panelRatio);
   const [matchesRatio, setMatchesRatio] = useState(controller.layout.matchesRatio);
-  const [width, setWidth] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [placementMenu, setPlacementMenu] = useState<{ source: DockPanel; target: NotesMenuTarget }>();
   useEffect(
@@ -75,10 +86,10 @@ export function DesktopDocumentPanels({
   );
   useEffect(() => setMatchesRatio(controller.layout.matchesRatio), [controller.layout.matchesRatio]);
   useEffect(() => () => cleanup.current?.(), []);
-  useEffect(() => { cleanup.current?.(); setWidth(null); }, [controller.mode]);
+  useEffect(() => { cleanup.current?.(); }, [controller.mode]);
   useLayoutEffect(() => {
     const dock = root.current, owner = dock?.closest<HTMLElement>(".note-editor");
-    if (!dock || !owner) return;
+    if (!dock?.querySelector(".document-panel-dock") || !owner) return;
     const observed = new WeakSet<Element>();
     const titleSelector = ".note-title-row, .markdown-source-title-row, .local-file-titlebar, .vr-title";
     const noticeSelector = "[data-document-dock-chrome]";
@@ -86,7 +97,7 @@ export function DesktopDocumentPanels({
     const chromeHost = owner.closest<HTMLElement>(".local-file-view, .vr-note") ?? owner;
     let dockTitle: HTMLElement | null = null;
     const measure = () => {
-      const title = dock.getClientRects().length
+      const title = dock.querySelector(".document-panel-dock") && dock.getClientRects().length
         ? visibleChromeElement(owner, titleSelector) ?? visibleChromeElement(chromeHost, titleSelector)
         : null;
       // The title and any full-width notice sit above the fixed dock.
@@ -99,7 +110,7 @@ export function DesktopDocumentPanels({
       const notice = title ? visibleChromeElement(chromeHost, noticeSelector) : null;
       const noticeBottom = notice ? notice.getBoundingClientRect().bottom + (parseFloat(getComputedStyle(notice).marginBlockEnd) || 0) : ownerTop;
       const top = Math.max(title?.getBoundingClientRect().bottom ?? ownerTop, noticeBottom);
-      dock.style.top = `${Math.max(0, top - ownerTop)}px`;
+      dock.style.setProperty("--document-dock-top", `${Math.max(0, top - ownerTop)}px`);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(owner);
@@ -120,7 +131,7 @@ export function DesktopDocumentPanels({
       mounted.disconnect();
       observer.disconnect();
       dockTitle?.removeAttribute("data-document-dock-title");
-      dock.style.top = "";
+      dock.style.removeProperty("--document-dock-top");
     };
   });
   const horizontal = controller.layout.panelsArrangement === "horizontal";
@@ -131,6 +142,9 @@ export function DesktopDocumentPanels({
   const compactMain = compactBookmarks && !first;
   const showMatches = controller.enabled && matchesOpen && matches;
   const fileTree = controller.fileTree;
+  const defaultSide = controller.layout.panelsSide;
+  const columnGroups = (side: DockSide) => controller.dockActive?.filter(group => (group.side ?? defaultSide) === side) ?? [];
+  const twoColumns = columnGroups("left").length > 0 && columnGroups("right").length > 0;
   // Seed the first move from the panels actually docked in the old layout.
   const legacyDock = (): DocumentDockLayout => {
     const mainWeight = showMatches && hasPinned ? 1 - controller.layout.matchesRatio : 1;
@@ -142,32 +156,49 @@ export function DesktopDocumentPanels({
   };
   const planMove = (current: DocumentDockLayout | undefined, source: DockPanel, destination: DockPlacement) => {
     let layout = current ?? legacyDock();
+    if (destination.side) {
+      const next = dockPanelAtSide(layout, source, destination.side, defaultSide);
+      return next === layout ? current : next;
+    }
     if (fileTree && (source === "files" || destination.panel === "files")
       && !layout.groups.some(group => group.panels.includes("files"))) {
-      layout = { ...layout, groups: [...layout.groups, { panels: ["files"], active: "files", weight: 1 }] };
+      layout = { ...layout, groups: [...layout.groups, { panels: ["files"], active: "files", weight: 1, side: fileTree.side }] };
     }
     const next = moveDockPanel(layout, source, destination.panel, destination.drop, destination.tabPosition);
     return next === layout ? current : next;
   };
   const movePanel = (source: DockPanel, destination: DockPlacement) => {
     controller.dismiss();
-    if (source === "files" && destination.standaloneSide && fileTree) {
-      controller.changeDock(layout => layout?.groups.some(group => group.panels.includes("files")) ? normalizeDocumentDock({
+    if (source === "files" && destination.side && fileTree) {
+      const detached = !controller.dock?.groups.some(group => group.panels.includes("files")) || controller.changeDock(layout => layout && normalizeDocumentDock({
+        ...layout,
         groups: layout.groups.map(group => ({ ...group, panels: group.panels.filter(panel => panel !== "files") })),
         closed: layout.closed.filter(panel => panel !== "files"),
-      }) : layout);
-      fileTree.moveStandalone(destination.standaloneSide);
+      }));
+      if (detached) fileTree.moveStandalone(destination.side);
       return;
     }
     controller.changeDock(current => planMove(current, source, destination));
   };
-  const canPlace = (source: DockPanel, destination: DockPlacement) => destination.standaloneSide
-    ? source === "files" && Boolean(fileTree && (controller.fileTreeDocked || fileTree.side !== destination.standaloneSide))
+  const canPlace = (source: DockPanel, destination: DockPlacement) => destination.side && source === "files"
+    ? Boolean(fileTree && (controller.fileTreeDocked || fileTree.side !== destination.side))
     : planMove(controller.dock, source, destination) !== controller.dock;
+  const sideBounds = (source: DockPanel, side: DockSide) => {
+    const standalone = source === "files" && fileTree;
+    const frame = standalone ? standalone.scope.current : root.current;
+    if (!frame) return;
+    const body = frame.getBoundingClientRect();
+    const css = getComputedStyle(frame);
+    const width = standalone
+      ? Math.min(body.width * 0.42, parseFloat(css.getPropertyValue("--workbench-tree-width")) || 240)
+      : Math.min(body.width * (columnGroups(side === "left" ? "right" : "left").some(group => group.panels.some(panel => panel !== source)) ? 0.26 : 0.5), controller.dock?.widths?.[side] ?? controller.dockWidth);
+    const top = standalone ? 0 : parseFloat(css.getPropertyValue("--document-dock-top")) || 0;
+    return new DOMRect(side === "left" ? body.left : body.right - width, body.top + top, width, body.height - top);
+  };
   const { begin, target } = useDocumentDockDrag(root, controller.enabled, movePanel, () => {
     setPlacementMenu(undefined);
     controller.dismiss();
-  }, fileTree?.scope, canPlace);
+  }, sideBounds, fileTree?.scope, canPlace);
   const panelLabels = { outline: outlineLabel, bookmark: "书签", matches: "同词匹配", files: "文件树" };
   const placementActions = (source: DockPanel) => {
     const rows = (fileTree?.scope.current ?? root.current)?.querySelectorAll<HTMLElement>("[data-dock-target]") ?? [];
@@ -176,7 +207,7 @@ export function DesktopDocumentPanels({
       const panel = row.dataset.dockTarget === source ? row.dataset.dockPeer : row.dataset.dockTarget;
       if (!isDockPanel(panel)) return [];
       const label = panelLabels[panel];
-      const placements: Array<{ drop: DockPlacement["drop"]; label: string }> = [
+      const placements: Array<{ drop: NonNullable<DockPlacement["drop"]>; label: string }> = [
         { drop: "before", label: `停靠到「${label}」上方` },
         { drop: "tab", label: `与「${label}」合并为标签` },
         { drop: "after", label: `停靠到「${label}」下方` },
@@ -184,18 +215,17 @@ export function DesktopDocumentPanels({
       return placements.filter(({ drop }) => canPlace(source, { panel, drop }))
         .map(({ drop, label }) => ({ label, run: () => movePanel(source, { panel, drop }) }));
     });
-    if (source === "files" && fileTree) {
-      if (controller.fileTreeDocked) actions.unshift({
+    return [
+      ...dockSides.filter(side => canPlace(source, { side })).map(side => ({
+        label: side === "left" ? "停靠到正文左侧" : "停靠到正文右侧",
+        run: () => movePanel(source, { side }),
+      })),
+      ...(source === "files" && fileTree && controller.fileTreeDocked ? [{
         label: "文件树恢复独立侧栏",
-        run: () => movePanel(source, { panel: "files", drop: "tab", standaloneSide: fileTree.side }),
-      });
-      const otherSide = fileTree.side === "left" ? "right" : "left";
-      actions.unshift({
-        label: otherSide === "right" ? "文件树停靠到右侧" : "文件树停靠到左侧",
-        run: () => movePanel(source, { panel: "files", drop: "tab", standaloneSide: otherSide }),
-      });
-    }
-    return actions;
+        run: () => movePanel(source, { side: fileTree.side }),
+      }] : []),
+      ...actions,
+    ];
   };
   const openPlacementMenu = (source: DockPanel, event: MouseEvent, trigger: HTMLElement) => {
     if (!controller.enabled || !placementActions(source).length) return;
@@ -208,6 +238,32 @@ export function DesktopDocumentPanels({
   };
   const openPlacementMenuRef = useRef(openPlacementMenu);
   openPlacementMenuRef.current = openPlacementMenu;
+  useEffect(() => {
+    const owner = root.current?.closest<HTMLElement>(".note-editor");
+    if (!controller.enabled || !owner) return;
+    const previewPanel = (target: EventTarget | null) => {
+      const header = dockHeader(target);
+      const preview = header?.closest("[data-document-preview]");
+      if (!header || !preview) return;
+      const panel = preview.matches(".document-source-matches-panel") ? "matches"
+        : preview.matches('.document-bookmark-panel, [data-document-kind="bookmarks"]') ? "bookmark" : "outline";
+      return { panel, header } as const;
+    };
+    const down = (event: globalThis.PointerEvent) => {
+      const source = previewPanel(event.target);
+      if (source) begin(source.panel, event);
+    };
+    const menu = (event: MouseEvent) => {
+      const source = previewPanel(event.target);
+      if (source) openPlacementMenuRef.current(source.panel, event, source.header);
+    };
+    owner.addEventListener("pointerdown", down);
+    owner.addEventListener("contextmenu", menu);
+    return () => {
+      owner.removeEventListener("pointerdown", down);
+      owner.removeEventListener("contextmenu", menu);
+    };
+  }, [begin, controller.enabled]);
   const { connectDockDrag } = controller;
   useLayoutEffect(() => {
     connectDockDrag(begin);
@@ -220,10 +276,10 @@ export function DesktopDocumentPanels({
   }, [begin, fileTree]);
   useLayoutEffect(() => {
     if (!fileTree || controller.fileTreeDocked) return;
-    fileTree.showDropTarget(target?.row === "files" && !target.standaloneSide ? target.drop : undefined);
+    fileTree.showDropTarget(target?.row === "files" ? target.drop : undefined);
     return () => fileTree.showDropTarget(undefined);
   }, [controller.fileTreeDocked, fileTree, target]);
-  const hint = (panel: DockPanel) => target?.row === panel && !target.standaloneSide ? target.drop : undefined;
+  const hint = (panel: DockPanel) => target?.row === panel ? target.drop : undefined;
 
   const saveRatio = (value: number) => {
     setError("");
@@ -241,7 +297,11 @@ export function DesktopDocumentPanels({
     controller.cancel();
     const handle = event.currentTarget;
     const pointer = event.pointerId;
-    const rect = root.current.getBoundingClientRect();
+    const dock = handle.closest<HTMLElement>(".document-panel-dock");
+    if (!dock) return;
+    const side = dock.classList.contains("dock-left") ? "left" : "right";
+    const rect = dock.getBoundingClientRect();
+    const liveWidth = `--document-dock-live-width-${side}`;
     // The outline/bookmark split occupies only the main grid when matches
     // are open. Preserve the grab offset instead of snapping to the pointer.
     const mainRect = handle.parentElement!.getBoundingClientRect();
@@ -265,19 +325,18 @@ export function DesktopDocumentPanels({
       if (e.pointerId !== pointer) return;
       if (mode === "width") {
         nextWidth = Math.min(
-          (owner?.clientWidth ?? 1200) * 0.5,
+          (owner?.clientWidth ?? 1200) * (twoColumns ? 0.26 : 0.5),
           Math.max(
             horizontal ? 280 : 180,
             Math.min(
               horizontal ? 900 : 600,
               rect.width +
                 (e.clientX - event.clientX) *
-                  (controller.layout.panelsSide === "left" ? 1 : -1),
+                  (side === "left" ? 1 : -1),
             ),
           ),
         );
-        setWidth(nextWidth);
-        owner?.style.setProperty("--document-dock-width", `${nextWidth}px`);
+        owner?.style.setProperty(liveWidth, `${nextWidth}px`);
       } else if (mode === "matches") {
         nextRatio = Math.max(0.15, Math.min(0.85, startRatio - (e.clientY - event.clientY) / Math.max(1, rect.height - 6)));
         setMatchesRatio(nextRatio);
@@ -306,16 +365,13 @@ export function DesktopDocumentPanels({
         handle.releasePointerCapture(pointer);
       cleanup.current = undefined;
       if (mode === "width") {
-        if (
-          !controller.saveWidth(nextWidth)
-        ) {
-          owner?.style.setProperty(
-            "--document-dock-width",
-            `${controller.dockWidth}px`,
-          );
+        const saved = controller.dock && (controller.dock.widths || controller.dock.groups.some(group => group.side))
+          ? controller.changeDock(layout => layout && { ...layout, widths: { ...layout.widths, [side]: nextWidth } })
+          : controller.saveWidth(nextWidth);
+        owner?.style.removeProperty(liveWidth);
+        if (!saved) {
           setError("面板宽度保存失败，请重试。");
         }
-        setWidth(null);
       } else if (mode === "matches") {
         if (!saveWorkspaceLayout({ matchesRatio: nextRatio })) {
           setMatchesRatio(controller.layout.matchesRatio);
@@ -332,6 +388,11 @@ export function DesktopDocumentPanels({
     window.addEventListener("blur", finish);
     cleanup.current = finish;
   };
+  const edgeScope = fileTree?.scope.current;
+  const edgeTargets = (files = false) => controller.enabled && dockSides.map(side => <div key={side}
+    className="document-dock-side-target" data-dock-side-target={side} data-dock-edge-for={files ? "files" : "panels"} aria-hidden="true">
+    <span>{side === "left" ? "停靠左侧" : "停靠右侧"}</span>
+  </div>);
   return (
     <>
       {target && <DocumentDockDropPreview target={target} />}
@@ -339,25 +400,30 @@ export function DesktopDocumentPanels({
         close={() => setPlacementMenu(undefined)} actions={placementActions(placementMenu.source)} />}
       {!controller.pinned("outline") && outline}
       {!controller.pinned("bookmark") && bookmark}
-      {(hasPinned || showMatches || controller.fileTreeDocked) && (
+      <div ref={root} className="document-dock-layer">
+        {edgeTargets()}
+        {edgeScope && createPortal(edgeTargets(true), edgeScope)}
+        {dockSides.map(side => {
+          const groups = columnGroups(side);
+          if (controller.dock ? !groups.length : side !== defaultSide || !(hasPinned || showMatches)) return null;
+          return (
         <aside
-          ref={root}
-          className={`document-panel-dock dock-${controller.layout.panelsSide} dock-${horizontal ? "horizontal" : "vertical"}`}
-          aria-label="固定阅读面板"
+          key={side}
+          className={`document-panel-dock dock-${side} dock-${horizontal ? "horizontal" : "vertical"}`}
+          data-dock-side={side}
+          aria-label={twoColumns ? `固定阅读面板（${side === "left" ? "左侧" : "右侧"}）` : "固定阅读面板"}
           onPointerDown={event => {
             if (!(event.target instanceof Element) || event.target.closest(".document-dock-tabs")) return;
-            const header = event.target.closest(DOCUMENT_DOCK_HEADER);
-            const button = event.target.closest("button, input, select, textarea");
-            if (!header || (button && !button.matches(".document-panel-title"))) return;
+            const header = dockHeader(event.target);
+            if (!header) return;
             const panel = header.closest<HTMLElement>("[data-panel]")?.dataset.panel;
             if (isDockPanel(panel)) begin(panel, event.nativeEvent);
           }}
           onContextMenu={event => {
             if (!(event.target instanceof Element)) return;
             const tab = event.target.closest<HTMLElement>(".document-dock-tabs [data-dock-panel]");
-            const header = event.target.closest<HTMLElement>(DOCUMENT_DOCK_HEADER);
-            const button = event.target.closest("button, input, select, textarea");
-            if (!tab && (!header || (button && !button.matches(".document-panel-title")))) return;
+            const header = dockHeader(event.target);
+            if (!tab && !header) return;
             const panel = tab?.dataset.dockPanel ?? header?.closest<HTMLElement>("[data-panel]")?.dataset.panel;
             const trigger = tab ?? header?.querySelector<HTMLElement>(".document-panel-title") ?? header;
             if (trigger && isDockPanel(panel)) openPlacementMenu(panel, event.nativeEvent, trigger);
@@ -383,9 +449,6 @@ export function DesktopDocumentPanels({
               root.current?.querySelector<HTMLElement>(`[data-dock-panel="${source}"], [data-panel="${source}"] .document-panel-title`)?.focus();
             });
           }}
-          style={{
-            ...(width === null ? {} : { width: `min(${width}px, 50%)` }),
-          }}
         >
           <div
             className="document-dock-width-handle"
@@ -395,7 +458,7 @@ export function DesktopDocumentPanels({
             onPointerDown={(event) => drag(event, "width")}
           />
           {controller.dock ? <CustomDocumentDock
-            controller={controller} layout={controller.dock}
+            controller={controller} layout={controller.dock} groups={groups} showReset={!twoColumns || side === defaultSide}
             panels={{ outline: first, bookmark: second, matches: showMatches, files: controller.fileTreeDocked && fileTree && <div className="workbench-docked-tree" ref={fileTree.mount} /> }}
             labels={panelLabels}
             hint={hint}
@@ -477,7 +540,9 @@ export function DesktopDocumentPanels({
           </>}
           </>}
         </aside>
-      )}
+          );
+        })}
+      </div>
       {(controller.error || error) && (
         <div role="alert" className="document-panel-error">
           {controller.error || error}
