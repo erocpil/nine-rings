@@ -7,6 +7,7 @@
 .workbench-source-view > .local-file-editor-shell { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .workbench-source-notice { flex: none; padding: 4px 10px; color: var(--text-secondary); font-size: 12px; }
 .workbench-source-notice button { margin-left: 8px; }
+.workbench-disk-status-fallback { margin-block-start: auto; }
 .file-workbench-app .workbench-source-view > [role='alert'] { color: var(--warning, #a66b20); padding: 4px 10px; }
 .workbench-menu-bar { display: flex; flex: none; min-height: 27px; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--border); }
 .workbench-menu-bar .workbench-view-menu-trigger { color: var(--text); background: transparent; border: 0; border-radius: 4px; padding: 4px 10px; font-family: inherit; font-size: calc(var(--workbench-ui-font-size, 14px) - 1px); line-height: 1.5; }
@@ -274,7 +275,7 @@ html:where([data-workbench-palette]) :where(.workspace-dialog, dialog[open], [ro
   min-inline-size: 0;
   align-items: stretch;
   border-inline-end: 1px solid var(--border);
-  background: var(--disk-change-tab-background, var(--editor-tab-bg));
+  background: var(--disk-change-background, var(--editor-tab-bg));
   font-size: calc(var(--workbench-ui-font-size, 14px) - 1px);
   user-select: none;
 }
@@ -286,8 +287,8 @@ html:where([data-workbench-palette]) :where(.workspace-dialog, dialog[open], [ro
   max-inline-size: var(--editor-tab-maximum-width);
 }
 .workbench-editor-tab[data-active] { --editor-tab-bg: var(--active-bg); }
-.workbench-editor-tab[data-disk-changed] { box-shadow: inset 0 2px var(--disk-change-tab-marker); }
-.workbench-editor-tab[data-disk-changed][data-active] { box-shadow: inset 0 2px var(--disk-change-tab-marker), inset 0 -2px var(--accent); }
+.workbench-editor-tab[data-disk-changed] { box-shadow: inset 0 2px var(--disk-change-marker); }
+.workbench-editor-tab[data-disk-changed][data-active] { box-shadow: inset 0 2px var(--disk-change-marker), inset 0 -2px var(--accent); }
 .workbench-editor-tab[data-drop-edge]::after { content: ""; position: absolute; inset-block: 3px; width: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; z-index: 1; }
 .workbench-editor-tab[data-drop-edge="before"]::after { inset-inline-start: 0; }
 .workbench-editor-tab[data-drop-edge="after"]::after { inset-inline-end: 0; }
@@ -295,8 +296,8 @@ html:where([data-workbench-palette]) :where(.workspace-dialog, dialog[open], [ro
 .workbench-editor-tab > [role=tab] > span[aria-hidden=true] { flex: none; }
 .workbench-editor-tab-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workbench-editor-tab > [role=tab][aria-selected=true] { color: var(--text); }
-.workbench-editor-tab[data-disk-changed] > [role=tab] { color: var(--disk-change-tab-text); }
-.workbench-editor-tab > .btn-icon { position: absolute; inset-inline-end: 2px; inset-block-start: 50%; transform: translateY(-50%); width: 22px; height: 22px; padding: 3px; background: var(--disk-change-tab-background, var(--editor-tab-bg)); opacity: 0; pointer-events: none; }
+.workbench-editor-tab[data-disk-changed] > [role=tab] { color: var(--disk-change-text); }
+.workbench-editor-tab > .btn-icon { position: absolute; inset-inline-end: 2px; inset-block-start: 50%; transform: translateY(-50%); width: 22px; height: 22px; padding: 3px; background: var(--disk-change-background, var(--editor-tab-bg)); opacity: 0; pointer-events: none; }
 .workbench-editor-tab:is(:hover, :has(> :focus-visible)) { --editor-tab-end-padding: 26px; }
 .workbench-editor-tab:is(:hover, :has(> :focus-visible)) > .btn-icon { opacity: 1; pointer-events: auto; }
 .workbench-editor-tab > .btn-icon:hover { background: var(--hover-bg); }

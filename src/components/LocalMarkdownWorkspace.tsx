@@ -87,6 +87,7 @@ export function LocalMarkdownWorkspace({
   onReadonlyChange,
   titleActions,
   afterTitle,
+  statusAlert,
   viewToggle,
   navigationControls,
   panelSideToggle,
@@ -144,6 +145,7 @@ export function LocalMarkdownWorkspace({
   onReadonlyChange?: (readonly: boolean) => void;
   titleActions: ReactNode;
   afterTitle?: ReactNode;
+  statusAlert?: ReactNode;
   viewToggle: ReactNode;
   navigationControls?: ReactNode;
   panelSideToggle?: boolean;
@@ -384,6 +386,7 @@ export function LocalMarkdownWorkspace({
               savedLabel: "已保存到磁盘；不参与数据库备份",
               titleActions,
               afterTitle,
+              statusAlert,
               separateTitle,
               bodyClassName: "markdown-reading-view",
               bodyLabel: "Markdown 渲染",

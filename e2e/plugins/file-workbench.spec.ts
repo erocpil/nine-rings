@@ -4814,7 +4814,8 @@ test("独立编辑器磁盘变更仅提示当前标签，稍后处理时锁定�
   await page.mouse.click(3, page.viewportSize()!.height / 2);
   await expect(prompt).toBeVisible();
   await prompt.getByRole("button", { name: "稍后处理" }).click();
-  const reopen = page.getByRole("button", { name: "处理磁盘变更", exact: true });
+  const reopen = page.getByRole("group", { name: "源码状态栏", exact: true })
+    .getByRole("button", { name: "磁盘版本已变化", exact: true });
   await expect(reopen).toBeFocused();
   await expect(content).toHaveAttribute("contenteditable", "false");
   await expect(page.getByRole("button", { name: "允许编辑", exact: true })).toBeDisabled();
@@ -4847,6 +4848,7 @@ test("独立编辑器磁盘变更仅提示当前标签，稍后处理时锁定�
   await expect(content).toHaveText("int disk_beta;");
   await expect(content).toHaveAttribute("contenteditable", "true");
   await expect(beta).not.toHaveAccessibleDescription("磁盘版本有变更");
+  await expect(reopen).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
 });
 
@@ -4859,7 +4861,8 @@ test("Editor 批量磁盘变更只载入未编辑文件，延后后仍可比较�
   const body = page.locator(".cm-content:visible");
   const filePrompt = page.getByRole("dialog", { name: "磁盘文件变更", exact: true });
   const batch = page.getByRole("dialog", { name: "待处理的磁盘变更", exact: true });
-  const summary = (count: number) => page.getByRole("button", { name: `查看磁盘变更（${count}）`, exact: true });
+  const summary = (count: number) => page.getByRole("group", { name: "源码状态栏", exact: true })
+    .getByRole("button", { name: `磁盘版本已变化（${count}）`, exact: true });
   for (const name of ["gamma", "delta", "beta"]) {
     await tab(name).click();
     await expect(body).toHaveText(`int ${name};`);
@@ -4900,6 +4903,7 @@ test("Editor 批量磁盘变更只载入未编辑文件，延后后仍可比较�
   });
   await expect(batch).toContainText("1 个文件未载入");
   await expect(item("gamma")).toHaveCount(0);
+  await expect(summary(2)).toHaveCount(1);
   await expect(item("delta")).toContainText("本次未载入");
   await expect(tab("gamma")).not.toHaveAccessibleDescription("磁盘版本有变更");
   await expect(body).toHaveText("int disk_gamma;");
@@ -4916,6 +4920,92 @@ test("Editor 批量磁盘变更只载入未编辑文件，延后后仍可比较�
   await expect(filePrompt).toContainText("/root/delta.c");
   await expect(body).toHaveText("int delta;");
   expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+});
+
+test("Editor 状态栏可以处理单个后台磁盘变更，保留所在标签和正文", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "int alpha;", "beta.c": "int beta;" });
+  const tabs = page.getByRole("tablist", { name: "编辑文件标签" });
+  const alpha = tabs.getByRole("tab", { name: "alpha.c", exact: true });
+  const beta = tabs.getByRole("tab", { name: /beta.c/ });
+  const content = page.locator(".cm-content:visible");
+  await beta.click();
+  await expect(content).toHaveText("int beta;");
+  await alpha.click();
+  await expect(content).toHaveText("int alpha;");
+  await page.evaluate(() => {
+    (window as any).__editorFixture.sources["beta.c"] = "int disk_beta;";
+    window.dispatchEvent(new Event("focus"));
+  });
+  const notice = page.getByRole("group", { name: "源码状态栏", exact: true })
+    .getByRole("button", { name: "磁盘版本已变化", exact: true });
+  await expect(notice).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await notice.focus();
+  await page.keyboard.press("Enter");
+  const batch = page.getByRole("dialog", { name: "待处理的磁盘变更", exact: true });
+  await expect(batch.getByRole("listitem")).toHaveCount(1);
+  await expect(batch).toContainText("beta.c");
+  await page.keyboard.press("Escape");
+  await expect(notice).toBeFocused();
+  await notice.click();
+  await batch.getByRole("button", { name: "载入所选磁盘版本（1）", exact: true }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(alpha).toHaveAttribute("aria-selected", "true");
+  await expect(content).toHaveText("int alpha;");
+  await beta.click();
+  await expect(content).toHaveText("int disk_beta;");
+});
+
+for (const style of ["classic", "yugen"]) test(`Editor 磁盘版本状态栏跨渲染和源码并尊重减少动态效果 ${style}`, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: style === "classic" ? "no-preference" : "reduce" });
+  await page.addInitScript(value => localStorage.setItem("file-workbench:interface-style", value), style);
+  await setupIndependentEditor(page, { "alpha.md": "# Old heading\n\nOld body\n" }, "alpha.md");
+  const body = page.locator(".workbench-rendered-session .ProseMirror:visible");
+  await expect(body).toContainText("Old body");
+  const renderedBar = page.getByRole("group", { name: "文档状态栏", exact: true });
+  const sourceBar = page.getByRole("group", { name: "源码状态栏", exact: true });
+  const outline = page.getByRole("button", { name: "文档目录", exact: true });
+  if (await outline.getAttribute("data-pinned") !== "true") await outline.click();
+  await expect(page.locator(".document-panel-dock .document-outline-list:visible")).toBeVisible();
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expect(body).toHaveAttribute("contenteditable", "true");
+  await page.getByRole("button", { name: "编辑器设置", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "编辑器设置", exact: true });
+  await settings.getByRole("checkbox", { name: "编辑器状态栏", exact: true }).uncheck();
+  await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
+  await expect(renderedBar).toHaveCount(0);
+  await page.evaluate(() => {
+    (window as any).__editorFixture.sources["alpha.md"] = "# New heading\n\nNew body\n";
+    window.dispatchEvent(new Event("focus"));
+  });
+  const prompt = page.getByRole("dialog", { name: "磁盘文件变更", exact: true });
+  await prompt.getByRole("button", { name: "关闭磁盘文件变更", exact: true }).click();
+  const notice = (bar: Locator) => bar.getByRole("button", { name: "磁盘版本已变化", exact: true });
+  const renderedNotice = notice(renderedBar);
+  await expect(renderedNotice).toBeFocused();
+  await expect(body).toHaveAttribute("contenteditable", "false");
+  await expect(renderedNotice).toHaveCSS("background-color", "rgb(245, 216, 159)");
+  const icon = renderedNotice.locator(".disk-change-status-icon");
+  await expect(icon).toHaveCSS("animation-name", style === "classic" ? "disk-change-status-pulse" : "none");
+  if (style === "classic") {
+    await expect(icon).toHaveCSS("animation-iteration-count", "3");
+    await expect.poll(() => icon.evaluate(element => element.getAnimations().length)).toBe(0);
+    await expect(renderedNotice).toBeVisible();
+  }
+  const [button, bar, content] = await Promise.all([renderedNotice.boundingBox(), renderedBar.boundingBox(), body.boundingBox()]);
+  expect(button!.x).toBeGreaterThanOrEqual(bar!.x);
+  expect(button!.y).toBeGreaterThan(content!.y);
+  expect(button!.y + button!.height).toBeLessThanOrEqual(bar!.y + bar!.height);
+  await expect(renderedBar.getByRole("button", { name: "块号与折叠设置", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  await expect(renderedNotice).toHaveCount(0);
+  const sourceNotice = notice(sourceBar);
+  await expect(sourceNotice).toBeVisible();
+  await sourceNotice.click();
+  await prompt.getByRole("button", { name: "载入磁盘版本", exact: true }).click();
+  await expect(sourceBar).toHaveCount(0);
+  await expect(page.locator(".cm-content:visible")).toContainText("New body");
+  await expect(page.locator(".cm-content:visible")).toHaveAttribute("contenteditable", "true");
 });
 
 test("独立编辑器分别载入两个磁盘版本并保留后台标签的源码选区和滚动", async ({ page }) => {
@@ -5000,12 +5090,15 @@ test("独立编辑器轮询发现渲染正文冲突，保留编辑和磁盘副�
   await page.mouse.click(3, page.viewportSize()!.height / 2);
   await expect(prompt).toBeVisible();
   await prompt.getByRole("button", { name: "稍后处理" }).click();
-  const notice = page.getByRole("region", { name: "磁盘文件变更", exact: true });
+  const statusBar = page.getByRole("group", { name: "文档状态栏", exact: true });
+  const notice = statusBar.getByRole("button", { name: "磁盘版本已变化", exact: true });
   await expect(notice).toBeVisible();
   await expect.poll(async () => {
-    const box = (await notice.boundingBox())!;
-    return (await dock.boundingBox())!.y - box.y - box.height;
-  }).toBeGreaterThanOrEqual(-1);
+    const [button, panel, footer] = await Promise.all([notice.boundingBox(), dock.boundingBox(), statusBar.boundingBox()]);
+    if (!button || !panel || !footer) return false;
+    const overlap = Math.min(button.x + button.width, panel.x + panel.width) - Math.max(button.x, panel.x);
+    return button.y >= footer.y && button.y + button.height <= footer.y + footer.height + 1 && overlap <= 1;
+  }).toBe(true);
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
   await expect(page.locator(".cm-content:visible")).toContainText("Original paragraph");
   await page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true }).click();

@@ -33,6 +33,7 @@ export function EditorStatusBar({
   characters,
   words,
   children,
+  statusAlert,
   sourceIndentControls,
   sourceViewControls,
   fallbackVisible = false,
@@ -59,6 +60,7 @@ export function EditorStatusBar({
   characters?: number;
   words?: number;
   children?: ReactNode;
+  statusAlert?: ReactNode;
   sourceIndentControls?: ReactNode;
   sourceViewControls?: ReactNode;
   fallbackVisible?: boolean;
@@ -163,7 +165,7 @@ export function EditorStatusBar({
     window.addEventListener("wheel", wheel, { capture: true, passive: false });
     return () => window.removeEventListener("wheel", wheel, true);
   }, []);
-  if (!state.visible && !fallbackVisible) return null;
+  if (!state.visible && !fallbackVisible && !statusAlert) return null;
   const saveLabel =
     saveStatus === "dirty"
       ? "待保存"
@@ -251,6 +253,7 @@ export function EditorStatusBar({
           : undefined
       }
     >
+      {statusAlert}
       {children}
       {/* Save failures remain visible even when a presentation hides the save widget. */}
       {state.visible &&
