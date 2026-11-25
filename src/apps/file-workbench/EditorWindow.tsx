@@ -3,6 +3,7 @@ import { DiskChanges } from "../../lib/local-files/disk-changes";
 import { LinkHistory, type LinkDestination, type LinkRequest, type LinkViewPosition } from "./link-navigation";
 import type { LocalMarkdownLink } from "../../lib/local-files/markdown-links";
 import { EditorFileTabs } from "./EditorFileTabs";
+import { EditorCloseBatch, type CloseBatchRow } from "./EditorCloseBatch";
 import { bufferDocumentPort } from "./buffer-documents";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { useEdgeScrollbars } from "../../hooks/useEdgeScrollbars";
@@ -16,7 +17,7 @@ import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspa
 import { useEditorCommandShortcuts } from "../../hooks/useEditorCommandShortcuts";
 import { useWorkbenchAppearance } from "./Palette";
 import type { createWorkbenchHost } from "./host";
-import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision } from "./native-lifecycle";
+import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision, type WorkbenchCloseProof } from "./native-lifecycle";
 import { editorSessionKey, editorWindowPort, readWorkbenchLinkOrigin, watchWorkbenchEditor, type WorkbenchEditorPort, type WorkbenchEditorState } from "./editor-window";
 import { containingDirectory, moveWorkbenchFilePreferences } from "./file-path-state";
 import { useWorkbenchEditorSettings } from "./editor-settings";
@@ -30,6 +31,11 @@ import { openDockPanel, type DockDrop, type DockSide } from "../../lib/document-
 import { useWorkbenchFileProperties, WorkbenchFileProperties } from "./WorkbenchFileProperties";
 const BufferView = lazy(() => import("./BufferSourceView").then(module => ({ default: module.BufferSourceView })));
 const SourceView = lazy(() => import("./SourceView").then(module => ({ default: module.WorkbenchSourceView })));
+type CloseBatch = {
+  rows: CloseBatchRow[];
+  proceed(prepared: ReadonlyMap<string, WorkbenchCloseProof>): void;
+  cancel(): void;
+};
 const treeLayoutKey = "editor-tree-layout";
 const treeWidth = (width: number) => Math.max(168, Math.min(520, Math.round(width)));
 
@@ -59,7 +65,8 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   const [dirty, setDirty] = useState<Record<string, boolean>>({});
   const closeRefs = useRef(new Map<string, MutableRefObject<WorkbenchCloseRequest | null>>());
   const container = useRef<HTMLDivElement>(null);
-  const closing = useRef<{ token: number; ids: string[]; index: number; discardUntitled: string[] } | null>(null);
+  const closing = useRef<{ token: number; original: string | null; ids: string[]; index: number; discardUntitled: string[] } | null>(null);
+  const [closeBatch, setCloseBatch] = useState<CloseBatch>();
   const tabClosing = useRef<{ id: string; cancel: () => void } | null>(null);
   const [tabVisits, setTabVisits] = useState<{ keys: string[]; cursor: number }>({ keys: [], cursor: -1 });
   const tabAccess = useRef<{ current?: string; previous?: string }>({});
@@ -212,35 +219,57 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     });
     return () => cancelAnimationFrame(frame);
   }, [current]);
+  const reviewClose = (ids: readonly string[], proceed: CloseBatch["proceed"], cancel: CloseBatch["cancel"]) => {
+    const requested = new Set(ids);
+    const rows = state.files.flatMap(item => {
+      if (!requested.has(item.id)) return [];
+      const status = closeRefs.current.get(item.id)?.current?.batch?.inspect();
+      if (!status) return [];
+      const path = item.file.bufferId ? item.file.bufferPath : item.id;
+      return [{ id: item.id, name: item.file.node.name, directory: containingDirectory(path) ?? undefined, status }];
+    });
+    if (rows.length < 2) { proceed(new Map()); return; }
+    closeProperties();
+    setFileMenu(null);
+    setCloseBatch({ rows, proceed, cancel });
+  };
   const cancelClosing = () => {
-    const request = closing.current; closing.current = null;
-    if (request) void port.finish(request.token, true).catch(report);
+    const request = closing.current;
+    if (!request) return;
+    closing.current = null;
+    setCurrent(request.original);
+    void port.finish(request.token, true).catch(report);
   };
   useEffect(() => {
     const request = state.closing;
     if (!request || closing.current) return;
     if (tabClosing.current || host.operations.busy()) { void port.finish(request.token, true).catch(report); return; }
-    const chain = { token: request.token, ids: state.files.map(file => file.id), index: 0, discardUntitled: [] as string[] };
+    const chain = { token: request.token, original: state.current, ids: state.files.map(file => file.id), index: 0, discardUntitled: [] as string[] };
     closing.current = chain;
-    const next = () => {
-      if (closing.current !== chain) return;
-      const id = chain.ids[chain.index++];
-      if (!id) { closing.current = null; void port.finish(chain.token, false, chain.discardUntitled).catch(report); return; }
-      setCurrent(id);
-      // Reveal the relevant retained session before opening its leave decision.
-      requestAnimationFrame(() => {
+    reviewClose(chain.ids, prepared => {
+      const next = () => {
         if (closing.current !== chain) return;
-        const close = closeRefs.current.get(id)?.current;
-        if (!close) { setError("编辑器仍在加载，请稍后重新关闭。"); closing.current = null; void port.finish(chain.token, true).catch(report); return; }
-        close(decision => {
+        const id = chain.ids[chain.index++];
+        if (!id) { closing.current = null; void port.finish(chain.token, false, chain.discardUntitled).catch(report); return; }
+        const proof = prepared.get(id);
+        const finishFile = () => {
           if (closing.current !== chain) return;
-          if (decision === "discard") chain.discardUntitled.push(id);
-          void port.confirm(chain.token, id).then(next).catch(cause => { report(cause); cancelClosing(); });
-        }, true);
-      });
-    };
-    next();
-  // Each backend close token starts one sequential leave transaction.
+          const close = closeRefs.current.get(id)?.current;
+          if (!close) { setError("编辑器仍在加载，请稍后重新关闭。"); cancelClosing(); return; }
+          close(decision => {
+            if (closing.current !== chain) return;
+            if (decision === "discard") chain.discardUntitled.push(id);
+            void port.confirm(chain.token, id).then(next).catch(cause => { report(cause); cancelClosing(); });
+          }, true, proof && { prepared: proof });
+        };
+        if (proof?.()) { finishFile(); return; }
+        // Reveal the retained session before opening its individual leave decision.
+        setCurrent(id);
+        requestAnimationFrame(finishFile);
+      };
+      next();
+    }, cancelClosing);
+  // Each backend close token starts one leave transaction.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.closing?.token, host.operations, port]);
   useLayoutEffect(() => {
@@ -334,25 +363,41 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     if (closing.current || tabClosing.current || !ids.length) return;
     const job = { id: "", cancel: () => {} };
     tabClosing.current = job;
-    const retained = current && !ids.includes(current) ? current : null;
+    const original = current;
+    const retained = original && !ids.includes(original) ? original : null;
     void (async () => {
+      let changedSelection = false;
+      let confirmed = false;
       try {
-        let changedSelection = false;
+        const prepared = await new Promise<ReadonlyMap<string, WorkbenchCloseProof> | null>(resolve => {
+          reviewClose(ids, resolve, () => resolve(null));
+        });
+        if (!prepared) return;
+        const decisions = new Map<string, WorkbenchCloseDecision>();
         for (const id of ids) {
           job.id = id;
-          if (dirty[id]) { await port.select(id); changedSelection = true; }
           const requestClose = closeRefs.current.get(id)?.current;
           if (!requestClose) throw new Error("文件仍在加载，请稍后关闭标签");
+          const proof = prepared.get(id);
+          if ((requestClose.batch?.inspect() || dirty[id]) && !proof?.()) {
+            await port.select(id);
+            changedSelection = true;
+          }
           const decision = await new Promise<WorkbenchCloseDecision | null>(resolve => {
             job.cancel = () => resolve(null);
-            requestClose(resolve, true);
+            requestClose(resolve, true, proof && { prepared: proof });
           });
           if (!decision) return;
-          await port.remove(id, decision === "discard");
+          decisions.set(id, decision);
         }
-        if (retained && changedSelection) await port.select(retained);
+        confirmed = true;
+        for (const [id, decision] of decisions) await port.remove(id, decision === "discard");
       } catch (cause) { report(cause); }
-      finally { tabClosing.current = null; }
+      finally {
+        tabClosing.current = null;
+        const restore = confirmed ? retained : original;
+        if (restore && changedSelection) void port.select(restore).catch(report);
+      }
     })();
   };
   const reorderTab = (id: string, anchor: string, after: boolean) => {
@@ -527,9 +572,17 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           onLinkHistory={(direction, position) => { void traverseLinks(direction, position).catch(report); }}
           relocation={state.relocation?.id === item.id ? state.relocation : undefined}
           relocationReply={port.relocationReply}
-          navigationRequest={item.openRevision} active={current === item.id && !state.closing} replacementPending={replacingTab === item.id} closeLabel="关闭当前文件" closeRequest={closeRequest} onClose={decision => { void port.remove(item.id, decision === "discard").catch(report); }} onCloseCancelled={() => { if (tabClosing.current?.id === item.id) tabClosing.current.cancel(); cancelClosing(); }} onDirtyChange={value => setDirty(previous => previous[item.id] === value ? previous : { ...previous, [item.id]: value })} host={host.source} provider={host.workspace.provider} settings={settings} preferences={preferences} /></Suspense>
+          navigationRequest={item.openRevision} active={current === item.id && !state.closing && !closeBatch} replacementPending={replacingTab === item.id} closeLabel="关闭当前文件" closeRequest={closeRequest} onClose={decision => { void port.remove(item.id, decision === "discard").catch(report); }} onCloseCancelled={() => { if (tabClosing.current?.id === item.id) tabClosing.current.cancel(); cancelClosing(); }} onDirtyChange={value => setDirty(previous => previous[item.id] === value ? previous : { ...previous, [item.id]: value })} host={host.source} provider={host.workspace.provider} settings={settings} preferences={preferences} /></Suspense>
       </ParkedDocument>;
     })}</DocumentDockFileTreeContext.Provider>
+    {closeBatch && <EditorCloseBatch rows={closeBatch.rows}
+      inspect={id => closeRefs.current.get(id)?.current?.batch?.inspect()}
+      prepare={(id, action) => {
+        const session = closeRefs.current.get(id)?.current?.batch;
+        return session ? session.prepare(action) : Promise.reject(new Error("文件会话已变化，请取消后重试。"));
+      }}
+      proceed={prepared => { setCloseBatch(undefined); closeBatch.proceed(prepared); }}
+      cancel={() => { setCloseBatch(undefined); closeBatch.cancel(); }} />}
     {discard && <WorkspaceDialog title="删除本机编辑草稿" onClose={() => { if (!discarding) setDiscard(null); }}><p>删除后无法恢复此编辑文档的未保存内容，已经保存的磁盘文件不会删除。</p><button type="button" disabled={discarding} onClick={() => setDiscard(null)}>取消</button><button type="button" disabled={discarding} onClick={() => {
       const id = state.files.find(item => item.id === discard)?.file.bufferId;
       if (!id) { setDiscard(null); return; }

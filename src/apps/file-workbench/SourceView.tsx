@@ -43,7 +43,7 @@ import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspa
 import { FileBrowserMarkdownMode } from "../../components/FileBrowserMarkdownMode";
 import { FileBrowserFileDetails } from "../../components/FileBrowserFileDetails";
 import type { BrowserDirectoryProvider } from "../../lib/local-files/browser-contract";
-import type { WorkbenchCloseDecision, WorkbenchCloseRequest } from "./native-lifecycle";
+import type { WorkbenchCloseAction, WorkbenchCloseDecision, WorkbenchCloseRequest, WorkbenchCloseStatus } from "./native-lifecycle";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo, useSyncExternalStore, type MutableRefObject, type ReactNode } from "react";
 import type { EditorState } from "@codemirror/state";
 import { selectAll as selectCodeMirrorDocument } from "@codemirror/commands";
@@ -444,7 +444,13 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     if (busy.current || loading) { setNotice("文件正在加载或保存，请等待完成后再关闭。"); onCloseCancelled?.(); return; }
     const proceed = () => {
       let text: string;
-      try { text = current(); } catch (cause) { setError(String(cause)); onCloseCancelled?.(); return; }
+      try {
+        text = current();
+        if (typeof reason === "object" && reason.prepared()) {
+          (afterLeave ?? onClose)("keep");
+          return;
+        }
+      } catch (cause) { setError(String(cause)); onCloseCancelled?.(); return; }
       pendingClose.current = { finish: afterLeave ?? onClose, allowDiscard };
       if (baseRef.current && (untitled || text !== baseRef.current.source)) setLeave("close");
       else if (candidate || !draftAvailable) finishClose();
@@ -479,8 +485,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       onCloseCancelled?.();
     }).finally(() => { reading.current = false; });
   }, [candidate, checkpoint, current, draftAvailable, finishClose, onClose, loading, onCloseCancelled, untitled, relocation, leave, handle, host, file.rootId, file.node.id, file.node.name, documentPath, diskChangeId, changeStore, changeId]);
-  useEffect(() => { closeRequest.current = requestClose; return () => { closeRequest.current = null; }; }, [closeRequest, requestClose]);
-  const save = useCallback(async () => {
+  const save = useCallback(async (batchFailure?: (message: string) => void) => {
     if (isLocalFileReadOnly(accessRoot, accessNode)) { setNotice("此目录被设置为只读。未保存编辑仍保留。"); return false; }
     const baseline = baseRef.current;
     if (relocation || busy.current || !baseline) return false;
@@ -489,6 +494,14 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     try { submitted = current(); }
     catch (cause) { setError(String(cause)); return false; }
     const reportConflict = (snapshot: LocalFileSnapshot | null) => {
+      if (batchFailure) {
+        if (snapshot) changeStore.record({
+          id: changeId, name: file.node.name, path: documentPath ?? diskChangeId ?? file.node.id,
+          disk: snapshot, dirty: submitted !== baseline.source,
+        });
+        batchFailure("磁盘版本已变化，请逐项处理或保留草稿。");
+        return;
+      }
       if (pendingClose.current || leave) {
         pendingClose.current = null;
         setLeave(null);
@@ -517,17 +530,59 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
         clearDraft: () => host.drafts.remove(identity),
         keepDraft: (text, saved) => host.drafts.write({ identity, source: text, baseSource: saved.source, baseRevision: saved.revision, bom: saved.bom, lineEnding: saved.lineEnding, savedAt: Date.now() }),
       });
-      if (result.recoveryIssue) setError(result.recoveryIssue);
+      if (result.recoveryIssue) (batchFailure ?? setError)(result.recoveryIssue);
       else setNotice("");
       return result.clean && !result.recoveryIssue;
     } catch (cause) {
       if (cause instanceof BufferSaveCancelled) return false;
       if (String(cause).includes("STALE_REVISION")) {
         reportConflict(await host.read(file.rootId, file.node.id).catch(() => null));
-      } else setError(String(cause));
+      } else (batchFailure ?? setError)(String(cause));
       return false;
     } finally { busy.current = false; setSaving(false); }
   }, [accessRoot, accessNode, current, host, file.rootId, file.node.id, identity, candidate, untitled, relocation, changeStore, diskChanges, changeId, file.node.name, documentPath, diskChangeId, leave, onCloseCancelled]);
+  useEffect(() => {
+    const inspect = (): WorkbenchCloseStatus | null => {
+      if (!baseRef.current) return null;
+      const waiting = loading || busy.current || reading.current || relocation || candidate || leave
+        || handle.current?.view.composing || renderedEditor.current?.view.composing;
+      if (waiting) return untitled || sourceRef.current !== baseRef.current.source || renderedFlush.current?.pending() ? "waiting" : null;
+      try {
+        if (!untitled && current() === baseRef.current.source) return null;
+      } catch {
+        return "waiting";
+      }
+      if (!draftAvailable) return "waiting";
+      if (untitled) return "untitled";
+      if (changeStore.snapshot().some(item => item.id === changeId) || changeStore.conflict()?.id === changeId) return "conflict";
+      if (isLocalFileReadOnly(accessRoot, accessNode) || !host.canSaveOriginal(file.rootId)) return "readonly";
+      return "save";
+    };
+    const prepare = async (action: WorkbenchCloseAction) => {
+      const status = inspect();
+      if (status === "waiting") throw new Error("文件尚未就绪，请逐项处理或稍后重试。");
+      if (status && action === "save" && status !== "save") throw new Error("此文件需要逐项处理。");
+      const before = current();
+      if (status && action === "draft") await checkpoint();
+      if (status && action === "save") {
+        let failure = "保存尚未完成，请检查文件后重试。";
+        if (!await save(message => { failure = message; })) throw new Error(failure);
+      }
+      if (current() !== before) throw new Error("编辑内容已变化，请重新核对。");
+      const baseAtPreparation = baseRef.current;
+      return () => {
+        if (!mounted.current || baseRef.current !== baseAtPreparation || busy.current
+          || handle.current?.view.composing || renderedEditor.current?.view.composing) return false;
+        try { return current() === before; }
+        catch { return false; }
+      };
+    };
+    const close: WorkbenchCloseRequest = (...args) => requestClose(...args);
+    close.batch = { inspect, prepare };
+    closeRequest.current = close;
+    return () => { closeRequest.current = null; };
+  }, [accessRoot, accessNode, candidate, changeId, changeStore, checkpoint, closeRequest, current,
+    draftAvailable, file.rootId, handle, host, leave, loading, relocation, requestClose, save, untitled]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (!active || event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey || document.querySelector("dialog[open], [role=dialog]")) return;

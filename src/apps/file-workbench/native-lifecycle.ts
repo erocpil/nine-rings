@@ -5,7 +5,19 @@ export function hasWorkbenchModal() {
 }
 
 export type WorkbenchCloseDecision = "keep" | "discard";
-export type WorkbenchCloseRequest = (afterLeave?: (decision: WorkbenchCloseDecision) => void, allowDiscard?: boolean, reason?: "replace") => void;
+export type WorkbenchCloseStatus = "save" | "untitled" | "conflict" | "readonly" | "waiting";
+export type WorkbenchCloseAction = "save" | "draft";
+export type WorkbenchCloseProof = () => boolean;
+export type WorkbenchCloseRequest = ((
+  afterLeave?: (decision: WorkbenchCloseDecision) => void,
+  allowDiscard?: boolean,
+  reason?: "replace" | { prepared: WorkbenchCloseProof },
+) => void) & {
+  batch?: {
+    inspect(): WorkbenchCloseStatus | null;
+    prepare(action: WorkbenchCloseAction): Promise<WorkbenchCloseProof>;
+  };
+};
 export interface WorkbenchCloseTransport {
   listen(request: () => void): Promise<() => void>;
   listenQuit?(request: () => void): Promise<() => void>;

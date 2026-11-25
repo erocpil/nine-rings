@@ -224,6 +224,36 @@ html:where([data-workbench-palette]) :where(.workspace-dialog, dialog[open], [ro
   outline-offset: 2px;
 }
 .workbench-leave-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.workspace-dialog.workbench-close-batch { width: min(640px, calc(100vw - 24px)); }
+.workbench-close-batch-list {
+  display: grid;
+  gap: 1px;
+  max-height: min(42vh, 320px);
+  overflow: auto;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--border);
+}
+.workbench-close-batch-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  background: var(--surface);
+}
+.workbench-close-batch-file { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.workbench-close-batch-file > span { color: var(--text-secondary); font-size: .88em; }
+.workbench-close-batch-result { color: var(--text-secondary); font-size: .88em; text-align: end; }
+.workbench-close-batch-result[data-complete] { color: var(--accent); }
+.workbench-close-batch-list [role="alert"] { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
+html[data-workbench-palette] .workspace-dialog .workbench-close-batch-primary:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
 html[data-workbench-palette] .workspace-dialog .workbench-discard-untitled {
   color: var(--danger, #b33b36);
   border-color: currentColor;

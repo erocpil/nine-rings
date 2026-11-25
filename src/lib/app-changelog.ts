@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-11-25",
     title: "File Workbench 外观设置与文件树导航",
     changes: [
+      "Editor 关闭多个未保存文件前显示清单，可批量保留草稿或保存可直接保存的文件。",
       "桌面文件列表和文件树通过系统通知更新。打开的文档发现磁盘变化时继续核验版本，并保留当前编辑。",
       "Workbench 新建文件时可选择在创建成功后用内置 Editor 打开。",
       "PDF／EPUB 整页阅读沿用 Editor 的面板操作。目录与书签可左右停靠、上下分组或合并为标签，并记忆尺寸。",
