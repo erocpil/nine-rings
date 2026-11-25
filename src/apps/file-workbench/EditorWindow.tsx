@@ -62,6 +62,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   const closing = useRef<{ token: number; ids: string[]; index: number; discardUntitled: string[] } | null>(null);
   const tabClosing = useRef<{ id: string; cancel: () => void } | null>(null);
   const [tabVisits, setTabVisits] = useState<{ keys: string[]; cursor: number }>({ keys: [], cursor: -1 });
+  const tabAccess = useRef<{ current?: string; previous?: string }>({});
   const [visitPending, setVisitPending] = useState(false);
   const visitRequest = useRef<{ key: string; cursor: number; from: string | null }>();
   const [replacingTab, setReplacingTab] = useState<string | null>(null);
@@ -184,6 +185,11 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
         } catch (cause) { report(`文件已移动，显示设置迁移待重试。 ${String(cause)}`); }
       }
       previousFiles.current = value.files;
+      const active = value.files.find(file => file.id === value.current);
+      const key = active && editorSessionKey(active);
+      if (key !== tabAccess.current.current) {
+        tabAccess.current = { current: key, previous: tabAccess.current.current };
+      }
       // An acknowledgement can arrive before React paints the new location.
       // Keep the handoff on the mounted view after native clears its receipt.
       setState({ ...value, files: value.files.map(item => {
@@ -458,7 +464,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     {error && <WorkspaceDialog title="编辑器操作异常" onClose={() => setError("")}><p role="alert">{error}</p></WorkspaceDialog>}
     <div className="workbench-editor-tabbar">
       <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title="显示或隐藏文件树" data-tooltip-always="true" aria-expanded={treeLayout.visible && !treeBehindTab} aria-controls="workbench-editor-tree" onClick={() => showTree(!treeLayout.visible || treeBehindTab)}><ToolbarIcon name="folder" /></button>
-      <EditorFileTabs files={state.files} current={current} dirty={dirty} changed={pendingDiskChanges} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report}
+      <EditorFileTabs files={state.files} current={current} previous={state.files.find(file => editorSessionKey(file) === tabAccess.current.previous)?.id} dirty={dirty} changed={pendingDiskChanges} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report}
         onHoverProperties={properties.hover} onLeaveProperties={properties.leave} onDismissProperties={properties.dismissHover} onOpenProperties={properties.toggle} />
       <div className="workbench-tab-history" role="group" aria-label="最近访问的文件">
         <button type="button" className="btn-icon" aria-label="上一个访问的文件" title={tabVisit(-1)?.file.node.name || "上一个访问的文件"}

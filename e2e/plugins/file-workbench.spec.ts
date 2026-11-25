@@ -7004,6 +7004,48 @@ test("编辑标签可随短名称收缩，长名称沿用宽度上限", async ({
   await expect.poll(() => width(short)).toBe(fixed);
 });
 
+test("Editor 标签可以移到首尾、按 Vim 位置移动并保留活动文件", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "", "beta.c": "", "gamma.c": "", "delta.c": "" });
+  const tabs = page.getByRole("tablist", { name: "编辑文件标签" }).getByRole("tab");
+  const tab = (name: string) => tabs.filter({ hasText: name });
+  const menu = page.getByRole("menu", { name: "编辑文件标签菜单" });
+  const item = (name: string) => menu.getByRole("menuitem", { name, exact: true });
+  const command = async (file: string, action: string) => {
+    await tab(file).click({ button: "right" });
+    await item(action).click();
+  };
+  await command("gamma.c", "移动到最前");
+  await expect(tabs).toHaveText(["gamma.c", "alpha.c", "beta.c", "delta.c"]);
+  await tab("gamma.c").click({ button: "right" });
+  await expect(item("移动到最前")).toBeDisabled();
+  await item("移动到最后").click();
+  await expect(tabs).toHaveText(["alpha.c", "beta.c", "delta.c", "gamma.c"]);
+  await tab("delta.c").click();
+  await expect(tab("delta.c")).toHaveAttribute("aria-selected", "true");
+  await command("delta.c", "移动到最近访问的标签之后");
+  await expect(tabs).toHaveText(["alpha.c", "delta.c", "beta.c", "gamma.c"]);
+  const address = page.getByRole("textbox", { name: "移动位置" });
+  const move = async (value: string) => {
+    await command("delta.c", "指定移动位置…");
+    await expect(address).toBeFocused();
+    await address.fill(value);
+    await address.press("Enter");
+  };
+  await move("+2");
+  await expect(tabs).toHaveText(["alpha.c", "beta.c", "gamma.c", "delta.c"]);
+  await move("99");
+  await expect(page.getByRole("alert")).toContainText("位置无效");
+  await address.fill("2");
+  await address.press("Enter");
+  await expect(tabs).toHaveText(["alpha.c", "beta.c", "delta.c", "gamma.c"]);
+  await tab("delta.c").press("Alt+Home");
+  await expect(tabs).toHaveText(["delta.c", "alpha.c", "beta.c", "gamma.c"]);
+  await tab("delta.c").press("Alt+End");
+  await page.reload();
+  await expect(tabs).toHaveText(["alpha.c", "beta.c", "gamma.c", "delta.c"]);
+  await expect(tab("delta.c")).toHaveAttribute("aria-selected", "true");
+});
+
 test("编辑标签拖拽和菜单排序会持久保存，关闭其它标签保留未保存内容", async ({ page }) => {
   await setupIndependentEditor(page, { "alpha.c": "int alpha;", "beta.c": "int beta;", "gamma.c": "int gamma;" });
   await page.evaluate(() => {

@@ -2,6 +2,7 @@ import type { DiskChange } from "../../lib/local-files/disk-changes";
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { NotesContextMenu, type NotesMenuTarget } from "../../components/NotesContextMenu";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
+import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { copyToClipboard } from "../../lib/clipboard";
 import { containingDirectory } from "./file-path-state";
 import type { WorkbenchEditorSession } from "./editor-window";
@@ -13,8 +14,8 @@ function filePath({ id, file }: WorkbenchEditorSession) {
 type Drop = { anchor: string; after: boolean };
 type Drag = { id: string; pointerId: number; startX: number; startY: number; x: number; y: number; moved: boolean; drop?: Drop };
 
-export function EditorFileTabs({ files, current, dirty, changed, widthChars, shrinkShortTabs, select, close, closeMany, discard, reorder, reveal, report, onHoverProperties, onLeaveProperties, onDismissProperties, onOpenProperties }: {
-  files: WorkbenchEditorSession[]; current: string | null; dirty: Record<string, boolean>; changed: DiskChange[];
+export function EditorFileTabs({ files, current, previous, dirty, changed, widthChars, shrinkShortTabs, select, close, closeMany, discard, reorder, reveal, report, onHoverProperties, onLeaveProperties, onDismissProperties, onOpenProperties }: {
+  files: WorkbenchEditorSession[]; current: string | null; previous?: string; dirty: Record<string, boolean>; changed: DiskChange[];
   widthChars: number;
   shrinkShortTabs: boolean;
   select: (id: string) => void; close: (id: string) => void; closeMany: (ids: string[]) => void;
@@ -26,6 +27,9 @@ export function EditorFileTabs({ files, current, dirty, changed, widthChars, shr
   onOpenProperties(id: string, anchor: HTMLElement): void;
 }) {
   const [menu, setMenu] = useState<NotesMenuTarget | null>(null);
+  const [move, setMove] = useState<{ id: string; address: string; error?: string }>();
+  const moveInput = useRef<HTMLInputElement>(null);
+  const moveTrigger = useRef<HTMLElement | null>(null);
   const [focusedTab, setFocusedTab] = useState<string>();
   const tabStop = files.some(file => file.id === focusedTab) ? focusedTab : current;
   const root = useRef<HTMLDivElement>(null);
@@ -79,6 +83,28 @@ export function EditorFileTabs({ files, current, dirty, changed, widthChars, shr
   const path = menuFile && filePath(menuFile);
   const directory = containingDirectory(path);
   const copy = (text: string) => { void copyToClipboard(text, { reportFailure: true }).catch(report); };
+  const recentOther = (id: string) => id === current ? previous : current;
+  const moveTo = (id: string, address: string): boolean => {
+    const index = files.findIndex(file => file.id === id);
+    if (index < 0) return false;
+    const value = address.trim();
+    let anchor: string | undefined | null;
+    let after = true;
+    if (value === "#") {
+      anchor = recentOther(id);
+    } else if (value === "." || value === "$" || value === "" || /^\d+$/.test(value)) {
+      const position = value === "." ? index + 1 : value === "$" || value === "" ? files.length : Number(value);
+      after = position !== 0;
+      anchor = files[Math.max(0, position - 1)]?.id;
+    } else if (/^[+-]\d*$/.test(value)) {
+      after = value.startsWith("+");
+      const distance = value.length === 1 ? 1 : Number(value.slice(1));
+      anchor = files[Math.max(0, Math.min(files.length - 1, index + (after ? distance : -distance)))]?.id;
+    }
+    if (!anchor) return false;
+    if (anchor !== id) reorder(id, anchor, after);
+    return true;
+  };
   return <>
     <div className="workbench-editor-tabs" ref={root} role="tablist" aria-label="编辑文件标签"
       data-shrink-short-tabs={shrinkShortTabs || undefined}
@@ -97,7 +123,7 @@ export function EditorFileTabs({ files, current, dirty, changed, widthChars, shr
       event.preventDefault();
       tabs[next].focus();
     }}>
-      {files.map((file, index) => {
+      {files.map(file => {
         const hasDiskChange = changed.some(item => item.id === file.id);
         return <div className="workbench-editor-tab" key={file.id} data-editor-tab-id={file.id}
           data-disk-changed={hasDiskChange || undefined} data-active={file.id === current || undefined} data-drop-edge={drop?.anchor === file.id ? (drop.after ? "after" : "before") : undefined}>
@@ -130,11 +156,12 @@ export function EditorFileTabs({ files, current, dirty, changed, widthChars, shr
             onClick={event => { if (suppressClick.current && event.detail > 0) { event.preventDefault(); return; } select(file.id); }}
             onAuxClick={event => { if (event.button === 1) { event.preventDefault(); close(file.id); } }}
             onKeyDown={event => {
-              if (!event.altKey || event.ctrlKey || event.metaKey || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+              if (event.nativeEvent.isComposing || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+              const shortcuts: Record<string, string> = { ArrowLeft: "-", ArrowRight: "+", Home: "0", End: "$" };
+              const address = shortcuts[event.key];
+              if (!address) return;
               event.preventDefault();
-              const after = event.key === "ArrowRight";
-              const neighbor = files[index + (after ? 1 : -1)];
-              if (neighbor) reorder(file.id, neighbor.id, after);
+              moveTo(file.id, address);
             }}
             onContextMenu={event => { onDismissProperties(); event.preventDefault(); setMenu({ id: file.id, x: event.clientX, y: event.clientY, title: file.file.node.name, trigger: event.currentTarget }); }}>
             {dirty[file.id] && <span aria-hidden="true">●</span>}{hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}<span className="workbench-editor-tab-name">{file.file.node.name}</span>
@@ -149,12 +176,28 @@ export function EditorFileTabs({ files, current, dirty, changed, widthChars, shr
       { label: "复制文件名", run: () => copy(menuFile.file.node.name) },
       { label: "复制路径", disabled: !directory, run: () => { if (directory) copy(directory); } },
       { label: "复制完整路径", disabled: !path, run: () => { if (path) copy(path); } },
-      { label: "向左移动标签", separator: true, disabled: menuIndex === 0, run: () => reorder(menuFile.id, files[menuIndex - 1].id, false) },
-      { label: "向右移动标签", disabled: menuIndex === files.length - 1, run: () => reorder(menuFile.id, files[menuIndex + 1].id, true) },
+      { label: "向左移动标签", separator: true, disabled: menuIndex === 0, run: () => { moveTo(menuFile.id, "-"); } },
+      { label: "向右移动标签", disabled: menuIndex === files.length - 1, run: () => { moveTo(menuFile.id, "+"); } },
+      { label: "移动到最前", disabled: menuIndex === 0, run: () => { moveTo(menuFile.id, "0"); } },
+      { label: "移动到最后", disabled: menuIndex === files.length - 1, run: () => { moveTo(menuFile.id, "$"); } },
+      { label: "移动到最近访问的标签之后", disabled: !recentOther(menuFile.id) || files[menuIndex - 1]?.id === recentOther(menuFile.id), run: () => { moveTo(menuFile.id, "#"); } },
+      { label: "指定移动位置…", disabled: files.length < 2, run: () => { moveTrigger.current = menu.trigger; setMove({ id: menuFile.id, address: "" }); } },
       { label: "关闭此文件", separator: true, run: () => close(menuFile.id) },
       { label: "关闭其它标签", disabled: files.length <= 1, run: () => closeMany(files.filter(file => file.id !== menuFile.id).map(file => file.id)) },
       { label: "关闭右侧标签", disabled: menuIndex === files.length - 1, run: () => closeMany(files.slice(menuIndex + 1).map(file => file.id)) },
       ...(menuFile.file.bufferId ? [{ label: "删除本机编辑草稿…", separator: true, danger: true, run: () => discard(menuFile.id) }] : []),
     ]} />}
+    {move && <WorkspaceDialog title="移动文件标签" initialFocusRef={moveInput} restoreFocusRef={moveTrigger} onClose={() => setMove(undefined)}>
+      <form onSubmit={event => {
+        event.preventDefault();
+        if (moveTo(move.id, move.address)) setMove(undefined);
+        else setMove({ ...move, error: "位置无效，或最近访问的标签已关闭。" });
+      }}>
+        <label>移动位置<input ref={moveInput} value={move.address} onChange={event => setMove({ id: move.id, address: event.target.value })} /></label>
+        <p>输入 0 移到最前，$ 移到最后，N 移到第 N 个标签之后。+N 和 -N 向右或向左移 N 位，# 移到最近访问的标签之后。</p>
+        {move.error && <p role="alert">{move.error}</p>}
+        <footer><button type="button" onClick={() => setMove(undefined)}>取消</button><button type="submit">移动</button></footer>
+      </form>
+    </WorkspaceDialog>}
   </>;
 }
