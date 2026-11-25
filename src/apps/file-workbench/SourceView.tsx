@@ -119,6 +119,9 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const [renderMounted, setRenderMounted] = useState(startsRendered);
   const [sourceMounted, setSourceMounted] = useState(!startsRendered);
   const previewRoot = useRef<HTMLElement>(null);
+  const [readonlyFeedback, setReadonlyFeedback] = useState(false);
+  const readonlyFeedbackTimer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(readonlyFeedbackTimer.current), []);
   const position = useMarkdownViewPosition(`workbench:${identity}`, !renderMarkdown, false, previewRoot);
   const { area: handle, onSourceReady } = position;
   const positionRef = useRef(position); positionRef.current = position;
@@ -584,6 +587,17 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   }, [current, onSourceReady, handle, restoreReloadPosition]);
   const discardUntitled = untitled && leave === "close" && pendingClose.current?.allowDiscard;
   const editable = !relocation && !loading && Boolean(base) && !candidate && draftAvailable;
+  const editorLocked = readonly || Boolean(relocation) || (renderMarkdown && !editable);
+  const isLockedBody = (target: EventTarget) => active && editorLocked && target instanceof Element &&
+    !target.closest("input, textarea, select, button, a, [role=dialog]") && Boolean(target.closest(".cm-content, .ProseMirror"));
+  const signalReadonlyEdit = () => {
+    if (readonlyFeedbackTimer.current !== undefined) return;
+    setReadonlyFeedback(true);
+    readonlyFeedbackTimer.current = setTimeout(() => {
+      readonlyFeedbackTimer.current = undefined;
+      setReadonlyFeedback(false);
+    }, 650);
+  };
   const canSaveOriginal = host.canSaveOriginal(file.rootId);
   const canSave = !accessLocked && editable && !saving && (diskChangePending || (dirty && canSaveOriginal));
   const toolsPreference = useFocusEditorTools(state => state.expanded);
@@ -710,7 +724,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     {beforeCloseActions}
     <button className="btn-icon workbench-file-close" type="button" aria-label={closeLabel} title={closeLabel === "返回文件浏览" ? "关闭预览，返回文件浏览" : closeLabel} onClick={() => requestClose()}><ToolbarIcon name="close" /></button>
   </>;
-  return <EditorFoldIconContext.Provider value={editorSettings}><section ref={previewRoot} style={workbenchTypographyVariables(typography) as React.CSSProperties} tabIndex={-1} className="local-file-view workbench-source-view" data-source-tools-hidden={!moreTools || undefined} aria-label="文件源码工作区" onScrollCapture={event => {
+  return <EditorFoldIconContext.Provider value={editorSettings}><section ref={previewRoot} style={workbenchTypographyVariables(typography) as React.CSSProperties} tabIndex={-1} className="local-file-view workbench-source-view" data-source-tools-hidden={!moreTools || undefined} data-readonly-edit-attempt={active && editorLocked && readonlyFeedback || undefined} aria-label="文件源码工作区" onScrollCapture={event => {
     const target = event.target;
     if (!(target instanceof HTMLElement) || !target.isConnected) return;
     if (target === renderedScroller()) parkedScroll.current.rendered = { top: target.scrollTop, left: target.scrollLeft };
@@ -725,7 +739,25 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     if (!inSplit && !readonly && !isPrimaryShortcutModifier(event)) return;
     event.stopPropagation();
     void followLink(href);
+  }} onPasteCapture={event => {
+    if (!isLockedBody(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    signalReadonlyEdit();
+  }} onBeforeInputCapture={event => {
+    if (!isLockedBody(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    signalReadonlyEdit();
   }} onKeyDownCapture={event => {
+    if (!event.nativeEvent.isComposing && isLockedBody(event.target)) {
+      const key = event.key;
+      const vim = (event.target as Element).closest<HTMLElement>("[data-source-vim-mode]")?.dataset.sourceVimMode;
+      const unmodified = !event.metaKey && !event.ctrlKey || event.getModifierState("AltGraph");
+      const text = vim && vim !== "INSERT" ? /^[iIaAoOrRsSxXdcCpPuU]$/.test(key) : Array.from(key).length === 1;
+      const editingKey = unmodified && (text || key === "Delete" || (!vim && (key === "Backspace" || key === "Enter")));
+      if (editingKey || (isPrimaryShortcutModifier(event) && key.toLowerCase() === "v")) signalReadonlyEdit();
+    }
     const direction = navigationKey(event);
     if (direction && onLinkHistory && active && !event.nativeEvent.isComposing && !event.repeat
       && !document.querySelector("dialog[open], [role=dialog]")) {
@@ -738,6 +770,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     event.preventDefault(); event.stopPropagation();
     if (event.key === "ArrowLeft" ? previous : next) requestClose(() => onNavigate(event.key === "ArrowLeft" ? -1 : 1));
   }}>
+    <span className="workbench-readonly-announcement" role="status">{active && editorLocked && readonlyFeedback ? "文件处于只读状态" : ""}</span>
     {!renderMarkdown && <DocumentTitleBar className="local-files-toolbar local-file-titlebar">{accessToggle}<DocumentTitleField title={file.node.name} modified={dirty} preview revealOnClick={false} readonly={readonly} properties={titleProperties} info={titleProperties ? undefined : titleInfo} />
       {markdown && <FileBrowserMarkdownMode rendered={renderMarkdown} disabled={!base} onChange={changePreviewMode} />}
       {markdown && base && !mobile && <DocumentPreviewControls state={split} iconButtons />}

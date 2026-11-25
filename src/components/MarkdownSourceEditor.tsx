@@ -1759,6 +1759,7 @@ export function MarkdownSourceEditor({
       data-document-language={documentLanguage || "text"}
       data-source-readonly={editingReadonly}
       data-source-vim={sourceVim}
+      data-source-vim-mode={sourceVim ? sourceVimMode : undefined}
       data-micro-rendering={
         markupMode && preferences.sourceMicroRendering === true
       }

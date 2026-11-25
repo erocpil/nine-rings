@@ -6323,6 +6323,38 @@ for (const markdown of [false, true]) test(`内置编辑器标题和标签共用
   await expect(hover).toHaveCount(0);
 });
 
+for (const rendered of [false, true]) test(`Editor 只读正文输入与粘贴闪亮标题而不修改文件 rendered=${rendered}`, async ({ page }) => {
+  const name = rendered ? "guide.md" : "code.c";
+  if (rendered) await page.addInitScript(() => localStorage.setItem("file-workbench:palette", "paper"));
+  await setupIndependentEditor(page, { [name]: rendered ? "# Guide\n\noriginal" : "int original;" }, name);
+  const workspace = page.getByRole("region", { name: "文件源码工作区" });
+  const body = workspace.locator(rendered ? ".ProseMirror:visible" : ".cm-content:visible");
+  const title = workspace.locator(rendered ? ".note-title-row:visible" : ".local-file-titlebar:visible");
+  await expect(body).toContainText("original");
+  await body.click();
+  await page.keyboard.press("ArrowRight");
+  await expect(workspace).not.toHaveAttribute("data-readonly-edit-attempt");
+  await page.keyboard.press("q");
+  await expect(title).toHaveCSS("animation-name", "workbench-readonly-title-pulse");
+  await expect(workspace.getByText("文件处于只读状态", { exact: true })).toHaveCount(1);
+  await expect(body).not.toContainText("q");
+  await expect(workspace).not.toHaveAttribute("data-readonly-edit-attempt");
+  await body.evaluate(element => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "injected");
+    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+  });
+  await expect(title).toHaveCSS("animation-name", "workbench-readonly-title-pulse");
+  await expect(body).not.toContainText("injected");
+  await page.getByRole("button", { name: rendered ? "点击设为可编辑" : "允许编辑", exact: true }).click();
+  await body.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" edited");
+  await expect(body).toContainText("edited");
+  await expect(workspace).not.toHaveAttribute("data-readonly-edit-attempt");
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+});
+
 for (const style of ["light", "calm"]) test(`独立编辑器右键标题级别子菜单贴近菜单项展开 ${style}`, async ({ page }) => {
   await page.addInitScript(style => localStorage.setItem("file-workbench:palette", style), style);
   await setupIndependentEditor(page, { "alpha.c": "int alpha;", "guide.md": "# 一级\n\n正文\n\n## 二级\n\n正文\n\n### 三级\n\n正文\n" });

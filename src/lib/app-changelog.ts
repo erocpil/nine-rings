@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-11-25",
     title: "File Workbench 外观设置与文件树导航",
     changes: [
+      "Editor 在只读正文收到输入或粘贴时短暂高亮标题栏。",
       "Editor 的标签与标题文档属性在标题行右侧提供复制。",
       "PDF／EPUB 合并标题和阅读工具栏，顶部直接调节缩放或字号。PDF 的页数显示在页码旁。",
       "File Workbench 整页阅读可同时固定 PDF／EPUB 目录与书签，并记住侧栏宽度。快速预览仍可用浮层查看。",
