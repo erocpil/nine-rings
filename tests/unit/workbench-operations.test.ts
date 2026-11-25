@@ -1,6 +1,9 @@
 import { expect, it, vi } from "vitest";
 import { createWorkbenchOperations } from "../../src/apps/file-workbench/operations";
-import { moveWorkbenchFilePreferences } from "../../src/apps/file-workbench/file-path-state";
+import {
+  moveWorkbenchFilePreferences,
+  moveWorkbenchReaderPreferences,
+} from "../../src/apps/file-workbench/file-path-state";
 import { isLocalOperationLocked } from "../../src/lib/local-files/operation-lock";
 import type { BrowserOperation } from "../../src/lib/local-files/browser-operation-contract";
 import type { LocalDraftStore } from "../../src/lib/local-files/recovery";
@@ -188,6 +191,55 @@ it("confirmed moves carry only the moved subtree's path-scoped preferences and c
   );
   expect(values.has("file-workbench:view:root:old/a.md")).toBe(false);
 });
+it("moves reading records for a renamed directory without changing layout or overwriting the destination", () => {
+  const pdf = JSON.stringify(["root", "old/book.pdf"]);
+  const epub = JSON.stringify(["root", "old/book.epub"]);
+  const unrelated = JSON.stringify(["root", "older/other.pdf"]);
+  const movedPdf = JSON.stringify(["new-root", "new/book.pdf"]);
+  const destination = JSON.stringify(["new-root", "new/book.epub"]);
+  const values = new Map<string, string>();
+  const storage: Storage = {
+    get length() {
+      return values.size;
+    },
+    clear: () => values.clear(),
+    key: (index) => [...values.keys()][index] ?? null,
+    getItem: (key) => values.get(key) ?? null,
+    removeItem: (key) => {
+      values.delete(key);
+    },
+    setItem: (key, value) => {
+      values.set(key, value);
+    },
+  };
+  const records = {
+    [pdf]: { fingerprint: "pdf", page: 2 },
+    [epub]: { fingerprint: "epub", page: 4 },
+    [destination]: { fingerprint: "other-epub", page: 7 },
+    [unrelated]: { fingerprint: "other-pdf", page: 3 },
+  };
+  const progress = "file-workbench:nr:file-browser-reading";
+  const extras = "file-workbench:nr:file-browser-reader-extras";
+  const layout = "file-workbench:reader-panel-layout";
+  values.set(progress, JSON.stringify(records));
+  values.set(extras, JSON.stringify({ [pdf]: { bookmarks: [{ page: 2 }] } }));
+  values.set(layout, '{"version":1,"panels":["outline"],"width":280}');
+  moveWorkbenchReaderPreferences("root", "old", "new-root", "new", storage);
+  moveWorkbenchReaderPreferences("root", "old", "new-root", "new", storage);
+  expect(JSON.parse(values.get(progress)!)).toEqual({
+    [movedPdf]: records[pdf],
+    [epub]: records[epub],
+    [destination]: records[destination],
+    [unrelated]: records[unrelated],
+  });
+  expect(JSON.parse(values.get(extras)!)).toEqual({
+    [movedPdf]: { bookmarks: [{ page: 2 }] },
+  });
+  expect(values.get(layout)).toBe(
+    '{"version":1,"panels":["outline"],"width":280}',
+  );
+});
+
 it("a draft appearing after preflight is checked again before writing the destination", async () => {
   const host = setup();
   vi.mocked(host.drafts.list)

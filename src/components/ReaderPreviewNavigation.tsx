@@ -18,6 +18,7 @@ export function useReaderPreviewNavigation(
     readReaderExtras(settings, identity, fingerprint),
   );
   const [notice, setNotice] = useState("");
+  const [rename, setRename] = useState<{ index: number; label: string }>();
   const live = useRef({
     settings,
     identity,
@@ -33,6 +34,7 @@ export function useReaderPreviewNavigation(
   const [, refresh] = useState(0);
   useEffect(() => {
     setExtras(readReaderExtras(live.current.settings, identity, fingerprint));
+    setRename(undefined);
     history.current = { back: [], forward: [] };
     refresh((value) => value + 1);
   }, [identity, fingerprint]);
@@ -134,24 +136,70 @@ export function useReaderPreviewNavigation(
       </button>
       <div className="file-browser-reader-bookmark-list">
         {extras.bookmarks.length === 0 && <span>暂无书签</span>}
-        {extras.bookmarks.map((item, index) => (
-          <div key={index}>
-            <button type="button" onClick={() => jump(item)}>
-              {item.label || `第 ${item.page} 页／章`}
-            </button>
-            <button
-              type="button"
-              aria-label={`删除阅读书签 ${index + 1}`}
-              onClick={() =>
+        {extras.bookmarks.map((item, index) =>
+          rename?.index === index ? (
+            <form
+              key={index}
+              onSubmit={(event) => {
+                event.preventDefault();
                 update({
-                  bookmarks: extras.bookmarks.filter((_, i) => i !== index),
-                })
-              }
+                  bookmarks: extras.bookmarks.map((bookmark, position) =>
+                    position === index
+                      ? { ...bookmark, label: rename.label.trim() }
+                      : bookmark,
+                  ),
+                });
+                setRename(undefined);
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                setRename(undefined);
+              }}
             >
-              ×
-            </button>
-          </div>
-        ))}
+              <input
+                autoFocus
+                aria-label="阅读书签名称"
+                value={rename.label}
+                maxLength={120}
+                onChange={(event) =>
+                  setRename({ index, label: event.target.value })
+                }
+              />
+              <button type="submit">保存</button>
+              <button type="button" onClick={() => setRename(undefined)}>
+                取消
+              </button>
+            </form>
+          ) : (
+            <div key={index}>
+              <button type="button" onClick={() => jump(item)}>
+                {item.label || `第 ${item.page} 页／章`}
+              </button>
+              <button
+                type="button"
+                className="btn-icon"
+                aria-label={`重命名阅读书签 ${index + 1}`}
+                onClick={() => setRename({ index, label: item.label ?? "" })}
+              >
+                <ToolbarIcon name="edit" />
+              </button>
+              <button
+                type="button"
+                aria-label={`删除阅读书签 ${index + 1}`}
+                onClick={() => {
+                  setRename(undefined);
+                  update({
+                    bookmarks: extras.bookmarks.filter((_, i) => i !== index),
+                  });
+                }}
+              >
+                ×
+              </button>
+            </div>
+          ),
+        )}
       </div>
       {notice && <span role="status">{notice}</span>}
     </div>

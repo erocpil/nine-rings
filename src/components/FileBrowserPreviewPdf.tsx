@@ -101,6 +101,8 @@ export function FileBrowserPreviewPdf({
   blob,
   fallback,
   showTools,
+  dockSettings,
+  focusMode,
   toolsHidden,
   identity = "pdf",
   settings = browserSettings(),
@@ -108,6 +110,8 @@ export function FileBrowserPreviewPdf({
   blob: Blob;
   fallback?: ReactNode;
   showTools?: () => void;
+  dockSettings?: BrowserSettingsStore;
+  focusMode?: boolean;
   toolsHidden?: boolean;
   identity?: string;
   settings?: BrowserSettingsStore;
@@ -161,6 +165,9 @@ export function FileBrowserPreviewPdf({
     null,
   );
   const paintedPage = useRef<{ page: number; view: PageViewport } | null>(null);
+  const resizeAnchor = useRef<{ page: number; x: number; y: number } | null>(
+    null,
+  );
   const [thumbnails, setThumbnails] = useState(false),
     [height, setHeight] = useState(0);
   const reading = useReaderPreviewNavigation(
@@ -179,6 +186,7 @@ export function FileBrowserPreviewPdf({
     (point) => {
       destinationRequest.current++;
       pendingDestination.current = null;
+      resizeAnchor.current = null;
       restore.current = { top: point.top, left: 0 };
       ready.current = false;
       continuousHandle.current?.jump(point.page, point.top);
@@ -227,6 +235,7 @@ export function FileBrowserPreviewPdf({
   const jump = (value: number, destination?: unknown[]) => {
     if (!doc || value < 1 || value > doc.numPages) return;
     destinationRequest.current++;
+    resizeAnchor.current = null;
     pendingDestination.current = destination
       ? { page: value, value: destination }
       : null;
@@ -343,7 +352,26 @@ export function FileBrowserPreviewPdf({
     surface = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = viewport.current!;
+    let previousWidth = element.clientWidth,
+      previousHeight = element.clientHeight;
     const measure = () => {
+      const painted = paintedPage.current;
+      if (
+        ready.current &&
+        painted &&
+        !restore.current &&
+        !continuousHandle.current &&
+        (previousWidth !== element.clientWidth ||
+          previousHeight !== element.clientHeight)
+      ) {
+        const [x, y] = painted.view.convertToPdfPoint(
+          lastScroll.current.left,
+          lastScroll.current.top,
+        );
+        resizeAnchor.current = { page: painted.page, x, y };
+      }
+      previousWidth = element.clientWidth;
+      previousHeight = element.clientHeight;
       setWidth(element.clientWidth);
       setHeight(element.clientHeight);
       setDensity(window.devicePixelRatio || 1);
@@ -588,6 +616,8 @@ export function FileBrowserPreviewPdf({
         requestAnimationFrame(() => {
           if (!live || !viewport.current) return;
           const destination = pendingDestination.current;
+          const anchor = resizeAnchor.current;
+          resizeAnchor.current = null;
           paintedPage.current = { page, view };
           if (destination?.page === page) {
             pendingDestination.current = null;
@@ -595,7 +625,14 @@ export function FileBrowserPreviewPdf({
           } else if (saved) {
             viewport.current.scrollTop = saved.top;
             viewport.current.scrollLeft = saved.left;
+          } else if (anchor?.page === page) {
+            const [left, top] = view.convertToViewportPoint(anchor.x, anchor.y);
+            viewport.current.scrollTo(left, top);
           }
+          lastScroll.current = {
+            left: viewport.current.scrollLeft,
+            top: viewport.current.scrollTop,
+          };
           ready.current = true;
         });
       }
@@ -773,6 +810,8 @@ export function FileBrowserPreviewPdf({
       <FileBrowserReaderChrome
         format="PDF"
         hidden={toolsHidden}
+        dockSettings={dockSettings}
+        focusMode={focusMode}
         panel={panels.panel}
         onPanel={panels.change}
         history={reading.historyControls}
@@ -969,7 +1008,7 @@ export function FileBrowserPreviewPdf({
         }
         outline={
           doc
-            ? (close) => (
+            ? (close, visible) => (
                 <>
                   {outline.length > 0 && (
                     <div
@@ -995,7 +1034,7 @@ export function FileBrowserPreviewPdf({
                     </div>
                   )}
                   {thumbnails || !outline.length ? (
-                    panels.panel === "outline" && (
+                    visible && (
                       <FileBrowserPdfThumbnails
                         doc={doc}
                         current={page}
@@ -1055,83 +1094,87 @@ export function FileBrowserPreviewPdf({
             onStep={hit}
           />
         }
-      />
-      {searchError && <p role="status">{searchError}</p>}
-      {notice && <p role="status">{notice}</p>}
-      {busy && (
-        <span role="status">
-          正在渲染 PDF…{" "}
-          <button type="button" onClick={() => stopLoading.current()}>
-            中断加载
-          </button>
-        </span>
-      )}
-      {error && (
-        <>
-          <p role="status">无法预览此 PDF：{error}</p>
-          {fallback}
-        </>
-      )}
-      <div aria-label="阅读进度" className="reader-preview-progress">
-        第{page}/{doc?.numPages ?? "…"}页
-        {doc ? ` · ${Math.round((page / doc.numPages) * 100)}%` : ""}
-      </div>
-      {reading.extras.continuous && doc && (
-        <Suspense fallback={<p role="status">正在加载连续阅读…</p>}>
-          <FileBrowserPdfContinuous
-            doc={doc}
-            page={page}
-            zoom={zoom}
-            rotation={reading.extras.rotation}
-            fitPage={reading.extras.fitPage}
-            lockedWidthRatio={reading.extras.lockedWidthRatio}
-            initialTop={restore.current?.top ?? 0}
-            onPage={setPage}
-            onReady={(value) => {
-              if (!value && continuousHandle.current) {
-                const previous = continuousHandle.current.location();
-                lastScroll.current = { top: previous.top, left: previous.left };
-              }
-              continuousHandle.current = value;
-              if (value) {
-                const destination = pendingDestination.current;
-                if (destination)
-                  value.jumpDestination(destination.page, destination.value);
-                pendingDestination.current = null;
-                restore.current = null;
-              }
-              setBusy(false);
-              ready.current = Boolean(value);
-            }}
-            onTextReady={() => setTextRevision((value) => value + 1)}
-            onLocation={(point) => {
-              setPage(point.page);
-              lastScroll.current = { top: point.top, left: point.left };
-              clearTimeout(saveTimer.current);
-              saveTimer.current = setTimeout(() => persistRef.current(), 250);
-            }}
-            onBeforeJump={reading.record}
-          />
-        </Suspense>
-      )}
-      <div
-        style={reading.extras.continuous ? { display: "none" } : undefined}
-        ref={viewport}
-        className="file-browser-pdf-scroll"
-        tabIndex={0}
-        onScroll={() => {
-          if (ready.current && viewport.current)
-            lastScroll.current = {
-              top: viewport.current.scrollTop,
-              left: viewport.current.scrollLeft,
-            };
-          clearTimeout(saveTimer.current);
-          saveTimer.current = setTimeout(() => persistRef.current(), 250);
-        }}
-        aria-label="PDF 内容"
       >
-        <div ref={surface} className="file-browser-pdf-page" />
-      </div>
+        {searchError && <p role="status">{searchError}</p>}
+        {notice && <p role="status">{notice}</p>}
+        {busy && (
+          <span role="status">
+            正在渲染 PDF…{" "}
+            <button type="button" onClick={() => stopLoading.current()}>
+              中断加载
+            </button>
+          </span>
+        )}
+        {error && (
+          <>
+            <p role="status">无法预览此 PDF：{error}</p>
+            {fallback}
+          </>
+        )}
+        <div aria-label="阅读进度" className="reader-preview-progress">
+          第{page}/{doc?.numPages ?? "…"}页
+          {doc ? ` · ${Math.round((page / doc.numPages) * 100)}%` : ""}
+        </div>
+        {reading.extras.continuous && doc && (
+          <Suspense fallback={<p role="status">正在加载连续阅读…</p>}>
+            <FileBrowserPdfContinuous
+              doc={doc}
+              page={page}
+              zoom={zoom}
+              rotation={reading.extras.rotation}
+              fitPage={reading.extras.fitPage}
+              lockedWidthRatio={reading.extras.lockedWidthRatio}
+              initialTop={restore.current?.top ?? 0}
+              onPage={setPage}
+              onReady={(value) => {
+                if (!value && continuousHandle.current) {
+                  const previous = continuousHandle.current.location();
+                  lastScroll.current = {
+                    top: previous.top,
+                    left: previous.left,
+                  };
+                }
+                continuousHandle.current = value;
+                if (value) {
+                  const destination = pendingDestination.current;
+                  if (destination)
+                    value.jumpDestination(destination.page, destination.value);
+                  pendingDestination.current = null;
+                  restore.current = null;
+                }
+                setBusy(false);
+                ready.current = Boolean(value);
+              }}
+              onTextReady={() => setTextRevision((value) => value + 1)}
+              onLocation={(point) => {
+                setPage(point.page);
+                lastScroll.current = { top: point.top, left: point.left };
+                clearTimeout(saveTimer.current);
+                saveTimer.current = setTimeout(() => persistRef.current(), 250);
+              }}
+              onBeforeJump={reading.record}
+            />
+          </Suspense>
+        )}
+        <div
+          style={reading.extras.continuous ? { display: "none" } : undefined}
+          ref={viewport}
+          className="file-browser-pdf-scroll"
+          tabIndex={0}
+          onScroll={() => {
+            if (ready.current && viewport.current)
+              lastScroll.current = {
+                top: viewport.current.scrollTop,
+                left: viewport.current.scrollLeft,
+              };
+            clearTimeout(saveTimer.current);
+            saveTimer.current = setTimeout(() => persistRef.current(), 250);
+          }}
+          aria-label="PDF 内容"
+        >
+          <div ref={surface} className="file-browser-pdf-page" />
+        </div>
+      </FileBrowserReaderChrome>
     </div>
   );
 }

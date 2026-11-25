@@ -159,16 +159,19 @@ export function FileBrowserPdfContinuous({
       if (!active || !viewer.pagesCount) return;
       const value = live.current;
       const previous = viewer.currentScale;
+      const point = handle.location();
       const pageWidth = currentPage()?.viewport.width;
       if (value.lockedWidthRatio !== null && pageWidth) {
         const scale = previous * lockedPdfScale(value.lockedWidthRatio, root.clientWidth, pageWidth);
         if (Math.abs(previous - scale) < .002) return;
-        const point = handle.location();
         viewer.currentScale = scale;
-        handle.jump(point.page, point.top * scale / previous);
-        root.scrollLeft = point.left * scale / previous;
       } else {
         viewer.currentScaleValue = value.fitPage ? "page-fit" : value.zoom ? String(value.zoom) : "page-width";
+      }
+      if (previous > 0 && Math.abs(viewer.currentScale - previous) >= .002) {
+        const ratio = viewer.currentScale / previous;
+        handle.jump(point.page, point.top * ratio);
+        root.scrollLeft = point.left * ratio;
       }
     };
     const scheduleLockedScale = () => {

@@ -1,5 +1,6 @@
 import type { BrowserSettingsStore } from "./browser-workspace-contract";
-const KEY = "nr:file-browser-reading";
+export const READER_PREVIEW_STATE_KEY = "nr:file-browser-reading";
+export const READER_PREVIEW_STATE_BUDGET = 64 * 1024;
 export interface ReaderPreviewState {
   fingerprint: string;
   continuous?: boolean;
@@ -17,8 +18,8 @@ function records(
   store: BrowserSettingsStore,
 ): Record<string, ReaderPreviewState> {
   try {
-    const raw = store.getItem(KEY);
-    if (!raw || raw.length > 64 * 1024) return {};
+    const raw = store.getItem(READER_PREVIEW_STATE_KEY);
+    if (!raw || raw.length > READER_PREVIEW_STATE_BUDGET) return {};
     const value = JSON.parse(raw);
     return value && typeof value === "object" && !Array.isArray(value)
       ? value
@@ -61,6 +62,7 @@ export function saveReaderPreviewState(
   const json = JSON.stringify(
     Object.fromEntries([...entries, [identity, value]]),
   );
-  if (json.length > 64 * 1024) throw Error("阅读状态超过预算");
-  store.setItem(KEY, json);
+  if (json.length > READER_PREVIEW_STATE_BUDGET)
+    throw Error("阅读状态超过预算");
+  store.setItem(READER_PREVIEW_STATE_KEY, json);
 }

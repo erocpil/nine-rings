@@ -18,15 +18,16 @@ export interface ReaderExtras {
   theme: "light" | "sepia" | "dark";
   themeBackgrounds: Partial<Record<ReaderExtras["theme"], string>>;
 }
-const KEY = "nr:file-browser-reader-extras";
+export const READER_EXTRAS_KEY = "nr:file-browser-reader-extras";
+export const READER_EXTRAS_BUDGET = 256 * 1024;
 const number = (value: unknown, fallback: number, min: number, max: number) =>
   typeof value === "number" && Number.isFinite(value)
     ? Math.max(min, Math.min(max, value))
     : fallback;
 function records(store: BrowserSettingsStore): Record<string, ReaderExtras> {
   try {
-    const raw = store.getItem(KEY);
-    if (!raw || raw.length > 256 * 1024) return {};
+    const raw = store.getItem(READER_EXTRAS_KEY);
+    if (!raw || raw.length > READER_EXTRAS_BUDGET) return {};
     const value = JSON.parse(raw);
     return value && typeof value === "object" && !Array.isArray(value)
       ? value
@@ -91,9 +92,11 @@ export function readReaderExtras(
         ? value.theme
         : "light",
     themeBackgrounds: Object.fromEntries(
-      (["light", "sepia", "dark"] as const).flatMap(theme => {
+      (["light", "sepia", "dark"] as const).flatMap((theme) => {
         const color = value?.themeBackgrounds?.[theme];
-        return typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? [[theme, color]] : [];
+        return typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)
+          ? [[theme, color]]
+          : [];
       }),
     ),
   };
@@ -107,7 +110,7 @@ export function saveReaderExtras(
     .filter(([key]) => key !== id)
     .slice(-31);
   const json = JSON.stringify(Object.fromEntries([...entries, [id, value]]));
-  if (id.length > 8192 || json.length > 256 * 1024)
+  if (id.length > 8192 || json.length > READER_EXTRAS_BUDGET)
     throw Error("阅读设置超过存储预算");
-  store.setItem(KEY, json);
+  store.setItem(READER_EXTRAS_KEY, json);
 }

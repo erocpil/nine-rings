@@ -1,3 +1,6 @@
+import { READER_EXTRAS_BUDGET, READER_EXTRAS_KEY } from "../../lib/local-files/reader-extras";
+import { READER_PREVIEW_STATE_BUDGET, READER_PREVIEW_STATE_KEY } from "../../lib/local-files/reader-preview-state";
+
 /** Device-local Workbench state follows the disk path. The source entry is
  * removed only after publication at the new key, so interrupted replay is safe. */
 export const WORKBENCH_SETTINGS_PREFIX = "file-workbench:";
@@ -33,6 +36,40 @@ export function moveWorkbenchFilePreferences(from: string, to: string, replay = 
     changed = true;
   }
   if (changed) storage.setItem(ruleKey, JSON.stringify(rules));
+}
+
+export function moveWorkbenchReaderPreferences(
+  fromRoot: string, fromNode: string, toRoot: string, toNode: string, storage: Storage = localStorage,
+) {
+  if (fromRoot === toRoot && fromNode === toNode) return;
+  for (const [name, budget] of [[READER_PREVIEW_STATE_KEY, READER_PREVIEW_STATE_BUDGET], [READER_EXTRAS_KEY, READER_EXTRAS_BUDGET]] as const) {
+    const key = WORKBENCH_SETTINGS_PREFIX + name;
+    const raw = storage.getItem(key);
+    if (!raw || raw.length > budget) continue;
+    let records: Record<string, unknown>;
+    try {
+      records = JSON.parse(raw);
+      if (!records || typeof records !== "object" || Array.isArray(records)) continue;
+    } catch { continue; }
+    let changed = false;
+    const entries = Object.entries(records).map(([identity, value]) => {
+      let parts: unknown;
+      try { parts = JSON.parse(identity); } catch { return [identity, value]; }
+      if (!Array.isArray(parts) || parts.length !== 2 || parts[0] !== fromRoot || typeof parts[1] !== "string") return [identity, value];
+      const path = parts[1];
+      if (path !== fromNode && !path.startsWith(fromNode + "/")) return [identity, value];
+      const target = JSON.stringify([toRoot, toNode + path.slice(fromNode.length)]);
+      // A different document may have used the destination previously.
+      if (Object.prototype.hasOwnProperty.call(records, target)) return [identity, value];
+      changed = true;
+      return [target, value];
+    });
+    if (changed) {
+      const next = JSON.stringify(Object.fromEntries(entries));
+      if (next.length > budget) throw new Error("阅读记录超过存储预算");
+      storage.setItem(key, next);
+    }
+  }
 }
 
 export function containingDirectory(path?: string | null) {

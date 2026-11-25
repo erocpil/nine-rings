@@ -59,6 +59,24 @@ function revealEpubFragment(doc: Document, fragment: string) {
   target?.scrollIntoView({ block: "start", inline: "nearest" });
 }
 
+function captureEpubReflowAnchor(doc: Document, win: Window) {
+  for (const bias of [0.35, 0.5, 0.65]) {
+    const x = win.innerWidth * bias;
+    const y = 18;
+    const range = doc.caretRangeFromPoint?.(x, y);
+    if (range?.startContainer.nodeType === 3) {
+      const top = range.getBoundingClientRect().top;
+      return { target: range, top };
+    }
+    const element = doc
+      .elementFromPoint(x, y)
+      ?.closest("p, li, pre, h1, h2, h3, h4, h5, h6, figure, img");
+    if (element)
+      return { target: element, top: element.getBoundingClientRect().top };
+  }
+  return null;
+}
+
 export function FileBrowserPreviewEpub({
   blob,
   identity,
@@ -66,6 +84,8 @@ export function FileBrowserPreviewEpub({
   fallback,
   onEscape,
   showTools,
+  dockSettings,
+  focusMode,
   toolsHidden = false,
 }: {
   blob: Blob;
@@ -74,6 +94,8 @@ export function FileBrowserPreviewEpub({
   fallback?: ReactNode;
   onEscape?: () => void;
   showTools?: () => void;
+  dockSettings?: BrowserSettingsStore;
+  focusMode?: boolean;
   toolsHidden?: boolean;
 }) {
   const [frameReady, setFrameReady] = useState(false);
@@ -349,6 +371,12 @@ export function FileBrowserPreviewEpub({
     if (!doc || !win) return;
     let timer: ReturnType<typeof setTimeout>,
       closed = false;
+    let lastWidth = win.innerWidth;
+    let anchor: ReturnType<typeof captureEpubReflowAnchor> = null;
+    const trackReflow = Boolean(dockSettings);
+    const capture = () => {
+      if (trackReflow) anchor = captureEpubReflowAnchor(doc, win);
+    };
     const restore = async () => {
       await doc.fonts.ready;
       await Promise.all(
@@ -375,11 +403,24 @@ export function FileBrowserPreviewEpub({
         selectedSearch.current = null;
       }
       top.current = win.scrollY;
+      capture();
     };
     void restore();
     const scroll = () => {
       if (!restored.current) return;
       top.current = win.scrollY;
+      if (lastWidth === win.innerWidth) capture();
+      clearTimeout(timer);
+      timer = setTimeout(() => persistRef.current(), 250);
+    };
+    const resize = () => {
+      if (lastWidth === win.innerWidth || closed) return;
+      lastWidth = win.innerWidth;
+      if (!restored.current || live.current.chapter !== chapter) return;
+      if (anchor)
+        win.scrollBy(0, anchor.target.getBoundingClientRect().top - anchor.top);
+      top.current = win.scrollY;
+      capture();
       clearTimeout(timer);
       timer = setTimeout(() => persistRef.current(), 250);
     };
@@ -469,6 +510,7 @@ export function FileBrowserPreviewEpub({
       }
     };
     win.addEventListener("scroll", scroll);
+    if (trackReflow) win.addEventListener("resize", resize);
     doc.addEventListener("click", click);
     doc.addEventListener("keydown", key);
     setFrameReady(true);
@@ -476,6 +518,7 @@ export function FileBrowserPreviewEpub({
       closed = true;
       clearTimeout(timer);
       win.removeEventListener("scroll", scroll);
+      win.removeEventListener("resize", resize);
       doc.removeEventListener("click", click);
       doc.removeEventListener("keydown", key);
     };
@@ -561,6 +604,8 @@ export function FileBrowserPreviewEpub({
       <FileBrowserReaderChrome
         format="EPUB"
         hidden={toolsHidden}
+        dockSettings={dockSettings}
+        focusMode={focusMode}
         panel={panels.panel}
         onPanel={panels.change}
         history={reading.historyControls}
@@ -770,73 +815,78 @@ export function FileBrowserPreviewEpub({
             onStep={stepSearch.current}
           />
         }
-      />
-      {footnote && (
-        <aside className="reader-footnote" role="dialog" aria-label="EPUB 脚注">
-          <header>
-            <strong>脚注</strong>
-            <button
-              type="button"
-              aria-label="关闭脚注"
-              onClick={() => setFootnote(null)}
-            >
-              ×
-            </button>
-          </header>
-          <p>{footnote.text}</p>
-          {footnote.chapter >= 0 && (
+      >
+        {footnote && (
+          <aside
+            className="reader-footnote"
+            role="dialog"
+            aria-label="EPUB 脚注"
+          >
+            <header>
+              <strong>脚注</strong>
+              <button
+                type="button"
+                aria-label="关闭脚注"
+                onClick={() => setFootnote(null)}
+              >
+                ×
+              </button>
+            </header>
+            <p>{footnote.text}</p>
+            {footnote.chapter >= 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  go(footnote.chapter, footnote.fragment);
+                  setFootnote(null);
+                }}
+              >
+                前往脚注
+              </button>
+            )}
+          </aside>
+        )}
+
+        {book && (
+          <div aria-label="阅读进度" className="reader-preview-progress">
+            第{chapter + 1}/{book.chapters.length}章 ·{" "}
+            {Math.round(((chapter + 1) / book.chapters.length) * 100)}%
+          </div>
+        )}
+        {busy && (
+          <p role="status">
+            正在解析 EPUB…{" "}
             <button
               type="button"
               onClick={() => {
-                go(footnote.chapter, footnote.fragment);
-                setFootnote(null);
+                controller.current?.abort();
+                setBusy(false);
+                setError("已中断加载，可重新打开文件。");
               }}
             >
-              前往脚注
+              中断加载
             </button>
-          )}
-        </aside>
-      )}
-
-      {book && (
-        <div aria-label="阅读进度" className="reader-preview-progress">
-          第{chapter + 1}/{book.chapters.length}章 ·{" "}
-          {Math.round(((chapter + 1) / book.chapters.length) * 100)}%
-        </div>
-      )}
-      {busy && (
-        <p role="status">
-          正在解析 EPUB…{" "}
-          <button
-            type="button"
-            onClick={() => {
-              controller.current?.abort();
-              setBusy(false);
-              setError("已中断加载，可重新打开文件。");
-            }}
-          >
-            中断加载
-          </button>
-        </p>
-      )}
-      {error && (
-        <>
-          <p role="status">无法预览此 EPUB：{error}</p>
-          {fallback}
-        </>
-      )}
-      {notice && <p role="status">{notice}</p>}
-      {book && (
-        <iframe
-          style={{ visibility: frameReady ? "visible" : "hidden" }}
-          title="EPUB 内容"
-          tabIndex={0}
-          ref={frame}
-          sandbox="allow-same-origin allow-scripts"
-          srcDoc={html}
-          onLoad={loaded}
-        />
-      )}
+          </p>
+        )}
+        {error && (
+          <>
+            <p role="status">无法预览此 EPUB：{error}</p>
+            {fallback}
+          </>
+        )}
+        {notice && <p role="status">{notice}</p>}
+        {book && (
+          <iframe
+            style={{ visibility: frameReady ? "visible" : "hidden" }}
+            title="EPUB 内容"
+            tabIndex={0}
+            ref={frame}
+            sandbox="allow-same-origin allow-scripts"
+            srcDoc={html}
+            onLoad={loaded}
+          />
+        )}
+      </FileBrowserReaderChrome>
     </div>
   );
 }
