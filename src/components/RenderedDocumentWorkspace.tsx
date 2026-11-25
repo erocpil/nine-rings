@@ -676,7 +676,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
   const [contextMenu, setContextMenu] = useState<EditorContextPosition | null>(null);
   // WebKit can select the clicked word before contextmenu; retain the range
   // from pointerdown until the menu closes, including native readonly ranges.
-  const contextSelectionRef = useRef<{ doc: ProseMirrorNode; from: number; to: number } | null>(null);
+  const contextSelectionRef = useRef<{ doc: ProseMirrorNode; range: { from: number; to: number } | null } | null>(null);
 
   const [contextSubmenu, setContextSubmenu] = useState<string | null>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
@@ -3497,19 +3497,22 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
 
   // ── 正文右键菜单 ──
   const readNativeAnnotationSelection = () => readonly ? readNativeEditorRange(editor) : null;
-  const rememberContextSelection = () => {
-    if (contextSelectionRef.current?.doc === editor.state.doc) return;
+  const rememberContextSelection = (newGesture = false) => {
+    if (!newGesture && contextSelectionRef.current?.doc === editor.state.doc) return;
     const selection = editor.state.selection;
     const range = !selection.empty && selection instanceof TextSelection ? { from: selection.from, to: selection.to } : readNativeEditorRange(editor);
-    contextSelectionRef.current = range ? { ...range, doc: editor.state.doc } : null;
+    contextSelectionRef.current = { range, doc: editor.state.doc };
   };
   const handleEditorContextMenu = (e: React.MouseEvent) => {
     const linkHref = documentLinkAtTarget(e.target, editor.view.dom);
     const remembered = contextSelectionRef.current;
-    const preserved = remembered?.doc === editor.state.doc ? { from: remembered.from, to: remembered.to } : null;
+    const captured = remembered?.doc === editor.state.doc;
+    const preserved = captured ? remembered.range : null;
     if (preserved) editor.commands.setTextSelection(preserved);
-    let selectedRange = annotationsEnabled ? preserved ?? readNativeAnnotationSelection() ?? lastReadonlySelectionRef.current : null;
-    if (annotationsEnabled && !selectedRange && readonly && !editor.state.selection.empty) {
+    let selectedRange = annotationsEnabled
+      ? captured ? preserved : readNativeAnnotationSelection() ?? lastReadonlySelectionRef.current
+      : null;
+    if (!captured && annotationsEnabled && !selectedRange && readonly && !editor.state.selection.empty) {
       selectedRange = { from: editor.state.selection.from, to: editor.state.selection.to };
     }
     annotationContextRangeRef.current = selectedRange;
@@ -3519,10 +3522,12 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
     e.stopPropagation();
     // Pseudo-element list markers belong to li; coordinate hit testing in
     // their gutter can otherwise resolve to the preceding paragraph.
-    const nativeRange = preserved ?? readNativeAnnotationSelection();
+    const nativeRange = captured ? preserved : readNativeAnnotationSelection();
     if (nativeRange) editor.commands.setTextSelection(nativeRange);
+    const beganWithoutSelection = captured && !preserved;
+    if (beganWithoutSelection && readNativeEditorRange(editor)) window.getSelection()?.removeAllRanges();
     const item = e.target instanceof Element ? e.target.closest("ol > li") : null;
-    if (editor.state.selection.empty && item && e.clientX < (item.querySelector("p")?.getBoundingClientRect().left ?? 0)) {
+    if ((beganWithoutSelection || editor.state.selection.empty) && item && e.clientX < (item.querySelector("p")?.getBoundingClientRect().left ?? 0)) {
       editor.commands.setTextSelection(editor.view.posAtDOM(item, 0) + 1);
       setContextSubmenu("paragraph");
       setContextMenu({ x: e.clientX, y: e.clientY, linkHref });
@@ -3530,7 +3535,8 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
     }
     const at = editor.view.posAtCoords({ left: e.clientX, top: e.clientY });
     const selection = editor.state.selection;
-    if (at && (selection.empty || !(selection instanceof TextSelection))) editor.commands.setTextSelection(at.pos);
+    if (at && (beganWithoutSelection || selection.empty || !(selection instanceof TextSelection))) editor.commands.setTextSelection(at.pos);
+    else if (beganWithoutSelection && !selection.empty) editor.commands.setTextSelection(selection.head);
     if (!editor.state.selection.empty && editor.state.selection instanceof TextSelection) {
       setToolbarSelectionHighlight(editor, { from: editor.state.selection.from, to: editor.state.selection.to });
     }
@@ -4483,7 +4489,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       }}
       onPointerDownCapture={(event) => {
         if (useCustomContextMenu && (event.button === 2 || event.button === 0 && event.ctrlKey && isMacPlatform())
-          && event.target instanceof Node && editor.view.dom.contains(event.target)) { rememberContextSelection(); event.preventDefault(); return; }
+          && event.target instanceof Node && editor.view.dom.contains(event.target)) { rememberContextSelection(true); event.preventDefault(); return; }
         if (event.button === 0) { contextSelectionRef.current = null; lastReadonlySelectionRef.current = null; }
         if (event.target instanceof Element && event.target.closest(".flow-block-content")) return;
         if (!(event.target instanceof Element) || !event.target.closest(".ProseMirror")) return;

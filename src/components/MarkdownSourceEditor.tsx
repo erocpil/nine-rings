@@ -434,7 +434,13 @@ export function MarkdownSourceEditor({
   const [gutterMenu, setGutterMenu] = useState<HTMLElement | null>(null);
   const [sourceContextMenu, setSourceContextMenu] =
     useState<SourceContextTarget | null>(null);
+  const sourceContextSelection = useRef<{
+    view: EditorView;
+    doc: EditorView["state"]["doc"];
+    range: { anchor: number; head: number } | null;
+  } | null>(null);
   useEffect(() => {
+    sourceContextSelection.current = null;
     setSourceContextMenu(null);
   }, [contextMenuEnabled, editingReadonly, documentActive]);
   useEffect(() => {
@@ -1755,6 +1761,24 @@ export function MarkdownSourceEditor({
     },
     documentActive,
   );
+  const nativeContextRange = (editor: EditorView) => {
+    const selection = editor.dom.ownerDocument.getSelection();
+    if (!selection || selection.isCollapsed ||
+        !editor.contentDOM.contains(selection.anchorNode) ||
+        !editor.contentDOM.contains(selection.focusNode) ||
+        !selection.anchorNode || !selection.focusNode) return null;
+    const anchor = editor.posAtDOM(selection.anchorNode, selection.anchorOffset);
+    const head = editor.posAtDOM(selection.focusNode, selection.focusOffset);
+    return anchor === head ? null : { anchor, head };
+  };
+  const rememberSourceContextSelection = (newGesture = false) => {
+    const currentView = view.current;
+    if (!currentView) return;
+    const { doc, selection: { main } } = currentView.state;
+    if (!newGesture && sourceContextSelection.current?.view === currentView && sourceContextSelection.current.doc === doc) return;
+    const range = main.empty ? nativeContextRange(currentView) : { anchor: main.anchor, head: main.head };
+    sourceContextSelection.current = { view: currentView, doc, range };
+  };
   return (
     <div
       className={`markdown-source-input markdown-cm-source${sourceContextMenu ? " has-source-context-menu" : ""}`}
@@ -1770,6 +1794,7 @@ export function MarkdownSourceEditor({
         { fontSize, "--source-font-size": `${fontSize}px` } as CSSProperties
       }
       onPointerDownCapture={(event) => {
+        sourceContextSelection.current = null;
         const localLineGutter =
           contextMenuEnabled &&
           event.target instanceof Element &&
@@ -1789,6 +1814,7 @@ export function MarkdownSourceEditor({
           !event.target.closest(".cm-content")
         )
           return;
+        rememberSourceContextSelection(true);
         event.preventDefault();
         event.stopPropagation();
       }}
@@ -1811,9 +1837,11 @@ export function MarkdownSourceEditor({
           !event.target.closest(".cm-content")
         )
           return;
+        rememberSourceContextSelection();
         event.preventDefault();
         event.stopPropagation();
       }}
+      onKeyDownCapture={() => { sourceContextSelection.current = null; }}
       onClickCapture={(event) => {
         const current = view.current;
         if (onOpenLink && documentLanguage === "markdown" && current && documentActive
@@ -1877,37 +1905,17 @@ export function MarkdownSourceEditor({
           y: event.clientY,
         });
         const current = currentView.state.selection.main;
-        const nativeSelection = currentView.state.readOnly
-          ? document.getSelection()
-          : null;
-        const hasNativeRange = Boolean(
-          nativeSelection &&
-          !nativeSelection.isCollapsed &&
-          nativeSelection.anchorNode &&
-          nativeSelection.focusNode &&
-          currentView.contentDOM.contains(nativeSelection.anchorNode) &&
-          currentView.contentDOM.contains(nativeSelection.focusNode),
-        );
-        if (
-          hasNativeRange &&
-          nativeSelection?.anchorNode &&
-          nativeSelection.focusNode
-        ) {
-          const anchor = currentView.posAtDOM(
-            nativeSelection.anchorNode,
-            nativeSelection.anchorOffset,
-          );
-          const head = currentView.posAtDOM(
-            nativeSelection.focusNode,
-            nativeSelection.focusOffset,
-          );
+        const remembered = sourceContextSelection.current;
+        sourceContextSelection.current = null;
+        const captured = remembered?.view === currentView && remembered.doc === currentView.state.doc;
+        const range = captured ? remembered.range : currentView.state.readOnly ? nativeContextRange(currentView) : null;
+        if (range) {
+          const { anchor, head } = range;
           if (anchor !== current.anchor || head !== current.head)
             currentView.dispatch({ selection: { anchor, head } });
-        } else if (
-          position !== null &&
-          current.empty
-        ) {
-          currentView.dispatch({ selection: { anchor: position } });
+        } else if (captured || (position !== null && current.empty)) {
+          if (captured && nativeContextRange(currentView)) currentView.dom.ownerDocument.getSelection()?.removeAllRanges();
+          currentView.dispatch({ selection: { anchor: position ?? current.head } });
         }
         const linkHref = documentLanguage === "markdown" && position !== null ? markdownSourceLinkAt(currentView.state, position) : undefined;
         const navigationHref = linkHref && onOpenLink ? semanticMarkdownSourceHref(linkHref) : undefined;

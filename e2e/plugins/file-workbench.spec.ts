@@ -7886,6 +7886,57 @@ for (const rendered of [false, true]) for (const readonly of [false, true]) test
   await page.keyboard.press("Escape"); await expect(menu).toHaveCount(0);
 });
 
+for (const rendered of [false, true]) for (const readonly of [false, true]) test(`Editor 软件菜单右键空选区只定位光标 rendered=${rendered} readonly=${readonly}`, async ({ page }) => {
+  const original = "first paragraph\n\nsecond paragraph\n";
+  await setupIndependentEditor(page, { "alpha.c": original });
+  if (!readonly) await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  if (rendered) {
+    await expect(page.getByRole("button", { name: "文件格式", exact: true })).toBeVisible();
+    await selectDocumentLanguage(page, "markdown");
+    await page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true }).click();
+  }
+  const content = page.locator(rendered ? ".ProseMirror:visible" : ".cm-content:visible");
+  const target = content.getByText("second paragraph", { exact: true });
+  const menu = page.getByRole("menu", { name: rendered ? "正文操作" : "源码编辑菜单", exact: true });
+  const selection = async () => rendered ? content.evaluate(element => {
+    const { state } = (element as HTMLElement & { editor: import("@tiptap/core").Editor }).editor;
+    return { empty: state.selection.empty, paragraph: state.selection.$head.parent.textContent };
+  }) : sourceInfo(content).then(value => ({
+    empty: value.selectionStart === value.selectionEnd,
+    paragraph: value.value.slice(0, value.selectionEnd).split("\n").at(-1) ?? "",
+  }));
+  for (const imitateEarlyWordSelection of [false, true]) {
+    if (rendered) await content.getByText("first paragraph", { exact: true }).click({ position: { x: 5, y: 8 } });
+    else await selectSource(content, 0);
+    await expect.poll(async () => (await selection()).empty).toBe(true);
+    if (imitateEarlyWordSelection) {
+      // Reproduce WebKit's selection between the original pointer gesture
+      // and contextmenu, independently of the headless browser defaults.
+      await target.evaluate((line, markdown) => {
+        const simulate = (event: MouseEvent) => {
+          if (!(event.target instanceof Node) || !line.contains(event.target)) return;
+          const leaf = line.firstChild!;
+          if (markdown) {
+            const { editor } = line.closest(".ProseMirror") as HTMLElement & { editor: import("@tiptap/core").Editor };
+            const from = editor.view.posAtDOM(leaf, 0);
+            editor.commands.setTextSelection({ from, to: from + 6 });
+          }
+          window.getSelection()?.setBaseAndExtent(leaf, 0, leaf, 6);
+        };
+        document.addEventListener("contextmenu", simulate, { capture: true, once: true });
+      }, rendered);
+    }
+    await target.click({ button: "right", position: { x: 24, y: 8 } });
+    await expect(menu).toBeVisible();
+    await expect.poll(selection).toMatchObject({ empty: true, paragraph: /^sec/ });
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
+    await expect(content.locator(".toolbar-preserved-selection")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  }
+  if (!rendered) expect((await sourceInfo(content)).value).toBe(original);
+});
+
 test("Editor选区工具打开下级菜单后保持可见且不透明", async ({ page }) => {
   await setupIndependentEditor(page, { "alpha.c": "# Heading\n\nfirst selected words\n" });
   await page.getByRole("button", { name: "允许编辑", exact: true }).click();

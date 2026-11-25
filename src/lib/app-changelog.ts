@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-11-26",
+    title: "Editor 交互改进",
+    changes: [
+      "修复软件右键菜单偶尔自动选中单词的问题，已有选区仍可保留。",
+    ],
+  },
+  {
     date: "2026-11-25",
     title: "File Workbench 外观设置与文件树导航",
     changes: [
