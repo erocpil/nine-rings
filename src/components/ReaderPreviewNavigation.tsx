@@ -87,7 +87,7 @@ export function useReaderPreviewNavigation(
     live.current.navigate(point);
     refresh((value) => value + 1);
   };
-  const controls = (
+  const historyControls = (
     <div className="reader-preview-navigation">
       <button
         type="button"
@@ -109,6 +109,10 @@ export function useReaderPreviewNavigation(
       >
         <ToolbarIcon name="chevronRight" />
       </button>
+    </div>
+  );
+  const bookmarkControls = (
+    <div className="file-browser-reader-bookmarks">
       <button
         type="button"
         className="btn-icon"
@@ -128,32 +132,29 @@ export function useReaderPreviewNavigation(
       >
         <ToolbarIcon name="bookmark" />
       </button>
-      <details>
-        <summary>书签 · {extras.bookmarks.length}</summary>
-        <div className="reader-bookmark-list">
-          {extras.bookmarks.length === 0 && <span>暂无书签</span>}
-          {extras.bookmarks.map((item, index) => (
-            <div key={index}>
-              <button type="button" onClick={() => jump(item)}>
-                {item.label || `第 ${item.page} 页／章`}
-              </button>
-              <button
-                type="button"
-                aria-label={`删除阅读书签 ${index + 1}`}
-                onClick={() =>
-                  update({
-                    bookmarks: extras.bookmarks.filter((_, i) => i !== index),
-                  })
-                }
-              >
-                ×
-              </button>
-            </div>
-          ))}
-        </div>
-      </details>
+      <div className="file-browser-reader-bookmark-list">
+        {extras.bookmarks.length === 0 && <span>暂无书签</span>}
+        {extras.bookmarks.map((item, index) => (
+          <div key={index}>
+            <button type="button" onClick={() => jump(item)}>
+              {item.label || `第 ${item.page} 页／章`}
+            </button>
+            <button
+              type="button"
+              aria-label={`删除阅读书签 ${index + 1}`}
+              onClick={() =>
+                update({
+                  bookmarks: extras.bookmarks.filter((_, i) => i !== index),
+                })
+              }
+            >
+              ×
+            </button>
+          </div>
+        ))}
+      </div>
       {notice && <span role="status">{notice}</span>}
     </div>
   );
-  return { extras, update, jump, record, controls };
+  return { extras, update, jump, record, historyControls, bookmarkControls };
 }

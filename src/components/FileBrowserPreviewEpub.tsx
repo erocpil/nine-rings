@@ -4,13 +4,13 @@ import {
   useMemo,
   useRef,
   useState,
-  useId,
   type ReactNode,
 } from "react";
 import {
   parseEpubArchiveAsync,
   resolveEpubPath,
   type ParsedEpub,
+  type EpubTocItem,
 } from "../lib/epub-library";
 import {
   createResourceRegistry,
@@ -26,11 +26,21 @@ import {
   saveReaderPreviewState,
 } from "../lib/local-files/reader-preview-state";
 import { useReaderPreviewNavigation } from "./ReaderPreviewNavigation";
-import { browserPreviewMatches, type PreviewSearchOptions } from "../lib/local-files/browser-preview";
+import {
+  browserPreviewMatches,
+  type PreviewSearchOptions,
+} from "../lib/local-files/browser-preview";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { fingerprintReadingFile } from "../lib/reading-backup-format";
-import { FileBrowserEpubOutline } from "./FileBrowserEpubOutline";
-import { ReaderSearchOptions } from "./ReaderSearchOptions";
+import {
+  FileBrowserReaderOutline,
+  type PreviewOutlineEntry,
+} from "./FileBrowserReaderOutline";
+import {
+  FileBrowserReaderChrome,
+  usePreviewReaderPanels,
+} from "./FileBrowserReaderChrome";
+import { FileBrowserReaderSearch } from "./FileBrowserReaderSearch";
 
 /** Device-local archive projection: no import, library identity or writable book. */
 export function FileBrowserPreviewEpub({
@@ -83,16 +93,19 @@ export function FileBrowserPreviewEpub({
     [searching, setSearching] = useState(false),
     [scanned, setScanned] = useState(0);
   const [searchOptions, setSearchOptions] = useState<PreviewSearchOptions>({});
-  const [outlineOpen, setOutlineOpen] = useState(false);
-  const outlineId = useId(), outlineTrigger = useRef<HTMLButtonElement>(null);
-  const controls = useRef({ onEscape, showTools, toolsHidden, outlineOpen });
-  controls.current = { onEscape, showTools, toolsHidden, outlineOpen };
-  const closeOutline = () => { setOutlineOpen(false); outlineTrigger.current?.focus({ preventScroll: true }); };
-  const searchInput = useRef<HTMLInputElement>(null),
-    queryRef = useRef(query);
-  queryRef.current = query;
+  const panels = usePreviewReaderPanels();
+  const controls = useRef({ onEscape, showTools, toolsHidden });
+  controls.current = { onEscape, showTools, toolsHidden };
+  const searchInput = useRef<HTMLInputElement>(null);
+  const chapterInput = useRef<HTMLInputElement>(null);
+  const [activeHit, setActiveHit] = useState(-1);
+  const stepSearch = useRef<(direction: number) => void>(() => {});
   const searchEpoch = useRef(0),
-    selectedSearch = useRef<{ query: string; occurrence: number; options: PreviewSearchOptions } | null>(null);
+    selectedSearch = useRef<{
+      query: string;
+      occurrence: number;
+      options: PreviewSearchOptions;
+    } | null>(null);
   const [footnote, setFootnote] = useState<{
     text: string;
     chapter: number;
@@ -100,10 +113,20 @@ export function FileBrowserPreviewEpub({
   } | null>(null);
   const footnoteRef = useRef(footnote);
   footnoteRef.current = footnote;
+  const clearSearchResults = () => {
+    searchEpoch.current++;
+    setSearching(false);
+    setActiveHit(-1);
+    setResults([]);
+    selectedSearch.current = null;
+    if (frame.current?.contentDocument)
+      markFrameSearch(frame.current.contentDocument, "", 0);
+  };
   const find = async () => {
     const epoch = ++searchEpoch.current,
       needle = query.trim();
     setResults([]);
+    setActiveHit(-1);
     setScanned(0);
     if (!book || !needle) {
       setSearching(false);
@@ -117,10 +140,17 @@ export function FileBrowserPreviewEpub({
         new TextDecoder().decode(book.files[book.chapters[index].path]),
         "text/html",
       );
-      doc.querySelectorAll(`${EPUB_UNSAFE_ELEMENTS},style`).forEach((node) => node.remove());
+      doc
+        .querySelectorAll(`${EPUB_UNSAFE_ELEMENTS},style`)
+        .forEach((node) => node.remove());
       const text = doc.body.textContent ?? "";
       let occurrence = 0;
-      for (const match of browserPreviewMatches(text, needle, searchOptions.matchCase, searchOptions.wholeWord).matches) {
+      for (const match of browserPreviewMatches(
+        text,
+        needle,
+        searchOptions.matchCase,
+        searchOptions.wholeWord,
+      ).matches) {
         if (found.length >= 1000) break;
         found.push({
           chapter: index,
@@ -166,16 +196,15 @@ export function FileBrowserPreviewEpub({
     void (async () => {
       const bytes = await blob.arrayBuffer();
       abort.signal.throwIfAborted();
-      fingerprint.current = blob.size > 32 * 1024 * 1024
-        ? await fingerprintReadingFile(blob, abort.signal)
-        : Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (n) =>
-            n.toString(16).padStart(2, "0"),
-          ).join("");
+      fingerprint.current =
+        blob.size > 32 * 1024 * 1024
+          ? await fingerprintReadingFile(blob, abort.signal)
+          : Array.from(
+              new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+              (n) => n.toString(16).padStart(2, "0"),
+            ).join("");
       abort.signal.throwIfAborted();
-      const parsed = await parseEpubArchiveAsync(
-        bytes,
-        abort.signal,
-      );
+      const parsed = await parseEpubArchiveAsync(bytes, abort.signal);
       abort.signal.throwIfAborted();
       const state = readReaderPreviewState(
         live.current.settings,
@@ -205,7 +234,8 @@ export function FileBrowserPreviewEpub({
     [book],
   );
   useEffect(() => () => resources?.destroy(), [resources]);
-  const customBackground = reading.extras.themeBackgrounds[reading.extras.theme];
+  const customBackground =
+    reading.extras.themeBackgrounds[reading.extras.theme];
   const html = useMemo(() => {
     if (!book || !resources) return "";
     // Reuse the reader sanitizer; sandbox excludes archive scripts and network access.
@@ -273,6 +303,27 @@ export function FileBrowserPreviewEpub({
       fragmentRef.current = fragment ?? "";
       setChapter(index);
     }
+  };
+  const selectHit = (index: number) => {
+    const item = results[index];
+    if (!item) return;
+    setActiveHit(index);
+    selectedSearch.current = {
+      query: query.trim(),
+      occurrence: item.occurrence,
+      options: searchOptions,
+    };
+    go(item.chapter);
+  };
+  stepSearch.current = (direction) => {
+    if (results.length)
+      selectHit(
+        activeHit < 0
+          ? direction > 0
+            ? 0
+            : results.length - 1
+          : (activeHit + direction + results.length) % results.length,
+      );
   };
   const fragmentRef = useRef("");
   const loaded = () => {
@@ -352,7 +403,20 @@ export function FileBrowserPreviewEpub({
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
         event.preventDefault();
         controls.current.showTools?.();
+        panels.change("search");
         requestAnimationFrame(() => searchInput.current?.focus());
+        return;
+      }
+      if (
+        event.key === "F3" ||
+        ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "g")
+      ) {
+        event.preventDefault();
+        if (event.key === "F3") stepSearch.current(event.shiftKey ? -1 : 1);
+        else {
+          controls.current.showTools?.();
+          requestAnimationFrame(() => chapterInput.current?.select());
+        }
         return;
       }
       if (event.key === "Escape" && footnoteRef.current) {
@@ -360,18 +424,13 @@ export function FileBrowserPreviewEpub({
         setFootnote(null);
         return;
       }
-      if (event.key === "Escape" && queryRef.current) {
+      if (
+        event.key === "Escape" &&
+        panels.live.current &&
+        !controls.current.toolsHidden
+      ) {
         event.preventDefault();
-        searchEpoch.current++;
-        setQuery("");
-        setResults([]);
-        setSearching(false);
-        markFrameSearch(doc, "", 0);
-        return;
-      }
-      if (event.key === "Escape" && controls.current.outlineOpen && !controls.current.toolsHidden) {
-        event.preventDefault();
-        closeOutline();
+        panels.change(null);
         return;
       }
       if (event.key === "Escape" && controls.current.onEscape) {
@@ -400,11 +459,53 @@ export function FileBrowserPreviewEpub({
       doc.removeEventListener("keydown", key);
     };
   };
+  const goRef = useRef(go);
+  goRef.current = go;
+  const [selectedOutlineIndex, setSelectedOutlineIndex] = useState(-1);
+  const outlineEntries = useMemo(() => {
+    const entries: Array<PreviewOutlineEntry & { chapter?: number }> = [];
+    if (book) {
+      const chapters = new Map(
+        book.chapters.map((item, index) => [item.path, index]),
+      );
+      const visit = (items: EpubTocItem[], depth: number) => {
+        if (depth > 12) return;
+        for (const item of items) {
+          if (entries.length >= 1000) return;
+          const target = chapters.get(item.path);
+          const index = entries.length;
+          entries.push({
+            label: item.label,
+            depth,
+            chapter: target,
+            navigate:
+              target === undefined
+                ? undefined
+                : () => {
+                    setSelectedOutlineIndex(index);
+                    goRef.current(target, item.fragment);
+                  },
+          });
+          visit(item.children, depth + 1);
+        }
+      };
+      visit(book.toc, 0);
+      if (!entries.length)
+        book.chapters.slice(0, 1000).forEach((item, index) =>
+          entries.push({
+            label: item.title,
+            depth: 0,
+            chapter: index,
+            navigate: () => goRef.current(index),
+          }),
+        );
+    }
+    return entries;
+  }, [book]);
   return (
     <div
       className="file-browser-epub-preview"
       onKeyDownCapture={(event) => {
-        if (event.key === "Escape" && (event.target as Element).closest(".file-browser-epub-toc")) return;
         if (
           (event.ctrlKey || event.metaKey) &&
           event.key.toLowerCase() === "f"
@@ -412,175 +513,243 @@ export function FileBrowserPreviewEpub({
           event.preventDefault();
           event.stopPropagation();
           showTools?.();
+          panels.change("search");
           requestAnimationFrame(() => searchInput.current?.focus());
+          return;
+        }
+        if (
+          event.key === "F3" ||
+          ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "g")
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === "F3") stepSearch.current(event.shiftKey ? -1 : 1);
+          else {
+            showTools?.();
+            requestAnimationFrame(() => chapterInput.current?.select());
+          }
           return;
         }
         if (event.key === "Escape" && footnote) {
           event.preventDefault();
           event.stopPropagation();
           setFootnote(null);
-        } else if (event.key === "Escape" && query) {
-          event.preventDefault();
-          event.stopPropagation();
-          searchEpoch.current++;
-          setQuery("");
-          setResults([]);
-          setSearching(false);
-          if (frame.current?.contentDocument)
-            markFrameSearch(frame.current.contentDocument, "", 0);
-        } else if (event.key === "Escape" && outlineOpen && !toolsHidden && !(event.target as Element).closest(".file-browser-epub-toc")) {
-          event.preventDefault();
-          event.stopPropagation();
-          closeOutline();
         }
       }}
     >
-      {reading.controls}
-      <div className="reader-epub-preferences">
-        <label>
-          行距
-          <select
-            aria-label="EPUB 行距"
-            value={reading.extras.lineHeight}
-            onChange={(event) => {
-              persist();
-              restored.current = false;
-              reading.update({ lineHeight: Number(event.target.value) });
+      <FileBrowserReaderChrome
+        format="EPUB"
+        hidden={toolsHidden}
+        panel={panels.panel}
+        onPanel={panels.change}
+        history={reading.historyControls}
+        bookmarks={reading.bookmarkControls}
+        navigation={
+          <div className="file-browser-preview-zoom">
+            <button
+              type="button"
+              className="btn-icon"
+              aria-label="EPUB 上一章"
+              disabled={!book || chapter === 0}
+              onClick={() => go(chapter - 1)}
+            >
+              <ToolbarIcon name="chevronLeft" />
+            </button>
+            <label title={book?.chapters[chapter].title}>
+              章{" "}
+              <input
+                ref={chapterInput}
+                type="number"
+                aria-label="EPUB 章号"
+                value={chapter + 1}
+                disabled={!book}
+                min={1}
+                max={book?.chapters.length ?? 1}
+                onChange={(event) => {
+                  const value = Number(event.target.value);
+                  if (Number.isInteger(value) && value > 0) go(value - 1);
+                }}
+              />
+            </label>
+            <span> / {book?.chapters.length ?? "…"}</span>
+            <button
+              type="button"
+              className="btn-icon"
+              aria-label="EPUB 下一章"
+              disabled={!book || chapter === book.chapters.length - 1}
+              onClick={() => go(chapter + 1)}
+            >
+              <ToolbarIcon name="chevronRight" />
+            </button>
+          </div>
+        }
+        settings={
+          <div className="reader-epub-preferences">
+            <label>
+              行距
+              <select
+                aria-label="EPUB 行距"
+                value={reading.extras.lineHeight}
+                onChange={(event) => {
+                  persist();
+                  restored.current = false;
+                  reading.update({ lineHeight: Number(event.target.value) });
+                }}
+              >
+                {[1.4, 1.6, 1.75, 2, 2.2].map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              页边距
+              <select
+                aria-label="EPUB 页边距"
+                value={reading.extras.margin}
+                onChange={(event) => {
+                  persist();
+                  restored.current = false;
+                  reading.update({ margin: Number(event.target.value) });
+                }}
+              >
+                {[2, 5, 8, 12].map((value) => (
+                  <option key={value} value={value}>
+                    {value}%
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              配色
+              <select
+                aria-label="EPUB 配色"
+                value={reading.extras.theme}
+                onChange={(event) => {
+                  persist();
+                  restored.current = false;
+                  reading.update({
+                    theme: event.target.value as "light" | "sepia" | "dark",
+                  });
+                }}
+              >
+                <option value="light">浅色</option>
+                <option value="sepia">纸色</option>
+                <option value="dark">深色</option>
+              </select>
+            </label>
+            <label className="reader-epub-background">
+              背景色
+              <input
+                type="color"
+                aria-label="自定义 EPUB 背景色"
+                value={
+                  customBackground ??
+                  EPUB_THEME_DEFAULT_BACKGROUNDS[reading.extras.theme]
+                }
+                onChange={(event) => {
+                  persist();
+                  restored.current = false;
+                  reading.update({
+                    themeBackgrounds: {
+                      ...reading.extras.themeBackgrounds,
+                      [reading.extras.theme]: event.target.value,
+                    },
+                  });
+                }}
+              />
+            </label>
+            {customBackground && (
+              <button
+                type="button"
+                onClick={() => {
+                  persist();
+                  restored.current = false;
+                  const themeBackgrounds = {
+                    ...reading.extras.themeBackgrounds,
+                  };
+                  delete themeBackgrounds[reading.extras.theme];
+                  reading.update({ themeBackgrounds });
+                }}
+              >
+                恢复默认背景
+              </button>
+            )}
+            <label>
+              字号{" "}
+              <select
+                aria-label="EPUB 字号"
+                value={font}
+                onChange={(event) => {
+                  persist();
+                  restored.current = false;
+                  setFont(Number(event.target.value));
+                }}
+              >
+                {[75, 100, 125, 150, 175, 200].map((value) => (
+                  <option key={value} value={value}>
+                    {value}%
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        }
+        outline={
+          book
+            ? (close) => (
+                <FileBrowserReaderOutline
+                  format="EPUB"
+                  entries={outlineEntries}
+                  currentIndex={
+                    outlineEntries[selectedOutlineIndex]?.chapter === chapter
+                      ? selectedOutlineIndex
+                      : outlineEntries.findIndex(
+                          (item) => item.chapter === chapter,
+                        )
+                  }
+                  onNavigate={close}
+                />
+              )
+            : undefined
+        }
+        search={
+          <FileBrowserReaderSearch
+            format="EPUB"
+            input={searchInput}
+            query={query}
+            options={searchOptions}
+            onQuery={(value) => {
+              setQuery(value);
+              clearSearchResults();
             }}
-          >
-            {[1.4, 1.6, 1.75, 2, 2.2].map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          页边距
-          <select
-            aria-label="EPUB 页边距"
-            value={reading.extras.margin}
-            onChange={(event) => {
-              persist();
-              restored.current = false;
-              reading.update({ margin: Number(event.target.value) });
+            onOptions={(value) => {
+              setSearchOptions(value);
+              clearSearchResults();
             }}
-          >
-            {[2, 5, 8, 12].map((value) => (
-              <option key={value} value={value}>
-                {value}%
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          配色
-          <select
-            aria-label="EPUB 配色"
-            value={reading.extras.theme}
-            onChange={(event) => {
-              persist();
-              restored.current = false;
-              reading.update({
-                theme: event.target.value as "light" | "sepia" | "dark",
-              });
-            }}
-          >
-            <option value="light">浅色</option>
-            <option value="sepia">纸色</option>
-            <option value="dark">深色</option>
-          </select>
-        </label>
-        <label className="reader-epub-background">
-          背景色
-          <input type="color" aria-label="自定义 EPUB 背景色"
-            value={customBackground ?? EPUB_THEME_DEFAULT_BACKGROUNDS[reading.extras.theme]}
-            onChange={event => {
-              persist();
-              restored.current = false;
-              reading.update({ themeBackgrounds: { ...reading.extras.themeBackgrounds, [reading.extras.theme]: event.target.value } });
-            }} />
-        </label>
-        {customBackground && <button type="button" onClick={() => {
-          persist();
-          restored.current = false;
-          const themeBackgrounds = { ...reading.extras.themeBackgrounds };
-          delete themeBackgrounds[reading.extras.theme];
-          reading.update({ themeBackgrounds });
-        }}>恢复默认背景</button>}
-      </div>
-      <form
-        className="file-browser-reader-search"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void find();
-        }}
-      >
-        <input
-          ref={searchInput}
-          aria-label="EPUB 全书查找"
-          value={query}
-          onChange={(event) => {
-            searchEpoch.current++;
-            setSearching(false);
-            setQuery(event.target.value);
-            setResults([]);
-          }}
-          placeholder="全书查找"
-        />
-        <ReaderSearchOptions format="EPUB" value={searchOptions} onChange={value => {
-          searchEpoch.current++;
-          selectedSearch.current = null;
-          setSearching(false);
-          setResults([]);
-          setSearchOptions(value);
-          if (frame.current?.contentDocument) markFrameSearch(frame.current.contentDocument, "", 0);
-        }} />
-        <button type="submit" disabled={!book || !query.trim()}>
-          查找
-        </button>
-        {searching && (
-          <button
-            type="button"
-            onClick={() => {
+            ready={Boolean(book)}
+            searching={searching}
+            status={
+              searching
+                ? `${results.length} 处 · 已扫描 ${scanned}/${book?.chapters.length} 章`
+                : `${results.length} 处${results.length >= 1000 ? " · 已达1000条上限" : ""}`
+            }
+            onFind={() => void find()}
+            onStop={() => {
               searchEpoch.current++;
               setSearching(false);
             }}
-          >
-            停止查找
-          </button>
-        )}
-        {query && (
-          <span role="status">
-            {results.length}处
-            {searching
-              ? ` · 已扫描${scanned}/${book?.chapters.length}章`
-              : results.length >= 1000
-                ? " · 已达1000条上限"
-                : ""}
-          </span>
-        )}
-      </form>
-      {results.length > 0 && (
-        <div className="file-browser-reader-results" aria-label="EPUB 查找结果">
-          {results.map((item, index) => (
-            <button
-              type="button"
-              key={index}
-              onClick={() => {
-                selectedSearch.current = {
-                  query: query.trim(),
-                  occurrence: item.occurrence,
-                  options: searchOptions,
-                };
-                go(item.chapter);
-              }}
-            >
-              {book?.chapters[item.chapter].title} · {item.snippet}
-            </button>
-          ))}
-        </div>
-      )}
+            results={results.map(
+              (item) =>
+                `${book?.chapters[item.chapter].title} · ${item.snippet}`,
+            )}
+            activeHit={activeHit}
+            onSelect={selectHit}
+            onStep={stepSearch.current}
+          />
+        }
+      />
       {footnote && (
         <aside className="reader-footnote" role="dialog" aria-label="EPUB 脚注">
           <header>
@@ -608,47 +777,6 @@ export function FileBrowserPreviewEpub({
         </aside>
       )}
 
-      <div className="file-browser-preview-zoom">
-        <button
-          type="button"
-          className="btn-icon"
-          aria-label="EPUB 上一章"
-          disabled={!book || chapter === 0}
-          onClick={() => go(chapter - 1)}
-        >
-          <ToolbarIcon name="chevronLeft" />
-        </button>
-        <button ref={outlineTrigger} type="button" className="btn-icon" aria-label="EPUB 目录" title="打开 EPUB 目录"
-          aria-controls={outlineId} aria-expanded={outlineOpen} disabled={!book}
-          onClick={() => setOutlineOpen(value => !value)}><ToolbarIcon name="listChars" /></button>
-        <button
-          type="button"
-          className="btn-icon"
-          aria-label="EPUB 下一章"
-          disabled={!book || chapter === book.chapters.length - 1}
-          onClick={() => go(chapter + 1)}
-        >
-          <ToolbarIcon name="chevronRight" />
-        </button>
-        <label>
-          字号{" "}
-          <select
-            aria-label="EPUB 字号"
-            value={font}
-            onChange={(event) => {
-              persist();
-              restored.current = false;
-              setFont(Number(event.target.value));
-            }}
-          >
-            {[75, 100, 125, 150, 175, 200].map((value) => (
-              <option key={value} value={value}>
-                {value}%
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
       {book && (
         <div aria-label="阅读进度" className="reader-preview-progress">
           第{chapter + 1}/{book.chapters.length}章 ·{" "}
@@ -677,8 +805,6 @@ export function FileBrowserPreviewEpub({
         </>
       )}
       {notice && <p role="status">{notice}</p>}
-      {book && <FileBrowserEpubOutline book={book} chapter={chapter} open={outlineOpen && !toolsHidden}
-        id={outlineId} anchor={outlineTrigger} onNavigate={go} onClose={() => setOutlineOpen(false)} />}
       {book && (
         <iframe
           style={{ visibility: frameReady ? "visible" : "hidden" }}

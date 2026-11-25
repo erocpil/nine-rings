@@ -3,6 +3,7 @@ import {
   Suspense,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -17,7 +18,10 @@ import {
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { ToolbarIcon } from "./ToolbarIcon";
 import "pdfjs-dist/web/pdf_viewer.css";
-import { browserPreviewMatches, type PreviewSearchOptions } from "../lib/local-files/browser-preview";
+import {
+  browserPreviewMatches,
+  type PreviewSearchOptions,
+} from "../lib/local-files/browser-preview";
 import type { ContinuousPdfHandle } from "./FileBrowserPdfContinuous";
 const FileBrowserPdfContinuous = lazy(() =>
   import("./FileBrowserPdfContinuous").then((module) => ({
@@ -30,7 +34,12 @@ import { fingerprintReadingFile } from "../lib/reading-backup-format";
 import { PdfBlobRange } from "../lib/local-files/pdf-blob-range";
 import { lockedPdfScale, normalizePdfWidth } from "../lib/reader-width";
 import { resolvePdfPage } from "../lib/local-files/pdf-page-labels";
-import { ReaderSearchOptions } from "./ReaderSearchOptions";
+import {
+  FileBrowserReaderChrome,
+  usePreviewReaderPanels,
+} from "./FileBrowserReaderChrome";
+import { FileBrowserReaderOutline } from "./FileBrowserReaderOutline";
+import { FileBrowserReaderSearch } from "./FileBrowserReaderSearch";
 import { browserSettings } from "../lib/local-files/browser-settings";
 import type { BrowserSettingsStore } from "../lib/local-files/browser-workspace-contract";
 import {
@@ -43,18 +52,23 @@ GlobalWorkerOptions.workerSrc = worker;
 export function FileBrowserPreviewPdf({
   blob,
   fallback,
+  showTools,
+  toolsHidden,
   identity = "pdf",
   settings = browserSettings(),
 }: {
   blob: Blob;
   fallback?: ReactNode;
+  showTools?: () => void;
+  toolsHidden?: boolean;
   identity?: string;
   settings?: BrowserSettingsStore;
 }) {
+  const panels = usePreviewReaderPanels();
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [page, setPage] = useState(1),
     [zoom, setZoom] = useState(0);
-  const zoomChoices = [.25, .5, .75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4];
+  const zoomChoices = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4];
   const [pageLabels, setPageLabels] = useState<string[]>([]);
   const [pageDraft, setPageDraft] = useState<string | null>(null);
   const [searchOptions, setSearchOptions] = useState<PreviewSearchOptions>({});
@@ -163,6 +177,13 @@ export function FileBrowserPreviewPdf({
   };
   const jumpRef = useRef(jump);
   jumpRef.current = jump;
+  const clearSearchResults = () => {
+    searchEpoch.current++;
+    setSearching(false);
+    setActiveHit(-1);
+    setResults([]);
+    setSearchError("");
+  };
   const find = async () => {
     const needle = query.trim(),
       epoch = ++searchEpoch.current;
@@ -190,7 +211,12 @@ export function FileBrowserPreviewPdf({
         const content = text.items
           .map((value) => ("str" in value ? value.str : ""))
           .join(" ");
-        for (const match of browserPreviewMatches(content, needle, searchOptions.matchCase, searchOptions.wholeWord).matches) {
+        for (const match of browserPreviewMatches(
+          content,
+          needle,
+          searchOptions.matchCase,
+          searchOptions.wholeWord,
+        ).matches) {
           if (found.length >= 1000) break;
           found.push({
             page: index,
@@ -251,26 +277,32 @@ export function FileBrowserPreviewPdf({
     // Feed bytes directly, as the main reader does, instead of issuing a request.
     void (async () => {
       // Preserve existing fingerprints for files inside the former limit.
-      const data = blob.size <= 32 * 1024 * 1024
-        ? new Uint8Array(await blob.arrayBuffer()) : undefined;
+      const data =
+        blob.size <= 32 * 1024 * 1024
+          ? new Uint8Array(await blob.arrayBuffer())
+          : undefined;
       abort.signal.throwIfAborted();
-      const contentFingerprint = data ? Array.from(
-        new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
-        (value) => value.toString(16).padStart(2, "0"),
-      ).join("") : await fingerprintReadingFile(blob, abort.signal);
+      const contentFingerprint = data
+        ? Array.from(
+            new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
+            (value) => value.toString(16).padStart(2, "0"),
+          ).join("")
+        : await fingerprintReadingFile(blob, abort.signal);
       if (!active) return;
       task = getDocument({
-        ...(data ? { data } : {
-          range: new PdfBlobRange(blob, cause => {
-            if (!active) return;
-            setError(String(cause));
-            setBusy(false);
-            void task?.destroy().catch(() => {});
-          }),
-          rangeChunkSize: 256 * 1024,
-          disableStream: true,
-          disableAutoFetch: true,
-        }),
+        ...(data
+          ? { data }
+          : {
+              range: new PdfBlobRange(blob, (cause) => {
+                if (!active) return;
+                setError(String(cause));
+                setBusy(false);
+                void task?.destroy().catch(() => {});
+              }),
+              rangeChunkSize: 256 * 1024,
+              disableStream: true,
+              disableAutoFetch: true,
+            }),
         cMapUrl: new URL(
           `${import.meta.env.BASE_URL}pdfjs-cmaps/`,
           location.href,
@@ -297,9 +329,16 @@ export function FileBrowserPreviewPdf({
         setZoom(saved.zoom);
         setPage(Math.min(value.numPages, saved.page));
         setDoc(value);
-        void value.getPageLabels().then(labels => {
-          if (active && labels?.some((label, index) => label !== String(index + 1))) setPageLabels(labels);
-        }).catch(() => {});
+        void value
+          .getPageLabels()
+          .then((labels) => {
+            if (
+              active &&
+              labels?.some((label, index) => label !== String(index + 1))
+            )
+              setPageLabels(labels);
+          })
+          .catch(() => {});
         void value
           .getOutline()
           .then((items) => {
@@ -309,8 +348,7 @@ export function FileBrowserPreviewPdf({
             const visit = (nodes: NonNullable<typeof items>, depth: number) => {
               for (const node of nodes) {
                 if (flat.length >= 1000 || depth > 12) break;
-                if (node.dest)
-                  flat.push({ title: node.title, dest: node.dest, depth });
+                flat.push({ title: node.title, dest: node.dest, depth });
                 visit(node.items, depth + 1);
               }
             };
@@ -349,14 +387,15 @@ export function FileBrowserPreviewPdf({
         scale: 1,
         rotation: (pdfPage.rotate + reading.extras.rotation) % 360,
       });
-      const scale = reading.extras.lockedWidthRatio !== null
-        ? lockedPdfScale(reading.extras.lockedWidthRatio, width, base.width)
-        : reading.extras.fitPage
-          ? Math.min(
-              Math.max(100, width - 24) / base.width,
-              Math.max(100, height - 24) / base.height,
-            )
-          : zoom || Math.max(100, width - 24) / base.width;
+      const scale =
+        reading.extras.lockedWidthRatio !== null
+          ? lockedPdfScale(reading.extras.lockedWidthRatio, width, base.width)
+          : reading.extras.fitPage
+            ? Math.min(
+                Math.max(100, width - 24) / base.width,
+                Math.max(100, height - 24) / base.height,
+              )
+            : zoom || Math.max(100, width - 24) / base.width;
       const view = pdfPage.getViewport({
         scale,
         rotation: (pdfPage.rotate + reading.extras.rotation) % 360,
@@ -551,13 +590,47 @@ export function FileBrowserPreviewPdf({
     setTextRevision((value) => value + 1);
     jump(results[index].page);
   };
-  const pageLabel = (number: number) => pageLabels[number - 1] || String(number);
+  const outlineEntries = useMemo(
+    () =>
+      doc
+        ? outline.map((item) => ({
+            label: item.title,
+            depth: item.depth,
+            navigate: item.dest
+              ? () => {
+                  void (async () => {
+                    const dest =
+                      typeof item.dest === "string"
+                        ? await doc.getDestination(item.dest)
+                        : item.dest;
+                    if (Array.isArray(dest))
+                      jumpRef.current(
+                        (typeof dest[0] === "number"
+                          ? dest[0]
+                          : await doc.getPageIndex(dest[0])) + 1,
+                      );
+                  })().catch(() => setNotice("此目录位置无法跳转。"));
+                }
+              : undefined,
+          }))
+        : [],
+    [doc, outline],
+  );
+  const pageLabel = (number: number) =>
+    pageLabels[number - 1] || String(number);
   const submitPageLabel = () => {
     if (!doc || pageDraft === null) return;
     const result = resolvePdfPage(pageDraft, pageLabels, doc.numPages);
     setPageDraft(null);
-    if (typeof result === "number") { setNotice(""); jump(result); }
-    else setNotice(result === "ambiguous" ? "页码标签重复，可输入 # 加实际页序。" : "未找到此页码，可输入 # 加实际页序。");
+    if (typeof result === "number") {
+      setNotice("");
+      jump(result);
+    } else
+      setNotice(
+        result === "ambiguous"
+          ? "页码标签重复，可输入 # 加实际页序。"
+          : "未找到此页码，可输入 # 加实际页序。",
+      );
   };
   return (
     <div
@@ -569,7 +642,9 @@ export function FileBrowserPreviewPdf({
         ) {
           event.preventDefault();
           event.stopPropagation();
-          searchInput.current?.focus();
+          showTools?.();
+          panels.change("search");
+          requestAnimationFrame(() => searchInput.current?.focus());
           return;
         }
         if (
@@ -578,8 +653,11 @@ export function FileBrowserPreviewPdf({
         ) {
           event.preventDefault();
           event.stopPropagation();
-          pageInput.current?.focus();
-          pageInput.current?.select();
+          showTools?.();
+          requestAnimationFrame(() => {
+            pageInput.current?.focus();
+            pageInput.current?.select();
+          });
           return;
         }
         if (event.key === "F3") {
@@ -587,14 +665,10 @@ export function FileBrowserPreviewPdf({
           hit(event.shiftKey ? -1 : 1);
           return;
         }
-        if (event.key === "Escape" && query) {
+        if (event.key === "Escape" && panels.panel && !toolsHidden) {
           event.preventDefault();
           event.stopPropagation();
-          searchEpoch.current++;
-          setQuery("");
-          setResults([]);
-          setSearching(false);
-          viewport.current?.focus();
+          panels.change(null);
           return;
         }
         if ((event.target as HTMLElement).closest("input,select,textarea"))
@@ -609,265 +683,292 @@ export function FileBrowserPreviewPdf({
         }
       }}
     >
-      {reading.controls}
-      <div className="reader-pdf-options">
-        <button
-          type="button"
-          className="btn-icon"
-          disabled={!doc}
-          aria-label="PDF 旋转"
-          title="顺时针旋转90度，仅影响查看"
-          onClick={() =>
-            reading.update({ rotation: (reading.extras.rotation + 90) % 360 })
-          }
-        >
-          <ToolbarIcon name="rotate" />
-        </button>
-        <button
-          type="button"
-          className="btn-icon"
-          disabled={!doc}
-          aria-label="PDF 适应整页"
-          title="PDF 适应整页"
-          aria-pressed={reading.extras.fitPage}
-          onClick={() => reading.update({ fitPage: !reading.extras.fitPage, lockedWidthRatio: null })}
-        >
-          <ToolbarIcon name="expand" />
-        </button>
-        <button type="button" className="btn-icon" aria-label="锁定 PDF 阅读宽度"
-          aria-pressed={reading.extras.lockedWidthRatio !== null}
-          title={reading.extras.lockedWidthRatio === null ? "锁定当前页面占阅读区的宽度" : "解锁 PDF 阅读宽度"}
-          disabled={!doc || busy}
-          onClick={() => {
-            if (reading.extras.lockedWidthRatio !== null) {
-              reading.update({ lockedWidthRatio: null });
-              return;
-            }
-            const ratio = continuousHandle.current?.widthRatio()
-              ?? (surface.current ? surface.current.getBoundingClientRect().width / Math.max(160, width - 24) : null);
-            if (ratio) reading.update({ fitPage: false, lockedWidthRatio: normalizePdfWidth(ratio) });
-          }}>
-          <ToolbarIcon name="lock" />
-        </button>
-        <button
-          type="button"
-          className="btn-icon"
-          disabled={!doc}
-          aria-label="PDF 连续滚动"
-          title="PDF 连续滚动"
-          aria-pressed={reading.extras.continuous}
-          onClick={() => {
-            persist();
-            restore.current = { top: 0, left: 0 };
-            reading.update({ continuous: !reading.extras.continuous });
-          }}
-        >
-          <ToolbarIcon name="sortSource" />
-        </button>
-        <button
-          type="button"
-          className="btn-icon"
-          disabled={!doc}
-          aria-label="PDF 缩略图"
-          title="PDF 缩略图"
-          aria-pressed={thumbnails}
-          onClick={() => setThumbnails((value) => !value)}
-        >
-          <ToolbarIcon name="image" />
-        </button>
-      </div>
-      {thumbnails && doc && (
-        <FileBrowserPdfThumbnails doc={doc} current={page} labels={pageLabels} onJump={jump} />
-      )}
-      <div className="file-browser-preview-zoom">
-        <button
-          type="button"
-          className="btn-icon"
-          aria-label="PDF 上一页"
-          disabled={!doc || page <= 1}
-          onClick={() => jump(page - 1)}
-        >
-          <ToolbarIcon name="chevronLeft" />
-        </button>
-        <label>
-          页{" "}
-          {pageLabels.length > 0 ? <input ref={pageInput} aria-label="PDF 页码" type="text"
-            className="reader-pdf-page-label" title="输入页码标签，或用 # 加实际页序"
-            value={pageDraft ?? pageLabel(page)} onFocus={event => event.currentTarget.select()}
-            onChange={event => setPageDraft(event.target.value)} onBlur={submitPageLabel}
-            onKeyDown={event => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Enter") { event.preventDefault(); submitPageLabel(); }
-              if (event.key === "Escape" && pageDraft !== null) { event.preventDefault(); event.stopPropagation(); setPageDraft(null); }
-            }} /> : <input
-            ref={pageInput}
-            aria-label="PDF 页码"
-            type="number"
-            min={1}
-            max={doc?.numPages ?? 1}
-            value={page}
-            onChange={(event) => {
-              const value = Number(event.target.value);
-              if (
-                doc &&
-                Number.isInteger(value) &&
-                value >= 1 &&
-                value <= doc.numPages
+      <FileBrowserReaderChrome
+        format="PDF"
+        hidden={toolsHidden}
+        panel={panels.panel}
+        onPanel={panels.change}
+        history={reading.historyControls}
+        bookmarks={reading.bookmarkControls}
+        navigation={
+          <div className="file-browser-preview-zoom">
+            <button
+              type="button"
+              className="btn-icon"
+              aria-label="PDF 上一页"
+              disabled={!doc || page <= 1}
+              onClick={() => jump(page - 1)}
+            >
+              <ToolbarIcon name="chevronLeft" />
+            </button>
+            <label>
+              页{" "}
+              {pageLabels.length > 0 ? (
+                <input
+                  ref={pageInput}
+                  aria-label="PDF 页码"
+                  type="text"
+                  className="reader-pdf-page-label"
+                  title="输入页码标签，或用 # 加实际页序"
+                  value={pageDraft ?? pageLabel(page)}
+                  onFocus={(event) => event.currentTarget.select()}
+                  onChange={(event) => setPageDraft(event.target.value)}
+                  onBlur={submitPageLabel}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) return;
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      submitPageLabel();
+                    }
+                    if (event.key === "Escape" && pageDraft !== null) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setPageDraft(null);
+                    }
+                  }}
+                />
+              ) : (
+                <input
+                  ref={pageInput}
+                  aria-label="PDF 页码"
+                  type="number"
+                  min={1}
+                  max={doc?.numPages ?? 1}
+                  value={page}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (
+                      doc &&
+                      Number.isInteger(value) &&
+                      value >= 1 &&
+                      value <= doc.numPages
+                    )
+                      jump(value);
+                  }}
+                />
+              )}
+            </label>
+            <span aria-label={pageLabels.length ? "PDF 实际页序" : undefined}>
+              {pageLabels.length ? ` #${page}` : ""} / {doc?.numPages ?? "…"}
+            </span>
+            <button
+              type="button"
+              className="btn-icon"
+              aria-label="PDF 下一页"
+              disabled={!doc || page >= doc.numPages}
+              onClick={() => jump(page + 1)}
+            >
+              <ToolbarIcon name="chevronRight" />
+            </button>
+          </div>
+        }
+        settings={
+          <>
+            <div className="reader-pdf-options">
+              <button
+                type="button"
+                className="btn-icon"
+                disabled={!doc}
+                aria-label="PDF 旋转"
+                title="顺时针旋转90度，仅影响查看"
+                onClick={() =>
+                  reading.update({
+                    rotation: (reading.extras.rotation + 90) % 360,
+                  })
+                }
+              >
+                <ToolbarIcon name="rotate" />
+              </button>
+              <button
+                type="button"
+                className="btn-icon"
+                disabled={!doc}
+                aria-label="PDF 适应整页"
+                title="PDF 适应整页"
+                aria-pressed={reading.extras.fitPage}
+                onClick={() =>
+                  reading.update({
+                    fitPage: !reading.extras.fitPage,
+                    lockedWidthRatio: null,
+                  })
+                }
+              >
+                <ToolbarIcon name="expand" />
+              </button>
+              <button
+                type="button"
+                className="btn-icon"
+                aria-label="锁定 PDF 阅读宽度"
+                aria-pressed={reading.extras.lockedWidthRatio !== null}
+                title={
+                  reading.extras.lockedWidthRatio === null
+                    ? "锁定当前页面占阅读区的宽度"
+                    : "解锁 PDF 阅读宽度"
+                }
+                disabled={!doc || busy}
+                onClick={() => {
+                  if (reading.extras.lockedWidthRatio !== null) {
+                    reading.update({ lockedWidthRatio: null });
+                    return;
+                  }
+                  const ratio =
+                    continuousHandle.current?.widthRatio() ??
+                    (surface.current
+                      ? surface.current.getBoundingClientRect().width /
+                        Math.max(160, width - 24)
+                      : null);
+                  if (ratio)
+                    reading.update({
+                      fitPage: false,
+                      lockedWidthRatio: normalizePdfWidth(ratio),
+                    });
+                }}
+              >
+                <ToolbarIcon name="lock" />
+              </button>
+              <button
+                type="button"
+                className="btn-icon"
+                disabled={!doc}
+                aria-label="PDF 连续滚动"
+                title="PDF 连续滚动"
+                aria-pressed={reading.extras.continuous}
+                onClick={() => {
+                  persist();
+                  restore.current = { top: 0, left: 0 };
+                  reading.update({ continuous: !reading.extras.continuous });
+                }}
+              >
+                <ToolbarIcon name="sortSource" />
+              </button>
+            </div>
+            <select
+              aria-label="PDF 缩放"
+              value={
+                reading.extras.lockedWidthRatio !== null
+                  ? "locked"
+                  : reading.extras.fitPage
+                    ? "fit-page"
+                    : zoom
+              }
+              onChange={(event) => {
+                if (event.target.value === "fit-page") {
+                  reading.update({ fitPage: true, lockedWidthRatio: null });
+                  return;
+                }
+                reading.update({ fitPage: false, lockedWidthRatio: null });
+                persist();
+                restore.current = {
+                  top: viewport.current?.scrollTop ?? 0,
+                  left: viewport.current?.scrollLeft ?? 0,
+                };
+                setZoom(Number(event.target.value));
+              }}
+            >
+              <option value="fit-page">适应整页</option>
+              <option value={0}>适应宽度</option>
+              {reading.extras.lockedWidthRatio !== null && (
+                <option value="locked" disabled>
+                  已锁定宽度
+                </option>
+              )}
+              {zoomChoices.map((value) => (
+                <option key={value} value={value}>
+                  {value * 100}%
+                </option>
+              ))}
+            </select>
+          </>
+        }
+        outline={
+          doc
+            ? (close) => (
+                <>
+                  {outline.length > 0 && (
+                    <div
+                      className="file-browser-reader-outline-tabs"
+                      role="group"
+                      aria-label="PDF 导航视图"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={!thumbnails}
+                        onClick={() => setThumbnails(false)}
+                      >
+                        目录
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="PDF 缩略图"
+                        aria-pressed={thumbnails}
+                        onClick={() => setThumbnails(true)}
+                      >
+                        缩略图
+                      </button>
+                    </div>
+                  )}
+                  {thumbnails || !outline.length ? (
+                    panels.panel === "outline" && (
+                      <FileBrowserPdfThumbnails
+                        doc={doc}
+                        current={page}
+                        labels={pageLabels}
+                        onJump={(number) => {
+                          jump(number);
+                          close();
+                        }}
+                      />
+                    )
+                  ) : (
+                    <FileBrowserReaderOutline
+                      format="PDF"
+                      entries={outlineEntries}
+                      onNavigate={close}
+                    />
+                  )}
+                </>
               )
-                jump(value);
+            : undefined
+        }
+        search={
+          <FileBrowserReaderSearch
+            format="PDF"
+            input={searchInput}
+            query={query}
+            options={searchOptions}
+            onQuery={(value) => {
+              setQuery(value);
+              clearSearchResults();
             }}
-          />}
-        </label>
-        <span aria-label={pageLabels.length ? "PDF 实际页序" : undefined}>{pageLabels.length ? ` #${page}` : ""} / {doc?.numPages ?? "…"}</span>
-        <button
-          type="button"
-          className="btn-icon"
-          aria-label="PDF 下一页"
-          disabled={!doc || page >= doc.numPages}
-          onClick={() => jump(page + 1)}
-        >
-          <ToolbarIcon name="chevronRight" />
-        </button>
-        <select
-          aria-label="PDF 缩放"
-          value={reading.extras.lockedWidthRatio !== null ? "locked" : reading.extras.fitPage ? "fit-page" : zoom}
-          onChange={(event) => {
-            if (event.target.value === "fit-page") {
-              reading.update({ fitPage: true, lockedWidthRatio: null });
-              return;
+            onOptions={(value) => {
+              setSearchOptions(value);
+              clearSearchResults();
+            }}
+            ready={Boolean(doc)}
+            searching={searching}
+            status={
+              searching
+                ? `已查找 ${searched}/${doc?.numPages} 页`
+                : `${results.length} 处`
             }
-            reading.update({ fitPage: false, lockedWidthRatio: null });
-            persist();
-            restore.current = {
-              top: viewport.current?.scrollTop ?? 0,
-              left: viewport.current?.scrollLeft ?? 0,
-            };
-            setZoom(Number(event.target.value));
-          }}
-        >
-          <option value="fit-page">适应整页</option>
-          <option value={0}>适应宽度</option>
-          {reading.extras.lockedWidthRatio !== null && <option value="locked" disabled>已锁定宽度</option>}
-          {zoomChoices.map(value => <option key={value} value={value}>{value * 100}%</option>)}
-        </select>
-      </div>
-      {outline.length > 0 && (
-        <select
-          aria-label="PDF 目录"
-          defaultValue=""
-          onChange={async (event) => {
-            const item = outline[Number(event.target.value)];
-            if (!item || !doc) return;
-            try {
-              const dest =
-                typeof item.dest === "string"
-                  ? await doc.getDestination(item.dest)
-                  : item.dest;
-              if (Array.isArray(dest))
-                jump(
-                  (typeof dest[0] === "number"
-                    ? dest[0]
-                    : await doc.getPageIndex(dest[0])) + 1,
-                );
-            } catch {
-              setNotice("此目录位置无法跳转。");
-            }
-            event.target.value = "";
-          }}
-        >
-          <option value="">目录</option>
-          {outline.map((item, index) => (
-            <option value={index} key={index}>
-              {"　".repeat(item.depth)}
-              {item.title}
-            </option>
-          ))}
-        </select>
-      )}
-      <form
-        className="file-browser-reader-search"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void find();
-        }}
-      >
-        <input
-          ref={searchInput}
-          aria-label="PDF 查找文本"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            searchEpoch.current++;
-            setSearching(false);
-            setResults([]);
-          }}
-          placeholder="查找文本"
-        />
-        <ReaderSearchOptions format="PDF" value={searchOptions} onChange={value => {
-          searchEpoch.current++;
-          setSearchOptions(value);
-          setSearching(false);
-          setSearchError("");
-          setActiveHit(-1);
-          setResults([]);
-        }} />
-        <button type="submit" disabled={!doc || !query.trim()}>
-          查找
-        </button>
-        {searching && (
-          <button
-            type="button"
-            onClick={() => {
+            onFind={() => void find()}
+            onStop={() => {
               searchEpoch.current++;
               setSearching(false);
             }}
-          >
-            停止查找
-          </button>
-        )}
-        {query.trim() && (
-          <span role="status">
-            {searching
-              ? `已查找 ${searched}/${doc?.numPages} 页`
-              : `${results.length} 处`}
-          </span>
-        )}
-      </form>
-      {results.length > 0 && (
-        <div>
-          <button
-            type="button"
-            aria-label="PDF 上一处匹配"
-            onClick={() => hit(-1)}
-          >
-            上一处
-          </button>
-          <button
-            type="button"
-            aria-label="PDF 下一处匹配"
-            onClick={() => hit(1)}
-          >
-            下一处
-          </button>
-        </div>
-      )}
-      {results.length > 0 && (
-        <div className="file-browser-reader-results" aria-label="PDF 查找结果">
-          {results.map((item, index) => (
-            <button
-              type="button"
-              key={index}
-              onClick={() => {
-                setActiveHit(index);
-                setTextRevision((value) => value + 1);
-                jump(item.page);
-              }}
-            >
-              第{pageLabel(item.page)}页 · {item.snippet}
-            </button>
-          ))}
-        </div>
-      )}
+            results={results.map(
+              (item) => `第${pageLabel(item.page)}页 · ${item.snippet}`,
+            )}
+            activeHit={activeHit}
+            onSelect={(index) => {
+              setActiveHit(index);
+              setTextRevision((value) => value + 1);
+              jump(results[index]!.page);
+            }}
+            onStep={hit}
+          />
+        }
+      />
       {searchError && <p role="status">{searchError}</p>}
       {notice && <p role="status">{notice}</p>}
       {busy && (

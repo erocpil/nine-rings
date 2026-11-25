@@ -2532,15 +2532,28 @@ test("扩展预览支持 PDF 翻页缩放和 Markdown 渲染原文切换", async
     await expect(preview.locator(".textLayer")).toContainText("Second PDF page");
     await preview.getByRole("button",{name:"返回阅读位置",exact:true}).click();
     await expect(preview.locator(".textLayer")).toContainText("First PDF page");
-    await preview.getByRole("combobox", { name: "PDF 目录", exact: true }).selectOption("0");
+    const bodyBounds = await preview.getByLabel("PDF 内容", { exact: true }).boundingBox();
+    await openPreviewReaderPanel(preview, "PDF", "目录");
+    const outlineSearch = preview.getByRole("searchbox", { name: "筛选 PDF 目录" });
+    await expect(outlineSearch).toBeFocused();
+    expect(await preview.getByLabel("PDF 内容", { exact: true }).boundingBox()).toEqual(bodyBounds);
+    await preview.getByRole("button", { name: "PDF 缩略图", exact: true }).click();
+    await expect(preview.getByLabel("PDF 页缩略图")).toBeVisible();
+    await preview.getByRole("group", { name: "PDF 导航视图" }).getByRole("button", { name: "目录", exact: true }).click();
+    await outlineSearch.fill("missing");
+    await expect(preview.getByRole("button", { name: "Second section", exact: true })).toBeHidden();
+    await outlineSearch.fill("second");
+    await outlineSearch.press("Enter");
     await expect(preview.locator(".textLayer")).toContainText("Second PDF page");
     await preview.getByRole("button", { name: "PDF 上一页", exact: true }).click();
     await expect(preview.locator(".textLayer")).toContainText("First PDF page");
     await preview.getByRole("button", { name: "PDF 下一页", exact: true }).click();
     await expect(preview.locator(".textLayer")).toContainText("Second PDF page");
     await expect(preview.getByRole("spinbutton", { name: "PDF 页码" })).toHaveValue("2");
+    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
     await preview.getByRole("combobox", { name: "PDF 缩放" }).selectOption("2");
     await expect(preview.locator(".textLayer")).toContainText("Second PDF page");
+    await openPreviewReaderPanel(preview, "PDF", "查找");
     await preview.getByRole("textbox", { name: "PDF 查找文本", exact: true }).fill("First PDF");
     await preview.getByRole("button", { name: "查找", exact: true }).click();
     await expect(preview.getByLabel("PDF 查找结果").getByRole("button")).toHaveCount(1);
@@ -2552,6 +2565,7 @@ test("扩展预览支持 PDF 翻页缩放和 Markdown 渲染原文切换", async
     await preview.getByRole("button", { name: "关闭快速预览", exact: true }).click();
     await page.getByRole("button", { name: "快速预览", exact: true }).click();
     await expect(preview.locator(".textLayer")).toContainText("Second PDF page");
+    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
     await expect(preview.getByRole("combobox", { name: "PDF 缩放" })).toHaveValue("2");
     await preview.getByRole("button", { name: "关闭快速预览", exact: true }).click();
     await page.setViewportSize({ width: 780, height: 600 });
@@ -5709,17 +5723,24 @@ test("源码解锁编辑后恢复焦点与原光标位置，点击正文即时�
     expect(await page.evaluate(() => document.body.dataset.epubUnsafe)).toBeUndefined();
     await preview.getByRole("button", { name: "EPUB 下一章", exact: true }).click();
     await expect(frame.getByRole("heading", { name: "第二章", exact: true })).toBeVisible();
+    await openPreviewReaderPanel(preview, "EPUB", "阅读设置");
     await preview.getByRole("combobox", { name: "EPUB 字号", exact: true }).selectOption("150");
     await expect(frame.getByRole("heading", { name: "第二章", exact: true })).toBeVisible();
     await preview.getByRole("button", { name: "关闭快速预览", exact: true }).click();
     await page.getByRole("button", { name: "快速预览", exact: true }).click();
     await expect(frame.getByRole("heading", { name: "第二章", exact: true })).toBeVisible();
+    await openPreviewReaderPanel(preview, "EPUB", "阅读设置");
     await expect(preview.getByRole("combobox", { name: "EPUB 字号", exact: true })).toHaveValue("150");
     await left.getByRole("option", { name: /^broken.epub/ }).click();
     await expect(preview.getByRole("status").filter({ hasText: "无法预览此 EPUB" })).toBeVisible();
     expect((await page.evaluate(() => indexedDB.databases())).map(db => db.name)).not.toContain("nine_rings_epub_library");
   } finally { await rm(folder, { recursive: true, force: true }); }
  });
+
+async function openPreviewReaderPanel(preview: Locator, format: "PDF" | "EPUB", panel: string) {
+  const button = preview.getByRole("button", { name: `${format} ${panel}`, exact: true });
+  if (await button.getAttribute("aria-expanded") !== "true") await button.click();
+}
 
 test("PDF 阅读视图支持缩略图、旋转、整页、连续滚动及书签返回", async ({ page }) => {
   const { createPdfFixture } = await import("../helpers/reader-fixtures");
@@ -5732,18 +5753,20 @@ test("PDF 阅读视图支持缩略图、旋转、整页、连续滚动及书签�
     await page.getByRole("button", {name:"快速预览",exact:true}).click();
     const preview=page.getByRole("region",{name:"快速预览",exact:true});
     await expect(preview.locator(".textLayer")).toContainText("Nine Rings PDF MVP");
+    await openPreviewReaderPanel(preview, "PDF", "书签");
     await preview.getByRole("button",{name:"添加阅读书签",exact:true}).click();
-    await preview.getByRole("button",{name:"PDF 缩略图",exact:true}).click();
+    await openPreviewReaderPanel(preview, "PDF", "目录");
     await preview.getByRole("button",{name:"跳转到 PDF 第 2 页",exact:true}).click();
     await expect(preview.getByRole("spinbutton",{name:"PDF 页码"})).toHaveValue("2");
     await preview.getByRole("button",{name:"返回阅读位置",exact:true}).click();
     await expect(preview.getByRole("spinbutton",{name:"PDF 页码"})).toHaveValue("1");
     const original=await preview.locator(".file-browser-pdf-page").boundingBox();
+    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
     await preview.getByRole("button",{name:"PDF 旋转",exact:true}).click();
     await expect.poll(async()=>{const value=await preview.locator(".file-browser-pdf-page").boundingBox();return value!.height>original!.height;}).toBe(true);
     await preview.getByRole("button",{name:"PDF 适应整页",exact:true}).click();
     await expect(preview.getByRole("button",{name:"PDF 适应整页",exact:true})).toHaveAttribute("aria-pressed","true");
-    await preview.getByRole("button",{name:"PDF 缩略图",exact:true}).click();
+    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
     await preview.getByRole("button",{name:"PDF 连续滚动",exact:true}).click();
     await expect(preview.locator('.reader-pdf-continuous .page[data-page-number="1"] canvas')).toBeVisible();
     await preview.getByRole("button",{name:"PDF 下一页",exact:true}).click();
@@ -5752,6 +5775,7 @@ test("PDF 阅读视图支持缩略图、旋转、整页、连续滚动及书签�
     await page.screenshot({path:"/tmp/nr-reader-pdf-continuous.png"});
     await preview.getByRole("button",{name:"关闭快速预览",exact:true}).click();
     await page.getByRole("button",{name:"快速预览",exact:true}).click();
+    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
     await expect(preview.getByRole("button",{name:"PDF 连续滚动",exact:true})).toHaveAttribute("aria-pressed","true");
     await expect(preview.getByRole("spinbutton",{name:"PDF 页码"})).toHaveValue("2");
     await page.setViewportSize({width:390,height:844});
@@ -5788,6 +5812,7 @@ test("PDF 页码标签、25%–400% 缩放、宽度锁和全屏在两种布局�
     await expect(preview.getByLabel("PDF 实际页序")).toHaveText("#2 / 3");
     await input.fill("#1"); await input.press("Enter");
     await expect(preview.locator(".textLayer")).toContainText("Term term terminal");
+    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
     const zoom = preview.getByRole("combobox", { name: "PDF 缩放" });
     const surface = preview.locator(".file-browser-pdf-page");
     await zoom.selectOption("4");
@@ -5803,6 +5828,7 @@ test("PDF 页码标签、25%–400% 缩放、宽度锁和全屏在两种布局�
     await preview.getByRole("button", { name: "进入 PDF 全屏阅读", exact: true }).click();
     expect((await preview.boundingBox())!.width).toBe(page.viewportSize()!.width);
     await expect.poll(async () => Math.abs(await ratio() - expected)).toBeLessThan(.02);
+    await preview.getByRole("button", { name: "PDF 阅读工具" }).click();
     await input.fill("A-1"); await input.press("Enter");
     await expect(preview.locator(".textLayer")).toContainText("Narrow page");
     await expect.poll(async () => Math.abs(await ratio() - expected)).toBeLessThan(.02);
@@ -5810,8 +5836,10 @@ test("PDF 页码标签、25%–400% 缩放、宽度锁和全屏在两种布局�
     await expect(preview).not.toHaveAttribute("data-reader-focus", "pdf");
     await preview.getByRole("button", { name: "关闭快速预览", exact: true }).click();
     await page.getByRole("button", { name: "快速预览", exact: true }).click();
+    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
     await expect(lock).toHaveAttribute("aria-pressed", "true");
     // The continuous viewer must also honor the width lock and the same query options.
+    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
     await preview.getByRole("button", { name: "PDF 连续滚动" }).click();
     const continuous = preview.getByLabel("PDF 连续内容");
     await expect(continuous).toBeVisible();
@@ -5819,6 +5847,7 @@ test("PDF 页码标签、25%–400% 缩放、宽度锁和全屏在两种布局�
       Math.abs(el.getBoundingClientRect().width / Math.max(160, el.closest(".reader-pdf-continuous-scroll")!.clientWidth - 24) - lockedRatio), expected)).toBeLessThan(.04);
     await zoom.selectOption("0");
     await expect(lock).toHaveAttribute("aria-pressed", "false");
+    await openPreviewReaderPanel(preview, "PDF", "查找");
     await preview.getByRole("textbox", { name: "PDF 查找文本" }).fill("Term");
     await preview.getByRole("button", { name: "PDF 区分大小写" }).click();
     await preview.getByRole("button", { name: "PDF 全词匹配" }).click();
@@ -5839,7 +5868,9 @@ test("EPUB 目录筛选保留层级，专注模式和背景色适用于整页阅
   const { unzipSync, zipSync, strToU8, strFromU8 } = await import("fflate");
   const files = unzipSync(createEpubFixture());
   const path = "OEBPS/chapter-2.xhtml";
-  files[path] = strToU8(strFromU8(files[path]).replace("</body>", "<p> Term <em>term</em> terminal </p></body>"));
+  files[path] = strToU8(strFromU8(files[path]).replace("</body>", '<p id="example"> Term <em>term</em> terminal </p></body>'));
+  const nav = "OEBPS/nav.xhtml";
+  files[nav] = strToU8(strFromU8(files[nav]).replace("继续阅读</a></li>", '继续阅读</a></li><li><a href="chapter-2.xhtml#example">术语示例</a></li>'));
   const folder = await mkdtemp(join(tmpdir(), "nr-epub-focus-outline-"));
   try {
     await writeFile(join(folder, "book.epub"), zipSync(files));
@@ -5852,7 +5883,7 @@ test("EPUB 目录筛选保留层级，专注模式和背景色适用于整页阅
     const frame = preview.frameLocator('iframe[title="EPUB 内容"]');
     await expect(frame.getByRole("heading", { name: "第一章" })).toBeVisible();
     await toc.click();
-    const outline = preview.getByRole("complementary", { name: "EPUB 目录", exact: true });
+    const outline = preview.getByRole("region", { name: "EPUB 目录面板", exact: true });
     await outline.getByRole("button", { name: "折叠 开始阅读", exact: true }).click();
     await expect(outline.getByRole("button", { name: "继续阅读", exact: true })).toHaveCount(0);
     const filter = outline.getByRole("searchbox", { name: "筛选 EPUB 目录" });
@@ -5865,6 +5896,13 @@ test("EPUB 目录筛选保留层级，专注模式和背景色适用于整页阅
     await filter.press("Enter");
     await expect(frame.getByRole("heading", { name: "第二章" })).toBeVisible();
     await expect(outline).toBeHidden();
+    await expect(toc).toBeFocused();
+    await toc.click();
+    await filter.fill("术语");
+    await filter.press("Enter");
+    await toc.click();
+    await expect(outline.getByRole("button", { name: "术语示例", exact: true })).toHaveAttribute("aria-current", "location");
+    await openPreviewReaderPanel(preview, "EPUB", "阅读设置");
     const color = preview.getByLabel("自定义 EPUB 背景色");
     await color.fill("#c3d6b4");
     await expect.poll(() => frame.locator("html").evaluate(el => getComputedStyle(el).backgroundColor)).toBe("rgb(195, 214, 180)");
@@ -5887,10 +5925,13 @@ test("EPUB 目录筛选保留层级，专注模式和背景色适用于整页阅
     await frame.getByRole("heading", { name: "第二章" }).click();
     await page.keyboard.press("Escape");
     await expect(preview).toHaveAttribute("data-reader-focus", "epub");
+    await expect(search).toBeHidden();
+    await expect(preview.locator('input[aria-label="EPUB 全书查找"]')).toHaveValue("Term");
     await page.keyboard.press("Escape");
     await expect(preview).not.toHaveAttribute("data-reader-focus", "epub");
     await preview.getByRole("button", { name: "返回文件浏览", exact: true }).click();
     await page.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /^book\.epub/ }).dblclick();
+    await openPreviewReaderPanel(preview, "EPUB", "阅读设置");
     await expect(color).toHaveValue("#c3d6b4");
     await expect(frame.getByRole("heading", { name: "第二章" })).toBeVisible();
     await preview.getByRole("button", { name: "恢复默认背景" }).click();
@@ -5943,14 +5984,17 @@ test("EPUB 全书查找、脚注弹层、排版和章节位置共用阅读导航
     await frame.getByRole("link",{name:"查看脚注",exact:true}).click();
     const note=preview.getByRole("dialog",{name:"EPUB 脚注",exact:true});await expect(note).toContainText("这是独立的脚注说明");
     await note.press("Escape");await expect(note).toHaveCount(0);await expect(preview).toBeVisible();
+    await openPreviewReaderPanel(preview, "EPUB", "阅读设置");
     await preview.getByRole("combobox",{name:"EPUB 配色",exact:true}).selectOption("dark");
     await expect.poll(()=>frame.locator("html").evaluate(element=>getComputedStyle(element).backgroundColor)).toBe("rgb(32, 33, 36)");
     await preview.getByRole("combobox",{name:"EPUB 行距",exact:true}).selectOption("2.2");
     await preview.getByRole("combobox",{name:"EPUB 页边距",exact:true}).selectOption("8");
+    await openPreviewReaderPanel(preview, "EPUB", "查找");
     await preview.getByRole("textbox",{name:"EPUB 全书查找",exact:true}).fill("章节末尾内容");
     await preview.getByRole("button",{name:"查找",exact:true}).click();
     await preview.getByLabel("EPUB 查找结果").getByRole("button").click();
     await expect(frame.locator("mark.epub-search-current")).toHaveText("章节末尾内容");
+    await openPreviewReaderPanel(preview, "EPUB", "书签");
     await preview.getByRole("button",{name:"添加阅读书签",exact:true}).click();
     await preview.getByRole("button",{name:"返回阅读位置",exact:true}).click();
     await expect(frame.getByRole("heading",{name:"第一章",exact:true})).toBeVisible();
@@ -5958,8 +6002,10 @@ test("EPUB 全书查找、脚注弹层、排版和章节位置共用阅读导航
     await expect.poll(()=>frame.locator("body").evaluate(element=>element.ownerDocument.defaultView!.scrollY)).toBeGreaterThan(500);
     await preview.getByRole("button",{name:"关闭快速预览",exact:true}).click();
     await page.getByRole("button",{name:"快速预览",exact:true}).click();
+    await openPreviewReaderPanel(preview, "EPUB", "阅读设置");
     await expect(preview.getByRole("combobox",{name:"EPUB 配色",exact:true})).toHaveValue("dark");
     await expect(preview.getByRole("combobox",{name:"EPUB 行距",exact:true})).toHaveValue("2.2");
+    await openPreviewReaderPanel(preview, "EPUB", "查找");
     await preview.getByRole("textbox",{name:"EPUB 全书查找",exact:true}).fill("跨内联节点");
     await preview.getByRole("button",{name:"查找",exact:true}).click();
     await preview.getByLabel("EPUB 查找结果").getByRole("button").click();
