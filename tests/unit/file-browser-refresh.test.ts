@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import {
   readBrowserRefresh,
+  readBrowserPages,
   browserRefreshScroll,
   browserRefreshSelection,
 } from "../../src/lib/local-files/browser-refresh";
@@ -135,7 +136,7 @@ it("rejects cancelled metadata reads and empty paging loops", async () => {
       [],
       new AbortController().signal,
     ),
-  ).rejects.toThrow("没有新增");
+  ).rejects.toThrow("分页");
 });
 it("anchors visible rows through insertion/deletion, clamps short lists and only prunes proven missing selections", () => {
   const before = items(100),
@@ -166,4 +167,30 @@ it("anchors visible rows through insertion/deletion, clamps short lists and only
       next: null,
     }),
   ).toEqual(["0"]);
+});
+
+it("restores a distant locate target without duplicates and rejects nonadvancing pages", async () => {
+  const nodes = items(6);
+  const page = vi.fn(async (_root, _node, offset: number) => ({
+    nodes: nodes.slice(offset === 2 ? 1 : offset, offset + 2),
+    next: offset < 4 ? offset + 2 : null,
+  }));
+  const signal = new AbortController().signal;
+  const result = await readBrowserPages(
+    { page },
+    "r",
+    "",
+    options,
+    signal,
+    (found) => !found.has("3"),
+  );
+  expect(result).toEqual({ nodes: nodes.slice(0, 4), next: 4 });
+  expect(page.mock.calls.map((call) => call[2])).toEqual([0, 2]);
+  page.mockImplementation(async (_root, _node, offset) => ({
+    nodes: nodes.slice(0, 2),
+    next: offset + 2,
+  }));
+  await expect(
+    readBrowserPages({ page }, "r", "", options, signal, () => true),
+  ).rejects.toThrow("没有新增条目");
 });

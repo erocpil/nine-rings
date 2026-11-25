@@ -5,6 +5,7 @@ import {
   getBrowserOperationQueue,
   browserQueueReport,
 } from "../../src/lib/local-files/browser-operation-queue";
+import { browserItemsNeedingAttention } from "../../src/lib/local-files/browser-queue-core";
 import { pluginRuntime } from "../../src/lib/plugin-system/runtime";
 import { workspacePanels } from "../../src/lib/plugin-system/panel-registry";
 import * as environment from "../../src/lib/runtime";
@@ -176,6 +177,11 @@ it("pauses after uncertain writes and excludes them and completed items from ret
     "uncertain",
     "pending",
   ]);
+  expect(
+    browserItemsNeedingAttention(queue.getSnapshot()[0]).map(
+      (item) => item.node,
+    ),
+  ).toEqual(["src/b.c", "src/c.c"]);
   queue.retry(id);
   queue.resume();
   await done(queue, 2);

@@ -7,6 +7,7 @@ import { clearLocalFileAccessRules, isLocalFileReadOnly, isLocalFileTreeReadOnly
 import { DEFAULT_LOCAL_FILE_LIST, localFileTreeNodes, type LocalFileListOptions } from "./tree";
 import { beginLocalFileWrite } from "./operation-lock";
 import { checkReaderPreviewSize } from "./reader-preview-limits";
+import { fileListMatcher } from "./file-list-filter";
 
 import { fileSegments, MAX_SOURCE_BYTES, type FileRoot, type FileNode, type FilePage, type LocalFileSnapshot, type LocalFileFingerprint, type LocalFileDigest, type LocalFileDetails, type SaveAsResult } from "./file-model";
 export { fileSegments, MAX_SOURCE_BYTES } from "./file-model";
@@ -380,8 +381,10 @@ export const localFileService = {
     check();
     return target;
   },
-  async list(rootId: string, node = "", offset = 0, options?: LocalFileListOptions): Promise<FilePage> {
-    const check = guard();
+  async list(rootId: string, node = "", offset = 0, options?: LocalFileListOptions, signal?: AbortSignal): Promise<FilePage> {
+    const active = guard();
+    const check = () => { signal?.throwIfAborted(); active(); };
+    check();
     fileSegments(node);
     if (!Number.isSafeInteger(offset) || offset < 0)
       throw new Error("无效的分页位置");
@@ -400,14 +403,18 @@ export const localFileService = {
     const nodes = new Map<string, FileNode>();
     if (entry.handle) {
       let dir = entry.handle;
-      for (const part of fileSegments(node))
+      for (const part of fileSegments(node)) {
         dir = await dir.getDirectoryHandle(part);
+        check();
+      }
       let count = 0;
       const propertyReads: Array<{ node: FileNode; handle: FileHandle }> = [];
-      const { minBytes, maxBytes, modifiedFrom, modifiedBefore } = options?.filter ?? {};
+      const { minBytes, maxBytes, modifiedFrom, modifiedBefore, ...nameFilter } = options?.filter ?? {};
       const needsProperties = options?.sort.startsWith("size") || options?.sort.startsWith("modified")
         || [minBytes, maxBytes, modifiedFrom, modifiedBefore].some(value => value !== undefined);
+      const matchesName = fileListMatcher(options?.query ?? "", options?.filterDirectories, nameFilter);
       for await (const child of dir.values()) {
+        check();
         if (++count > 10000)
           throw new Error("单目录超过 10000 项，请选择更具体的目录");
         fileSegments(child.name);
@@ -417,14 +424,27 @@ export const localFileService = {
           directory: child.kind === "directory",
           size: 0,
         };
+        if (!(options ?? DEFAULT_LOCAL_FILE_LIST).showHidden && child.name.startsWith(".")) continue;
+        if (!matchesName(value)) continue;
         nodes.set(child.name, value);
         if (child.kind === "file" && needsProperties) propertyReads.push({ node: value, handle: child });
       }
       let index = 0;
       await Promise.all(Array.from({ length: Math.min(4, propertyReads.length) }, async () => {
         while (index < propertyReads.length) {
-          check(); const item = propertyReads[index++], file = await item.handle.getFile(); check();
-          item.node.size = file.size; item.node.modifiedMs = file.lastModified;
+          check();
+          const item = propertyReads[index++];
+          try {
+            const file = await item.handle.getFile();
+            check();
+            item.node.size = file.size;
+            item.node.modifiedMs = file.lastModified;
+          } catch (cause) {
+            check();
+            // A file can disappear between enumerating its handle and reading metadata.
+            if (!(cause instanceof DOMException) || cause.name !== "NotFoundError") throw cause;
+            nodes.delete(item.node.name);
+          }
         }
       }));
     } else {

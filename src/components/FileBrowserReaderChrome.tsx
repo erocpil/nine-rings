@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useId,
   useLayoutEffect,
   useRef,
@@ -6,23 +7,45 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { useDocumentDockPlacement } from "../hooks/useDocumentDockPlacement";
+import type { DockPlacement } from "../hooks/useDocumentDockDrag";
+import {
+  dockPanelAtSide,
+  dockSides,
+  moveDockPanel,
+  openDockPanel,
+  removeDockPanel,
+  visibleDockGroups,
+  type DockPanel,
+  type DockSide,
+  type DocumentDockLayout,
+} from "../lib/document-dock-layout";
 import type { BrowserSettingsStore } from "../lib/local-files/browser-workspace-contract";
 import {
+  DEFAULT_READER_PANEL_WIDTH,
   isPinnedReaderPanel,
   MAX_READER_PANEL_WIDTH,
   MIN_READER_PANEL_WIDTH,
-  normalizeReaderPanelWidth,
   readReaderPanelLayout,
+  readerDockWidthBudget,
+  readerDockWidths,
+  READER_DOCK_SIDE,
+  resetReaderDock,
   saveReaderPanelLayout,
-  type PinnedReaderPanel,
 } from "../lib/local-files/reader-panel-layout";
+import { CustomDocumentDock } from "./CustomDocumentDock";
+import {
+  DocumentDockDropPreview,
+  DocumentDockEdgeTargets,
+} from "./DocumentDockDropPreview";
+import { DocumentDockWidthHandle } from "./DocumentDockWidthHandle";
+import { NotesContextMenu } from "./NotesContextMenu";
 import { ToolbarIcon } from "./ToolbarIcon";
 
-export type PreviewReaderPanel =
-  "outline" | "bookmarks" | "search" | "settings";
+export type PreviewReaderPanel = "outline" | "bookmark" | "search" | "settings";
 const panels = [
   { key: "outline", label: "目录", icon: "listChars" },
-  { key: "bookmarks", label: "书签", icon: "bookmark" },
+  { key: "bookmark", label: "书签", icon: "bookmark" },
   { key: "search", label: "查找", icon: "search" },
   { key: "settings", label: "阅读设置", icon: "sliders" },
 ] as const;
@@ -37,8 +60,7 @@ export function usePreviewReaderPanels() {
   return { panel, live, change };
 }
 
-const MIN_READING_WIDTH = 420;
-const SEPARATOR_WIDTH = 8;
+const labels = { outline: "目录", bookmark: "书签" };
 
 export interface PreviewReaderHeader {
   title: ReactNode;
@@ -142,30 +164,57 @@ export function FileBrowserReaderChrome({
   const bar = useRef<HTMLElement>(null);
   const activePanel = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ pointer: number; start: number; width: number }>();
   const [layout, setLayout] = useState(() =>
     readReaderPanelLayout(dockSettings),
   );
   const [availableWidth, setAvailableWidth] = useState(0);
-  const [dragWidth, setDragWidth] = useState<number>();
+  const [dragWidth, setDragWidth] = useState<{
+    side: DockSide;
+    width: number;
+  }>();
   const [notice, setNotice] = useState("");
-  const maxWidth = Math.min(
-    MAX_READER_PANEL_WIDTH,
-    availableWidth - MIN_READING_WIDTH - SEPARATOR_WIDTH,
+  const panelAvailable = (key: DockPanel) =>
+    key === "outline" ? Boolean(outline) : key === "bookmark";
+  const sideOf = (group: DocumentDockLayout["groups"][number]) =>
+    group.side ?? READER_DOCK_SIDE;
+  const fits = (next: DocumentDockLayout) => {
+    const sides = new Set(
+      next.groups
+        .filter((group) => group.panels.some(panelAvailable))
+        .map(sideOf),
+    );
+    const columns = Math.max(1, sides.size);
+    return (
+      readerDockWidthBudget(availableWidth, columns) >=
+      columns * MIN_READER_PANEL_WIDTH
+    );
+  };
+  const canPin = Boolean(dockSettings && !focusMode && !hidden && fits(layout));
+  const groups = canPin ? visibleDockGroups(layout, panelAvailable) : [];
+  const sides = dockSides.filter((side) =>
+    groups.some((group) => sideOf(group) === side),
   );
-  const canPin = Boolean(
-    dockSettings && !focusMode && !hidden && maxWidth >= MIN_READER_PANEL_WIDTH,
-  );
-  const pinned = canPin
-    ? layout.panels.filter((key) => key !== "outline" || outline)
-    : [];
-  const shownPinned = pinned.filter(
-    (key) => !layout.hiddenPanels?.includes(key),
-  );
-  const docked = shownPinned.length > 0;
-  const width = Math.min(layout.width, maxWidth);
-  const updateLayout = (next: typeof layout) => {
-    if (!dockSettings) return;
+  const widths = readerDockWidths(layout, sides, availableWidth);
+  const maxWidth = (side: DockSide) =>
+    Math.min(
+      MAX_READER_PANEL_WIDTH,
+      readerDockWidthBudget(availableWidth, sides.length) -
+        widths[side === "left" ? "right" : "left"],
+    );
+  const isPinned = (key: PreviewReaderPanel) =>
+    canPin &&
+    isPinnedReaderPanel(key) &&
+    layout.groups.some((group) => group.panels.includes(key));
+  const isShown = (key: PreviewReaderPanel) =>
+    groups.some((group) => group.active === key);
+  const changeDock = (
+    change: (
+      current: DocumentDockLayout | undefined,
+    ) => DocumentDockLayout | undefined,
+  ) => {
+    if (!dockSettings) return false;
+    const next = change(layout);
+    if (!next || next === layout) return false;
     setLayout(next);
     try {
       saveReaderPanelLayout(dockSettings, next);
@@ -173,7 +222,88 @@ export function FileBrowserReaderChrome({
     } catch {
       setNotice("无法保存阅读面板布局。");
     }
+    return true;
   };
+  const showPanel = (key: DockPanel, close = false) =>
+    changeDock((current) => current && openDockPanel(current, key, close));
+  const planMove = (from: DockPanel, destination: DockPlacement) =>
+    destination.side
+      ? dockPanelAtSide(layout, from, destination.side, READER_DOCK_SIDE)
+      : moveDockPanel(
+          layout,
+          from,
+          destination.panel,
+          destination.drop,
+          destination.tabPosition,
+        );
+  const { begin, target, hint, bindColumn, placementMenu } =
+    useDocumentDockPlacement({
+      root: stage,
+      enabled: canPin,
+      labels,
+      canPlace: (from, destination) => {
+        const next = planMove(from, destination);
+        return next !== layout && fits(next);
+      },
+      movePanel: (from, destination) => {
+        const next = planMove(from, destination);
+        if (
+          next !== layout &&
+          fits(next) &&
+          changeDock(() => next) &&
+          panel === from
+        )
+          onPanel(null);
+      },
+      sideBounds: (from, side) => {
+        if (!stage.current) return;
+        const next = dockPanelAtSide(layout, from, side, READER_DOCK_SIDE);
+        const nextSides = dockSides.filter((key) =>
+          visibleDockGroups(next, panelAvailable).some(
+            (group) => sideOf(group) === key,
+          ),
+        );
+        const width = readerDockWidths(next, nextSides, availableWidth)[side];
+        const rect = stage.current.getBoundingClientRect();
+        return new DOMRect(
+          side === "left" ? rect.left : rect.right - width,
+          rect.top,
+          width,
+          rect.height,
+        );
+      },
+    });
+  const setWidth = (side: DockSide, next: number) => {
+    const width = Math.round(next);
+    if (width === widths[side]) return;
+    const opposite = side === "left" ? "right" : "left";
+    // When the window has compressed both sides, resize only the chosen one.
+    changeDock(
+      (current) =>
+        current && {
+          ...current,
+          widths: {
+            ...current.widths,
+            ...(widths[opposite] && { [opposite]: widths[opposite] }),
+            [side]: width,
+          },
+        },
+    );
+  };
+  const reset = resetReaderDock(layout);
+  const customized =
+    dockSides.some(
+      (side) =>
+        (layout.widths?.[side] ?? DEFAULT_READER_PANEL_WIDTH) !==
+        DEFAULT_READER_PANEL_WIDTH,
+    ) ||
+    layout.groups.some(
+      (group, index) =>
+        sideOf(group) !== READER_DOCK_SIDE ||
+        group.weight !== 1 ||
+        group.panels.length > 1 ||
+        group.active !== reset.groups[index]?.active,
+    );
   useLayoutEffect(() => {
     if (!dockSettings || !stage.current) return;
     const surface = stage.current;
@@ -183,8 +313,12 @@ export function FileBrowserReaderChrome({
     measure();
     return () => observer.disconnect();
   }, [dockSettings]);
+  const floatingBecamePinned = Boolean(panel && isPinned(panel));
   useLayoutEffect(() => {
-    if (panel && !hidden) {
+    if (floatingBecamePinned) onPanel(null);
+  }, [floatingBecamePinned, onPanel]);
+  useLayoutEffect(() => {
+    if (panel && !hidden && !floatingBecamePinned) {
       const surface = activePanel.current;
       const target =
         surface?.querySelector<HTMLElement>(
@@ -192,13 +326,7 @@ export function FileBrowserReaderChrome({
         ) ?? surface;
       target?.focus({ preventScroll: true });
     }
-  }, [panel, hidden]);
-  const floatingBecamePinned = Boolean(
-    panel && isPinnedReaderPanel(panel) && pinned.includes(panel),
-  );
-  useLayoutEffect(() => {
-    if (floatingBecamePinned) onPanel(null);
-  }, [floatingBecamePinned, onPanel]);
+  }, [panel, hidden, floatingBecamePinned]);
   const focusToggle = (key: PreviewReaderPanel | null) => {
     bar.current
       ?.querySelector<HTMLElement>(`[data-preview-panel-toggle="${key}"]`)
@@ -208,39 +336,20 @@ export function FileBrowserReaderChrome({
     onPanel(null);
     focusToggle(panel);
   };
-  const unpin = (key: PinnedReaderPanel) =>
-    updateLayout({
-      ...layout,
-      panels: layout.panels.filter((item) => item !== key),
-      hiddenPanels: layout.hiddenPanels?.filter((item) => item !== key),
-    });
-  const togglePinned = (key: PinnedReaderPanel) => {
-    const hiddenPanels = layout.hiddenPanels ?? [];
-    const next = hiddenPanels.includes(key)
-      ? hiddenPanels.filter((item) => item !== key)
-      : [...hiddenPanels, key];
-    updateLayout({ ...layout, hiddenPanels: next });
-  };
-  const setWidth = (next: number) =>
-    updateLayout({
-      ...layout,
-      width: normalizeReaderPanelWidth(Math.min(maxWidth, next)),
-    });
-  const outlinePinned = pinned.includes("outline");
+  const outlinePinned = isPinned("outline");
   const contents = {
     outline: outline?.(
       outlinePinned ? () => {} : close,
-      !hidden &&
-        (outlinePinned ? shownPinned.includes("outline") : panel === "outline"),
+      !hidden && (outlinePinned ? isShown("outline") : panel === "outline"),
     ),
-    bookmarks,
+    bookmark: bookmarks,
     search,
     settings,
   };
   const available = (key: PreviewReaderPanel) =>
     Boolean(key === "outline" ? outline : contents[key]);
   const toggleButton = ({ key, label, icon }: (typeof panels)[number]) => {
-    const isPinned = pinned.some((item) => item === key);
+    const pinned = isPinned(key);
     return (
       <button
         key={key}
@@ -248,14 +357,21 @@ export function FileBrowserReaderChrome({
         className="btn-icon"
         aria-label={`${format} ${label}`}
         title={label}
-        aria-expanded={
-          isPinned ? shownPinned.some((item) => item === key) : panel === key
+        aria-expanded={pinned ? isShown(key) : panel === key}
+        aria-controls={
+          available(key) &&
+          (!pinned ||
+            groups.some((group) => group.panels.some((item) => item === key)))
+            ? `${id}-${key}`
+            : undefined
         }
-        aria-controls={available(key) ? `${id}-${key}` : undefined}
         data-preview-panel-toggle={key}
         disabled={!available(key)}
+        onPointerDown={(event) => {
+          if (isPinnedReaderPanel(key)) begin(key, event.nativeEvent);
+        }}
         onClick={() => {
-          if (isPinned && isPinnedReaderPanel(key)) togglePinned(key);
+          if (pinned && isPinnedReaderPanel(key)) showPanel(key, isShown(key));
           else onPanel(panel === key ? null : key);
         }}
       >
@@ -263,6 +379,89 @@ export function FileBrowserReaderChrome({
       </button>
     );
   };
+  const renderPanel = (
+    { key, label }: (typeof panels)[number],
+    pinned: boolean,
+  ) => (
+    <div
+      key={key}
+      id={`${id}-${key}`}
+      ref={!pinned && panel === key ? activePanel : undefined}
+      hidden={!pinned && (hidden || panel !== key)}
+      className="file-browser-reader-panel"
+      data-pinned={pinned || undefined}
+      data-reader-panel={key}
+      data-panel={isPinnedReaderPanel(key) ? key : undefined}
+      tabIndex={-1}
+      role="region"
+      aria-label={`${format} ${label}面板`}
+    >
+      <div
+        className="file-browser-reader-panel-heading"
+        data-dock-header={isPinnedReaderPanel(key) || undefined}
+      >
+        {isPinnedReaderPanel(key) ? (
+          <button
+            type="button"
+            className="file-browser-reader-panel-title"
+            data-dock-title
+            aria-label={`隐藏 ${format} ${label}`}
+            title={`隐藏${label}`}
+            onClick={() => {
+              if (pinned) {
+                showPanel(key, true);
+                focusToggle(key);
+              } else close();
+            }}
+          >
+            {label}
+          </button>
+        ) : (
+          <strong>{label}</strong>
+        )}
+        {key === "outline" && outlineActions}
+        {canPin && isPinnedReaderPanel(key) && (
+          <button
+            type="button"
+            className="btn-icon"
+            aria-pressed={pinned}
+            aria-label={`${pinned ? "取消固定" : "固定"} ${format} ${label}`}
+            onClick={() => {
+              if (pinned) {
+                changeDock(
+                  (current) => current && removeDockPanel(current, key),
+                );
+                onPanel(key);
+              } else {
+                showPanel(key);
+                onPanel(null);
+                focusToggle(key);
+              }
+            }}
+          >
+            <ToolbarIcon name="pin" />
+          </button>
+        )}
+        {!isPinnedReaderPanel(key) && (
+          <button
+            type="button"
+            className="btn-icon"
+            aria-label={`关闭 ${format} ${label}`}
+            title={`关闭${label}`}
+            onClick={close}
+          >
+            <ToolbarIcon name="close" />
+          </button>
+        )}
+      </div>
+      {contents[key]}
+    </div>
+  );
+  const dockPanels = Object.fromEntries(
+    panels
+      .filter(({ key }) => isPinned(key))
+      .map((item) => [item.key, renderPanel(item, true)]),
+  );
   return (
     <div
       className="file-browser-reader-frame"
@@ -313,159 +512,90 @@ export function FileBrowserReaderChrome({
       <div
         ref={stage}
         className="file-browser-reader-stage"
-        data-docked={docked || undefined}
         data-dockable={Boolean(dockSettings) || undefined}
+        data-dock-enabled={canPin || undefined}
         style={
           {
-            "--reader-dock-width": `${width}px`,
-            "--reader-drag-width":
-              dragWidth === undefined ? undefined : `${dragWidth}px`,
+            "--reader-dock-left": `${widths.left}px`,
+            "--reader-dock-right": `${widths.right}px`,
+            "--reader-divider-left": widths.left ? undefined : "0px",
+            "--reader-divider-right": widths.right ? undefined : "0px",
+            ...(dragWidth && { "--reader-drag-width": `${dragWidth.width}px` }),
           } as CSSProperties
         }
       >
         <div className="file-browser-reader-content">{children}</div>
-        {docked && (
-          <div
-            role="separator"
-            tabIndex={0}
-            aria-label="阅读侧栏宽度"
-            aria-orientation="vertical"
-            aria-valuemin={MIN_READER_PANEL_WIDTH}
-            aria-valuemax={maxWidth}
-            aria-valuenow={width}
-            className="file-browser-reader-divider"
-            onKeyDown={(event) => {
-              if (
-                event.altKey ||
-                event.ctrlKey ||
-                event.metaKey ||
-                event.shiftKey ||
-                (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
-              )
-                return;
-              event.preventDefault();
-              event.stopPropagation();
-              setWidth(width + (event.key === "ArrowRight" ? 16 : -16));
-            }}
-            onPointerDown={(event) => {
-              if (event.button !== 0) return;
-              event.currentTarget.setPointerCapture(event.pointerId);
-              drag.current = {
-                pointer: event.pointerId,
-                start: event.clientX,
-                width,
-              };
-            }}
-            onPointerMove={(event) => {
-              const state = drag.current;
-              if (state?.pointer !== event.pointerId) return;
-              setDragWidth(
-                normalizeReaderPanelWidth(
-                  Math.min(maxWidth, state.width + event.clientX - state.start),
-                ),
-              );
-            }}
-            onPointerUp={(event) => {
-              const state = drag.current;
-              if (state?.pointer !== event.pointerId) return;
-              drag.current = undefined;
-              if (Math.abs(state.start - event.clientX) >= 2)
-                setWidth(state.width + event.clientX - state.start);
-              setDragWidth(undefined);
-            }}
-            onLostPointerCapture={() => {
-              drag.current = undefined;
-              setDragWidth(undefined);
-            }}
-          />
+        {target && <DocumentDockDropPreview target={target} />}
+        {placementMenu && (
+          <NotesContextMenu label="移动面板" {...placementMenu} />
         )}
-        {dragWidth !== undefined && docked && (
-          <div className="file-browser-reader-drag-guide" aria-hidden="true" />
-        )}
-        <div className="file-browser-reader-panels">
-          {panels
-            .filter(({ key }) => available(key))
-            .map(({ key, label }) => {
-              const isPinned = pinned.some((item) => item === key);
-              const visible = isPinned
-                ? shownPinned.some((item) => item === key)
-                : panel === key;
-              return (
-                <div
-                  key={key}
-                  id={`${id}-${key}`}
-                  ref={panel === key ? activePanel : undefined}
-                  hidden={hidden || !visible}
-                  className="file-browser-reader-panel"
-                  data-pinned={isPinned || undefined}
-                  style={
-                    isPinned
-                      ? { order: pinned.findIndex((item) => item === key) }
+        {canPin && <DocumentDockEdgeTargets />}
+        {sides.map((side) => {
+          return (
+            <Fragment key={side}>
+              <aside
+                className={`file-browser-reader-dock dock-${side}`}
+                data-dock-side={side}
+                aria-label={
+                  sides.length === 1
+                    ? "固定阅读面板"
+                    : `固定阅读面板（${side === "left" ? "左侧" : "右侧"}）`
+                }
+                {...bindColumn}
+              >
+                <CustomDocumentDock
+                  layout={layout}
+                  groups={groups.filter((group) => sideOf(group) === side)}
+                  changeDock={changeDock}
+                  showPanel={showPanel}
+                  startDrag={begin}
+                  panels={dockPanels}
+                  labels={labels}
+                  hint={hint}
+                  onReset={
+                    customized && side === sides[0]
+                      ? () => {
+                          changeDock(() => reset);
+                          if (isPinnedReaderPanel(groups[0].active))
+                            focusToggle(groups[0].active);
+                        }
                       : undefined
                   }
-                  data-reader-panel={key}
-                  tabIndex={-1}
-                  role="region"
-                  aria-label={`${format} ${label}面板`}
-                >
-                  <div className="file-browser-reader-panel-heading">
-                    {isPinnedReaderPanel(key) ? (
-                      <button
-                        type="button"
-                        className="file-browser-reader-panel-title"
-                        aria-label={`隐藏 ${format} ${label}`}
-                        title={`隐藏${label}`}
-                        onClick={() => {
-                          if (isPinned) {
-                            togglePinned(key);
-                            focusToggle(key);
-                          } else close();
-                        }}
-                      >
-                        {label}
-                      </button>
-                    ) : (
-                      <strong>{label}</strong>
-                    )}
-                    {key === "outline" && outlineActions}
-                    {canPin && isPinnedReaderPanel(key) && (
-                      <button
-                        type="button"
-                        className="btn-icon"
-                        aria-pressed={isPinned}
-                        aria-label={`${isPinned ? "取消固定" : "固定"} ${format} ${label}`}
-                        onClick={() => {
-                          if (isPinned) {
-                            unpin(key);
-                            onPanel(key);
-                          } else {
-                            updateLayout({
-                              ...layout,
-                              panels: [...layout.panels, key],
-                            });
-                            onPanel(null);
-                          }
-                        }}
-                      >
-                        <ToolbarIcon name="pin" />
-                      </button>
-                    )}
-                    {!isPinnedReaderPanel(key) && (
-                      <button
-                        type="button"
-                        className="btn-icon"
-                        aria-label={`关闭 ${format} ${label}`}
-                        title={`关闭${label}`}
-                        onClick={close}
-                      >
-                        <ToolbarIcon name="close" />
-                      </button>
-                    )}
-                  </div>
-                  {contents[key]}
-                </div>
-              );
-            })}
+                />
+              </aside>
+              <DocumentDockWidthHandle
+                side={side}
+                className={`file-browser-reader-divider dock-${side}`}
+                label={
+                  sides.length === 1
+                    ? "阅读侧栏宽度"
+                    : `${side === "left" ? "左侧" : "右侧"}阅读侧栏宽度`
+                }
+                bounds={{
+                  width: widths[side],
+                  min: MIN_READER_PANEL_WIDTH,
+                  max: maxWidth(side),
+                }}
+                onPreview={(width) =>
+                  setDragWidth(
+                    width === undefined ? undefined : { side, width },
+                  )
+                }
+                onCommit={(width) => setWidth(side, width)}
+              />
+            </Fragment>
+          );
+        })}
+        {dragWidth && sides.includes(dragWidth.side) && (
+          <div
+            className={`file-browser-reader-drag-guide dock-${dragWidth.side}`}
+            aria-hidden="true"
+          />
+        )}
+        <div className="file-browser-reader-panels" {...bindColumn}>
+          {panels
+            .filter(({ key }) => available(key) && !isPinned(key))
+            .map((item) => renderPanel(item, false))}
         </div>
         {notice && (
           <p className="file-browser-reading-notice" role="status">

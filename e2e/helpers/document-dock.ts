@@ -80,7 +80,7 @@ export async function dragDockPanel(
     drop === "tab"
       ? (await target
           .locator(
-            ".document-dock-tabs:visible, .document-outline-header:visible, .document-bookmark-header:visible, .vr-panel > h3:visible, .workbench-tree-heading:visible",
+            ".document-dock-tabs:visible, .document-outline-header:visible, .document-bookmark-header:visible, .vr-panel > h3:visible, .workbench-tree-heading:visible, [data-dock-header]:visible",
           )
           .first()
           .boundingBox())!

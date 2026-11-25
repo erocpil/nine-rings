@@ -3,6 +3,7 @@ import type { TextContent } from "pdfjs-dist/types/src/display/api";
 
 // PDF.js replaces the presentation role with aria-owns for runs near links.
 const textRun = "span[dir]";
+export const pdfPreviewTextRuns = (layer: Element) => layer.querySelectorAll<HTMLElement>(textRun);
 
 /** TextLayer measures fallback fonts as regular text. Use matching variants
  * for bold/italic PDF runs, while retaining the width PDF.js extracted. */
@@ -11,7 +12,7 @@ export function alignPdfTextVariants(
   content: TextContent,
   layer: Element,
 ) {
-  const spans = layer.querySelectorAll<HTMLElement>(textRun);
+  const spans = pdfPreviewTextRuns(layer);
   const items = content.items.filter((item) => "str" in item && item.str);
   if (items.length !== spans.length) return;
   const context = layer.ownerDocument.createElement("canvas").getContext("2d");

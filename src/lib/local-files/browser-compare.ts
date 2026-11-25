@@ -20,9 +20,9 @@ export async function compareBrowserDirectories(provider: Provider, directories:
   for (const [side, directory] of directories.entries()) {
     const nodes = new Map<string, FileNode>();
     const pending = [{ node: directory.node, prefix: "", level: 0 }];
-    while (pending.length) {
+    for (let at = 0; at < pending.length; at++) {
       signal.throwIfAborted();
-      const current = pending.shift()!, offsets = new Set<number>(); let offset: number | null = 0;
+      const current = pending[at], offsets = new Set<number>(); let offset: number | null = 0;
       while (offset !== null) {
         signal.throwIfAborted();
         if (offsets.has(offset)) throw new Error("目录分页发生重复，请刷新后重试");
@@ -43,7 +43,12 @@ export async function compareBrowserDirectories(provider: Provider, directories:
       }
     }
     sides.push(nodes);
-    const files = [...nodes.values()].filter(node => !node.directory); let index = 0, done = 0;
+  }
+  for (const [side, directory] of directories.entries()) {
+    const opposite = sides[1 - side];
+    // Presence and type already determine the result for unpaired entries.
+    const files = [...sides[side]].flatMap(([name, node]) => opposite.has(name) && !opposite.get(name)!.directory && !node.directory ? [node] : []);
+    let index = 0, done = 0;
     await Promise.all(Array.from({ length: Math.min(4, files.length) }, async () => {
       while (index < files.length) {
         signal.throwIfAborted(); const file = files[index++];
@@ -83,7 +88,7 @@ export async function compareBrowserDirectories(provider: Provider, directories:
       }
     }
     rows.push(row); done++;
-    if (options.content) onProgress(`已比较 ${done} / ${names.length} 项 · 读取预算 ${(contentBytes / 1024 / 1024).toFixed(1)} / ${totalLimit / 1024 / 1024} MiB`);
+    if (options.content && (done === 1 || done % 50 === 0 || done === names.length)) onProgress(`已比较 ${done} / ${names.length} 项 · 读取预算 ${(contentBytes / 1024 / 1024).toFixed(1)} / ${totalLimit / 1024 / 1024} MiB`);
   }
   return rows;
 }

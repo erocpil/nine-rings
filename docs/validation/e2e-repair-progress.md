@@ -3082,3 +3082,20 @@ Bot 修复后冻结代码的原失败集合最终复验：32/32 通过（单 wor
 - 原实现可在预览后、发布前最后阶段替换被外部改为只读的 Unix 目标，并报告成功。修订加入权限位，交换前再读取两端权限，检测到变化时停止并清理暂存；交换后仍以实际新旧文件核验结果决定是否要求人工核对。备份增加可读的 `targetDisplayName`，同时保留既有原生编码的 `targetName`。
 - 本地原生测试通过，独立工作台 31 项、共享文件宿主 49 项。Rust Clippy、`npm run check` 和 Workbench 前端生产构建通过。使用模拟 Tauri 桥接的 Workbench 生产包回归在 Chromium、Firefox 和 WebKit 各通过 5 项，覆盖替换确认、备份路径、已有会话迁移和外部修改冲突。
 - 影响结论为 SAFE，限于已验证的 APFS 普通文件路径。工作台前端完整透传确认修订。Rust 的 `replacement::atomic::replace` 在租约内校验并报告结果，Windows 的替换语义沿用原实现并复用回执布局。真实安装版交互与 Windows／Linux 交付卷专项验证仍待完成。
+
+## 2026-11-25：File Workbench 共享实现与生产包审查
+
+审查从浏览窗口的装配入口、共享文件提供者、原生编辑会话和文件操作队列追到实际的列表、读取、保存、查找及恢复。文件浏览和原生文件服务仍通过同一契约供两款应用调用。Editor 的文件身份、原文修订、草稿和写入租约继续由宿主负责，布局偏好为本机界面状态。
+
+| 功能 | 源码核对与本批改动 | 产品参考 |
+| --- | --- | --- |
+| 目录浏览、定位、过滤 | `FileBrowserPane` 的定位、滚动恢复和后台刷新共用分页推进与去重。目录句柄仅对通过名称、类型和扩展名筛选的条目读取排序及筛选所需元信息，以取消信号结束在途导航。模拟 123 项的夹具中，实际请求两项元信息，扫描中消失的一项被跳过。 | [Double Commander 过滤与双栏](https://doublecmd.github.io/doc/en/help.html) |
+| 搜索、比较、暂存架 | `searchLocalFiles` 将取消传递给目录枚举。目录比较先列举和配对，再读取两侧同名普通文件的元信息。类型差异和单侧项目只靠枚举即可得出。匹配文件的原始字节核验仍在读取前后检查磁盘修订。暂存架继续通过授权目录核验普通文件，再用共享拖放计划提交。 | [Double Commander 搜索](https://doublecmd.github.io/doc/en/findfiles.html) · [Krusader 比较](https://docs.kde.org/trunk_kf6/en/krusader/krusader/compare.html) |
+| 批量操作和冲突 | 核对 `browser-operation-core` 的预检、发布、收尾及不确定状态。队列只看需处理项会显示未执行及需核对项，后者仍排除在重试外。队列视图、复制报告与历史共用状态名称。进度更新只重新渲染变化的任务卡片。 | [Krusader 队列](https://docs.kde.org/trunk_kf6/en/krusader/krusader/basic.html#queue) · [Double Commander 复制和移动](https://doublecmd.github.io/doc/en/copymove.html) |
+| Editor 会话、目录树、外部修改 | 核对 `editor_window.rs`、`EditorWindow`、`SourceView` 和共享磁盘检查的读写边界。原生事件用于唤醒会话读取。连续 20 次唤醒只产生一个在途读取和一次补读，落后的版本号无效。目录树保留按需加载及已打开文件保护。载入外部版本前仍经实际修订核验，冲突比较沿用双栏。 | [VS Code 文件浏览和导航](https://code.visualstudio.com/docs/editing/getting-started/userinterface) · [VS Code 磁盘冲突](https://code.visualstudio.com/docs/editing/getting-started/tips-and-tricks#_preventing-dirty-writes) · [Neovim 文件检查](https://neovim.io/doc/user/editing/) |
+| 快速预览、PDF 和 EPUB | 上下文件复用顺序遍历和类型识别，并分别套用预览和整页文本预算。PDF／EPUB 共用可复用的字面量查询；连续 PDF 的查找和复制均识别 PDF.js 给链接邻近文字设置的可访问性属性。恢复窗口尺寸时，延迟送达且尺寸未变的事件不会撤掉刚打开的停靠菜单。 | [Double Commander 查看器](https://doublecmd.github.io/doc/en/viewer.html) · [calibre 阅读器](https://manual.calibre-ebook.com/en/viewer.html) |
+| 设置、工具与归档 | 多个 Editor 标签共享同一设置快照及订阅。只核对相关存储事件，按既有顺序先持久化再更新。复核自定义工具的参数边界、目录命令的单任务门禁和有界输出，以及 ZIP 的路径、格式和校验。工具运行与归档读取继续使用各自边界。 | [VS Code 设置](https://code.visualstudio.com/docs/configure/settings) · [Total Commander 工具和归档](https://www.ghisler.com/featurel.htm) |
+
+完整生产包的初次检查记录了 188 项通过和两个停靠菜单时序失败。已加入同尺寸 resize、分页游标、部分操作失败、搜索文字层和设置／会话流转的回归。浏览器测试中的原生桥接使用仓库夹具。原生 Rust 套件和本机安装启动单独统计。
+
+最终 Workbench 生产包的 Chromium 全套 191 项通过，WebKit 串行全套 191 项通过。WebKit 并发首轮有一个 Playwright 上传目录步骤超时，单项复查与串行全套均通过。串行 `npm run check` 通过，Vitest 为 275 个文件、2789 项。原生独立工作台和共享文件宿主合计 93 项 Rust 测试通过，原生 Clippy 通过。Nine Rings 原生套件 108 项通过，1 项显式忽略。本机验证两套 ARM64 构建、安装后的本地签名和实际启动。

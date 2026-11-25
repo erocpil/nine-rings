@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   browserPreviewIndex,
+  createBrowserPreviewMatcher,
   browserPreviewMatches,
   browserSelectionSummary,
 } from "../../src/lib/local-files/browser-preview";
@@ -85,5 +86,38 @@ it("totals known selected files, distinguishes empty files, directories and stal
     files: 0,
     directories: 0,
     unknown: 0,
+  });
+});
+
+it("shares traversal between quick and full views while respecting the budgets of each", () => {
+  const mib = 1024 * 1024;
+  const entries = [
+    { id: "start", name: "start.txt", size: 1, directory: false },
+    { id: "archive", name: "archive.zip", size: 1, directory: false },
+    {
+      id: "alias",
+      name: "alias.png",
+      size: 0,
+      directory: false,
+      link: "missing" as const,
+    },
+    { id: "large", name: "large.TXT", size: 2 * mib, directory: false },
+    { id: "book", name: "book.PDF", size: 251 * mib, directory: false },
+    { id: "book2", name: "book.epub", size: 100 * mib, directory: false },
+  ];
+  expect(browserPreviewIndex(entries, "start", 1)).toBe(5);
+  expect(browserPreviewIndex(entries, "start", 1, "full")).toBe(3);
+  expect(browserPreviewIndex(entries, "book2", -1, "full")).toBe(3);
+});
+
+it("reuses the same query across independent pages without retaining regex position", () => {
+  const match = createBrowserPreviewMatcher("word", { wholeWord: true });
+  expect(match("word WORD wording", 1)).toEqual({
+    matches: [{ from: 0, to: 4 }],
+    limited: true,
+  });
+  expect(match("another WORD", 1)).toEqual({
+    matches: [{ from: 8, to: 12 }],
+    limited: false,
   });
 });

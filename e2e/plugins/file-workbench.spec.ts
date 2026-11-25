@@ -1527,9 +1527,40 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
   await page.goto("/file-workbench.html");
 }
 
+test("队列可只显示需处理项，需核对的文件仍不可重试", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "from/b.txt": "b", "from/c.txt": "c" });
+  await page.evaluate(() => {
+    const bridge = (window as any).__TAURI_INTERNALS__;
+    const invoke = bridge.invoke.bind(bridge);
+    bridge.invoke = async (command: string, args: any) => {
+      if (command === "local_files_transfer" && args.node === "from/b.txt") throw new Error("EIO: 检查目标");
+      return invoke(command, args);
+    };
+  });
+  const pane = page.getByRole("region", { name: "左侧目录", exact: true });
+  await pane.getByRole("option", { name: /^a\.txt/ }).click();
+  await pane.getByRole("listbox", { name: "文件列表", exact: true }).press("ControlOrMeta+A");
+  await page.getByRole("button", { name: "复制到另一栏", exact: true }).click();
+  await page.getByRole("dialog", { name: "复制到另一栏", exact: true }).getByRole("button", { name: "确认", exact: true }).click();
+  const queue = page.getByRole("dialog", { name: "文件操作队列", exact: true });
+  const job = queue.getByRole("article");
+  const filter = job.getByRole("button", { name: "只看需处理项（2）", exact: true });
+  await expect(filter).toBeVisible();
+  await expect(job.locator("ol li")).toHaveCount(3);
+  await filter.click();
+  await expect(filter).toHaveAttribute("aria-pressed", "true");
+  await expect(job.locator("ol li")).toHaveCount(2);
+  await expect(job.locator("ol")).toContainText("from/b.txt");
+  await expect(job.locator("ol")).toContainText("from/c.txt");
+  await expect(job.locator("ol")).not.toContainText("from/a.txt");
+  await expect(job.getByRole("button", { name: "重试未完成项（1）", exact: true })).toBeEnabled();
+  expect(await page.evaluate(() => (window as any).__roadmapTransfers)).toEqual(["to/a.txt"]);
+});
+
 test("快速预览切换保留上一个正文，收起任一侧列表后仍可浏览并固定源码符号", async ({ page }) => {
   await setupRoadmapFileBrowser(page, {
     "from/alpha.c": "int alpha(void) { return 1; }",
+    "from/archive.zip": "not a quick-preview candidate",
     "from/beta.c": "int beta(void) { return 2; }",
     "to/gamma.c": "int gamma(void) { return 3; }",
   });
@@ -3714,6 +3745,44 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
   }, { sources, initial, images, macMenu, treePageSize });
   await page.goto("/file-workbench.html");
 }
+
+test("Editor 文件树打开符号链接时复用目标标签，目标失效时保留当前文件", async ({ page }) => {
+  await setupIndependentEditor(page, { "start.txt": "start", "target.txt": "actual content" }, "start.txt", {}, false, 50);
+  await page.evaluate(() => {
+    const bridge = (window as any).__TAURI_INTERNALS__;
+    const invoke = bridge.invoke.bind(bridge);
+    const target = { name: "target.txt", id: "target.txt", directory: false, size: 14 };
+    bridge.invoke = async (command: string, args: any) => {
+      if (command === "local_files_resolve_link") {
+        if (args.rootId === "root" && args.node === "alias.txt") return target;
+        throw new Error("符号链接的目标超出当前授权目录");
+      }
+      const value = await invoke(command, args);
+      if (command === "local_files_list" && args.rootId === "root" && !args.node && args.options?.includeLinks) {
+        value.nodes.push(
+          { ...target, name: "alias.txt", id: "alias.txt", link: "file" },
+          { ...target, name: "changed.txt", id: "changed.txt", link: "file" },
+          { ...target, name: "outside.txt", id: "outside.txt", link: "outside-root" },
+        );
+      }
+      return value;
+    };
+  });
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const target = page.getByRole("tab", { name: "target.txt", exact: true });
+  await tree.getByRole("button", { name: "alias.txt", exact: true }).click();
+  await expect(target).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".cm-content:visible")).toContainText("actual content");
+  await expect(page.getByRole("tab", { name: "alias.txt", exact: true })).toHaveCount(0);
+  await page.getByRole("tab", { name: "start.txt", exact: true }).click();
+  await tree.getByRole("button", { name: "alias.txt", exact: true }).click();
+  await expect(target).toHaveAttribute("aria-selected", "true");
+  await expect(tree.getByRole("button", { name: "outside.txt", exact: true })).toBeDisabled();
+  await tree.getByRole("button", { name: "changed.txt", exact: true }).click();
+  await expect(tree.getByRole("status").filter({ hasText: "符号链接的目标超出当前授权目录" })).toBeVisible();
+  await expect(target).toHaveAttribute("aria-selected", "true");
+});
 
 test("Editor 手动刷新文件树时一个目录不可读也会更新其它目录", async ({ page }) => {
   await setupIndependentEditor(page, { "docs/current.txt": "current", "other/old.txt": "old" }, "docs/current.txt", {}, false, 50);
@@ -5961,6 +6030,11 @@ test("PDF 粗体文字按页面坐标拖选，复制保留文字和排版换行"
     await openPreviewReaderPanel(preview, "PDF", "阅读设置");
     await preview.getByRole("button", { name: "PDF 连续滚动", exact: true }).click();
     await verify(true);
+    await openPreviewReaderPanel(preview, "PDF", "查找");
+    await preview.getByRole("textbox", { name: "PDF 查找文本" }).fill("userspace");
+    await preview.getByRole("button", { name: "查找", exact: true }).click();
+    await preview.getByLabel("PDF 查找结果").getByRole("button").first().click();
+    await expect(layer(true).locator("span[aria-owns] mark.reader-pdf-found")).toHaveText("userspace");
   } finally { await rm(folder, { recursive: true, force: true }); }
 });
 
@@ -6181,6 +6255,107 @@ test("整页阅读固定侧栏可同时显示目录和书签，切换格式、�
     await expect(bookmarks).toHaveAttribute("data-pinned", "true");
   } finally { await rm(folder, { recursive: true, force: true }); }
 });
+
+for (const palette of ["light", "yugen"]) {
+  test(`PDF 和 EPUB 共用 Editor 停靠操作，恢复分组及左右侧宽度 ${palette}`, async ({ page }) => {
+    const { createPdfFixture, createEpubFixture } = await import("../helpers/reader-fixtures");
+    const folder = await mkdtemp(join(tmpdir(), "nr-shared-reader-dock-"));
+    try {
+      await writeFile(join(folder, "book.pdf"), createPdfFixture());
+      await writeFile(join(folder, "book.epub"), createEpubFixture());
+      await page.goto("/file-workbench.html");
+      const grant = () => page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
+      await grant();
+      if (palette === "yugen") {
+        const appearance = await openBrowserAppearance(page);
+        await appearance.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("yugen");
+        await appearance.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
+        await appearance.getByRole("button", { name: "关闭外观设置", exact: true }).click();
+      }
+      const open = (ext: string) => page.getByRole("region", { name: "左侧目录", exact: true })
+        .getByRole("option", { name: new RegExp(`^book\\.${ext}`) }).dblclick();
+      const reader = page.getByRole("region", { name: "快速预览", exact: true });
+      const back = () => reader.getByRole("button", { name: "返回文件浏览", exact: true }).click();
+      const left = reader.locator('[data-dock-side="left"]');
+      const right = reader.locator('[data-dock-side="right"]');
+      const groups = left.locator(".document-dock-group");
+      const outline = left.locator('[data-dock-target="outline"]');
+      const bookTab = left.getByRole("tab", { name: "书签", exact: true });
+      const outlineTab = left.getByRole("tab", { name: "目录", exact: true });
+      const rightWidth = reader.getByRole("separator", { name: "右侧阅读侧栏宽度", exact: true });
+      const checkColumns = async () => {
+        await expect.poll(() => reader.evaluate(host => {
+          const left = host.querySelector('[data-dock-side="left"]')?.getBoundingClientRect();
+          const right = host.querySelector('[data-dock-side="right"]')?.getBoundingClientRect();
+          const body = host.querySelector(".file-browser-reader-content")?.getBoundingClientRect();
+          return Boolean(left && right && body && left.right < body.left && body.right < right.left && body.width >= 420);
+        })).toBe(true);
+      };
+      await open("pdf");
+      const pdfOutline = reader.getByRole("button", { name: "PDF 目录", exact: true });
+      await expect(pdfOutline).toBeEnabled();
+      await dragDockPanelToSide(page, pdfOutline, "left");
+      await dragDockPanel(page, reader.getByRole("button", { name: "PDF 书签", exact: true }), outline, "tab", true);
+      await expect(bookTab).toHaveCount(0);
+      await dragDockPanel(page, reader.getByRole("button", { name: "PDF 书签", exact: true }), outline, "tab");
+      await expect(bookTab).toHaveAttribute("aria-selected", "true");
+      await bookTab.press("ArrowLeft");
+      await expect(outlineTab).toHaveAttribute("aria-selected", "true");
+      await dragDockPanelToSide(page, bookTab, "right");
+      await checkColumns();
+      await rightWidth.press("ArrowLeft");
+      await expect(rightWidth).toHaveAttribute("aria-valuenow", "296");
+      await expect(reader.getByRole("separator", { name: "左侧阅读侧栏宽度" })).toHaveAttribute("aria-valuenow", "280");
+      await page.setViewportSize({ width: 750, height: 800 });
+      await expect(left).toHaveCount(0);
+      await expect(right).toHaveCount(0);
+      await pdfOutline.click();
+      await expect(reader.getByRole("region", { name: "PDF 目录面板" })).toBeVisible();
+      await expect(reader.getByRole("region", { name: "PDF 目录面板" })).not.toHaveAttribute("data-pinned");
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await checkColumns();
+      await back();
+      await open("epub");
+      await checkColumns();
+      await expect(rightWidth).toHaveAttribute("aria-valuenow", "296");
+      await page.setViewportSize({ width: 900, height: 800 });
+      await checkColumns();
+      const leftWidth = reader.getByRole("separator", { name: "左侧阅读侧栏宽度" });
+      await expect.poll(async () => Number(await leftWidth.getAttribute("aria-valuenow"))).toBeLessThan(280);
+      const compressedLeft = await leftWidth.getAttribute("aria-valuenow");
+      const compressedRight = Number(await rightWidth.getAttribute("aria-valuenow"));
+      await rightWidth.press("ArrowRight");
+      await expect(rightWidth).toHaveAttribute("aria-valuenow", String(compressedRight - 16));
+      await expect(leftWidth).toHaveAttribute("aria-valuenow", compressedLeft!);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await checkColumns();
+      await right.getByRole("button", { name: "隐藏 EPUB 书签", exact: true }).press("Shift+F10");
+      const placement = page.getByRole("menu", { name: "移动面板" });
+      await expect(placement).toBeVisible();
+      await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+      await placement.getByRole("menuitem", { name: "停靠到「目录」下方", exact: true }).click();
+      await expect(right).toHaveCount(0);
+      await expect(groups.nth(0)).toHaveAttribute("data-dock-target", "outline");
+      await expect(groups.nth(1)).toHaveAttribute("data-dock-target", "bookmark");
+      const groupHeight = left.getByRole("separator", { name: "调整固定面板高度", exact: true });
+      await groupHeight.press("End");
+      await expect(groupHeight).toHaveAttribute("aria-valuenow", "85");
+      const before = (await groups.first().boundingBox())!.height;
+      expect(before).toBeGreaterThan((await groups.last().boundingBox())!.height * 2);
+      await page.reload();
+      await grant();
+      await open("pdf");
+      await expect(groupHeight).toHaveAttribute("aria-valuenow", "85");
+      await expect(groups.last()).toContainText("暂无书签");
+      await left.getByRole("button", { name: "恢复默认面板布局", exact: true }).click();
+      await expect(groupHeight).toHaveAttribute("aria-valuenow", "50");
+      await expect(left.getByRole("button", { name: "恢复默认面板布局", exact: true })).toHaveCount(0);
+      await expect(reader.getByRole("spinbutton", { name: "PDF 页码" })).toHaveValue("1");
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+}
 
 test("PDF 页码标签、25%–400% 缩放、宽度锁和全屏在两种布局中可用", async ({ page }) => {
   const { PDFDocument, PDFName, PDFString, StandardFonts } = await import("pdf-lib");

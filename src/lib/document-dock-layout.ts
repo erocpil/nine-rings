@@ -27,6 +27,10 @@ export function isDockPanel(value: unknown): value is DockPanel {
 
 export function normalizeDocumentDock(
   value: unknown,
+  { accepts, allowEmpty = false }: {
+    accepts?: (panel: DockPanel) => boolean;
+    allowEmpty?: boolean;
+  } = {},
 ): DocumentDockLayout | undefined {
   const raw = value as Partial<DocumentDockLayout> | undefined;
   if (!Array.isArray(raw?.groups)) return;
@@ -35,7 +39,7 @@ export function normalizeDocumentDock(
   for (const item of raw.groups) {
     if (!Array.isArray(item?.panels)) continue;
     const panels = item.panels.filter((panel) => {
-      if (!isDockPanel(panel) || seen.has(panel)) return false;
+      if (!isDockPanel(panel) || seen.has(panel) || accepts?.(panel) === false) return false;
       seen.add(panel);
       return true;
     });
@@ -50,7 +54,7 @@ export function normalizeDocumentDock(
       ...(isDockSide(item.side) ? { side: item.side } : {}),
     });
   }
-  if (!groups.length) return;
+  if (!groups.length && !allowEmpty) return;
   const widths: Partial<Record<DockSide, number>> = {};
   for (const side of dockSides) {
     const width = raw.widths?.[side];
@@ -100,6 +104,18 @@ export function openDockPanel(
       )
     : [...layout.groups, { panels: [panel], active: panel, weight: 1 }];
   return { ...layout, groups, closed: layout.closed.filter((item) => item !== panel) };
+}
+
+export function removeDockPanel(layout: DocumentDockLayout, panel: DockPanel): DocumentDockLayout {
+  return {
+    ...layout,
+    groups: layout.groups.flatMap(group => {
+      if (!group.panels.includes(panel)) return [group];
+      const panels = group.panels.filter(item => item !== panel);
+      return panels.length ? [{ ...group, panels, active: panels.includes(group.active) ? group.active : panels[0] }] : [];
+    }),
+    closed: layout.closed.filter(item => item !== panel),
+  };
 }
 
 export function dockPanelAtSide(layout: DocumentDockLayout, panel: DockPanel, side: DockSide, defaultSide: DockSide): DocumentDockLayout {

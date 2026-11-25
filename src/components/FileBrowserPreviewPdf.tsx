@@ -21,7 +21,7 @@ import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { ToolbarIcon } from "./ToolbarIcon";
 import "pdfjs-dist/web/pdf_viewer.css";
 import {
-  browserPreviewMatches,
+  createBrowserPreviewMatcher,
   type PreviewSearchOptions,
 } from "../lib/local-files/browser-preview";
 import type { ContinuousPdfHandle } from "./FileBrowserPdfContinuous";
@@ -312,6 +312,7 @@ export function FileBrowserPreviewPdf({
       return;
     }
     setSearching(true);
+    const matchesIn = createBrowserPreviewMatcher(needle, searchOptions);
     const found: Array<{
       page: number;
       snippet: string;
@@ -324,16 +325,9 @@ export function FileBrowserPreviewPdf({
         const item = await doc.getPage(index);
         const text = await item.getTextContent();
         if (searchEpoch.current !== epoch) return;
-        const content = text.items
-          .map((value) => ("str" in value ? value.str : ""))
-          .join(" ");
-        for (const match of browserPreviewMatches(
-          content,
-          needle,
-          searchOptions.matchCase,
-          searchOptions.wholeWord,
-        ).matches) {
-          if (found.length >= 1000) break;
+        const content = text.items.flatMap(item => "str" in item && item.str ? [item.str] : []).join(" ");
+        const before = found.length;
+        for (const match of matchesIn(content, 1000 - found.length).matches) {
           found.push({
             page: index,
             from: match.from,
@@ -343,7 +337,7 @@ export function FileBrowserPreviewPdf({
         }
         if (index !== live.current.page) item.cleanup();
         setSearched(index);
-        setResults([...found]);
+        if (before !== found.length) setResults([...found]);
         if (found.length >= 1000) {
           setSearchError("已达到1000条结果上限，请缩小查找范围。");
           break;
@@ -618,8 +612,8 @@ export function FileBrowserPreviewPdf({
       if (live) {
         textView.current = {
           page,
-          divs: layer.textDivs,
-          items: content.items.map((item) => ("str" in item ? item.str : "")),
+          divs: layer.textDivs.filter(div => div.textContent),
+          items: content.items.flatMap(item => "str" in item && item.str ? [item.str] : []),
         };
         setTextRevision((value) => value + 1);
         setBusy(false);

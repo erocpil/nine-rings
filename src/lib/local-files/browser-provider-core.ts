@@ -1,4 +1,4 @@
-import { isBrowserImagePath, previewDiskVersion, QUICK_TEXT_PREVIEW_LENGTH, releaseBrowserPreview } from "./browser-preview";
+import { browserPreviewKind, previewDiskVersion, QUICK_TEXT_PREVIEW_BYTES, QUICK_TEXT_PREVIEW_LENGTH, releaseBrowserPreview } from "./browser-preview";
 import type { BrowserDirectoryHost, BrowserDirectoryProvider, BrowserPreview } from "./browser-contract";
 import { MAX_SOURCE_BYTES } from "./file-model";
 import type { LocalFileListOptions } from "./tree";
@@ -30,8 +30,8 @@ export function createBrowserDirectoryProvider(host: BrowserDirectoryHost): Brow
     },
     async preview(rootId: string, node: string, signal: AbortSignal, watchDisk = false): Promise<BrowserPreview> {
       check(signal);
-      const media = /\.epub$/i.test(node) ? "epub" : /\.pdf$/i.test(node) ? "pdf" : null;
-      if (media) {
+      const media = browserPreviewKind(node);
+      if (media === "pdf" || media === "epub") {
         const read = media === "pdf" ? host.files.readPdfPreview : host.files.readEpubPreview;
         if (!read) throw new Error(`当前宿主不支持 ${media.toUpperCase()} 预览`);
         const disk = watchDisk ? previewDiskVersion(await host.files.stat(rootId, node)) : undefined;
@@ -40,11 +40,10 @@ export function createBrowserDirectoryProvider(host: BrowserDirectoryHost): Brow
         check(signal);
         return { kind: media, value, truncated: false, ...(disk ? { disk } : {}) };
       }
-      const image = isBrowserImagePath(node);
       const fingerprint = await host.files.stat(rootId, node);
       check(signal);
-      if (!image && fingerprint.size > 1024 * 1024) throw new Error("此文本超过快速预览范围，可直接打开文件");
-      if (image) {
+      if (media === "text" && fingerprint.size > QUICK_TEXT_PREVIEW_BYTES) throw new Error("此文本超过快速预览范围，可直接打开文件");
+      if (media === "image") {
         const value = await (host.files.readImagePreview?.(rootId, node, signal) ?? host.files.readImageAsset(rootId, node, signal));
         try { check(signal); }
         catch (cause) { releaseBrowserPreview({ kind: "image", value }); throw cause; }
@@ -61,7 +60,7 @@ export function createBrowserDirectoryProvider(host: BrowserDirectoryHost): Brow
     },
     async page(rootId: string, node: string, offset: number, options: LocalFileListOptions, signal: AbortSignal) {
       check(signal);
-      const page = await host.files.list(rootId, node, offset, options);
+      const page = await host.files.list(rootId, node, offset, options, signal);
       check(signal);
       return page;
     },

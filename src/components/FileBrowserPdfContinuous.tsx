@@ -8,7 +8,7 @@ import {
 } from "pdfjs-dist/web/pdf_viewer.mjs";
 import { browserPreviewMatches, type PreviewSearchOptions } from "../lib/local-files/browser-preview";
 import { lockedPdfScale } from "../lib/reader-width";
-import { alignPdfTextVariants, bindPdfPreviewCopy } from "../lib/local-files/pdf-preview-selection";
+import { alignPdfTextVariants, bindPdfPreviewCopy, pdfPreviewTextRuns } from "../lib/local-files/pdf-preview-selection";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import type { TextContent } from "pdfjs-dist/types/src/display/api";
 export interface ContinuousPdfHandle {
@@ -117,7 +117,7 @@ export function FileBrowserPdfContinuous({
           .getPageView(viewer.currentPageNumber - 1)
           ?.div.querySelector(".textLayer") as HTMLElement | undefined;
         if (!layer || !query) return;
-        const spans = Array.from(layer.querySelectorAll<HTMLElement>('span[role="presentation"]'));
+        const spans = Array.from(pdfPreviewTextRuns(layer));
         const strings = spans.map(span => span.textContent ?? "");
         const match = browserPreviewMatches(strings.join(" "), query, options.matchCase, options.wholeWord).matches[occurrence];
         if (!match) return;

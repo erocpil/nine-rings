@@ -450,7 +450,7 @@ pub async fn local_files_resolve_link(
     root_id: String,
     node: String,
 ) -> Result<Node, String> {
-    caller(&window)?;
+    file_caller(&window)?;
     let root = library.root(&root_id)?;
     let final_root = root.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -460,6 +460,7 @@ pub async fn local_files_resolve_link(
     })
     .await
     .map_err(|error| error.to_string())??;
+    file_caller(&window)?;
     if library.root(&root_id)? != final_root {
         return Err("目录授权已变化".into());
     }

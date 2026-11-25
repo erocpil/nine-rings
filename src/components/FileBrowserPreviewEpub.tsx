@@ -27,7 +27,7 @@ import {
 } from "../lib/local-files/reader-preview-state";
 import { useReaderPreviewNavigation } from "./ReaderPreviewNavigation";
 import {
-  browserPreviewMatches,
+  createBrowserPreviewMatcher,
   type PreviewSearchOptions,
 } from "../lib/local-files/browser-preview";
 import { ToolbarIcon } from "./ToolbarIcon";
@@ -175,6 +175,7 @@ export function FileBrowserPreviewEpub({
       return;
     }
     setSearching(true);
+    const matchesIn = createBrowserPreviewMatcher(needle, searchOptions);
     const found: typeof results = [];
     for (let index = 0; index < book.chapters.length; index++) {
       if (searchEpoch.current !== epoch) return;
@@ -186,21 +187,16 @@ export function FileBrowserPreviewEpub({
         .querySelectorAll(`${EPUB_UNSAFE_ELEMENTS},style`)
         .forEach((node) => node.remove());
       const text = doc.body.textContent ?? "";
+      const before = found.length;
       let occurrence = 0;
-      for (const match of browserPreviewMatches(
-        text,
-        needle,
-        searchOptions.matchCase,
-        searchOptions.wholeWord,
-      ).matches) {
-        if (found.length >= 1000) break;
+      for (const match of matchesIn(text, 1000 - found.length).matches) {
         found.push({
           chapter: index,
           occurrence: occurrence++,
           snippet: text.slice(Math.max(0, match.from - 30), match.to + 60),
         });
       }
-      setResults([...found]);
+      if (before !== found.length) setResults([...found]);
       setScanned(index + 1);
       if (found.length >= 1000) break;
       await new Promise((resolve) => setTimeout(resolve, 0));

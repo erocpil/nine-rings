@@ -19,7 +19,7 @@ import type { createWorkbenchHost } from "./host";
 import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision } from "./native-lifecycle";
 import { editorSessionKey, editorWindowPort, readWorkbenchLinkOrigin, watchWorkbenchEditor, type WorkbenchEditorPort, type WorkbenchEditorState } from "./editor-window";
 import { containingDirectory, moveWorkbenchFilePreferences } from "./file-path-state";
-import { EDITOR_SETTINGS_EVENT, readWorkbenchEditorSettings } from "./editor-settings";
+import { useWorkbenchEditorSettings } from "./editor-settings";
 import { EditorDirectoryTree, type TreeLocation } from "./EditorDirectoryTree";
 import type { FileNode } from "../../lib/local-files/file-model";
 import { localFileService } from "../../lib/local-files/service";
@@ -126,19 +126,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     returnTreeFocus.current = false;
     treeToggle.current?.focus({ preventScroll: true });
   }, [treeLayout.visible]);
-  const [tabWidth, setTabWidth] = useState(() => readWorkbenchEditorSettings(preferences).tab_width_chars);
-  const [shrinkShortTabs, setShrinkShortTabs] = useState(() => readWorkbenchEditorSettings(preferences).shrink_short_tabs);
-  useEffect(() => {
-    const sync = () => {
-      const saved = readWorkbenchEditorSettings(preferences);
-      setTabWidth(saved.tab_width_chars);
-      setShrinkShortTabs(saved.shrink_short_tabs);
-    };
-    window.addEventListener(EDITOR_SETTINGS_EVENT, sync);
-    window.addEventListener("storage", sync);
-    sync();
-    return () => { window.removeEventListener(EDITOR_SETTINGS_EVENT, sync); window.removeEventListener("storage", sync); };
-  }, [preferences]);
+  const { tab_width_chars: tabWidth, shrink_short_tabs: shrinkShortTabs } = useWorkbenchEditorSettings(preferences);
   useWorkbenchAppearance(preferences);
   useEditorCommandShortcuts(cause => setError(String(cause)));
   const [quitHint, setQuitHint] = useState("");

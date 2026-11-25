@@ -10,7 +10,7 @@ const snapshot = (revision: number): WorkbenchEditorState => ({
   revision,
   closing: null,
 });
-it("subscribes before the initial snapshot, ignores out-of-order reads and disposes notifications", async () => {
+it("coalesces wakeups, ignores older revisions, and disposes in-flight notifications", async () => {
   const order: string[] = [];
   const reads: Array<(value: WorkbenchEditorState) => void> = [];
   let changed = () => {};
@@ -36,18 +36,22 @@ it("subscribes before the initial snapshot, ignores out-of-order reads and dispo
     error = vi.fn();
   const pending = watchWorkbenchEditor(port, update, error);
   await Promise.resolve();
-  changed();
-  reads[1](snapshot(2));
+  for (let i = 0; i < 20; i++) changed();
+  expect(reads).toHaveLength(1);
+  reads[0](snapshot(2));
   await Promise.resolve();
-  reads[0](snapshot(1));
+  expect(reads).toHaveLength(2);
+  reads[1](snapshot(1));
   const dispose = await pending;
   expect(order.slice(0, 2)).toEqual(["listen", "read"]);
   expect(update).toHaveBeenCalledTimes(1);
   expect(update).toHaveBeenCalledWith(snapshot(2));
   changed();
+  changed();
   dispose();
   reads[2](snapshot(3));
   await Promise.resolve();
+  expect(reads).toHaveLength(3);
   expect(update).toHaveBeenCalledTimes(1);
   expect(stop).toHaveBeenCalledOnce();
   expect(error).not.toHaveBeenCalled();

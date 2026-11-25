@@ -26,6 +26,13 @@ export interface BrowserJob {
   readonly stopRequested?: boolean;
 }
 export const browserJobSettled = (job: BrowserJob) => ["completed", "stopped", "failed"].includes(job.status);
+export const browserJobLabels = { queued: "排队中", running: "执行中", waiting: "等待决定", completed: "已完成", stopped: "已停止", failed: "执行失败" } as const;
+export const browserItemLabels = { pending: "未执行", checking: "预检中", running: "执行中", completed: "成功", skipped: "跳过", failed: "预检失败", uncertain: "需核对" } as const;
+
+export function browserItemsNeedingAttention(job: BrowserJob) {
+  return job.items.filter(item => item.status !== "completed" && item.status !== "skipped");
+}
+
 export function retryBrowserItems(job: BrowserJob) {
   return job.items.filter(item => ["pending", "checking", "failed"].includes(item.status));
 }
@@ -135,10 +142,10 @@ export class BrowserOperationQueueCore {
 
 export function browserQueueReport(jobs: readonly BrowserJob[]) {
   return jobs.map(job => [
-    `#${job.id} ${browserOperationTitle(job.operation)} · ${job.status}`,
+    `#${job.id} ${browserOperationTitle(job.operation)} · ${browserJobLabels[job.status]}`,
     `来源：${[job.operation.rootName, job.operation.parent].filter(Boolean).join("/")}`,
     ...(["copy", "move"].includes(job.operation.kind) ? [`目标：${operationTarget(job.operation)}`] : []),
-    ...job.items.map(item => `${item.status}\t${item.node || item.targetName} → ${item.targetName}${item.error ? `\t${item.error}` : ""}`),
+    ...job.items.map(item => `${browserItemLabels[item.status]}\t${item.node || item.targetName} → ${item.targetName}${item.error ? `\t${item.error}` : ""}`),
     ...(job.error ? [job.error] : []),
   ].join("\n")).join("\n\n");
 }

@@ -62,7 +62,7 @@ it("records a pre-write state and coalesces item progress, flushes terminal resu
   vi.useFakeTimers();
   const history = new BrowserQueueHistory();
   history.capture([job()]);
-  expect(readBrowserQueueHistory()[0].report).toContain("running");
+  expect(readBrowserQueueHistory()[0].report).toContain("执行中");
   const set = vi.spyOn(localStorage, "setItem");
   history.capture([
     { ...job(), progress: { ...job().progress, current: "checking" } },

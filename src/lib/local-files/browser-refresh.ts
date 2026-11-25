@@ -1,21 +1,34 @@
 import type { FileNode, FilePage, LocalFileFingerprint } from "./file-model";
 import type { BrowserDirectoryProvider } from "./browser-contract";
-import { appendLocalFileNodes, type LocalFileListOptions } from "./tree";
+import type { LocalFileListOptions } from "./tree";
+
+export async function readBrowserPage(provider: Pick<BrowserDirectoryProvider, "page">, rootId: string, node: string, offset: number, options: LocalFileListOptions, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const page = await provider.page(rootId, node, offset, options, signal);
+  signal.throwIfAborted();
+  if (page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= offset || !page.nodes.length)) {
+    throw new Error("目录分页游标未前进，请刷新后重试");
+  }
+  return page;
+}
+
+/** Share traversal between initial restoration, locate and background refresh. */
+export async function readBrowserPages(provider: Pick<BrowserDirectoryProvider, "page">, rootId: string, node: string, options: LocalFileListOptions, signal: AbortSignal, needsMore: (found: ReadonlyMap<string, FileNode>) => boolean): Promise<FilePage> {
+  const entries = new Map<string, FileNode>();
+  let offset: number | null = 0;
+  do {
+    const page = await readBrowserPage(provider, rootId, node, offset, options, signal);
+    const before = entries.size;
+    for (const item of page.nodes) entries.set(item.id, item);
+    if (page.next !== null && entries.size === before) throw new Error("目录分页没有新增条目，请手动刷新");
+    offset = page.next;
+  } while (offset !== null && entries.size < 10000 && needsMore(entries));
+  return { nodes: [...entries.values()], next: offset };
+}
 
 /** Refresh the loaded extent, never silently fall back to the first page. */
 export async function readBrowserRefresh(provider: Pick<BrowserDirectoryProvider, "page" | "properties">, rootId: string, node: string, options: LocalFileListOptions, previousCount: number, visibleIds: readonly string[], signal: AbortSignal) {
-  signal.throwIfAborted();
-  let page = await provider.page(rootId, node, 0, options, signal);
-  while (page.next !== null && page.nodes.length < Math.min(10000, previousCount)) {
-    signal.throwIfAborted();
-    const offset = page.next;
-    const more = await provider.page(rootId, node, offset, options, signal);
-    if (more.next !== null && (!Number.isSafeInteger(more.next) || more.next <= offset)) throw new Error("目录分页游标未前进，请手动刷新");
-    const nodes = appendLocalFileNodes(page.nodes, more.nodes);
-    if (nodes.length <= page.nodes.length && more.next !== null) throw new Error("目录分页没有新增条目，请手动刷新");
-    page = { nodes, next: more.next };
-  }
-  signal.throwIfAborted();
+  const page = await readBrowserPages(provider, rootId, node, options, signal, found => found.size < previousCount);
   const visible = new Set(visibleIds.slice(0, 64));
   const properties: Record<string, LocalFileFingerprint> = {};
   const missing: FileNode[] = [];

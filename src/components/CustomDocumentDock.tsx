@@ -12,23 +12,26 @@ import {
   type DockPanel,
   type visibleDockGroups,
 } from "../lib/document-dock-layout";
-import type { DesktopDocumentPanelController } from "../hooks/useDesktopDocumentPanels";
 
 interface Props {
-  controller: DesktopDocumentPanelController;
   layout: DocumentDockLayout;
   groups: ReturnType<typeof visibleDockGroups>;
-  showReset: boolean;
-  panels: Record<DockPanel, ReactNode>;
-  labels: Record<DockPanel, string>;
+  changeDock(change: (layout: DocumentDockLayout | undefined) => DocumentDockLayout | undefined): boolean;
+  showPanel(panel: DockPanel): boolean;
+  startDrag(panel: DockPanel, event: PointerEvent): void;
+  onReset?(): void;
+  panels: Partial<Record<DockPanel, ReactNode>>;
+  labels: Partial<Record<DockPanel, string>>;
   hint(panel: DockPanel): string | undefined;
 }
 
 export function CustomDocumentDock({
-  controller,
+  changeDock,
+  showPanel,
+  startDrag,
   layout,
   groups,
-  showReset,
+  onReset,
   panels,
   labels,
   hint,
@@ -56,7 +59,7 @@ export function CustomDocumentDock({
     setResize(undefined);
   }, [layout]);
   const keepSizes = (value: NonNullable<typeof resize>) =>
-    controller.changeDock((current) =>
+    changeDock((current) =>
       current === undefined
         ? current
         : {
@@ -116,16 +119,16 @@ export function CustomDocumentDock({
                       tabIndex={group.active === panel ? 0 : -1}
                       title={labels[panel]}
                       onPointerDown={(event) =>
-                        controller.startDockDrag(panel, event.nativeEvent)
+                        startDrag(panel, event.nativeEvent)
                       }
-                      onClick={() => controller.showDockPanel(panel)}
+                      onClick={() => showPanel(panel)}
                       onKeyDown={(event) => {
                         if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
                           event.preventDefault();
                           event.stopPropagation();
                           const after = event.key === "ArrowRight";
                           const neighbor = group.panels[tabIndex + (after ? 1 : -1)];
-                          if (neighbor) controller.changeDock(current => current && moveDockPanel(current, panel, neighbor, "tab", after ? "after" : "before"));
+                          if (neighbor) changeDock(current => current && moveDockPanel(current, panel, neighbor, "tab", after ? "after" : "before"));
                           return;
                         }
                         const last = group.panels.length - 1;
@@ -141,8 +144,9 @@ export function CustomDocumentDock({
                                   : -1;
                         if (target < 0) return;
                         event.preventDefault();
+                        event.stopPropagation();
                         const nextPanel = group.panels[target];
-                        if (controller.showDockPanel(nextPanel))
+                        if (showPanel(nextPanel))
                           document
                             .getElementById(prefix + "-tab-" + nextPanel)
                             ?.focus();
@@ -256,10 +260,10 @@ export function CustomDocumentDock({
           </Fragment>
         );
       })}
-      {showReset && <button
+      {onReset && <button
         className="document-dock-reset"
         type="button"
-        onClick={() => controller.changeDock(() => undefined)}
+        onClick={onReset}
       >
         恢复默认面板布局
       </button>}

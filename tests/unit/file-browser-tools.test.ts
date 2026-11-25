@@ -230,6 +230,14 @@ it("compares complete pages and reports only metadata equality, directories and 
     },
   );
   expect(adapter.page).toHaveBeenCalledTimes(3);
+  expect(adapter.properties.mock.calls.map((call) => call[1]).sort()).toEqual([
+    "changed",
+    "changed",
+    "equal",
+    "equal",
+    "unknown",
+    "unknown",
+  ]);
   expect(adapter.preview).not.toHaveBeenCalled();
 });
 it("cancels directory comparison and rejects repeated page cursors", async () => {

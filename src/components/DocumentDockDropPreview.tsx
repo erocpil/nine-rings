@@ -1,6 +1,15 @@
 import { createPortal } from "react-dom";
 import type { DockTarget } from "../hooks/useDocumentDockDrag";
-import type { DockDrop } from "../lib/document-dock-layout";
+import { dockSides, type DockDrop } from "../lib/document-dock-layout";
+
+export function DocumentDockEdgeTargets({ files = false }: { files?: boolean }) {
+  return dockSides.map(side => (
+    <div key={side} className="document-dock-side-target" data-dock-side-target={side}
+      data-dock-edge-for={files ? "files" : "panels"} aria-hidden="true">
+      <span>{side === "left" ? "停靠左侧" : "停靠右侧"}</span>
+    </div>
+  ));
+}
 
 const zones: Array<{ drop: DockDrop; label: string }> = [
   { drop: "before", label: "停靠到上方" },

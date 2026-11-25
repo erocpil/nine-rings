@@ -43,7 +43,7 @@ export async function searchLocalFiles(roots: FileRoot[], query: string, options
       const directory = stack.pop()!;
       progress.current = directory.node || "/";
       let page;
-      try { page = await localFileService.list(directory.rootId, directory.node, directory.offset, { sort: "name", showHidden, query: "" }); }
+      try { page = await localFileService.list(directory.rootId, directory.node, directory.offset, { sort: "name", showHidden, query: "" }, signal); }
       catch (cause) { signal.throwIfAborted(); progress.skipped++; if (progress.issues.length < 8) progress.issues.push(`${directory.node || "/"}：${String(cause)}`); report(); continue; }
       signal.throwIfAborted();
       if (page.next !== null) stack.push({ ...directory, offset: page.next });

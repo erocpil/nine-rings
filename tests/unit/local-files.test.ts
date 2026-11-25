@@ -285,6 +285,69 @@ it("keeps file views pending for host acceptance and revokes them on disable", (
   expect(views.getSnapshot().current).toBeNull();
 });
 
+it("reads metadata only for matching live handles, skips a vanished file and honours cancellation", async () => {
+  activate();
+  const source = new File(["abc"], "target.txt", { lastModified: 123 });
+  const getMatch = vi.fn(async () => source);
+  const getMissing = vi.fn(async () => {
+    throw new DOMException("deleted", "NotFoundError");
+  });
+  const getExcluded = vi.fn(async () => {
+    throw new DOMException("unreadable", "NotAllowedError");
+  });
+  const files = [
+    ...Array.from({ length: 120 }, (_, index) => ({
+      kind: "file",
+      name: `other-${index}.pdf`,
+      getFile: getExcluded,
+    })),
+    { kind: "file", name: ".target-hidden.txt", getFile: getExcluded },
+    { kind: "file", name: "target-deleted.txt", getFile: getMissing },
+    { kind: "file", name: "target.txt", getFile: getMatch },
+  ];
+  vi.stubGlobal("window", {
+    showDirectoryPicker: async () => ({
+      kind: "directory",
+      name: "Root",
+      async *values() {
+        yield* files;
+      },
+    }),
+  });
+  const root = (await localFileService.choose())!;
+  const options = {
+    sort: "size",
+    showHidden: false,
+    query: "target",
+    filter: { extensions: ["txt"], minBytes: 2 },
+  } as const;
+  const listing = {
+    ...options,
+    filter: { ...options.filter, extensions: ["txt"] },
+  };
+  const page = await localFileService.list(root.id, "", 0, listing);
+  expect(page.nodes).toEqual([
+    {
+      id: "target.txt",
+      name: "target.txt",
+      directory: false,
+      size: 3,
+      modifiedMs: 123,
+    },
+  ]);
+  expect(getExcluded).not.toHaveBeenCalled();
+  expect(getMatch).toHaveBeenCalledOnce();
+  expect(getMissing).toHaveBeenCalledOnce();
+  const controller = new AbortController();
+  getMatch.mockImplementationOnce(async () => {
+    controller.abort();
+    return source;
+  });
+  await expect(
+    localFileService.list(root.id, "", 0, listing, controller.signal),
+  ).rejects.toMatchObject({ name: "AbortError" });
+});
+
 it("revoking a separately granted child preserves access through the parent handle and vice versa", async () => {
   activate();
   const leaf = {

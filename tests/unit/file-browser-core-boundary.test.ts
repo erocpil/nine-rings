@@ -10,6 +10,7 @@ const modules = [
   "browser-operation-contract",
   "browser-provider-core",
   "browser-preview",
+  "reader-preview-limits",
   "browser-operation-core",
   "browser-queue-core",
   "source-save",

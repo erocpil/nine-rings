@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { DOCUMENT_LANGUAGE_OPTIONS, AUTO_DOCUMENT_LANGUAGE } from "../../lib/document-language";
 import type { AppConfig } from "../../types/models";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
@@ -41,6 +42,51 @@ function normalize(value: Partial<WorkbenchEditorSettings>): WorkbenchEditorSett
 export function readWorkbenchEditorSettings(store: BrowserSettingsStore): WorkbenchEditorSettings {
   try { return normalize(JSON.parse(store.getItem(EDITOR_SETTINGS_KEY) ?? "{}") ?? {}); }
   catch { return normalize({}); }
+}
+
+function observeWorkbenchEditorSettings(store: BrowserSettingsStore) {
+  let snapshot = readWorkbenchEditorSettings(store);
+  let serialized = JSON.stringify(snapshot);
+  const listeners = new Set<() => void>();
+  const refresh = () => {
+    const next = readWorkbenchEditorSettings(store);
+    const value = JSON.stringify(next);
+    if (value === serialized) return;
+    serialized = value;
+    snapshot = next;
+    for (const listener of listeners) listener();
+  };
+  const onStorage = ({ key }: StorageEvent) => {
+    if (key === null || key === EDITOR_SETTINGS_KEY || key.endsWith(`:${EDITOR_SETTINGS_KEY}`)) refresh();
+  };
+  return {
+    read: () => snapshot,
+    subscribe(listener: () => void) {
+      if (!listeners.size) {
+        window.addEventListener(EDITOR_SETTINGS_EVENT, refresh);
+        window.addEventListener("storage", onStorage);
+        refresh();
+      }
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size) {
+          window.removeEventListener(EDITOR_SETTINGS_EVENT, refresh);
+          window.removeEventListener("storage", onStorage);
+        }
+      };
+    },
+  };
+}
+
+const editorSettingsObservers = new WeakMap<BrowserSettingsStore, ReturnType<typeof observeWorkbenchEditorSettings>>();
+export function useWorkbenchEditorSettings(store: BrowserSettingsStore) {
+  let observer = editorSettingsObservers.get(store);
+  if (!observer) {
+    observer = observeWorkbenchEditorSettings(store);
+    editorSettingsObservers.set(store, observer);
+  }
+  return useSyncExternalStore(observer.subscribe, observer.read, observer.read);
 }
 /** Persist first: a failed write must not report success or change the live view. */
 export function saveWorkbenchEditorSettings(store: BrowserSettingsStore, current: WorkbenchEditorSettings, patch: Partial<AppConfig & TabWidthSetting>): WorkbenchEditorSettings {

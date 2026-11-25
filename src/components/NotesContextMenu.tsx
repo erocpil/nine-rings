@@ -10,26 +10,31 @@ export function NotesContextMenu({ target, close, actions, label = "随记菜单
   ignoreTrigger?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const viewport = useRef({ width: 0, height: 0 });
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    viewport.current = { width: window.innerWidth, height: window.innerHeight };
     const rect = el.getBoundingClientRect();
     el.style.left = `${Math.max(8, Math.min(target.x, innerWidth - rect.width - 8))}px`;
     el.style.top = `${Math.max(8, Math.min(target.y, innerHeight - rect.height - 8))}px`;
     el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
   }, [target]);
   useEffect(() => {
+    const resize = () => {
+      if (window.innerWidth !== viewport.current.width || window.innerHeight !== viewport.current.height) close();
+    };
     const outside = (event: Event) => {
       // A retained editor may restore its own scroll after this menu opens.
       // Only scrolling an ancestor of the trigger invalidates this anchor.
       if (event.type === "scroll" && event.target instanceof Element && !event.target.contains(target.trigger)) return; if (ignoreTrigger && event.type === "pointerdown" && target.trigger.contains(event.target as Node)) return; if (!ref.current?.contains(event.target as Node)) close(); };
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("scroll", outside, true);
-    window.addEventListener("resize", close);
+    window.addEventListener("resize", resize);
     return () => {
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("scroll", outside, true);
-      window.removeEventListener("resize", close);
+      window.removeEventListener("resize", resize);
     };
   }, [close, ignoreTrigger, target.trigger]);
   return createPortal(<div ref={ref} className="doc-context-menu notes-context-menu" role="menu" aria-label={label} data-sidebar-owned

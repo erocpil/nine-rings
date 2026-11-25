@@ -44,12 +44,29 @@ export const showWorkbenchEditor = () => invoke<void>("workbench_show_editor");
 export const workbenchWindowRole = () => invoke<"browser" | "editor" | undefined>("workbench_window_role");
 export const notifyEditorSaved = (rootId: string, node: string) => invoke<void>("workbench_editor_saved", { rootId, node });
 
-/** Events are wakeups; monotonically revised backend snapshots own the session list. */
+/** Coalesce event bursts while a read is in flight. The backend snapshot owns the session list. */
 export async function watchWorkbenchEditor(port: WorkbenchEditorPort, update: (state: WorkbenchEditorState) => void, error: (cause: unknown) => void) {
-  let live = true, revision = -1;
+  let live = true, revision = -1, reading = false, pending = false;
   const refresh = async () => {
-    try { const state = await port.read(); if (live && state.revision > revision) { revision = state.revision; update(state); } }
-    catch (cause) { if (live) error(cause); }
+    pending = true;
+    if (reading) return;
+    reading = true;
+    try {
+      while (live && pending) {
+        pending = false;
+        try {
+          const state = await port.read();
+          if (live && state.revision > revision) {
+            revision = state.revision;
+            update(state);
+          }
+        } catch (cause) {
+          if (live) error(cause);
+        }
+      }
+    } finally {
+      reading = false;
+    }
   };
   const unlisten = await port.listen(() => { void refresh(); });
   await refresh();

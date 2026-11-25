@@ -26,7 +26,7 @@ import { useFileBrowserHost } from "./FileBrowserHost";
 import type { BrowserOperation } from "../lib/local-files/browser-operation-contract";
 import { FileBrowserColumnHeaders } from "./FileBrowserColumnHeaders";
 import { useFileBrowserRefresh } from "../hooks/useFileBrowserRefresh";
-import { browserRefreshScroll, browserRefreshSelection } from "../lib/local-files/browser-refresh";
+import { browserRefreshScroll, browserRefreshSelection, readBrowserPage, readBrowserPages } from "../lib/local-files/browser-refresh";
 import { BROWSER_DRAG_TYPE } from "../lib/local-files/browser-drag";
 import { browserPreviewIndex, browserSelectionSummary, type BrowserPreviewNavigation } from "../lib/local-files/browser-preview";
 
@@ -244,15 +244,10 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     setAutoFailed(false); setPaging(false);
     metadataCache.current.clear(); setMetadata({});
     setLoading(true); setError(""); setNodes([]); setNext(null);
-    void provider.page(rootId, node, 0, listOptions, controller.signal)
-      .then(async page => {
-        const top = location?.scrollTop ?? 0;
-        const entries = [...page.nodes];
-        let nextPage = page.next;
-        while (nextPage !== null && (revealNode ? !entries.some(item => item.id === revealNode) : entries.length * ROW < top + height) && entries.length < 10000) {
-          const more = await provider.page(rootId, node, nextPage, listOptions, controller.signal);
-          entries.push(...more.nodes); nextPage = more.next;
-        }
+    const top = location?.scrollTop ?? 0;
+    void readBrowserPages(provider, rootId, node, listOptions, controller.signal, found =>
+      revealNode ? !found.has(revealNode) : found.size * ROW < top + height)
+      .then(({ nodes: entries, next: nextPage }) => {
         if (controller.signal.aborted) return;
         for (const item of entries) if (!item.directory && item.modifiedMs !== undefined) metadataCache.current.set(item.id, { size: item.size, modifiedMs: item.modifiedMs });
         setMetadata(Object.fromEntries(metadataCache.current));
@@ -296,8 +291,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     const controller = request.current;
     pageBusy.current = controller; setPaging(true); if (manual) { setAutoFailed(false); setError(""); }
     try {
-      const page = await provider.page(rootId, node, next, listOptions, controller.signal);
-      if (page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= next)) throw new Error("目录分页游标未前进，请刷新后重试");
+      const page = await readBrowserPage(provider, rootId, node, next, listOptions, controller.signal);
       if (!controller.signal.aborted) {
         for (const item of page.nodes) if (!item.directory && item.modifiedMs !== undefined) metadataCache.current.set(item.id, { size: item.size, modifiedMs: item.modifiedMs });
         setNodes(current => appendLocalFileNodes(current, page.nodes)); setNext(page.next);

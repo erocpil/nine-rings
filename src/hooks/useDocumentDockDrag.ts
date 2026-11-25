@@ -15,7 +15,7 @@ import {
 } from "../lib/document-dock-layout";
 
 export const DOCUMENT_DOCK_HEADER =
-  ".document-outline-header, .document-bookmark-header, .vr-panel > h3, .workbench-tree-heading";
+  ".document-outline-header, .document-bookmark-header, .vr-panel > h3, .workbench-tree-heading, [data-dock-header]";
 
 export type DockPlacement = {
   panel: DockPanel;

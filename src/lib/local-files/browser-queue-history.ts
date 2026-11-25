@@ -1,4 +1,4 @@
-import type { BrowserJob } from "./browser-queue-core";
+import { browserItemLabels, browserJobLabels, browserOperationTitle, type BrowserJob } from "./browser-queue-core";
 
 export const BROWSER_HISTORY_PREFIX = "nr:file-browser-results:";
 const MAX_CHARS = 256 * 1024;
@@ -9,11 +9,11 @@ export function browserHistoryReport(jobs: readonly BrowserJob[]) {
   return jobs.slice(-20).map(job => {
     const count = (status: string) => job.items.filter(item => item.status === status).length;
     const lines = [
-      `#${job.id} ${job.operation.kind} · ${job.status} · ${new Date(job.queuedAt).toISOString()}`,
+      `#${job.id} ${browserOperationTitle(job.operation)} · ${browserJobLabels[job.status]} · ${new Date(job.queuedAt).toISOString()}`,
       `来源：${job.operation.rootName.slice(0, 512)}/${job.operation.parent.slice(0, 1024)}`,
       `目标：${job.operation.targetRootName.slice(0, 512)}/${job.operation.targetParent.slice(0, 1024)}`,
       `共 ${job.items.length} 项；成功 ${count("completed")}，跳过 ${count("skipped")}，需核对 ${count("uncertain")}，未确认 ${job.items.filter(item => ["pending", "running", "checking"].includes(item.status)).length}`,
-      ...job.items.slice(0, 100).map(item => `${item.status}\t${item.node.slice(0, 512)} → ${item.targetName.slice(0, 255)}${item.error ? ` · ${item.error.slice(0, 512)}` : ""}`),
+      ...job.items.slice(0, 100).map(item => `${browserItemLabels[item.status]}\t${item.node.slice(0, 512)} → ${item.targetName.slice(0, 255)}${item.error ? ` · ${item.error.slice(0, 512)}` : ""}`),
       ...(job.items.length > 100 ? ["仅保存前 100 项明细，其余见上方汇总。"] : []),
       ...(job.error ? [job.error.slice(0, 2048)] : []),
     ];

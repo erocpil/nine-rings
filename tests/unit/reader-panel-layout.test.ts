@@ -1,10 +1,12 @@
 import { expect, it } from "vitest";
 import {
   readReaderPanelLayout,
+  readerDockWidths,
+  resetReaderDock,
   saveReaderPanelLayout,
 } from "../../src/lib/local-files/reader-panel-layout";
 
-it("round-trips the shared dock and drops duplicate and unsupported panels", () => {
+it("migrates legacy pins, visibility and width and stores the shared dock", () => {
   let raw = JSON.stringify({
     version: 1,
     panels: ["bookmarks", "files", "outline", "bookmarks"],
@@ -19,25 +21,84 @@ it("round-trips the shared dock and drops duplicate and unsupported panels", () 
   };
   const layout = readReaderPanelLayout(store);
   expect(layout).toEqual({
-    version: 1,
-    panels: ["bookmarks", "outline"],
-    hiddenPanels: ["outline"],
-    width: 600,
+    groups: [
+      { panels: ["bookmark"], active: "bookmark", weight: 1 },
+      { panels: ["outline"], active: "outline", weight: 1 },
+    ],
+    closed: ["outline"],
+    widths: { left: 600 },
   });
-  saveReaderPanelLayout(store, { ...layout, panels: [], width: 200 });
+  saveReaderPanelLayout(store, {
+    groups: [
+      {
+        panels: ["files", "outline", "bookmark"],
+        active: "files",
+        weight: 2,
+        side: "right",
+      },
+      { panels: ["matches", "outline"], active: "outline", weight: 1 },
+    ],
+    closed: ["files", "outline"],
+    widths: { left: 200, right: 340 },
+  });
+  const shared = readReaderPanelLayout(store);
+  expect(shared).toEqual({
+    groups: [
+      {
+        panels: ["outline", "bookmark"],
+        active: "outline",
+        weight: 2,
+        side: "right",
+      },
+    ],
+    closed: ["outline"],
+    widths: { left: 200, right: 340 },
+  });
+  expect(resetReaderDock(shared)).toEqual({
+    groups: [
+      { panels: ["outline"], active: "outline", weight: 1 },
+      { panels: ["bookmark"], active: "bookmark", weight: 1 },
+    ],
+    closed: ["outline"],
+  });
+  saveReaderPanelLayout(store, {
+    groups: [],
+    closed: [],
+    widths: { left: 200 },
+  });
   expect(readReaderPanelLayout(store)).toEqual({
-    version: 1,
-    panels: [],
-    width: 200,
+    groups: [],
+    closed: [],
+    widths: { left: 200 },
+  });
+});
+
+it("bounds both side widths and restores the preferred widths when space returns", () => {
+  const layout = { groups: [], closed: [], widths: { left: 400, right: 290 } };
+  expect(readerDockWidths(layout, ["left", "right"], 796)).toEqual({
+    left: 180,
+    right: 180,
+  });
+  expect(readerDockWidths(layout, ["left", "right"], 900)).toEqual({
+    left: 249,
+    right: 214,
+  });
+  expect(readerDockWidths(layout, ["left", "right"], 1280)).toEqual({
+    left: 400,
+    right: 290,
+  });
+  expect(readerDockWidths(layout, ["right"], 900)).toEqual({
+    left: 0,
+    right: 290,
   });
 });
 
 it.each([
   "{",
-  '{"version":2,"panels":["outline"]}',
-  '{"version":1,"panels":["outline"],"data":"' + "x".repeat(4096) + '"}',
+  '{"version":3,"dock":{"groups":[]}}',
+  '{"version":2,"dock":{"groups":[],"data":"' + "x".repeat(4096) + '"}}',
 ])("uses defaults for invalid, newer, or oversized records", (raw) => {
   expect(
     readReaderPanelLayout({ getItem: () => raw, setItem: () => {} }),
-  ).toEqual({ version: 1, panels: [], width: 280 });
+  ).toEqual({ groups: [], closed: [] });
 });
