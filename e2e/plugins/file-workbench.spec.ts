@@ -4027,12 +4027,15 @@ test("Editor 文件树自动定位随标签更新，目录浏览复用同目录�
 
   await directory.click();
   const siblings = tree.getByRole("list", { name: "此目录内容", exact: true });
+  const returnToTree = tree.getByRole("button", { name: "返回完整文件树", exact: true });
   await expect(siblings.getByRole("button", { name: "one.txt", exact: true })).toBeVisible();
   await expect(siblings.getByRole("button", { name: "two.txt", exact: true })).toBeVisible();
   await tab("two.txt").click();
   await expect(siblings.getByRole("button", { name: "two.txt", exact: true })).toHaveAttribute("aria-current", "true");
   await tab("three.txt").click();
-  await expect(siblings).toHaveCount(0);
+  await expect(returnToTree).toHaveAttribute("title", /\/root\/src\/a\/b\/d$/);
+  await expect(siblings.getByRole("button", { name: "three.txt", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect(fullTree).toHaveCount(0);
   await tab("one.txt").click();
   await expect(siblings.getByRole("button", { name: "one.txt", exact: true })).toHaveAttribute("aria-current", "true");
   expect(await directoryReads()).toEqual(beforeSwitch);
@@ -4045,8 +4048,46 @@ test("Editor 文件树自动定位随标签更新，目录浏览复用同目录�
   await expect(siblings.getByRole("button", { name: "added.txt", exact: true })).toBeVisible();
   const beforeReveal = (await directoryReads()).filter(read => read.node === parent);
   await tree.getByRole("button", { name: "在文件树中显示当前文件", exact: true }).click();
-  await expect(tree.getByRole("list", { name: "已授权目录", exact: true }).getByRole("button", { name: "one.txt", exact: true })).toBeFocused();
+  await expect(siblings.getByRole("button", { name: "one.txt", exact: true })).toBeFocused();
   expect((await directoryReads()).filter(read => read.node === parent)).toEqual(beforeReveal);
+});
+
+test("Editor 窗口级目录模式跟随新打开的标签，手动浏览有独立历史", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "root", "docs/sub/one.txt": "one", "other/two.txt": "two" }, "docs/sub/one.txt", {}, false, 50);
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const scoped = tree.getByRole("list", { name: "此目录内容", exact: true });
+  const full = tree.getByRole("list", { name: "已授权目录", exact: true });
+  const previous = tree.getByRole("button", { name: "后退目录", exact: true });
+  await tree.getByRole("button", { name: "浏览此目录", exact: true }).click();
+  await scoped.getByRole("button", { name: ".. 返回上一级", exact: true }).dblclick();
+  await expect(scoped.getByRole("button", { name: "sub", exact: true })).toBeVisible();
+  await expect(previous).toBeEnabled();
+
+  // A file opened from the Workbench browser is published to Editor as a new
+  // active session, without going through the Editor tree's own click handler.
+  await page.evaluate(() => {
+    const { state } = (window as any).__editorFixture;
+    const node = "other/two.txt";
+    const id = `/root/${node}`;
+    state.files.push({ id, file: { rootId: "root", rootName: "Root", node: { id: node, name: "two.txt", size: 3, directory: false } } });
+    state.current = id;
+    state.revision++;
+    (window as any).__editorEmit("workbench:editor-changed");
+  });
+  await expect(scoped.getByRole("button", { name: "two.txt", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect(previous).toBeDisabled();
+  await expect(full).toHaveCount(0);
+  await page.evaluate(() => (window as any).__editorEmit("workbench:new-file"));
+  await expect(page.getByRole("tab", { name: /未命名$/ })).toHaveAttribute("aria-selected", "true");
+  await expect(scoped.getByRole("button", { name: "two.txt", exact: true })).toBeVisible();
+
+  await page.getByRole("tab", { name: /one\.txt$/ }).click();
+  await expect(scoped.getByRole("button", { name: "one.txt", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect(previous).toBeDisabled();
+  await tree.getByRole("button", { name: "返回完整文件树", exact: true }).click();
+  await expect(full.getByRole("button", { name: "one.txt", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect(scoped).toHaveCount(0);
 });
 
 test("Editor 文件树右键菜单按文件、目录和空白处提供操作", async ({ page }) => {

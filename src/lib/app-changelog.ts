@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-11-26",
     title: "Editor 交互改进",
     changes: [
+      "Editor 的单目录浏览模式随窗口保留，切换文件时自动显示所在目录。",
       "修复软件右键菜单偶尔自动选中单词的问题，已有选区仍可保留。",
     ],
   },
