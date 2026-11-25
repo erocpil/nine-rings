@@ -1,4 +1,5 @@
 import { captureBlockClipboard, expectCopiedStructure, structuredCopyMarkdown } from "../helpers/structured-block-copy";
+import { expectHeadingOutlineContrast, headingOutlineMarkdown } from "../helpers/outline-colors";
 import { clickOutlineRowWithoutCentering, dragDockPanel, dragDockPanelToSide, expectNarrowDocumentDock } from "../helpers/document-dock";
 import { expectCodeCopyBeforeLineNumbers, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
 import { expectFoldContextSubmenu } from "../helpers/context-submenu";
@@ -8406,6 +8407,29 @@ test("Editor 标签栏按访问历史前进后退，跳过关闭的文件并保�
   await page.evaluate(() => { (window as any).__editorFixture.rejectSelection = false; });
   await previous.click();
   await expect(alpha).toHaveAttribute("aria-selected", "true");
+});
+
+for (const rendered of [false, true]) test(`Workbench Editor Markdown 目录层级颜色在深浅主题可读 rendered=${rendered}`, async ({ page }) => {
+  await setupIndependentEditor(page, { "colors.md": headingOutlineMarkdown }, "colors.md");
+  if (!rendered) await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  const outline = page.getByRole("button", { name: rendered ? "文档目录" : "目录", exact: true });
+  if (await outline.getAttribute("data-pinned") !== "true") await outline.click();
+  const list = page.locator(".document-outline-list:visible");
+  await page.mouse.move(1, 1);
+  for (const style of ["classic", "calm", "calm-compact", "paper", "minimal", "nine-rings", "mono-aware", "yugen", "wabi-sabi"]) {
+    const palettes: string[][] = [];
+    for (const dark of [false, true]) {
+      await page.evaluate(({ style, dark }) => {
+        const root = document.documentElement;
+        root.dataset.interfaceStyle = style;
+        root.dataset.workbenchPalette = style === "classic" ? (dark ? "dark" : "light") : style;
+        root.classList.toggle("theme-dark", dark);
+        root.classList.toggle("theme-light", !dark);
+      }, { style, dark });
+      palettes.push(await expectHeadingOutlineContrast(list, `${style} ${dark ? "dark" : "light"}`));
+    }
+    expect(palettes[0]).not.toEqual(palettes[1]);
+  }
 });
 
 test("Editor 系统菜单恢复最近关闭的标签，重开后可重试并恢复原位置", async ({ page }) => {

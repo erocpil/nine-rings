@@ -1644,18 +1644,41 @@
   word-break: break-word;
 }
 
-.app[data-hierarchy-outline-mode="default"] .document-outline-item[data-hierarchy-level="1"] .document-outline-link { color: var(--hierarchy-default-1); }
-.app[data-hierarchy-outline-mode="default"] .document-outline-item[data-hierarchy-level="2"] .document-outline-link { color: var(--hierarchy-default-2); }
-.app[data-hierarchy-outline-mode="default"] .document-outline-item[data-hierarchy-level="3"] .document-outline-link { color: var(--hierarchy-default-3); }
-.app[data-hierarchy-outline-mode="default"] .document-outline-item[data-hierarchy-level="4"] .document-outline-link { color: var(--hierarchy-default-4); }
-.app[data-hierarchy-outline-mode="default"] .document-outline-item[data-hierarchy-level="5"] .document-outline-link { color: var(--hierarchy-default-5); }
-.app[data-hierarchy-outline-mode="default"] .document-outline-item[data-hierarchy-level="6"] .document-outline-link { color: var(--hierarchy-default-6); }
-.app[data-hierarchy-outline-mode="custom"] .document-outline-item[data-hierarchy-level="1"] .document-outline-link { color: var(--hierarchy-outline-custom-1); }
-.app[data-hierarchy-outline-mode="custom"] .document-outline-item[data-hierarchy-level="2"] .document-outline-link { color: var(--hierarchy-outline-custom-2); }
-.app[data-hierarchy-outline-mode="custom"] .document-outline-item[data-hierarchy-level="3"] .document-outline-link { color: var(--hierarchy-outline-custom-3); }
-.app[data-hierarchy-outline-mode="custom"] .document-outline-item[data-hierarchy-level="4"] .document-outline-link { color: var(--hierarchy-outline-custom-4); }
-.app[data-hierarchy-outline-mode="custom"] .document-outline-item[data-hierarchy-level="5"] .document-outline-link { color: var(--hierarchy-outline-custom-5); }
-.app[data-hierarchy-outline-mode="custom"] .document-outline-item[data-hierarchy-level="6"] .document-outline-link { color: var(--hierarchy-outline-custom-6); }
+/* Heading colors use a directory-specific palette so small labels can
+   retain contrast on tinted panels without recoloring file paths or code. */
+:root {
+  --outline-heading-1: #17635f;
+  --outline-heading-2: #784600;
+  --outline-heading-3: #424f8c;
+  --outline-heading-4: #445c26;
+  --outline-heading-5: #68447e;
+  --outline-heading-6: #8e382e;
+}
+:root:is(.theme-dark, .theme-azure-dark, .theme-nord, .theme-dracula) {
+  --outline-heading-1: #80cec3;
+  --outline-heading-2: #e6bd70;
+  --outline-heading-3: #b5c2f8;
+  --outline-heading-4: #b4d293;
+  --outline-heading-5: #d0b0ee;
+  --outline-heading-6: #f2a193;
+}
+.document-outline-item, .vr-outline-row {
+  --outline-default-color: var(--text);
+  --outline-custom-color: var(--text);
+}
+
+:where(.app[data-hierarchy-outline-mode="default"], .file-workbench-app)
+  .document-outline-list:not([data-source-symbols="true"]) .document-outline-item[data-hierarchy-level] .document-outline-link,
+.app[data-hierarchy-outline-mode="default"] .vr-outline-row[data-hierarchy-level]:not([data-panel-display]) .vr-outline-title {
+  color: var(--outline-default-color);
+}
+.app[data-hierarchy-outline-mode="default"] .document-outline-list[data-source-symbols="true"] .document-outline-item[data-hierarchy-level] .document-outline-link {
+  color: var(--outline-default-color);
+}
+.app[data-hierarchy-outline-mode="custom"] .document-outline-item[data-hierarchy-level] .document-outline-link,
+.app[data-hierarchy-outline-mode="custom"] .vr-outline-row[data-hierarchy-level]:not([data-panel-display]) .vr-outline-title {
+  color: var(--outline-custom-color);
+}
 
 .document-outline-header-actions > button,
 .document-outline-header-primary > button {

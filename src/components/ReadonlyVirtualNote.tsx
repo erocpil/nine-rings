@@ -1120,10 +1120,11 @@ export function ReadonlyVirtualNote(
                 {sections.map((section, index) => (
                   <div
                     className="vr-outline-row"
+                    data-hierarchy-level={section.level}
                     data-panel-display={outlineDisplayConfig ? "plugin" : undefined}
                     key={section.key}
                     title={outlineDisplayConfig?.tooltip === "path" ? outlinePaths[index] : outlineLabel(section.text, 500)}
-                    style={{ paddingLeft: (section.level - 1) * 12, ...(outlineDisplayConfig ? { fontFamily: outlineDisplayConfig.font === "mono" ? "var(--font-mono)" : outlineDisplayConfig.font === "sans" ? "var(--font)" : "inherit", fontSize: outlineDisplayConfig.fontSize, minHeight: mobileDrawerViewport ? Math.max(36, outlineDisplayConfig.rowHeight) : outlineDisplayConfig.rowHeight, color: outlineDisplayConfig.labelColor === "accent" ? "var(--accent)" : outlineDisplayConfig.labelColor === "secondary" ? "var(--text-secondary)" : "inherit" } : {}) }}
+                    style={{ "--outline-default-color": `var(--outline-heading-${section.level})`, "--outline-custom-color": `var(--hierarchy-outline-custom-${section.level})`, paddingLeft: (section.level - 1) * 12, ...(outlineDisplayConfig ? { fontFamily: outlineDisplayConfig.font === "mono" ? "var(--font-mono)" : outlineDisplayConfig.font === "sans" ? "var(--font)" : "inherit", fontSize: outlineDisplayConfig.fontSize, minHeight: mobileDrawerViewport ? Math.max(36, outlineDisplayConfig.rowHeight) : outlineDisplayConfig.rowHeight, color: outlineDisplayConfig.labelColor === "accent" ? "var(--accent)" : outlineDisplayConfig.labelColor === "secondary" ? "var(--text-secondary)" : "inherit" } : {}) } as React.CSSProperties}
                   >
                     {sections[index + 1]?.level > section.level ? <button
                       type="button"
@@ -1135,6 +1136,7 @@ export function ReadonlyVirtualNote(
                     </button> : <span className="vr-outline-fold-placeholder" aria-hidden="true" />}
                     <button
                       type="button"
+                      className="vr-outline-title"
                       data-drawer-swipe-item
                       onClick={() => {
                         jump(section.pos);

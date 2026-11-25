@@ -372,11 +372,14 @@ export const DocumentOutlineList = memo(function DocumentOutlineList({
 
   const renderEntry = (entry: VisibleOutlineEntry, visibleIndex: number) => {
     const { item, index, folded } = entry;
+    const hierarchyLevel = ((item.level - 1) % 6) + 1;
     return (
       <div
         key={`${item.pos}-${index}`}
         className={`document-outline-item ${index === activeOutlineIndex ? "current" : ""}`}
         style={{
+          "--outline-default-color": `var(--${compactSymbols ? "hierarchy-default" : "outline-heading"}-${hierarchyLevel})`,
+          "--outline-custom-color": `var(--hierarchy-outline-custom-${hierarchyLevel})`,
           paddingInlineStart: `calc(var(--document-outline-leading-inset, 10px) + ${(item.level - outlineBaseLevel) * 14}px)`,
           // Reserve the complete one/two-line row before it enters the DOM.
           // Use min-height so a title that wraps slightly beyond the estimate
@@ -384,11 +387,11 @@ export const DocumentOutlineList = memo(function DocumentOutlineList({
           // 高估（判两行实为一行）时行的真实高度由 ResizeObserver 测内容元素
           // 回缩，min-height 只是首帧预留，不会把空白固化成永久行高。
           ...(virtualized ? { top: `${rowLayout.tops[visibleIndex]}px`, minHeight: `${rowLayout.heights[visibleIndex]}px` } : {}),
-        }}
+        } as CSSProperties}
         data-level={item.level}
         data-symbol-kind={compactSymbols ? item.kind : undefined}
         data-symbol-nested={compactSymbols && item.level > outlineBaseLevel ? "true" : undefined}
-        data-hierarchy-level={((item.level - 1) % 6) + 1}
+        data-hierarchy-level={hierarchyLevel}
         data-outline-index={index}
         data-compact-symbols={compactSymbols ? "true" : undefined}
         data-outline-row-key={entryKey(entry)}
