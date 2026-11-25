@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { FILE_WATCH_SAFETY_MS, observeFileChanges, type SubscribeFileChanges } from "../lib/local-files/file-watch";
 import type {
   LocalFileFingerprint,
   LocalFileSnapshot,
@@ -8,6 +9,7 @@ interface RevisionCheck<Snapshot extends LocalFileFingerprint & { revision: stri
   identity: string;
   enabled: boolean;
   background?: boolean;
+  watch?: { key: string; subscribe: SubscribeFileChanges };
   baseline(): Snapshot | null;
   canCheck(): boolean;
   /** Null identifies a static snapshot. Omit stat for files with only a read capability. */
@@ -33,12 +35,30 @@ export function useLocalFileRevisionCheck<Snapshot extends LocalFileFingerprint 
     latest.current = options;
   });
   const { identity, enabled, background } = options;
+  const watchKey = options.watch?.key;
+  const watchRef = useRef<ReturnType<typeof observeFileChanges>>();
+  const onWatch = useRef(() => {});
+
+  useEffect(() => {
+    if (!enabled || watchKey === undefined) return;
+    const watch = observeFileChanges(
+      (signal, notify) => latest.current.watch?.subscribe(signal, notify) ?? Promise.resolve(false),
+      () => onWatch.current(),
+    );
+    watchRef.current = watch;
+    return () => {
+      watch.stop();
+      watchRef.current = undefined;
+    };
+  }, [identity, enabled, watchKey]);
 
   useEffect(() => {
     if (!enabled) return;
     let live = true;
     let checking = false;
     let queuedFullCheck = false;
+    let wakePending = false;
+    let retry: number | undefined;
     let lastRead = 0;
     let observed: LocalFileFingerprint | undefined;
 
@@ -51,12 +71,20 @@ export function useLocalFileRevisionCheck<Snapshot extends LocalFileFingerprint 
 
     const check = async (full = false) => {
       const baseline = latest.current.baseline();
-      if (!baseline || !canCheck()) return;
+      if (!baseline || !canCheck()) {
+        if (wakePending && retry === undefined && document.visibilityState !== "hidden" && document.hasFocus()) {
+          retry = window.setTimeout(() => { retry = undefined; schedule(true); }, 400);
+        }
+        return;
+      }
       if (checking) {
         if (full) queuedFullCheck = true;
         return;
       }
       checking = true;
+      const fromEvent = wakePending;
+      full ||= fromEvent;
+      wakePending = false;
       const applicable = () =>
         canCheck() && latest.current.baseline() === baseline;
       try {
@@ -80,9 +108,9 @@ export function useLocalFileRevisionCheck<Snapshot extends LocalFileFingerprint 
         if (applicable()) latest.current.onError(cause);
       } finally {
         checking = false;
-        if (queuedFullCheck) {
+        if (queuedFullCheck || (fromEvent && canCheck() && latest.current.baseline() !== baseline)) {
           queuedFullCheck = false;
-          void check(true);
+          schedule(true);
         }
       }
     };
@@ -105,22 +133,35 @@ export function useLocalFileRevisionCheck<Snapshot extends LocalFileFingerprint 
         });
       }, 350);
     };
-    const resume = () => schedule(true);
+    onWatch.current = () => { wakePending = true; schedule(true); };
+    const resume = () => {
+      watchRef.current?.ensure();
+      schedule(true);
+    };
     const activation = window.setTimeout(() => {
       if (document.hasFocus()) resume();
     }, 0);
+    let lastSafety = Date.now();
     const timer = window.setInterval(() => {
+      const watch = watchRef.current;
+      if (watch) {
+        if (document.visibilityState !== "hidden") watch.ensure();
+        if (watch.active && !wakePending && Date.now() - lastSafety < FILE_WATCH_SAFETY_MS) return;
+      }
+      lastSafety = Date.now();
       schedule(false);
     }, background ? 5000 : 3000);
     window.addEventListener("focus", resume);
     document.addEventListener("visibilitychange", resume);
     return () => {
       live = false;
+      onWatch.current = () => {};
+      window.clearTimeout(retry);
       window.clearTimeout(activation);
       window.clearTimeout(pending);
       window.clearInterval(timer);
       window.removeEventListener("focus", resume);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [identity, enabled, background]);
+  }, [identity, enabled, background, watchKey]);
 }

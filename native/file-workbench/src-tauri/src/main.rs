@@ -293,10 +293,13 @@ fn main() {
             {
                 let _ = window.hide();
             }
-            if window.label().starts_with("workbench-editor-")
-                && matches!(event, tauri::WindowEvent::Destroyed)
-            {
-                editor_window::destroyed(window.app_handle(), window.label());
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                if window.label().starts_with("workbench-editor-") {
+                    editor_window::destroyed(window.app_handle(), window.label());
+                }
+                if let Some(files) = window.try_state::<local_files::LocalFiles>() {
+                    files.release_window_watches(window.label());
+                }
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label().starts_with("workbench-editor-") {
@@ -331,6 +334,7 @@ fn main() {
             editor_window::workbench_editor_open_tree_file,
             editor_window::workbench_editor_link_origin,
             editor_window::workbench_editor_state,
+            editor_window::workbench_buffer_watch,
             editor_window::workbench_editor_select,
             editor_window::workbench_editor_reorder,
             editor_window::workbench_editor_remove,
@@ -362,6 +366,8 @@ fn main() {
             local_files::replacement::workbench_replace_file,
             local_files::local_files_trash,
             local_files::local_files_list,
+            local_files::local_files_watch,
+            local_files::local_files_unwatch,
             local_files::local_files_resolve_link,
             local_files::local_files_read,
             local_files::local_files_write,

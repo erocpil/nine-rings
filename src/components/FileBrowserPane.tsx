@@ -147,14 +147,14 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
   const start = Math.max(0, Math.min(Math.max(0, nodes.length - visibleRows), Math.floor(scroll / ROW) - 4));
   const end = Math.min(nodes.length, start + visibleRows + 10);
   useFileBrowserRefresh({
-    enabled: visible && Boolean(root) && workspace.supportsDirectoryChanges(rootId) && !refreshPaused && !menu,
+    enabled: visible && Boolean(root) && workspace.supportsDirectoryChanges(rootId),
     identity: key, rootId, node, options: listOptions, provider,
-    canRead: () => Boolean(scrollRef.current?.getClientRects().length) && !restoring.current
+    canRead: () => !refreshPaused && !menu && Boolean(scrollRef.current?.getClientRects().length) && !restoring.current
       && !(document.activeElement instanceof HTMLElement && document.activeElement.matches("input, textarea, select, [contenteditable='true']"))
       && ![...document.querySelectorAll<HTMLElement>("[role='menu'], [role='dialog']")].some(element => element.getClientRects().length > 0),
     onError: text => showMessage(text, "error"),
     snapshot: {
-      ready: !loading && !paging && !autoFailed && loadedKey.current === key,
+      ready: !loading && !paging && loadedKey.current === key,
       nodes, visibleIds: nodes.slice(start, end).map(item => item.id),
       apply: (page, properties) => {
         const changed = !sameLocalFilePage({ nodes, next }, page);

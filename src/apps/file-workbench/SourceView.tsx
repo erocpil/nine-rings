@@ -393,6 +393,10 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     baseline: () => baseRef.current,
     canCheck: () => mounted.current && !busy.current && !reading.current && !handle.current?.view.composing && !renderedEditor.current?.view.composing,
     stat: host.stat?.bind(host, file.rootId, file.node.id),
+    watch: host.watch && {
+      key: JSON.stringify([file.rootId, file.node.id, documentPath]),
+      subscribe: (signal, notify) => host.watch!(file.rootId, file.node.id, signal, notify),
+    },
     read: () => host.read(file.rootId, file.node.id),
     readCurrent: current,
     saveCopy: () => { void copy(); },

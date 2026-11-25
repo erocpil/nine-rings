@@ -5,6 +5,7 @@ import type { LocalDraftStore } from "./recovery";
 export interface LocalSourceHost {
   assertActive(): void;
   read(rootId: string, node: string): Promise<LocalFileSnapshot>;
+  watch?(rootId: string, node: string, signal: AbortSignal, notify: (reset: boolean) => void): Promise<boolean>;
   /** Null denotes a static browser snapshot. Path-bound buffers may omit stat. */
   stat?(rootId: string, node: string): Promise<LocalFileFingerprint | null>;
   write(rootId: string, node: string, source: string, base: LocalFileSnapshot): Promise<LocalFileSnapshot>;

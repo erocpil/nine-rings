@@ -50,6 +50,10 @@ function ParkedDiskTab({ store, file }: { store: NineRingsDiskChanges; file: Rec
     baseline: () => store.baselines.get(id)?.snapshot ?? null,
     canCheck: () => !isLocalOperationLocked(file.rootId, file.nodeId),
     stat: () => localFileService.stat(file.rootId, file.nodeId),
+    watch: {
+      key: id,
+      subscribe: (signal, notify) => localFileService.watch(file.rootId, file.nodeId, true, signal, notify),
+    },
     read: () => localFileService.readSnapshot(file.rootId, file.nodeId),
     readCurrent: async () => (await readLocalDraft(id))?.source ?? store.baselines.get(id)?.snapshot.source ?? "",
     apply: snapshot => store.baselines.set(id, { snapshot, dirty: false }),

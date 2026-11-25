@@ -7,6 +7,7 @@ import { clearLocalFileAccessRules, isLocalFileReadOnly, isLocalFileTreeReadOnly
 import { DEFAULT_LOCAL_FILE_LIST, localFileTreeNodes, type LocalFileListOptions } from "./tree";
 import { beginLocalFileWrite } from "./operation-lock";
 import { checkReaderPreviewSize } from "./reader-preview-limits";
+import { subscribeNativeFileChanges } from "./file-watch";
 import { fileListMatcher } from "./file-list-filter";
 
 import { fileSegments, MAX_SOURCE_BYTES, type FileRoot, type FileNode, type FilePage, type LocalFileSnapshot, type LocalFileFingerprint, type LocalFileDigest, type LocalFileDetails, type SaveAsResult } from "./file-model";
@@ -129,6 +130,18 @@ export const localFileService = {
   supportsSaveAs: () => isTauriRuntime() || typeof (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker === "function",
   canSaveOriginal: (rootId: string) => isTauriRuntime() || Boolean(roots.get(rootId)?.handle),
   supportsDirectoryChanges: (rootId: string) => isTauriRuntime() || Boolean(roots.get(rootId)?.handle),
+  async watch(rootId: string, node: string, file: boolean, signal: AbortSignal, notify: (reset: boolean) => void) {
+    if (!isTauriRuntime()) return false;
+    const check = guard(); fileSegments(node);
+    pluginRuntime.assert(assert(), "filesystem.files.read");
+    return subscribeNativeFileChanges(signal, reset => {
+      try { check(); } catch { return; }
+      notify(reset);
+    }, async watchId => {
+      check();
+      await native<void>("local_files_watch", { rootId, node, file, watchId });
+    }, watchId => native<void>("local_files_unwatch", { watchId }));
+  },
   canRename: (rootId: string) => isTauriRuntime() || Boolean(roots.get(rootId)?.handle),
   canTrash: () => isTauriRuntime(),
   canTransfer: () => isTauriRuntime(),

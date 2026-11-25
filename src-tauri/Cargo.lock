@@ -2543,6 +2543,7 @@ name = "nine-rings-file-host"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "notify",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

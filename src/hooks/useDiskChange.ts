@@ -7,7 +7,7 @@ export function useDiskChanges(store: DiskChanges) {
   return useSyncExternalStore(store.subscribe, store.snapshot);
 }
 
-type Options = Pick<Parameters<typeof useLocalFileRevisionCheck<LocalFileSnapshot>>[0], "baseline" | "canCheck" | "stat" | "read" | "onError"> & {
+type Options = Pick<Parameters<typeof useLocalFileRevisionCheck<LocalFileSnapshot>>[0], "baseline" | "canCheck" | "stat" | "watch" | "read" | "onError"> & {
   store: DiskChanges;
   id: string;
   name: string;

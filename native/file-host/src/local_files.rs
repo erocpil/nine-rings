@@ -223,6 +223,7 @@ pub async fn local_files_digest(
 }
 #[derive(Default)]
 pub struct LocalFiles {
+    watches: crate::file_watch::FileWatches,
     roots: Arc<Mutex<HashMap<String, PathBuf>>>,
     grants_path: Option<PathBuf>,
 }
@@ -475,6 +476,7 @@ impl LocalFiles {
             .unwrap_or_default();
         Self {
             grants_path: Some(dir.join("local-file-roots.json")),
+            watches: Default::default(),
             roots: Arc::new(Mutex::new(
                 grants.into_iter().map(|g| (g.id, g.path)).collect(),
             )),
@@ -514,6 +516,31 @@ impl LocalFiles {
         }))
     }
 
+    pub fn release_window_watches(&self, window: &str) {
+        self.watches.release_window(window);
+    }
+
+    /// Used by the editor only after resolving an exact file from its saved session.
+    pub fn watch_open_file(
+        &self,
+        window: tauri::WebviewWindow,
+        watch_id: String,
+        path: PathBuf,
+    ) -> Result<(), String> {
+        file_caller(&window)?;
+        let parent = path.parent().ok_or("文件没有可监听目录")?;
+        if !path.is_absolute()
+            || !parent.is_dir()
+            || fs::canonicalize(parent).map_err(|error| error.to_string())? != parent
+        {
+            return Err("文件所在目录已变化".into());
+        }
+        if !crate::file_watch::native_watch_reliable(parent) {
+            return Err("此文件系统使用定期检查".into());
+        }
+        self.watches.subscribe(window, watch_id, None, path, true)
+    }
+
     fn root(&self, id: &str) -> Result<PathBuf, String> {
         self.roots
             .lock()
@@ -539,6 +566,7 @@ impl LocalFiles {
         )
         .map_err(|e| e.to_string())?;
         roots.remove(id);
+        self.watches.release_root(id);
         Ok(())
     }
     fn save(&self, _app: &tauri::AppHandle) -> Result<(), String> {
@@ -1627,6 +1655,60 @@ pub fn compare_file_names(left: &str, right: &str) -> std::cmp::Ordering {
 fn list(root: &Path, node: &str, offset: usize) -> Result<Page, String> {
     list_with_options(root, node, offset, &ListOptions::default())
 }
+/// Subscribe to an authorized directory or an exact file in that directory.
+#[tauri::command]
+pub async fn local_files_watch(
+    window: tauri::WebviewWindow,
+    root_id: String,
+    node: String,
+    file: bool,
+    watch_id: String,
+) -> Result<(), String> {
+    file_caller(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = window.state::<LocalFiles>();
+        let root = library.root(&root_id)?;
+        let path = checked_path(&root, &node)?;
+        let directory = if file {
+            if !path.is_file() {
+                return Err("监听目标类型不匹配".into());
+            }
+            path.parent().ok_or("文件没有可监听目录")?
+        } else {
+            path.as_path()
+        };
+        if !directory.is_dir() {
+            return Err("监听目标类型不匹配".into());
+        }
+        if !crate::file_watch::native_watch_reliable(directory) {
+            return Err("此文件系统使用定期检查".into());
+        }
+        let roots = library.roots.lock().map_err(|_| "目录状态不可用")?;
+        if roots.get(&root_id) != Some(&root) {
+            return Err("目录授权已撤销".into());
+        }
+        file_caller(&window)?;
+        library
+            .watches
+            .subscribe(window.clone(), watch_id, Some((root_id, &root)), path, file)?;
+        if window.get_webview_window(window.label()).is_none() || file_caller(&window).is_err() {
+            library.release_window_watches(window.label());
+            return Err("文件窗口已关闭".into());
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn local_files_unwatch(window: tauri::WebviewWindow, watch_id: String) {
+    window
+        .state::<LocalFiles>()
+        .watches
+        .unsubscribe(window.label(), &watch_id);
+}
+
 #[tauri::command]
 pub async fn local_files_list(
     window: tauri::WebviewWindow,

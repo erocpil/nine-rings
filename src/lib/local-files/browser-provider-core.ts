@@ -20,6 +20,10 @@ export function createBrowserDirectoryProvider(host: BrowserDirectoryHost): Brow
     return snapshot;
   };
   return {
+    async watchDirectory(rootId, node, signal, notify) {
+      check(signal);
+      return host.files.watch?.(rootId, node, false, signal, notify) ?? false;
+    },
     textSnapshot,
     digestByteLimit: () => host.files.digestByteLimit(),
     async contentDigest(rootId: string, node: string, signal: AbortSignal, binary = false) {

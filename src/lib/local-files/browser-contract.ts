@@ -13,6 +13,7 @@ export interface BrowserFileOpen { rootId: string; rootName: string; node: FileN
 export interface BrowserDirectoryHost {
   assertActive(): void;
   files: {
+    watch?(rootId: string, node: string, file: boolean, signal: AbortSignal, notify: (reset: boolean) => void): Promise<boolean>;
     resolveLink?(rootId: string, node: string): Promise<FileNode>;
     list(rootId: string, node: string, offset: number, options: LocalFileListOptions, signal?: AbortSignal): Promise<FilePage>;
     stat(rootId: string, node: string): Promise<LocalFileFingerprint>;
@@ -31,6 +32,7 @@ export interface BrowserDirectoryHost {
 }
 
 export interface BrowserDirectoryProvider {
+  watchDirectory?(rootId: string, node: string, signal: AbortSignal, notify: (reset: boolean) => void): Promise<boolean>;
   textSnapshot?(rootId: string, node: string, signal: AbortSignal): Promise<LocalFileSnapshot>;
   digestByteLimit(): number;
   contentDigest(rootId: string, node: string, signal: AbortSignal, binary?: boolean): Promise<LocalFileDigest>;

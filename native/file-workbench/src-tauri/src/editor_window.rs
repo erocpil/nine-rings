@@ -743,6 +743,37 @@ pub fn path_is_open(
 }
 
 #[tauri::command]
+pub async fn workbench_buffer_watch(
+    window: tauri::WebviewWindow,
+    id: String,
+    watch_id: String,
+) -> Result<(), String> {
+    editor(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = {
+            let owner = window.state::<EditorWindows>();
+            let session = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
+            session
+                .files
+                .iter()
+                .find(|file| file.file["bufferId"].as_str() == Some(id.as_str()))
+                .and_then(|file| file.file["bufferPath"].as_str())
+                .map(std::path::PathBuf::from)
+                .ok_or("编辑文件路径已变化")?
+        };
+        let library = window.state::<local_files::LocalFiles>();
+        library.watch_open_file(window.clone(), watch_id, path)?;
+        if editor(&window).is_err() {
+            library.release_window_watches(window.label());
+            return Err("编辑器窗口已关闭".into());
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub fn workbench_editor_state(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, EditorWindows>,

@@ -1,3 +1,4 @@
+import { subscribeNativeFileChanges } from "../../lib/local-files/file-watch";
 import { invoke } from "@tauri-apps/api/core";
 import type { LocalSourceHost } from "../../lib/local-files/source-host";
 import type { BrowserDirectoryProvider } from "../../lib/local-files/browser-contract";
@@ -42,6 +43,10 @@ export function createBufferDocumentHost(initial: BufferRecord, source: LocalSou
   const host: LocalSourceHost = {
     assertActive: source.assertActive,
     read: () => lane(() => port.snapshot(value.id)),
+    watch: (_root, _node, signal, notify) => value.path
+      ? subscribeNativeFileChanges(signal, notify, watchId => invoke("workbench_buffer_watch", { id: value.id, watchId }),
+        watchId => invoke("local_files_unwatch", { watchId }))
+      : Promise.resolve(false),
     canSaveOriginal: () => true,
     saveCopy: source.saveCopy,
     write: (_root, _node, text, base) => lane(async () => {

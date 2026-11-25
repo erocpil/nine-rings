@@ -801,6 +801,11 @@ pub fn run() {
             }
         })
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(files) = window.try_state::<commands::local_files::LocalFiles>() {
+                    files.release_window_watches(window.label());
+                }
+            }
             if window.label() == "main"
                 && matches!(
                     event,
@@ -835,6 +840,8 @@ pub fn run() {
             commands::local_files::local_files_transfer,
             commands::local_files::local_files_trash,
             commands::local_files::local_files_list,
+            commands::local_files::local_files_watch,
+            commands::local_files::local_files_unwatch,
             commands::local_files::local_files_resolve_link,
             commands::local_files::local_files_read,
             commands::local_files::local_files_write,

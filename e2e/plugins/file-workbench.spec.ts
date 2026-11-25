@@ -3512,8 +3512,8 @@ test("目录大小仅手动扫描，包含隐藏项和子目录，复用缓存�
   await expect(dialog.getByRole("button", { name: "开始统计", exact: true })).toBeVisible();
 });
 
-async function setupIndependentEditor(page: Page, sources: Record<string, string> = { "alpha.c": "int alpha(void) { return 1; }\n", "beta.c": "int beta(void) { return 2; }\n" }, initial = "alpha.c", images: Record<string, string> = {}, macMenu = false, treePageSize = 1) {
-  await page.addInitScript(({ sources, initial, images, macMenu, treePageSize }) => {
+async function setupIndependentEditor(page: Page, sources: Record<string, string> = { "alpha.c": "int alpha(void) { return 1; }\n", "beta.c": "int beta(void) { return 2; }\n" }, initial = "alpha.c", images: Record<string, string> = {}, macMenu = false, treePageSize = 1, nativeWatches = false) {
+  await page.addInitScript(({ sources, initial, images, macMenu, treePageSize, nativeWatches }) => {
     if (macMenu) Object.defineProperty(navigator, "platform", { value: "MacIntel" });
     let next = 1;
     const callbacks = new Map<number, (event: unknown) => void>();
@@ -3547,6 +3547,8 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
     };
 
     const fixture = { state, sources, writes: [] as string[], relocations: [] as { revision?: string; reason?: string }[], finished: [] as unknown[], revealed: [] as string[], quit: 0, records, cancelSave: true, rejectSelection: false, rejectBufferRead: false, rejectTreeTarget: "", failedDirectory: "", additionalGrant: false, targetFiles: {} as Record<string, string>, directories: new Set<string>(), treeWrites: [] as string[], saves: [] as string[], assetReads: [] as string[], stats: [] as string[], directoryReads: [] as Array<{ node: string; offset: number }>, bufferFiles: {} as Record<string, string> };
+    const watches = new Map<string, { node: string; file: boolean }>();
+    Object.assign(fixture, { watches });
     const emit = (event: string, payload: unknown = null) => callbacks.get(handlers.get(event)!)?.({ event, id: 1, payload });
     const requestRelocation = (targetNode: string) => { state.relocation = { id: state.current, token: ++state.revision, targetNode }; emit("workbench:editor-changed"); };
     Object.assign(window, { __editorFixture: fixture, __editorEmit: emit, __editorRequestRelocation: requestRelocation, __editorClose: (quit = false) => { state.revision++; state.closing = { token: state.revision, quit }; emit("workbench:editor-changed"); } });
@@ -3556,10 +3558,21 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
       return textSnapshot(sources[node]);
     };
     (window as any).__TAURI_INTERNALS__ = {
-      metadata: { currentWindow: { label: "workbench-editor-test" } },
+      metadata: { currentWindow: { label: "workbench-editor-test" }, currentWebview: { label: "workbench-editor-test" } },
       transformCallback(callback: (event: unknown) => void) { const id = next++; callbacks.set(id, callback); return id; },
       unregisterCallback(id: number) { callbacks.delete(id); },
       async invoke(command: string, args: any) {
+        if (command === "local_files_watch" || command === "workbench_buffer_watch") {
+          if (!nativeWatches) throw new Error("原生通知不可用");
+          if (command === "workbench_buffer_watch") {
+            if (!records[args.id]?.path) throw new Error("本机文档还未保存");
+            watches.set(args.watchId, { node: records[args.id].path, file: true });
+          } else {
+            watches.set(args.watchId, { node: args.node, file: args.file });
+          }
+          return;
+        }
+        if (command === "local_files_unwatch") { watches.delete(args.watchId); return; }
         if (command === "workbench_new_document") {
           const number = Object.keys(records).length + 1, id = `buffer-${number}`;
           records[id] = { id, name: number === 1 ? "未命名" : `未命名 ${number}`, source: "", version: 1, path: null, baseSource: "", baseRevision: "", createdAt: number, bom: false, lineEnding: "lf" };
@@ -3742,7 +3755,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
         return;
       },
     };
-  }, { sources, initial, images, macMenu, treePageSize });
+  }, { sources, initial, images, macMenu, treePageSize, nativeWatches });
   await page.goto("/file-workbench.html");
 }
 
@@ -8290,4 +8303,144 @@ test("Editor 文件树的目录只读规则立即锁定已打开文档并保留�
   await menu.getByRole("menuitem", { name: "取消只读", exact: true }).click();
   await expect(source).toHaveAttribute("contenteditable", "true");
   await expect(source).toContainText("unsaved");
+});
+
+test("Workbench 原生通知只重读变化的栏，并在监听失效后重新订阅", async ({ page }) => {
+  await page.addInitScript(() => {
+    const callbacks = new Map<number, (event: unknown) => void>();
+    let sequence = 0, handler = 0;
+    const watches = new Map<string, string>();
+    const fixture = {
+      watches,
+      listed: [] as string[],
+      names: ["stable.txt"],
+      change(reset = false) {
+        const notices = [...watches].filter(([, node]) => node === "sub").map(([id]) => ({ id, reset }));
+        callbacks.get(handler)?.({ payload: notices });
+      },
+    };
+    Object.assign(window, { __nativeWatchBrowser: fixture, __TAURI_INTERNALS__: {
+      metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+      transformCallback(callback: (event: unknown) => void) { callbacks.set(++sequence, callback); return sequence; },
+      unregisterCallback(id: number) { callbacks.delete(id); },
+      async invoke(command: string, args: any) {
+        if (command === "plugin:event|listen") {
+          if (args.event === "nr:local-files-changed" && args.target.label === "main") handler = args.handler;
+          return ++sequence;
+        }
+        if (command === "local_files_roots") return [{ id: "root", name: "Root" }];
+        if (command === "local_files_display_path") return "/root";
+        if (command === "local_files_watch") { watches.set(args.watchId, args.node); return; }
+        if (command === "local_files_unwatch") { watches.delete(args.watchId); return; }
+        if (command === "local_files_list") {
+          fixture.listed.push(args.node);
+          const nodes = args.node === "sub"
+            ? fixture.names.map(name => ({ id: `sub/${name}`, name, directory: false, size: 4, modifiedMs: 1 }))
+            : [{ id: "sub", name: "sub", directory: true, size: 0, modifiedMs: 1 }];
+          return { nodes, next: null };
+        }
+        if (command === "local_files_stat") return { size: 4, modifiedMs: 1 };
+        return;
+      },
+    }});
+  });
+  await page.goto("/file-workbench.html");
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  await right.getByRole("option", { name: /sub/ }).dblclick();
+  const selected = right.getByRole("option", { name: /stable.txt/ });
+  await selected.click();
+  const watchIds = () => page.evaluate(() => [...(window as any).__nativeWatchBrowser.watches].filter(([, node]: [string, string]) => node === "sub").map(([id]: [string, string]) => id));
+  await expect.poll(watchIds).toHaveLength(1);
+  const [before] = await watchIds();
+  await expect.poll(() => page.evaluate(() => (window as any).__nativeWatchBrowser.listed.filter((node: string) => node === "sub").length)).toBeGreaterThanOrEqual(2);
+  await page.evaluate(() => {
+    const fixture = (window as any).__nativeWatchBrowser;
+    fixture.listed.length = 0;
+    fixture.names.push("outside.txt");
+    // The native host batches these. A second batch arriving while the first
+    // awaits disk must still be reflected, without broad re-enumeration.
+    fixture.change();
+    fixture.change();
+  });
+  await expect(right.getByRole("option", { name: /outside.txt/ })).toBeVisible({ timeout: 2000 });
+  await expect(selected).toHaveAttribute("aria-selected", "true");
+  await expect(left.getByRole("option", { name: /outside.txt/ })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__nativeWatchBrowser.listed)).toEqual(["sub"]);
+
+  await page.evaluate(() => {
+    const fixture = (window as any).__nativeWatchBrowser;
+    fixture.names = fixture.names.filter((name: string) => name !== "outside.txt");
+    fixture.change(true);
+  });
+  await expect(right.getByRole("option", { name: /outside.txt/ })).toHaveCount(0, { timeout: 2000 });
+  await expect.poll(watchIds, { timeout: 7000 }).toEqual([expect.not.stringMatching(before)]);
+});
+
+test("Editor 原生通知刷新展开分支并核验同大小文档，保留已有草稿", async ({ page }) => {
+  await setupIndependentEditor(page, {
+    "alpha.c": "int alpha;",
+    "beta.c": "int beta;",
+    "docs/stable.txt": "stable",
+  }, "alpha.c", {}, false, 100, true);
+  const tabs = page.getByRole("tablist", { name: "编辑文件标签" });
+  const beta = tabs.getByRole("tab", { name: /beta.c/ });
+  const content = page.locator(".cm-content:visible");
+  await beta.click();
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await replaceSource(content, "int unpublished;");
+  await tabs.getByRole("tab", { name: "alpha.c", exact: true }).click();
+  await expect(content).toHaveText("int alpha;");
+
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const docs = tree.getByRole("button", { name: "docs", exact: true });
+  await docs.click();
+  await expect(tree.getByRole("button", { name: "stable.txt", exact: true })).toBeVisible();
+  const watched = () => page.evaluate(() => [...(window as any).__editorFixture.watches.values()]);
+  await expect.poll(watched).toEqual(expect.arrayContaining([{ node: "docs", file: false }, { node: "beta.c", file: true }]));
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.directoryReads.filter((read: { node: string }) => read.node === "docs").length)).toBeGreaterThanOrEqual(2);
+  await page.evaluate(() => {
+    const fixture = (window as any).__editorFixture;
+    fixture.directoryReads.length = 0;
+    fixture.sources["docs/external.txt"] = "out";
+    fixture.sources["beta.c"] = "int disk;";
+    const notices = [...fixture.watches].filter(([, watch]: [string, { node: string }]) => ["docs", "beta.c"].includes(watch.node)).map(([id]) => ({ id, reset: false }));
+    (window as any).__editorEmit("nr:local-files-changed", notices);
+  });
+  await expect(tree.getByRole("button", { name: "external.txt", exact: true })).toBeVisible({ timeout: 2000 });
+  await expect(beta).toHaveAccessibleDescription("磁盘版本有变更", { timeout: 2000 });
+  expect(await page.evaluate(() => (window as any).__editorFixture.directoryReads)).toEqual([{ node: "docs", offset: 0 }]);
+  const dialog = page.getByRole("dialog", { name: "磁盘文件变更", exact: true });
+  await expect(dialog).toHaveCount(0);
+  await beta.click();
+  await expect(dialog).toContainText("beta.c");
+  await expect(content).toHaveText("int unpublished;");
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+  await dialog.getByRole("button", { name: "稍后处理" }).click();
+  await docs.click();
+  await expect.poll(watched).not.toContainEqual({ node: "docs", file: false });
+});
+
+test("Editor 原生通知可核验首次保存的单独授权文件", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "int alpha;" }, "alpha.c", {}, false, 100, true);
+  await page.getByRole("button", { name: "新建文件", exact: true }).click();
+  const editor = page.locator(".cm-content:visible");
+  await replaceSource(editor, "single file");
+  await page.evaluate(() => { (window as any).__editorFixture.cancelSave = false; });
+  await page.keyboard.press("ControlOrMeta+s");
+  const saved = page.getByRole("tab", { name: "saved.txt", exact: true });
+  await expect(saved).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => page.evaluate(() => [...(window as any).__editorFixture.watches.values()])).toContainEqual({ node: "/chosen/saved.txt", file: true });
+  await page.evaluate(() => {
+    const fixture = (window as any).__editorFixture;
+    fixture.bufferFiles["/chosen/saved.txt"] = "outside edit";
+    const notices = [...fixture.watches].filter(([, watch]: [string, { node: string }]) => watch.node === "/chosen/saved.txt").map(([id]) => ({ id, reset: false }));
+    (window as any).__editorEmit("nr:local-files-changed", notices);
+  });
+  const dialog = page.getByRole("dialog", { name: "磁盘文件变更", exact: true });
+  await expect(dialog).toBeVisible({ timeout: 2000 });
+  await expect(editor).toHaveText("single file");
+  await dialog.getByRole("button", { name: "载入磁盘版本", exact: true }).click();
+  await expect(editor).toHaveText("outside edit");
 });

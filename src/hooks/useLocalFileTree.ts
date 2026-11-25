@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import { FILE_WATCH_SAFETY_MS, observeFileChanges } from "../lib/local-files/file-watch";
 import { localFileService, type FileRoot } from "../lib/local-files/service";
 import { appendLocalFileNodes, isLocalFileDirectoryVisible, localFileListKey, sameLocalFilePage, visibleLocalFileDirectories, type ListedFilePage, type LocalFileListOptions } from "../lib/local-files/tree";
 
@@ -20,7 +21,7 @@ export function useLocalFileTree({ active, ready, roots, expanded, pages, option
       throw new DOMException("目录显示条件已变化", "AbortError");
     return { ...page, listingKey: localFileListKey(requestedOptions) };
   }, []);
-  const reload = useCallback(async (background = false, includeSnapshots = false) => {
+  const reload = useCallback(async (background = false, includeSnapshots = false, changed?: ReadonlySet<string>) => {
     const snapshot = latest.current;
     const rootIds = new Set(snapshot.roots.map(root => root.id));
     const keys = visibleLocalFileDirectories(snapshot.expanded, snapshot.pages, rootIds, snapshot.options.showHidden);
@@ -31,6 +32,7 @@ export function useLocalFileTree({ active, ready, roots, expanded, pages, option
     const observedPages = { ...snapshot.pages };
     let manualError: string | undefined;
     for (const key of keys) {
+      if (changed && !changed.has(key)) continue;
       if (!alive.current || latest.current.options !== snapshot.options) return;
       if (background && (!latest.current.active || document.visibilityState === "hidden" || !document.hasFocus() || latest.current.busy)) break;
       if (key !== latest.current.extraDirectory && !isLocalFileDirectoryVisible(key, latest.current.expanded, observedPages, rootIds, snapshot.options.showHidden)) continue;
@@ -70,20 +72,91 @@ export function useLocalFileTree({ active, ready, roots, expanded, pages, option
     });
     if (manualError) throw new Error(`部分目录刷新失败：${manualError}`);
   }, [onError, readPage, setPages]);
+  const watches = useRef(new Map<string, ReturnType<typeof observeFileChanges>>());
+  const invalidate = useRef<(key: string) => void>(() => {});
   useEffect(() => {
     if (!active || !ready) return;
-    let disposed = false, running = false;
-    const refresh = async (includeSnapshots = false) => {
-      if (disposed || running || document.visibilityState === "hidden" || !document.hasFocus() || latest.current.busy) return;
+    const pending = new Set<string>();
+    let disposed = false, running = false, all = true, includeSnapshots = true;
+    let timer: number | undefined;
+    let lastSafety = Date.now();
+    const foreground = () => document.visibilityState !== "hidden" && document.hasFocus();
+    const refresh = async () => {
+      timer = undefined;
+      if (disposed || !foreground() || (!all && !pending.size)) return;
+      if (latest.current.busy) { schedule(500); return; }
+      const keys = all ? undefined : new Set(pending);
+      const snapshots = includeSnapshots;
+      all = false;
+      includeSnapshots = false;
+      pending.clear();
       running = true;
-      try { await reload(true, includeSnapshots); } finally { running = false; }
+      try { await reload(true, snapshots, keys); }
+      finally {
+        running = false;
+        if (all || pending.size) schedule();
+      }
     };
-    void refresh(true);
-    const timer = window.setInterval(() => void refresh(), 5000);
-    const focus = () => { void refresh(); };
-    window.addEventListener("focus", focus);
-    document.addEventListener("visibilitychange", focus);
-    return () => { disposed = true; window.clearInterval(timer); window.removeEventListener("focus", focus); document.removeEventListener("visibilitychange", focus); };
-  }, [active, ready, options, reload, busy]);
+    const schedule = (delay = 0) => {
+      if (disposed || running || timer !== undefined || !foreground()) return;
+      timer = window.setTimeout(() => { void refresh(); }, delay);
+    };
+    invalidate.current = key => { pending.add(key); schedule(20); };
+    const current = watches.current;
+    const resume = () => {
+      if (!foreground()) return;
+      for (const watch of current.values()) watch.ensure();
+      all = true;
+      schedule();
+    };
+    const poll = window.setInterval(() => {
+      if (!foreground()) return;
+      for (const [key, watch] of current) {
+        watch.ensure();
+        if (!watch.active) pending.add(key);
+      }
+      if (Date.now() - lastSafety >= FILE_WATCH_SAFETY_MS) {
+        lastSafety = Date.now();
+        all = true;
+      }
+      schedule();
+    }, 5000);
+    schedule();
+    window.addEventListener("focus", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      window.clearInterval(poll);
+      window.removeEventListener("focus", resume);
+      document.removeEventListener("visibilitychange", resume);
+      for (const watch of current.values()) watch.stop();
+      current.clear();
+    };
+  }, [active, ready, options, reload]);
+
+  useEffect(() => {
+    if (!active || !ready) return;
+    const keys = new Set(visibleLocalFileDirectories(expanded, pages, new Set(roots.map(root => root.id)), options.showHidden));
+    if (extraDirectory) keys.add(extraDirectory);
+    const current = watches.current;
+    for (const [key, watch] of current) {
+      if (keys.has(key)) continue;
+      watch.stop();
+      current.delete(key);
+    }
+    for (const key of keys) {
+      if (current.has(key)) continue;
+      const at = key.indexOf(":");
+      const rootId = key.slice(0, at), node = key.slice(at + 1);
+      if (!localFileService.supportsDirectoryChanges(rootId)) continue;
+      const watch = observeFileChanges(
+        (signal, notify) => localFileService.watch(rootId, node, false, signal, notify),
+        () => invalidate.current(key),
+      );
+      current.set(key, watch);
+      watch.ensure();
+    }
+  });
   return { readPage, reload };
 }
