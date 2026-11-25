@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-11-25",
     title: "File Workbench 外观设置与文件树导航",
     changes: [
+      "File Workbench Editor 用 Command/Ctrl+Shift+T 恢复最近关闭的标签，重启后也可使用。",
       "Editor 状态栏持续显示待处理的磁盘变更，可打开单文件弹层或批量清单。",
       "引用、表格、列表、公式等结构化块可直接复制为 Markdown。复制按钮沿用代码块尺寸和反馈。",
       "Editor 关闭多个未保存文件前显示清单，可批量保留草稿或保存可直接保存的文件。",

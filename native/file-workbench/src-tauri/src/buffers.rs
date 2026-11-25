@@ -166,12 +166,15 @@ impl BufferDocuments {
         Ok(values)
     }
     pub fn get(&self, id: &str) -> Result<BufferRecord, String> {
-        self.records
+        self.find(id)?.ok_or("未保存文档不存在".into())
+    }
+    pub fn find(&self, id: &str) -> Result<Option<BufferRecord>, String> {
+        Ok(self
+            .records
             .lock()
             .map_err(|_| "未保存文档不可用")?
             .get(id)
-            .cloned()
-            .ok_or("未保存文档不存在".into())
+            .cloned())
     }
     fn persist(&self, value: &BufferRecord) -> Result<(), String> {
         validate(value)?;
@@ -312,14 +315,21 @@ impl BufferDocuments {
         Ok(())
     }
     pub fn close(&self, id: &str) -> Result<(), String> {
+        self.close_inner(id, false)
+    }
+    pub fn retain_for_reopen(&self, id: &str) -> Result<(), String> {
+        self.close_inner(id, true)
+    }
+    fn close_inner(&self, id: &str, keep: bool) -> Result<(), String> {
         let busy = self.saving.lock().map_err(|_| "保存状态不可用")?;
         if busy.contains(id) {
             return Err("文件正在保存，不能关闭文档".into());
         }
         let mut records = self.records.lock().map_err(|_| "未保存文档不可用")?;
-        if records
-            .get(id)
-            .is_some_and(|value| value.path.is_some() && value.source == value.base_source)
+        if !keep
+            && records
+                .get(id)
+                .is_some_and(|value| value.path.is_some() && value.source == value.base_source)
         {
             fs::remove_file(self.directory.join(format!("{id}.json")))
                 .map_err(|error| error.to_string())?;
@@ -592,6 +602,11 @@ mod tests {
         store
             .checkpoint(&first.id, edited.version, "saved".into(), None)
             .unwrap();
+        store.retain_for_reopen(&first.id).unwrap();
+        assert_eq!(
+            fixture.store().get(&first.id).unwrap().path,
+            Some(path.clone())
+        );
         store.close(&first.id).unwrap();
         assert!(fixture.store().list().unwrap().is_empty());
         assert_eq!(fs::read_to_string(&path).unwrap(), "saved");
@@ -714,6 +729,9 @@ pub async fn workbench_reopen_drafts(window: tauri::WebviewWindow) -> Result<usi
         let documents = app.state::<BufferDocuments>().list()?;
         let mut opened = 0;
         for document in documents {
+            if document.path.is_some() && document.source == document.base_source {
+                continue;
+            }
             let file = document.session();
             if files.iter().any(|open| open.id == file.id) {
                 continue;

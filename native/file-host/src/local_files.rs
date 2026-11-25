@@ -323,11 +323,26 @@ fn is_link(meta: &fs::Metadata) -> bool {
     }
 }
 fn checked_path(root: &Path, node: &str) -> Result<PathBuf, String> {
-    if !root.is_dir()
-        || is_link(&fs::symlink_metadata(root).map_err(|e| e.to_string())?)
-        || fs::canonicalize(root).map_err(|e| e.to_string())? != root
-    {
-        return Err("授权目录已变化，请重新选择".into());
+    use std::io::ErrorKind;
+    checked_path_io(root, node).map_err(|error| {
+        // Preserve the general file API's message for an unavailable grant.
+        if matches!(
+            error.kind(),
+            ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied
+        ) && !root.is_dir()
+        {
+            "授权目录已变化，请重新选择".into()
+        } else {
+            error.to_string()
+        }
+    })
+}
+
+fn checked_path_io(root: &Path, node: &str) -> std::io::Result<PathBuf> {
+    use std::io::{Error, ErrorKind::InvalidInput};
+    let root_meta = fs::symlink_metadata(root)?;
+    if !root_meta.is_dir() || is_link(&root_meta) || fs::canonicalize(root)? != root {
+        return Err(Error::new(InvalidInput, "授权目录已变化，请重新选择"));
     }
     if node.contains(['\\', ':', '\0'])
         || (!node.is_empty()
@@ -335,26 +350,25 @@ fn checked_path(root: &Path, node: &str) -> Result<PathBuf, String> {
                 .split('/')
                 .any(|part| part.is_empty() || part == "." || part == ".."))
     {
-        return Err("无效的文件节点".into());
+        return Err(Error::new(InvalidInput, "无效的文件节点"));
     }
     let mut path = root.to_path_buf();
     for part in Path::new(node).components() {
         if !matches!(part, Component::Normal(_)) {
-            return Err("无效的文件节点".into());
+            return Err(Error::new(InvalidInput, "无效的文件节点"));
         }
         path.push(part);
-        if is_link(&fs::symlink_metadata(&path).map_err(|e| e.to_string())?) {
-            return Err("不读取符号链接".into());
+        if is_link(&fs::symlink_metadata(&path)?) {
+            return Err(Error::new(InvalidInput, "不读取符号链接"));
         }
     }
-    let resolved = fs::canonicalize(path).map_err(|e| e.to_string())?;
+    let resolved = fs::canonicalize(path)?;
     if !resolved.starts_with(root) {
-        return Err("文件超出授权目录".into());
+        return Err(Error::new(InvalidInput, "文件超出授权目录"));
     }
     Ok(resolved)
 }
-// Resolve one link entry. Every resolved component must stay in this grant
-// and be an actual directory or file. UI opens the returned ordinary node.
+
 fn resolve_file_link(root: &Path, node: &str) -> Result<(String, fs::Metadata), FileLink> {
     let path = Path::new(node);
     let parent = path
@@ -487,6 +501,20 @@ impl LocalFiles {
         &self,
         path: &Path,
     ) -> Result<Option<(String, String)>, String> {
+        self.document_origin(path, false)
+    }
+
+    /// Reopening a closed tab can skip a missing or revoked target, but must
+    /// retain the history entry when an authorized target has a transient I/O error.
+    pub fn reopen_document_origin(&self, path: &Path) -> Result<Option<(String, String)>, String> {
+        self.document_origin(path, true)
+    }
+
+    fn document_origin(
+        &self,
+        path: &Path,
+        report_io: bool,
+    ) -> Result<Option<(String, String)>, String> {
         let roots = self.roots.lock().map_err(|_| "目录状态不可用")?.clone();
         let mut candidates: Vec<_> = roots
             .iter()
@@ -508,12 +536,32 @@ impl LocalFiles {
                 .cmp(&a.components().count())
                 .then_with(|| a_id.cmp(b_id))
         });
-        Ok(candidates.into_iter().find_map(|(root, id, node)| {
-            checked_path(root, &node)
-                .ok()
-                .filter(|resolved| resolved == path && resolved.is_file())
-                .map(|_| (id.clone(), node))
-        }))
+        let mut failure = None;
+        for (root, id, node) in candidates {
+            match checked_path_io(root, &node).and_then(|resolved| {
+                if resolved == path {
+                    fs::metadata(&resolved).map(|meta| meta.is_file())
+                } else {
+                    Ok(false)
+                }
+            }) {
+                Ok(true) => return Ok(Some((id.clone(), node))),
+                Ok(false) => {}
+                Err(error)
+                    if report_io
+                        && !matches!(
+                            error.kind(),
+                            std::io::ErrorKind::NotFound
+                                | std::io::ErrorKind::NotADirectory
+                                | std::io::ErrorKind::InvalidInput
+                        ) =>
+                {
+                    failure.get_or_insert(error);
+                }
+                Err(_) => {}
+            }
+        }
+        failure.map_or(Ok(None), |error| Err(error.to_string()))
     }
 
     pub fn release_window_watches(&self, window: &str) {
@@ -2876,6 +2924,27 @@ mod tests {
             library.authorized_document_origin(&outside_note).unwrap(),
             None
         );
+    }
+    #[test]
+    fn reopening_disk_tabs_rechecks_the_file_and_current_grant() {
+        let area = TransferFixture::new();
+        let library = LocalFiles::load(&area.0);
+        let target = area.0.join("reopen.c");
+        fs::write(&target, "int reopening;").unwrap();
+        library
+            .roots
+            .lock()
+            .unwrap()
+            .insert("root".into(), area.0.clone());
+        assert_eq!(
+            library.reopen_document_origin(&target).unwrap(),
+            Some(("root".into(), "reopen.c".into()))
+        );
+        fs::remove_file(&target).unwrap();
+        assert_eq!(library.reopen_document_origin(&target).unwrap(), None);
+        fs::write(&target, "int restored;").unwrap();
+        library.revoke_root("root").unwrap();
+        assert_eq!(library.reopen_document_origin(&target).unwrap(), None);
     }
 
     #[test]

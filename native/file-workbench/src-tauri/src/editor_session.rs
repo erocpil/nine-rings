@@ -17,9 +17,23 @@ pub struct Snapshot {
     pub version: u8,
     pub files: Vec<EditorFile>,
     pub current: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recently_closed: Vec<ClosedTab>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relocation: Option<Relocation>,
 }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClosedDocument {
+    Disk(PathBuf),
+    Buffer(String),
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClosedTab {
+    pub document: ClosedDocument,
+    pub position: usize,
+}
+pub const CLOSED_TAB_LIMIT: usize = 20;
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Relocation {
@@ -72,7 +86,7 @@ impl EditorSessionStore {
             restoring: AtomicBool::new(false),
         }
     }
-    const MAX_BYTES: usize = 512 * 1024;
+    const MAX_BYTES: usize = 768 * 1024;
 
     fn read_snapshot(path: &Path) -> io::Result<Result<Option<Snapshot>, String>> {
         match fs::symlink_metadata(path) {
@@ -139,6 +153,25 @@ impl EditorSessionStore {
             {
                 return Err("编辑器标签身份无效".into());
             }
+        }
+        if value.recently_closed.len() > CLOSED_TAB_LIMIT
+            || value.recently_closed.iter().any(|entry| {
+                entry.position >= 32
+                    || match &entry.document {
+                        ClosedDocument::Disk(path) => {
+                            !path.is_absolute() || path.as_os_str().len() > 8192
+                        }
+                        ClosedDocument::Buffer(id) => {
+                            !id.starts_with("buffer-")
+                                || id.len() > 100
+                                || !id
+                                    .bytes()
+                                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                        }
+                    }
+            })
+        {
+            return Err("最近关闭的标签记录无效".into());
         }
         if let Some(relocation) = &value.relocation {
             let source = value
@@ -245,6 +278,20 @@ impl EditorSessionStore {
         }
         self.commit(files, current, None)
     }
+    pub fn save_history(
+        &self,
+        files: &[EditorFile],
+        current: Option<&str>,
+        recently_closed: Vec<ClosedTab>,
+    ) -> Result<(), String> {
+        self.commit_with_history(files, current, None, Some(recently_closed))
+    }
+    pub fn closed_tabs(&self) -> Result<Vec<ClosedTab>, String> {
+        Ok(self
+            .read()?
+            .map(|value| value.recently_closed)
+            .unwrap_or_default())
+    }
     // Bootstrap must write the initial (including empty) manifest even while
     // partial UI publications are intentionally excluded from persistence.
     pub fn initialize(&self, files: &[EditorFile], current: Option<&str>) -> Result<(), String> {
@@ -256,6 +303,16 @@ impl EditorSessionStore {
         current: Option<&str>,
         relocation: Option<Relocation>,
     ) -> Result<(), String> {
+        self.commit_with_history(files, current, relocation, None)
+    }
+    fn commit_with_history(
+        &self,
+        files: &[EditorFile],
+        current: Option<&str>,
+        relocation: Option<Relocation>,
+        recently_closed: Option<Vec<ClosedTab>>,
+    ) -> Result<(), String> {
+        let mut state = self.snapshot.lock().map_err(|_| "编辑器标签存储不可用")?;
         let mut retained = files.to_vec();
         for file in &mut retained {
             if let Some(value) = file.file.as_object_mut() {
@@ -267,17 +324,26 @@ impl EditorSessionStore {
             version: 1,
             files: retained,
             current: current.map(str::to_owned),
+            recently_closed: recently_closed.unwrap_or_else(|| {
+                state
+                    .as_ref()
+                    .map(|saved| saved.recently_closed.clone())
+                    .unwrap_or_default()
+            }),
             relocation,
         };
-        self.commit_value(value)
+        self.write_snapshot(&mut state, value)
     }
-    fn commit_value(&self, value: Snapshot) -> Result<(), String> {
-        Self::validate(&value)?;
+    pub(super) fn commit_value(&self, value: Snapshot) -> Result<(), String> {
         let mut state = self.snapshot.lock().map_err(|_| "编辑器标签存储不可用")?;
+        self.write_snapshot(&mut state, value)
+    }
+    fn write_snapshot(&self, state: &mut Option<Snapshot>, value: Snapshot) -> Result<(), String> {
+        Self::validate(&value)?;
         if let Some(path) = &self.path {
             let bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
             if bytes.len() > Self::MAX_BYTES {
-                return Err("编辑器标签记录超过 512 KiB".into());
+                return Err("编辑器标签记录超过 768 KiB".into());
             }
             let temp = path.with_extension("tmp");
             let mut output = fs::File::create(&temp).map_err(|e| e.to_string())?;
@@ -438,6 +504,36 @@ mod tests {
         assert_eq!(restored.files[0].id, files[0].id);
         assert_eq!(restored.current, Some(files[0].id.clone()));
         assert!(restored.files[0].file["location"].is_null());
+    }
+    #[test]
+    fn closed_history_survives_restart_and_ordinary_manifest_updates() {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        let a = file("a.c");
+        store.save(std::slice::from_ref(&a), Some(&a.id)).unwrap();
+        assert!(fixture.store().closed_tabs().unwrap().is_empty());
+        let closed = vec![ClosedTab {
+            document: ClosedDocument::Disk((&a.id).into()),
+            position: 0,
+        }];
+        store.save_history(&[], None, closed.clone()).unwrap();
+        let restarted = fixture.store();
+        assert!(restarted.read().unwrap().unwrap().files.is_empty());
+        assert_eq!(restarted.closed_tabs().unwrap(), closed);
+        restarted.save(&[], None).unwrap();
+        assert_eq!(fixture.store().closed_tabs().unwrap(), closed);
+        fs::create_dir(fixture.0.join("session.tmp")).unwrap();
+        assert!(restarted
+            .save_history(std::slice::from_ref(&a), Some(&a.id), Vec::new())
+            .is_err());
+        assert_eq!(fixture.store().closed_tabs().unwrap(), closed);
+        assert!(fixture.store().read().unwrap().unwrap().files.is_empty());
+        fs::remove_dir(fixture.0.join("session.tmp")).unwrap();
+        restarted
+            .save_history(std::slice::from_ref(&a), Some(&a.id), Vec::new())
+            .unwrap();
+        assert!(fixture.store().closed_tabs().unwrap().is_empty());
+        assert_eq!(fixture.store().read().unwrap().unwrap().current, Some(a.id));
     }
     #[test]
     fn explicit_close_and_empty_session_persist_and_do_not_trigger_legacy_migration() {

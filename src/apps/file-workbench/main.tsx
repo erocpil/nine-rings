@@ -32,6 +32,7 @@ import { isTauriRuntime } from "../../lib/runtime";
 import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest } from "./native-lifecycle";
 import { createWorkbenchHost } from "./host";
 import { useEditorCommandShortcuts } from "../../hooks/useEditorCommandShortcuts";
+import { useReopenClosedTab } from "./useReopenClosedTab";
 import { scopeEditorDisplayStorage } from "../../lib/local-files/editor-display-storage";
 import { BLOCK_DISPLAY_STORAGE_KEYS } from "../../lib/block-display-settings";
 import { DOCUMENT_WORKSPACE_STORAGE_KEYS } from "../../lib/document-workspace-layout";
@@ -157,6 +158,7 @@ function Workbench() {
   nativeHint = setQuitHint;
   const [nativeNotice, setNativeNotice] = useState("");
   useEditorCommandShortcuts(cause => setNativeNotice(String(cause)));
+  useReopenClosedTab(() => false, cause => setNativeNotice(String(cause)));
   nativeError = cause => setNativeNotice(`桌面窗口操作失败：${String(cause)}`);
   nativeClose = confirm => {
     try { host.operations.assertIdle(); } catch (cause) { setNativeNotice(String(cause)); return; }

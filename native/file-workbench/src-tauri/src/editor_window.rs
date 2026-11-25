@@ -1,4 +1,5 @@
 pub mod relocation;
+use super::editor_session::{ClosedDocument, ClosedTab, EditorSessionStore, CLOSED_TAB_LIMIT};
 use nine_rings_file_host::{local_files, window_access::FileWindowAccess};
 use relocation::{PendingRelocation, RelocationRequest};
 use serde::{Deserialize, Serialize};
@@ -275,6 +276,7 @@ pub fn workbench_editor_presence(window: tauri::WebviewWindow) -> Result<Value, 
     Ok(json!({ "present": self::window(window.app_handle()).is_some(), "revision": revision }))
 }
 pub fn changed(app: &tauri::AppHandle) {
+    super::view_menu::refresh_reopen(app);
     if let Some(window) = window(app) {
         let _ = window.emit("workbench:editor-changed", ());
     }
@@ -544,10 +546,160 @@ pub fn publish_file(app: &tauri::AppHandle, file: EditorFile, protect: bool) -> 
     }
     publish_restored_file(app, file, protect, EditorOpenOrigin::External).map(|_| ())
 }
+
+fn update_closed_tabs(
+    mut history: Vec<ClosedTab>,
+    document: ClosedDocument,
+    position: usize,
+    retain: bool,
+) -> (Vec<ClosedTab>, Option<ClosedDocument>) {
+    history.retain(|entry| entry.document != document);
+    if retain {
+        history.push(ClosedTab { document, position });
+    }
+    let evicted = (history.len() > CLOSED_TAB_LIMIT).then(|| history.remove(0).document);
+    (history, evicted)
+}
+
+fn remaining_closed_tabs(
+    history: &[ClosedTab],
+    entry: &ClosedTab,
+) -> Result<Vec<ClosedTab>, String> {
+    let (latest, remaining) = history.split_last().ok_or("没有可恢复的标签")?;
+    if latest != entry {
+        return Err("最近关闭的标签已变化，请重试".into());
+    }
+    Ok(remaining.to_vec())
+}
+
+fn resolve_closed_tab(
+    app: &tauri::AppHandle,
+    entry: &ClosedTab,
+) -> Result<Option<(EditorFile, bool)>, String> {
+    match &entry.document {
+        ClosedDocument::Disk(path) => {
+            let library = app.state::<local_files::LocalFiles>();
+            let Some((root, node)) = library.reopen_document_origin(path)? else {
+                return Ok(None);
+            };
+            let main = app.get_webview_window("main").ok_or("文件浏览窗口不可用")?;
+            let file = disk_editor_file(main, app, root, node, None)?;
+            // Resolve under the current grant again before publishing the session.
+            Ok((Path::new(&file.id) == path).then_some((file, true)))
+        }
+        ClosedDocument::Buffer(id) => {
+            let documents = app.state::<super::buffers::BufferDocuments>();
+            let Some(record) = documents.find(id)? else {
+                return Ok(None);
+            };
+            if let Some(path) = &record.path {
+                let valid = std::fs::symlink_metadata(path).and_then(|meta| {
+                    if !meta.is_file() {
+                        return Ok(false);
+                    }
+                    std::fs::canonicalize(path).map(|resolved| resolved == *path)
+                });
+                match valid {
+                    Ok(true) => {}
+                    Ok(false) => return Ok(None),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                        ) =>
+                    {
+                        return Ok(None)
+                    }
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+            Ok(Some((record.session(), record.path.is_some())))
+        }
+    }
+}
+
+fn reopen_closed_tab(app: &tauri::AppHandle) -> Result<Vec<String>, String> {
+    let owner = app.state::<EditorWindows>();
+    let _restore = owner
+        .4
+        .try_lock()
+        .map_err(|_| "编辑器正在打开或恢复标签，请稍后重试")?;
+    let store = app.state::<EditorSessionStore>();
+    if store.restoring.load(Ordering::SeqCst) {
+        return Err("编辑器正在恢复标签，请稍后重试".into());
+    }
+    if store.closed_tabs()?.is_empty() {
+        return Ok(Vec::new());
+    }
+    if window(app).is_none() {
+        restore_locked(app)?;
+    }
+    let mut skipped = Vec::new();
+    let result = (|| loop {
+        {
+            let state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
+            if state.closing.is_some() || state.relocation.is_some() {
+                return Err("编辑器正在确认关闭或移动文件，请稍后重试".into());
+            }
+        }
+        let Some(entry) = store.closed_tabs()?.pop() else {
+            return Ok(());
+        };
+        if let Some((file, protect)) = resolve_closed_tab(app, &entry)? {
+            publish_restored_file(app, file, protect, EditorOpenOrigin::Reopen(&entry))?;
+            return Ok(());
+        }
+        let state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
+        let mut snapshot = store.read()?.ok_or("没有可恢复的标签")?;
+        if state.closing.is_some() || state.relocation.is_some() {
+            return Err("编辑器正在确认关闭或移动文件，请稍后重试".into());
+        }
+        snapshot.recently_closed = remaining_closed_tabs(&snapshot.recently_closed, &entry)?;
+        store.commit_value(snapshot)?;
+        let label = match entry.document {
+            ClosedDocument::Disk(path) => path.display().to_string(),
+            ClosedDocument::Buffer(id) => id,
+        };
+        skipped.push(format!("{label}（文件或草稿不存在，或访问授权已失效）"));
+    })();
+    super::view_menu::refresh_reopen(app);
+    match result {
+        Ok(()) => Ok(skipped),
+        Err(error) if skipped.is_empty() => Err(error),
+        Err(error) => Err(format!("{error}\n已跳过：\n{}", skipped.join("\n"))),
+    }
+}
+
+#[tauri::command]
+pub async fn workbench_editor_reopen_closed_tab(
+    window: tauri::WebviewWindow,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        editor(&window)?;
+    }
+    let app = window.app_handle().clone();
+    let reopened = tauri::async_runtime::spawn_blocking(move || reopen_closed_tab(&app))
+        .await
+        .map_err(|error| error.to_string())??;
+    if !reopened.is_empty() {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+        let target = self::window(window.app_handle()).unwrap_or(window);
+        target
+            .dialog()
+            .message(format!("已跳过以下标签：\n{}", reopened.join("\n")))
+            .title("File Workbench · 恢复关闭的标签")
+            .kind(MessageDialogKind::Warning)
+            .parent(&target)
+            .show(|_| {});
+    }
+    Ok(())
+}
+
 enum EditorOpenOrigin<'a> {
     External,
     Link(&'a str),
     Tree(&'a str, Option<&'a TreeTabReplacement>),
+    Reopen(&'a ClosedTab),
 }
 fn publish_restored_file(
     app: &tauri::AppHandle,
@@ -557,6 +709,7 @@ fn publish_restored_file(
 ) -> Result<String, String> {
     let owner = app.state::<EditorWindows>();
     let _creation = owner.1.lock().map_err(|_| "编辑器创建状态不可用")?;
+    let reopening = matches!(origin, EditorOpenOrigin::Reopen(_));
     // A document first saved from a buffer keeps its identity and undo history.
     // Reopening its disk path must activate that same session, never a second writer.
     if file.file["bufferId"].is_null() {
@@ -574,6 +727,20 @@ fn publish_restored_file(
             file = existing.clone();
             file.file["location"] = location;
             file.file["headingFragment"] = heading_fragment;
+        }
+    }
+    if reopening {
+        if app.state::<super::buffers::BufferDocuments>().is_saving()? {
+            return Err("文件正在保存，请稍后恢复关闭的标签".into());
+        }
+        if let Some(path) = file.file["bufferPath"].as_str() {
+            let state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
+            if let Some(existing) = state.files.iter().find(|item| {
+                let existing_path = item.file["bufferPath"].as_str().unwrap_or(&item.id);
+                existing_path == path
+            }) {
+                file = existing.clone();
+            }
         }
     }
     // The creation mutex serializes publication while WebView construction runs off the UI thread.
@@ -626,6 +793,8 @@ fn publish_restored_file(
         std::path::Path::new(file.file["bufferPath"].as_str().unwrap_or(&file.id)).to_owned();
     let new_path = protect && access.protect_editor_path(&label, &protected_path)?;
     let opened_id = file.id.clone();
+    let store = app.state::<EditorSessionStore>();
+    let mut previous_snapshot = None;
     let opened = (|| {
         let mut state = state.0.lock().map_err(|_| "编辑器状态不可用")?;
         if let EditorOpenOrigin::Link(id) = origin {
@@ -644,6 +813,21 @@ fn publish_restored_file(
                 };
                 publish_session_removal(window, &mut state, next, &replace.id, removal)?;
             }
+            return Ok(());
+        }
+        if let EditorOpenOrigin::Reopen(entry) = origin {
+            if state.relocation.is_some() {
+                return Err("文件正在移动，请稍后恢复关闭的标签".into());
+            }
+            let snapshot = store.read()?.ok_or("没有可恢复的标签")?;
+            let history = remaining_closed_tabs(&snapshot.recently_closed, entry)?;
+            let position = entry.position.min(next.files.len());
+            next.open_at(file, position)?;
+            store.save_history(&next.files, next.current.as_deref(), history)?;
+            if existing.is_none() {
+                previous_snapshot = Some(snapshot);
+            }
+            *state = next;
             return Ok(());
         }
         if matches!(origin, EditorOpenOrigin::Tree(_, None)) {
@@ -686,6 +870,11 @@ fn publish_restored_file(
                 state.0.lock().map_err(|_| "编辑器状态不可用")?.clear();
                 *state.2.lock().map_err(|_| "编辑器窗口状态不可用")? = None;
                 publish_presence(app);
+                if let Some(snapshot) = previous_snapshot {
+                    store
+                        .commit_value(snapshot)
+                        .map_err(|rollback| format!("{error}；标签记录回滚失败：{rollback}"))?;
+                }
                 return Err(error.to_string());
             }
         }
@@ -693,7 +882,7 @@ fn publish_restored_file(
     grant.0 = None;
     publish_presence(app);
     changed(app);
-    if matches!(origin, EditorOpenOrigin::External) {
+    if reopening || matches!(origin, EditorOpenOrigin::External) {
         target.unminimize().map_err(|e| e.to_string())?;
         target.show().map_err(|e| e.to_string())?;
         target.set_focus().map_err(|e| e.to_string())?;
@@ -887,33 +1076,57 @@ fn publish_session_removal(
     id: &str,
     removal: BufferRemoval,
 ) -> Result<(), String> {
-    let file = value
+    let position = value
         .files
         .iter()
-        .find(|item| item.id == id)
+        .position(|item| item.id == id)
         .ok_or("文件会话已关闭")?;
+    let file = &value.files[position];
     let buffer = file.file["bufferId"].as_str();
     let path = file.file["bufferPath"].as_str();
     if removal == BufferRemoval::DiscardUntitled && (buffer.is_none() || path.is_some()) {
         return Err("只有尚未保存的未命名文档可以丢弃".into());
     }
     let protected = path.unwrap_or(id).to_owned();
-    next.persist(window.app_handle())?;
+    let document = match buffer {
+        Some(id) => ClosedDocument::Buffer(id.to_owned()),
+        None => ClosedDocument::Disk(Path::new(id).to_owned()),
+    };
+    let store = window.state::<EditorSessionStore>();
+    let previous = store.read()?.ok_or("编辑器会话尚未保存")?;
+    let (history, evicted) = update_closed_tabs(
+        previous.recently_closed.clone(),
+        document,
+        position,
+        removal == BufferRemoval::Close,
+    );
+    let documents = window.state::<super::buffers::BufferDocuments>();
     if let Some(buffer) = buffer {
-        let documents = window.state::<super::buffers::BufferDocuments>();
-        let result = match removal {
-            BufferRemoval::Close => documents.close(buffer),
+        if removal == BufferRemoval::Close {
+            documents.retain_for_reopen(buffer)?;
+        }
+    }
+    store.save_history(&next.files, next.current.as_deref(), history)?;
+    if let Some(buffer) = buffer {
+        let discarded = match removal {
+            BufferRemoval::Close => Ok(()),
             BufferRemoval::DiscardDraft => documents.discard(buffer),
             BufferRemoval::DiscardUntitled => documents.discard_untitled(buffer),
         };
-        if let Err(error) = result {
-            value
-                .persist(window.app_handle())
+        if let Err(error) = discarded {
+            store
+                .commit_value(previous)
                 .map_err(|rollback| format!("{error}；标签记录回滚失败：{rollback}"))?;
             return Err(error);
         }
     }
     *value = next;
+    if let Some(ClosedDocument::Buffer(id)) = evicted {
+        if !value.files.iter().any(|file| file.file["bufferId"] == id) {
+            // Only clean disk-bound records are reclaimed. Drafts remain in recovery.
+            let _ = documents.close(&id);
+        }
+    }
     window
         .state::<FileWindowAccess>()
         .release_editor_path(window.label(), std::path::Path::new(&protected));
@@ -1068,6 +1281,7 @@ fn restore_locked(app: &tauri::AppHandle) -> Result<(), String> {
                 version: 1,
                 files,
                 current,
+                recently_closed: Vec::new(),
                 relocation: None,
             }
         }
@@ -1191,6 +1405,58 @@ pub fn destroyed(app: &tauri::AppHandle, label: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn closed_tabs_are_bounded_and_consumed_in_close_order() {
+        let mut history = Vec::new();
+        for index in 0..=CLOSED_TAB_LIMIT {
+            let (next, evicted) = update_closed_tabs(
+                history,
+                ClosedDocument::Buffer(format!("buffer-{index}")),
+                1,
+                true,
+            );
+            if index == CLOSED_TAB_LIMIT {
+                assert_eq!(evicted, Some(ClosedDocument::Buffer("buffer-0".into())));
+            }
+            history = next;
+        }
+        assert_eq!(history.len(), CLOSED_TAB_LIMIT);
+        let latest = history.last().unwrap().clone();
+        assert!(remaining_closed_tabs(&history, &history[0]).is_err());
+        assert_eq!(
+            remaining_closed_tabs(&history, &latest).unwrap().len(),
+            CLOSED_TAB_LIMIT - 1
+        );
+        let (deduplicated, _) = update_closed_tabs(history, latest.document.clone(), 3, true);
+        assert_eq!(deduplicated.len(), CLOSED_TAB_LIMIT);
+        assert_eq!(deduplicated.last().unwrap().position, 3);
+        let (after_discard, _) =
+            update_closed_tabs(deduplicated, latest.document.clone(), 0, false);
+        assert!(!after_discard
+            .iter()
+            .any(|entry| entry.document == latest.document));
+    }
+
+    #[test]
+    fn reopening_keeps_existing_tab_position_or_inserts_at_the_closed_slot() {
+        let mut session = Session::default();
+        for id in ["a", "b", "c"] {
+            session.open(file(id)).unwrap();
+        }
+        session.close("b").unwrap();
+        session.open_at(file("b"), 1).unwrap();
+        assert_eq!(
+            session
+                .files
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
+        session.open_at(file("b"), 0).unwrap();
+        assert_eq!(session.files[1].id, "b");
+        assert_eq!(session.current.as_deref(), Some("b"));
+    }
     fn file(id: &str) -> EditorFile {
         EditorFile {
             id: id.into(),

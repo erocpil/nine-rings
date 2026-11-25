@@ -3525,7 +3525,8 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
     const session = (record: any) => ({ id: `workbench-buffer:${record.id}`, file: { rootId: "workbench-buffer", rootName: "编辑文档", node: { id: record.id, name: record.name, directory: false, size: record.source.length }, bufferId: record.id, bufferPath: record.path, untitled: !record.path } });
     for (const record of Object.values(records)) { const item = session(record); state.files.push(item as any); state.current = item.id; }
     const savedSession = localStorage.getItem("fixture-editor-session");
-    if (savedSession) { const saved = JSON.parse(savedSession); state.files = saved.files; state.current = saved.current; }
+    const recent: { item: typeof state.files[number]; position: number }[] = [];
+    if (savedSession) { const saved = JSON.parse(savedSession); state.files = saved.files; state.current = saved.current; recent.push(...(saved.recent ?? [])); }
     let activationOrder = state.files.map(file => file.id).filter(id => id !== state.current);
     const activate = (id: string) => {
       activationOrder = [...activationOrder.filter(previous => previous !== id), id];
@@ -3537,7 +3538,15 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
       state.files = state.files.filter(file => !ids.includes(file.id));
       if (ids.includes(state.current)) state.current = activationOrder.at(-1) ?? "";
     };
-    const persistSession = () => localStorage.setItem("fixture-editor-session", JSON.stringify({ files: state.files, current: state.current }));
+    const rememberClosed = (id: string) => {
+      const position = state.files.findIndex(item => item.id === id);
+      if (position < 0) return;
+      const existing = recent.findIndex(entry => entry.item.id === id);
+      if (existing >= 0) recent.splice(existing, 1);
+      recent.push({ item: state.files[position], position });
+      if (recent.length > 20) recent.shift();
+    };
+    const persistSession = () => localStorage.setItem("fixture-editor-session", JSON.stringify({ files: state.files, current: state.current, recent }));
     const persist = () => { localStorage.setItem("fixture-editor-buffers", JSON.stringify(records)); persistSession(); };
     const discardUntitled = (ids: string[]) => {
       const entries = ids.map(id => state.files.find(file => file.id === id));
@@ -3676,9 +3685,16 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           persistSession(); state.revision++; emit("workbench:editor-changed"); return;
         }
         if (command === "workbench_show_browser") { if (args.id) fixture.revealed.push(args.id); return; }
+        if (command === "workbench_editor_reopen_closed_tab") {
+          if (fixture.rejectSelection) throw new Error("标签清单写入失败");
+          const entry = recent.pop();
+          if (!entry) return;
+          if (!state.files.some(file => file.id === entry.item.id)) state.files.splice(entry.position, 0, entry.item);
+          activate(entry.item.id); persistSession(); state.revision++; emit("workbench:editor-changed"); return;
+        }
         if (command === "workbench_editor_remove") {
           if (args.discardUntitled) { discardUntitled([args.id]); persist(); }
-          else { closeFiles([args.id]); persistSession(); }
+          else { rememberClosed(args.id); closeFiles([args.id]); persistSession(); }
           state.revision++; emit("workbench:editor-changed"); return;
         }
         if (command === "workbench_editor_confirm_file") { persistSession(); return; }
@@ -8298,6 +8314,36 @@ test("Editor 标签栏按访问历史前进后退，跳过关闭的文件并保�
   await page.evaluate(() => { (window as any).__editorFixture.rejectSelection = false; });
   await previous.click();
   await expect(alpha).toHaveAttribute("aria-selected", "true");
+});
+
+test("Editor 系统菜单恢复最近关闭的标签，重开后可重试并恢复原位置", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "alpha", "beta.c": "beta", "gamma.c": "gamma" });
+  const tablist = page.getByRole("tablist", { name: "编辑文件标签" });
+  const tab = (name: string) => tablist.getByRole("tab", { name, exact: true });
+  const close = async (name: string) => {
+    await tab(name).hover();
+    await page.getByRole("button", { name: `关闭 ${name}`, exact: true }).click();
+    await expect(tab(name)).toHaveCount(0);
+  };
+  const reopen = () => page.evaluate(() => (window as any).__editorEmit("workbench:reopen-closed-tab"));
+  await close("beta.c");
+  await close("gamma.c");
+  await page.reload();
+  await expect(tab("alpha.c")).toHaveAttribute("aria-selected", "true");
+  await page.evaluate(() => { (window as any).__editorFixture.rejectSelection = true; });
+  await reopen();
+  await expect(page.getByRole("dialog", { name: "编辑器操作异常" })).toContainText("标签清单写入失败");
+  await page.evaluate(() => { (window as any).__editorFixture.rejectSelection = false; });
+  await reopen();
+  await expect(tab("gamma.c")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await reopen();
+  await expect(tab("gamma.c")).toHaveAttribute("aria-selected", "true");
+  await reopen();
+  await expect(tab("beta.c")).toHaveAttribute("aria-selected", "true");
+  await expect(tablist.getByRole("tab")).toHaveText(["alpha.c", "beta.c", "gamma.c"]);
+  await reopen();
+  await expect(tab("beta.c")).toHaveAttribute("aria-selected", "true");
 });
 
 test("Editor 文件树可对关闭文件改名和跨授权目录移动，并保护已打开的目录子项", async ({ page }) => {

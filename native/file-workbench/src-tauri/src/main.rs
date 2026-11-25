@@ -268,6 +268,7 @@ fn main() {
             }
             app.manage(library);
             app.manage(sessions);
+            view_menu::refresh_reopen(app.handle());
             app.manage(StartupNotices(std::sync::Mutex::new(notices)));
             app.state::<editor_session::EditorSessionStore>()
                 .restoring
@@ -338,6 +339,7 @@ fn main() {
             editor_window::workbench_editor_select,
             editor_window::workbench_editor_reorder,
             editor_window::workbench_editor_remove,
+            editor_window::workbench_editor_reopen_closed_tab,
             editor_window::workbench_editor_saved,
             editor_window::workbench_editor_finish_close,
             editor_window::workbench_editor_confirm_file,

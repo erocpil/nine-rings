@@ -7,12 +7,30 @@ use tauri::{
 
 pub const NEW_FILE: &str = "workbench.new-file";
 pub const CLOSE_FILE: &str = "workbench.close-file";
+const REOPEN_CLOSED_TAB: &str = "workbench.reopen-closed-tab";
 const SELECT_ALL: &str = "workbench.select-all";
 pub const TOGGLE_HIDDEN: &str = "workbench.hidden-files";
 pub struct ViewMenu {
     pub hidden: CheckMenuItem<tauri::Wry>,
+    reopen: tauri::menu::MenuItem<tauri::Wry>,
     #[cfg(target_os = "macos")]
     editor_commands: HashMap<String, MenuItemKind<tauri::Wry>>,
+}
+
+pub fn refresh_reopen(app: &tauri::AppHandle) {
+    if let (Some(menu), Some(store)) = (
+        app.try_state::<ViewMenu>(),
+        app.try_state::<super::editor_session::EditorSessionStore>(),
+    ) {
+        let enabled = store.closed_tabs().is_ok_and(|history| !history.is_empty());
+        if menu
+            .reopen
+            .is_enabled()
+            .is_ok_and(|current| current != enabled)
+        {
+            let _ = menu.reopen.set_enabled(enabled);
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -150,6 +168,10 @@ pub fn install(app: &mut tauri::App) -> tauri::Result<()> {
     let new_file = tauri::menu::MenuItemBuilder::with_id(NEW_FILE, "New File")
         .accelerator("CmdOrCtrl+N")
         .build(app)?;
+    let reopen = tauri::menu::MenuItemBuilder::with_id(REOPEN_CLOSED_TAB, "Reopen Closed Tab")
+        .accelerator("CmdOrCtrl+Shift+T")
+        .enabled(false)
+        .build(app)?;
     let mut installed = false;
     for item in menu.items()? {
         if let MenuItemKind::Submenu(submenu) = item {
@@ -164,6 +186,7 @@ pub fn install(app: &mut tauri::App) -> tauri::Result<()> {
                 }
                 submenu.insert(&new_file, 0)?;
                 submenu.append(&close_file)?;
+                submenu.append(&reopen)?;
                 installed = true;
                 break;
             }
@@ -174,7 +197,7 @@ pub fn install(app: &mut tauri::App) -> tauri::Result<()> {
             app,
             "File",
             true,
-            &[&new_file, &close_file],
+            &[&new_file, &close_file, &reopen],
         )?)?;
     }
     let hidden = CheckMenuItem::with_id(
@@ -257,10 +280,22 @@ pub fn install(app: &mut tauri::App) -> tauri::Result<()> {
     app.set_menu(menu)?;
     app.manage(ViewMenu {
         hidden,
+        reopen,
         #[cfg(target_os = "macos")]
         editor_commands,
     });
     app.on_menu_event(|app, event| {
+        if event.id().as_ref() == REOPEN_CLOSED_TAB {
+            // The editor owns the close and replace guards, even when the
+            // command is invoked from the browser.
+            let editor = super::editor_window::window(app);
+            let target = editor
+                .as_ref()
+                .map(|window| window.label())
+                .unwrap_or("main");
+            let _ = app.emit_to(target, "workbench:reopen-closed-tab", ());
+            return;
+        }
         #[cfg(target_os = "macos")]
         if let Some(id) = event.id().as_ref().strip_prefix(EDITOR_PREFIX) {
             if let Some(window) = super::editor_window::window(app)

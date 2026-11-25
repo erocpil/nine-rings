@@ -15,6 +15,7 @@ import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { ParkedDocument } from "../../components/RetainedDocument";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
 import { useEditorCommandShortcuts } from "../../hooks/useEditorCommandShortcuts";
+import { useReopenClosedTab } from "./useReopenClosedTab";
 import { useWorkbenchAppearance } from "./Palette";
 import type { createWorkbenchHost } from "./host";
 import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision, type WorkbenchCloseProof } from "./native-lifecycle";
@@ -146,6 +147,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     return () => { live = false; dispose?.(); };
   }, [host.operations, port]);
   const report = (cause: unknown) => setError(String(cause));
+  useReopenClosedTab(() => Boolean(closing.current || tabClosing.current || replacingTab || state.relocation), report);
   const createDocument = useCallback(() => {
     if (!closing.current && !tabClosing.current && !hasWorkbenchModal()) {
       void bufferDocumentPort.create().catch(cause => setError(String(cause)));
