@@ -577,6 +577,69 @@ test("批量重命名预览规则和隐藏项冲突，重开预设后按原队�
   await expect.poll(() => page.evaluate(() => (window as any).__renameWrites)).toEqual(["0007-a-lpha.md", "0008-b-eta.md"]);
 });
 
+test("双栏新建文件可选创建后打开，按队列实际写入的路径启动 Editor", async ({ page }) => {
+  await page.addInitScript(() => {
+    const files = new Set(["existing.c"]);
+    const opened: string[] = [];
+    (window as any).__createFixture = { opened, files };
+    (window as any).__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      unregisterCallback: () => {},
+      async invoke(command: string, args: { parent: string; node: string; name: string }) {
+        if (command === "workbench_window_role") return "browser";
+        if (command === "workbench_editor_presence") return { present: false, revision: 1 };
+        if (command === "local_files_roots") return [{ id: "root", name: "Root" }];
+        if (command === "local_files_display_path") return `/fixture/${args.node ?? ""}`;
+        if (command === "local_files_list") return { nodes: [...files].map(id => ({ id, name: id, directory: false, size: 0, modifiedMs: 1 })), next: null };
+        if (command === "local_files_create") {
+          const node = [args.parent, args.name].filter(Boolean).join("/");
+          if (files.has(node)) throw new Error("TARGET_EXISTS");
+          files.add(node);
+          return node;
+        }
+        if (command === "workbench_open_editor") {
+          if (!files.has(args.node)) throw new Error("文件尚未创建");
+          if (args.node === "open-fails.c") throw new Error("Editor unavailable");
+          opened.push(args.node);
+        }
+      },
+    };
+  });
+  await page.goto("/file-workbench.html");
+  const browser = page.getByRole("region", { name: "双栏文件浏览" });
+  const dialog = page.getByRole("dialog", { name: "新建文件", exact: true });
+  const queue = page.getByRole("dialog", { name: "文件操作队列" });
+  const opened = () => page.evaluate(() => (window as any).__createFixture.opened);
+  const create = async (name: string, open: boolean) => {
+    await browser.getByRole("button", { name: "新建文件", exact: true }).click();
+    const checkbox = dialog.getByRole("checkbox", { name: "创建后在内置编辑器中打开" });
+    await expect(checkbox).not.toBeChecked();
+    if (open) await checkbox.check();
+    await dialog.getByRole("textbox", { name: "名称" }).fill(name);
+    await dialog.getByRole("button", { name: "确认" }).click();
+  };
+  const closeQueue = () => queue.getByRole("button", { name: "收起操作队列" }).click();
+  await create("plain.c", false);
+  await expect(queue).toContainText("成功 1 项");
+  expect(await opened()).toEqual([]);
+  await closeQueue();
+  await create("existing.c", true);
+  await queue.getByRole("button", { name: "跳过此项" }).click();
+  await expect(queue).toContainText("跳过 1 项");
+  expect(await opened()).toEqual([]);
+  await closeQueue();
+  await create("existing.c", true);
+  await queue.getByRole("textbox", { name: "冲突后的名称" }).fill("renamed.c");
+  await queue.getByRole("button", { name: "按新名称重试" }).click();
+  await expect.poll(opened).toEqual(["renamed.c"]);
+  await expect(queue).toBeHidden();
+  await create("open-fails.c", true);
+  await expect(queue).toContainText("成功 1 项");
+  await closeQueue();
+  await expect(browser.getByRole("alert")).toContainText("文件已创建，无法在 Editor 中打开");
+  expect(await page.evaluate(() => (window as any).__createFixture.files.has("open-fails.c"))).toBe(true);
+});
+
 test("桌面目录复制、重命名和移动走确认队列，运行中不退出，恢复草稿阻止路径变更", async ({ page }) => {
   await page.addInitScript(() => {
     const callbacks = new Map<number, (event: unknown) => void>(); let sequence = 1, close = 0;
@@ -7915,6 +7978,20 @@ test("Editor 文件树可对关闭文件改名和跨授权目录移动，并保�
   await expect(queue.getByRole("article").last()).toContainText("PATH_IN_USE");
   expect(await page.evaluate(() => (window as any).__editorFixture.sources["docs/active.txt"])).toBe("active");
   await expect(page.getByRole("tab", { name: "docs/active.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+});
+
+test("Editor 从文件树新建文件后可以打开新标签", async ({ page }) => {
+  await setupIndependentEditor(page, { "docs/active.txt": "active" }, "docs/active.txt", {}, false, 50);
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树" });
+  await tree.getByRole("button", { name: "docs", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "新建文件", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "新建文件", exact: true });
+  await dialog.getByRole("textbox", { name: "名称" }).fill("created.txt");
+  await dialog.getByRole("checkbox", { name: "创建后在内置编辑器中打开" }).check();
+  await dialog.getByRole("button", { name: "确认" }).click();
+  await expect(page.getByRole("tab", { name: "created.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("dialog", { name: "文件操作队列" })).toBeHidden();
 });
 
 test("Editor 文件树的目录只读规则立即锁定已打开文档并保留未保存内容", async ({ page }) => {

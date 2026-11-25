@@ -422,7 +422,8 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     return () => { resize.disconnect(); mutation.disconnect(); };
   }, [current, treeLayout.visible]);
   const openTreeFile = async (rootId: string, node: FileNode, replace = false) => {
-    if (closing.current || tabClosing.current || !port.openTreeFile) return;
+    if (closing.current || tabClosing.current) throw new Error("编辑器正在处理关闭请求，请完成后再打开文件");
+    if (!port.openTreeFile) throw new Error("当前编辑器无法从文件树打开文件");
     host.operations.assertIdle();
     if (replace && activeFile) {
       const job = { id: activeFile.id, cancel: () => {} };

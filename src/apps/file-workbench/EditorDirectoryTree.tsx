@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { FileEntryIcon } from "../../components/FileEntryIcon";
 import { NotesContextMenu, type NotesMenuTarget } from "../../components/NotesContextMenu";
 import { FileBrowserOperationDialog } from "../../components/FileBrowserOperationDialog";
+import { useOpenCreatedBrowserFile } from "../../hooks/useOpenCreatedBrowserFile";
 import { FileBrowserQueueDialog } from "../../components/FileBrowserQueueDialog";
 import { ParentDirectoryButton } from "../../components/ParentDirectoryButton";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
@@ -90,6 +91,10 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, sel
   const [menu, setMenu] = useState<{ target: NotesMenuTarget; entry?: TreeMenuEntry; path?: string }>();
   const [operation, setOperation] = useState<BrowserOperation>();
   const [queueOpen, setQueueOpen] = useState(false);
+  useOpenCreatedBrowserFile(workspace.queue, async file => {
+    await onOpen(file.rootId, file.node);
+    setQueueOpen(false);
+  }, cause => setError(`文件已创建，无法在 Editor 中打开：${String(cause)}`));
   const { message, showMessage } = useTransientMessage();
   const closeMenu = useCallback(() => setMenu(undefined), []);
   const listId = useId();
@@ -632,7 +637,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, sel
     {message && <p role="status" className="workbench-tree-note">{message}</p>}
     {operation && (operation.kind === "move"
       ? <EditorTreeMoveDialog operation={operation} roots={roots} workspace={workspace} onConfirm={confirmOperation} onClose={() => setOperation(undefined)} />
-      : <FileBrowserOperationDialog operation={operation} workspace={workspace} onConfirm={confirmOperation} onClose={() => setOperation(undefined)} requireClosed />)}
+      : <FileBrowserOperationDialog operation={operation} workspace={workspace} allowOpenAfterCreate onConfirm={confirmOperation} onClose={() => setOperation(undefined)} requireClosed />)}
     {queueOpen && <FileBrowserQueueDialog queue={workspace.queue} showHistory={false} onClose={() => setQueueOpen(false)} />}
     {menu && active && locating && <NotesContextMenu label="文件树菜单" target={menu.target} close={closeMenu} actions={entry ? [
       ...(entry.item.directory ? [

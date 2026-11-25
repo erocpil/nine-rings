@@ -28,7 +28,8 @@ import { FileBrowserToolDialog } from "./FileBrowserToolDialog";
 import { FileBrowserComparison } from "./FileBrowserComparison";
 import { LocalFileSearch } from "./LocalFileSearch";
 import type { BrowserDirectory } from "../lib/local-files/browser-tools";
-import type { BrowserTextLocation } from "../lib/local-files/browser-contract";
+import type { BrowserFileOpen, BrowserTextLocation } from "../lib/local-files/browser-contract";
+import { useOpenCreatedBrowserFile } from "../hooks/useOpenCreatedBrowserFile";
 import type { BrowserWorkspaceHost } from "../lib/local-files/browser-workspace-contract";
 import { FileBrowserDragContext, FileBrowserHostContext } from "./FileBrowserHost";
 import "../styles/file-browser.css";
@@ -37,11 +38,11 @@ import { BROWSER_DRAG_TYPE, planBrowserDrop, type BrowserDragSource } from "../l
 
 const FileBrowserArchive = lazy(() => import("./FileBrowserArchive").then(module => ({ default: module.FileBrowserArchive })));
 
-interface Props { onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void }
+interface Props { onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void; onOpenCreatedFile?: (file: BrowserFileOpen) => Promise<void> }
 export function FileBrowserWorkspace(props: Props) {
   return <FileBrowserHostContext.Provider value={props.workspace}><FileBrowserWorkspaceBody {...props} /></FileBrowserHostContext.Provider>;
 }
-function FileBrowserWorkspaceBody({ workspace, active, initialRootId, revealFile, onClose, toolbarExtras, commands = [], onToolContext, onShell }: Props) {
+function FileBrowserWorkspaceBody({ workspace, active, initialRootId, revealFile, onClose, toolbarExtras, commands = [], onToolContext, onShell, onOpenCreatedFile }: Props) {
   const compact = workspace.presentation === "compact";
   const { shortcuts, mac } = useBrowserShortcuts(workspace.settings);
   const [archive, setArchive] = useState<{ rootId: string; node: string }>();
@@ -89,6 +90,10 @@ function FileBrowserWorkspaceBody({ workspace, active, initialRootId, revealFile
   const jobs = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
   const queueBusy = jobs.some(job => !browserJobSettled(job));
   const [queueOpen, setQueueOpen] = useState(false);
+  useOpenCreatedBrowserFile(queue, onOpenCreatedFile && (async file => {
+    await onOpenCreatedFile(file);
+    setQueueOpen(false);
+  }), cause => setError(`文件已创建，无法在 Editor 中打开：${String(cause)}`));
   const [operation, setOperation] = useState<BrowserOperation | null>(null);
   const [listingRevision, setListingRevision] = useState(0);
   const [quickPreview, setQuickPreview] = useState(false);
@@ -470,7 +475,7 @@ function FileBrowserWorkspaceBody({ workspace, active, initialRootId, revealFile
     {paletteOpen && active && <FileBrowserCommandPalette commands={paletteCommands()} onClose={() => setPaletteOpen(false)} />}
     {sizeScope && active && <FileBrowserToolDialog title="目录大小" onClose={() => setSizeScope(null)}><FileBrowserDirectorySize {...sizeScope} provider={provider} cache={sizeCache.current} /></FileBrowserToolDialog>}
     {shortcutsOpen && active && <FileBrowserShortcuts value={shortcuts} mac={mac} reservations={reservations} restoreFocusRef={shortcutsButton} onClose={() => setShortcutsOpen(false)} onSave={next => saveBrowserShortcuts(workspace.settings, next, mac, workspace.shortcutReservations?.())} />}
-    {operation && active && <FileBrowserOperationDialog operation={operation} workspace={workspace} onConfirm={(snapshot, name) => { queue.enqueue(snapshot, name); setOperation(null); setQueueOpen(true); }} onClose={() => setOperation(null)} />}
+    {operation && active && <FileBrowserOperationDialog operation={operation} workspace={workspace} allowOpenAfterCreate={Boolean(onOpenCreatedFile)} onConfirm={(snapshot, name) => { queue.enqueue(snapshot, name); setOperation(null); setQueueOpen(true); }} onClose={() => setOperation(null)} />}
     {queueOpen && active && <FileBrowserQueueDialog queue={queue} showHistory={workspace.showQueueHistory} onClose={() => { setQueueOpen(false); setListingRevision(value => value + 1); }} />}
     {tool && active && <FileBrowserToolDialog title={tool.kind === "search" ? "目录搜索" : "目录比较"} onClose={() => setTool(null)}>{tool.kind === "search" ? <LocalFileSearch search={workspace.search} embedded roots={roots} showHidden={panes[state.active].showHidden} active={active} initialScope={tool.scope} onClose={() => setTool(null)} onOpen={hit => { setTool(null); void open(hit.rootId, roots.find(root => root.id === hit.rootId)?.name ?? hit.rootId, { id: hit.node, name: hit.node.split("/").pop()!, directory: false, size: 0 }, { from: hit.from, to: hit.to, revision: hit.revision }); }} /> : <FileBrowserComparison directories={tool.directories} names={tool.names} provider={provider}
       copyPlan={workspace.canTransfer() && tool.directories.every(directory => workspace.canWrite(directory.rootId)) ? {

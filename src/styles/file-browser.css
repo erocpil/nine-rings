@@ -79,6 +79,7 @@
 @container (max-width: 880px) { .file-browser-actions kbd { display: none; } }
 .file-browser-operation-dialog [role='status'] { overflow-wrap: anywhere; font-size: 13px; }
 .file-browser-operation-dialog progress { width: 100%; accent-color: var(--accent); }
+.file-browser-operation-dialog .file-browser-open-after-create { flex-direction: row; align-items: center; gap: 8px; }
 .file-browser-queue-dialog { width: min(760px, calc(100vw - 24px)); max-height: min(85vh, 900px); }
 .file-browser-queue-jobs { overflow-y: auto; max-height: 56vh; min-height: 0; }
 .file-browser-job { padding: 12px 0; border-bottom: 1px solid var(--border); }

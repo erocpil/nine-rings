@@ -50,6 +50,7 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
           if (operation.kind === "batch-rename" && nodes.some(other => other !== node && (operation.names![other].toLowerCase() === targetName.toLowerCase() || other.split("/").pop()!.toLowerCase() === targetName.toLowerCase()))) throw new Error("此名称被批量计划中的其它项目占用，请重新规划");
           let confirmed = false;
           let movedByEditor = false;
+          let createdNode: string | undefined;
           try {
             emit({ node, targetName, status: "running" });
             attempted = true;
@@ -102,9 +103,10 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
             } else {
               const next = await host.files.create(operation.rootId, operation.parent, targetName, operation.kind === "directory");
               confirmed = true;
+              if (operation.kind === "file" && operation.openAfterCreate) createdNode = next;
               host.notify({ kind: "refresh", rootId: operation.rootId, node: next });
             }
-            progress.completed++; emit({ node, targetName, status: "completed" }); break;
+            progress.completed++; emit({ node, targetName, status: "completed", ...(createdNode ? { createdNode } : {}) }); break;
           } catch (error) {
             if (confirmed || /MOVE_(?:COPY|RELOCATION)_PUBLISHED/.test(String(error))) throw error;
             if (/^(?:Error: )?(?:PATH_(?:IN_USE|BUSY)|MOVE_RELOCATION_NOT_WRITTEN|READ_ONLY):/.test(String(error))) { attempted = false; throw error; }

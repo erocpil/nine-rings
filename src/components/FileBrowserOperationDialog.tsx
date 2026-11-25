@@ -10,11 +10,12 @@ import { FileBrowserRenameFields } from "./FileBrowserRenameFields";
 import { useFileBrowserRenamePreview } from "./useFileBrowserRenamePreview";
 
 /** Review only: the activation-owned queue owns confirmed disk operations. */
-export function FileBrowserOperationDialog({ operation, workspace, onConfirm, onClose, requireClosed = false }: { operation: BrowserOperation; workspace: Pick<BrowserWorkspaceHost, "provider" | "settings">; onConfirm: (operation: BrowserOperation, name: string) => void; onClose: () => void; requireClosed?: boolean }) {
+export function FileBrowserOperationDialog({ operation, workspace, onConfirm, onClose, requireClosed = false, allowOpenAfterCreate = false }: { operation: BrowserOperation; workspace: Pick<BrowserWorkspaceHost, "provider" | "settings">; onConfirm: (operation: BrowserOperation, name: string) => void; onClose: () => void; requireClosed?: boolean; allowOpenAfterCreate?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null), first = useRef<HTMLInputElement>(null), close = useRef<HTMLButtonElement>(null);
   const submitted = useRef(false);
   const [name, setName] = useState(operation.kind === "file" ? "未命名.txt" : operation.kind === "directory" ? "新建文件夹" : operation.nodes[0]?.split("/").pop() ?? "");
   const [error, setError] = useState("");
+  const [openAfterCreate, setOpenAfterCreate] = useState(false);
   const [rules, setRules] = useState(defaultBrowserRenameRules);
   const preview = useFileBrowserRenamePreview(operation, rules, workspace.provider);
   const batch = operation.kind === "batch-rename";
@@ -28,7 +29,8 @@ export function FileBrowserOperationDialog({ operation, workspace, onConfirm, on
     if (submitted.current || batchBlocked) return;
     submitted.current = true;
     try {
-      onConfirm(batch ? { ...operation, nodes: changed.map(item => item.node), names: Object.fromEntries(changed.map(item => [item.node, item.next])) } : operation, name);
+      onConfirm(batch ? { ...operation, nodes: changed.map(item => item.node), names: Object.fromEntries(changed.map(item => [item.node, item.next])) }
+        : operation.kind === "file" && allowOpenAfterCreate && openAfterCreate ? { ...operation, openAfterCreate: true } : operation, name);
     } catch (cause) { submitted.current = false; setError(String(cause)); }
   };
   return createPortal(<dialog ref={dialog} className="plugin-parameter-dialog local-file-operation-dialog file-browser-operation-dialog" aria-label={title} onCancel={event => { event.preventDefault(); onClose(); }}>
@@ -38,6 +40,9 @@ export function FileBrowserOperationDialog({ operation, workspace, onConfirm, on
       {operation.nodes.length > 0 && <p className="local-operation-path">选中 {operation.nodes.length} 项：{operation.nodes.slice(0, 8).map(node => node.split("/").pop()).join("、")}{operation.nodes.length > 8 ? "…" : ""}</p>}
       {(["copy", "move"].includes(operation.kind)) && <p className="local-operation-path">目标：{operationTarget(operation)}</p>}
       {needsName && <label>名称<input ref={first} aria-label="名称" value={name} maxLength={255} required onChange={event => setName(event.target.value)} /></label>}
+      {operation.kind === "file" && allowOpenAfterCreate && <label className="file-browser-open-after-create">
+        <input type="checkbox" checked={openAfterCreate} onChange={event => setOpenAfterCreate(event.target.checked)} />创建后在内置编辑器中打开
+      </label>}
       {batch && <FileBrowserRenameFields rules={rules} onChange={setRules} settings={workspace.settings} {...preview} />}
       <p>{operation.kind === "trash" ? "移入系统回收站，不永久删除。" : "同名目标不会被覆盖；冲突时可跳过或改名。"}{requireClosed && (operation.kind === "rename" || operation.kind === "trash") ? "请先保存并关闭相关编辑标签，目录操作也会核对其子项。" : "未保存编辑须先处理。"}</p>
       <p>确认后加入串行队列；执行时重新检查授权、来源和未保存编辑。目录包含全部子项和隐藏项，整个目录计为一项。</p>

@@ -3,6 +3,7 @@ export interface BrowserOperation {
   kind: "copy" | "move" | "rename" | "batch-rename" | "file" | "directory" | "trash";
   names?: Readonly<Record<string, string>>;
   pickedDirectory?: true;
+  openAfterCreate?: true;
   rootId: string;
   rootName: string;
   parent: string;
@@ -18,6 +19,7 @@ export interface TransferProgress {
 export interface BrowserProgress { completed: number; skipped: number; total: number; current: string; transfer?: TransferProgress }
 export interface BrowserItemResult {
   node: string; targetName: string;
+  createdNode?: string;
   status: "pending" | "checking" | "running" | "completed" | "skipped" | "failed" | "uncertain";
   error?: string;
   backupPath?: string;
