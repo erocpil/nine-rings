@@ -43,6 +43,22 @@ import {
 import { FileBrowserReaderSearch } from "./FileBrowserReaderSearch";
 
 /** Device-local archive projection: no import, library identity or writable book. */
+function revealEpubFragment(doc: Document, fragment: string) {
+  let decoded = fragment;
+  try {
+    decoded = decodeURIComponent(fragment);
+  } catch {
+    // A literal percent sign may be part of an EPUB anchor.
+  }
+  const target =
+    doc.getElementById(decoded) ??
+    doc.getElementById(fragment) ??
+    Array.from(doc.getElementsByName(decoded)).find(
+      (element) => element.localName === "a",
+    );
+  target?.scrollIntoView({ block: "start", inline: "nearest" });
+}
+
 export function FileBrowserPreviewEpub({
   blob,
   identity,
@@ -276,18 +292,20 @@ export function FileBrowserPreviewEpub({
     track = true,
   ) => {
     if (!book || index < 0 || index >= book.chapters.length) return;
+    const canScrollCurrent = index === chapter && restored.current;
     if (track) reading.record();
     persist();
     restored.current = false;
     top.current =
       destinationTop ??
       (fragment ? 0 : (reading.extras.chapters[String(index)] ?? 0));
-    if (index === chapter) {
-      frame.current?.contentWindow?.scrollTo(0, top.current);
-      if (fragment)
-        frame.current?.contentDocument
-          ?.getElementById(fragment)
-          ?.scrollIntoView();
+    fragmentRef.current = fragment ?? "";
+    if (canScrollCurrent) {
+      const win = frame.current?.contentWindow;
+      const doc = frame.current?.contentDocument;
+      win?.scrollTo(0, top.current);
+      if (fragment && doc) revealEpubFragment(doc, fragment);
+      fragmentRef.current = "";
       restored.current = true;
       if (selectedSearch.current) {
         const selected = selectedSearch.current;
@@ -299,10 +317,8 @@ export function FileBrowserPreviewEpub({
         )?.scrollIntoView({ block: "center" });
         selectedSearch.current = null;
       }
-    } else {
-      fragmentRef.current = fragment ?? "";
-      setChapter(index);
-    }
+      if (win) top.current = win.scrollY;
+    } else if (index !== chapter) setChapter(index);
   };
   const selectHit = (index: number) => {
     const item = results[index];
@@ -338,10 +354,14 @@ export function FileBrowserPreviewEpub({
       await Promise.all(
         Array.from(doc.images).map((img) => img.decode?.().catch(() => {})),
       );
-      if (closed) return;
+      if (
+        closed ||
+        live.current.chapter !== chapter ||
+        frame.current?.contentDocument !== doc
+      )
+        return;
       win.scrollTo(0, top.current);
-      if (fragmentRef.current)
-        doc.getElementById(fragmentRef.current)?.scrollIntoView();
+      if (fragmentRef.current) revealEpubFragment(doc, fragmentRef.current);
       fragmentRef.current = "";
       restored.current = true;
       if (selectedSearch.current) {
@@ -354,6 +374,7 @@ export function FileBrowserPreviewEpub({
         )?.scrollIntoView({ block: "center" });
         selectedSearch.current = null;
       }
+      top.current = win.scrollY;
     };
     void restore();
     const scroll = () => {

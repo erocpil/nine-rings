@@ -12,6 +12,7 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 export interface ContinuousPdfHandle {
   location(): { page: number; top: number; left: number };
   jump(page: number, top?: number): void;
+  jumpDestination(page: number, destination: unknown[]): void;
   widthRatio(): number | null;
   highlight(query: string, occurrence: number, options: PreviewSearchOptions): void;
 }
@@ -90,7 +91,7 @@ export function FileBrowserPdfContinuous({
     viewer.scrollMode = ScrollMode.VERTICAL;
     links.setViewer(viewer);
     links.setDocument(doc);
-    let active = true, frame = 0;
+    let active = true, frame = 0, destinationRequest = 0;
     const currentPage = () => viewer.getPageView(viewer.currentPageNumber - 1);
     const handle: ContinuousPdfHandle = {
       location: () => {
@@ -130,9 +131,24 @@ export function FileBrowserPdfContinuous({
         (reveal as HTMLElement | null)?.scrollIntoView({ block: "center", inline: "nearest" });
       },
       jump: (number, top = 0) => {
+        destinationRequest++;
         viewer.scrollPageIntoView({ pageNumber: number });
         const current = viewer.getPageView(number - 1)?.div;
         if (current) root.scrollTop = current.offsetTop + top;
+      },
+      jumpDestination: (number, destination) => {
+        const request = ++destinationRequest;
+        const target = viewer.getPageView(number - 1);
+        if (!target) return;
+        const reveal = () => viewer.scrollPageIntoView({ pageNumber: number, destArray: destination, ignoreDestinationZoom: true });
+        if (target.pdfPage) reveal();
+        else void doc.getPage(number).then(pdfPage => {
+          if (!active || request !== destinationRequest) return;
+          if (!target.pdfPage) target.setPdfPage(pdfPage);
+          reveal();
+        }).catch(() => {
+          if (active && request === destinationRequest) handle.jump(number);
+        });
       },
       widthRatio: () => {
         const width = currentPage()?.viewport.width;

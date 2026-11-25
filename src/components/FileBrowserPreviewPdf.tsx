@@ -1,6 +1,7 @@
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -14,6 +15,7 @@ import {
   TextLayer,
   type PDFDocumentLoadingTask,
   type PDFDocumentProxy,
+  type PageViewport,
 } from "pdfjs-dist";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { ToolbarIcon } from "./ToolbarIcon";
@@ -47,6 +49,52 @@ import {
   saveReaderPreviewState,
 } from "../lib/local-files/reader-preview-state";
 GlobalWorkerOptions.workerSrc = worker;
+
+function destinationOffset(view: PageViewport, destination: unknown[]) {
+  const kind = (destination[1] as { name?: string } | undefined)?.name;
+  if (kind === "Fit" || kind === "FitB") return { left: 0, top: 0 };
+  const coordinate = (index: number, fallback: number) => {
+    const value = destination[index];
+    return typeof value === "number" && Number.isFinite(value)
+      ? value
+      : fallback;
+  };
+  const [left, bottom, right, top] = view.viewBox;
+  let x1 = left,
+    y1 = top,
+    x2 = left,
+    y2 = top;
+  switch (kind) {
+    case "XYZ":
+      x1 = x2 = coordinate(2, left);
+      y1 = y2 = coordinate(3, top);
+      break;
+    case "FitH":
+    case "FitBH":
+      y1 = y2 = coordinate(2, top);
+      x2 = right;
+      break;
+    case "FitV":
+    case "FitBV":
+      x1 = x2 = coordinate(2, left);
+      y2 = bottom;
+      break;
+    case "FitR":
+      x1 = coordinate(2, left);
+      y1 = coordinate(3, bottom);
+      x2 = coordinate(4, right);
+      y2 = coordinate(5, top);
+      break;
+    default:
+      return { left: 0, top: 0 };
+  }
+  const first = view.convertToViewportPoint(x1, y1);
+  const last = view.convertToViewportPoint(x2, y2);
+  return {
+    left: Math.max(0, Math.min(first[0], last[0])),
+    top: Math.max(0, Math.min(first[1], last[1])),
+  };
+}
 
 /** Read-only, one-page-at-a-time projection; never imports the document library. */
 export function FileBrowserPreviewPdf({
@@ -108,6 +156,11 @@ export function FileBrowserPreviewPdf({
   const live = useRef({ page, zoom, settings, identity });
   live.current = { page, zoom, settings, identity };
   const continuousHandle = useRef<ContinuousPdfHandle | null>(null);
+  const destinationRequest = useRef(0);
+  const pendingDestination = useRef<{ page: number; value: unknown[] } | null>(
+    null,
+  );
+  const paintedPage = useRef<{ page: number; view: PageViewport } | null>(null);
   const [thumbnails, setThumbnails] = useState(false),
     [height, setHeight] = useState(0);
   const reading = useReaderPreviewNavigation(
@@ -124,6 +177,8 @@ export function FileBrowserPreviewPdf({
       };
     },
     (point) => {
+      destinationRequest.current++;
+      pendingDestination.current = null;
       restore.current = { top: point.top, left: 0 };
       ready.current = false;
       continuousHandle.current?.jump(point.page, point.top);
@@ -162,21 +217,65 @@ export function FileBrowserPreviewPdf({
   useEffect(() => {
     if (doc) persistRef.current();
   }, [doc, page, zoom, reading.extras.continuous]);
-  const jump = (value: number) => {
+  const revealDestination = (view: PageViewport, destination: unknown[]) => {
+    const root = viewport.current;
+    if (!root) return;
+    const offset = destinationOffset(view, destination);
+    root.scrollTo(offset.left, offset.top);
+    lastScroll.current = { left: root.scrollLeft, top: root.scrollTop };
+  };
+  const jump = (value: number, destination?: unknown[]) => {
     if (!doc || value < 1 || value > doc.numPages) return;
-    if (value === page) {
-      viewport.current?.scrollTo(0, 0);
+    destinationRequest.current++;
+    pendingDestination.current = destination
+      ? { page: value, value: destination }
+      : null;
+    if (destination || value !== page) {
+      reading.record();
+      persist();
+    }
+    if (continuousHandle.current) {
+      if (destination)
+        continuousHandle.current.jumpDestination(value, destination);
+      else continuousHandle.current.jump(value);
+      pendingDestination.current = null;
+    } else if (!reading.extras.continuous && value === page && ready.current) {
+      const painted = paintedPage.current;
+      if (destination && painted?.page === value)
+        revealDestination(painted.view, destination);
+      else viewport.current?.scrollTo(0, 0);
+      pendingDestination.current = null;
       return;
     }
-    reading.record();
-    persist();
-    continuousHandle.current?.jump(value);
     ready.current = false;
     restore.current = { top: 0, left: 0 };
     setPage(value);
   };
   const jumpRef = useRef(jump);
   jumpRef.current = jump;
+  const followDestination = useCallback(
+    (value: unknown, errorMessage: string) => {
+      if (!doc) return;
+      const request = ++destinationRequest.current;
+      void (async () => {
+        const destination =
+          typeof value === "string" ? await doc.getDestination(value) : value;
+        if (!Array.isArray(destination) || !destination[1]?.name)
+          throw new Error(errorMessage);
+        const index =
+          typeof destination[0] === "number"
+            ? destination[0]
+            : await doc.getPageIndex(destination[0]);
+        if (!Number.isInteger(index) || index < 0 || index >= doc.numPages)
+          throw new Error(errorMessage);
+        if (destinationRequest.current === request)
+          jumpRef.current(index + 1, destination);
+      })().catch(() => {
+        if (destinationRequest.current === request) setNotice(errorMessage);
+      });
+    },
+    [doc],
+  );
   const clearSearchResults = () => {
     searchEpoch.current++;
     setSearching(false);
@@ -262,12 +361,16 @@ export function FileBrowserPreviewPdf({
     let active = true;
     const abort = new AbortController();
     const searches = searchEpoch,
-      timer = saveTimer;
+      timer = saveTimer,
+      destinations = destinationRequest,
+      pending = pendingDestination;
     let task: PDFDocumentLoadingTask | undefined;
     stopLoading.current = () => {
       active = false;
       abort.abort();
       searches.current++;
+      destinations.current++;
+      pending.current = null;
       void task?.destroy().catch(() => {});
       setDoc(null);
       setBusy(false);
@@ -364,6 +467,8 @@ export function FileBrowserPreviewPdf({
       }
     });
     return () => {
+      destinations.current++;
+      pending.current = null;
       clearTimeout(timer.current);
       persistRef.current();
       searches.current++;
@@ -466,18 +571,7 @@ export function FileBrowserPreviewPdf({
         });
         link.onclick = (event) => {
           event.preventDefault();
-          void (async () => {
-            const dest =
-              typeof annotation.dest === "string"
-                ? await doc.getDestination(annotation.dest)
-                : annotation.dest;
-            if (!live || !Array.isArray(dest)) return;
-            const target =
-              (typeof dest[0] === "number"
-                ? dest[0]
-                : await doc.getPageIndex(dest[0])) + 1;
-            if (live) jumpRef.current(target);
-          })().catch(() => setNotice("此链接位置无法跳转。"));
+          if (live) followDestination(annotation.dest, "此链接位置无法跳转。");
         };
         box.append(link);
       }
@@ -493,7 +587,12 @@ export function FileBrowserPreviewPdf({
         restore.current = null;
         requestAnimationFrame(() => {
           if (!live || !viewport.current) return;
-          if (saved) {
+          const destination = pendingDestination.current;
+          paintedPage.current = { page, view };
+          if (destination?.page === page) {
+            pendingDestination.current = null;
+            revealDestination(view, destination.value);
+          } else if (saved) {
             viewport.current.scrollTop = saved.top;
             viewport.current.scrollLeft = saved.left;
           }
@@ -517,6 +616,7 @@ export function FileBrowserPreviewPdf({
     page,
     width,
     height,
+    followDestination,
     zoom,
     density,
     reading.extras.continuous,
@@ -597,24 +697,11 @@ export function FileBrowserPreviewPdf({
             label: item.title,
             depth: item.depth,
             navigate: item.dest
-              ? () => {
-                  void (async () => {
-                    const dest =
-                      typeof item.dest === "string"
-                        ? await doc.getDestination(item.dest)
-                        : item.dest;
-                    if (Array.isArray(dest))
-                      jumpRef.current(
-                        (typeof dest[0] === "number"
-                          ? dest[0]
-                          : await doc.getPageIndex(dest[0])) + 1,
-                      );
-                  })().catch(() => setNotice("此目录位置无法跳转。"));
-                }
+              ? () => followDestination(item.dest, "此目录位置无法跳转。")
               : undefined,
           }))
         : [],
-    [doc, outline],
+    [doc, followDestination, outline],
   );
   const pageLabel = (number: number) =>
     pageLabels[number - 1] || String(number);
@@ -1006,7 +1093,13 @@ export function FileBrowserPreviewPdf({
                 lastScroll.current = { top: previous.top, left: previous.left };
               }
               continuousHandle.current = value;
-              if (value) restore.current = null;
+              if (value) {
+                const destination = pendingDestination.current;
+                if (destination)
+                  value.jumpDestination(destination.page, destination.value);
+                pendingDestination.current = null;
+                restore.current = null;
+              }
               setBusy(false);
               ready.current = Boolean(value);
             }}

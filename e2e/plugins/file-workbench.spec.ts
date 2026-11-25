@@ -5784,6 +5784,74 @@ test("PDF 阅读视图支持缩略图、旋转、整页、连续滚动及书签�
   } finally { await rm(folder,{recursive:true,force:true}); }
 });
 
+test("PDF 目录和内部链接在分页与连续模式定位到页内坐标", async ({ page }) => {
+  const { PDFDocument, PDFName, PDFString, StandardFonts } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const first = pdf.addPage([500, 1100]);
+  const second = pdf.addPage([480, 1800]);
+  first.drawText("Internal link", { x: 30, y: 1020, font });
+  second.drawText("Middle heading", { x: 30, y: 1060, font });
+  second.drawText("Lower heading", { x: 30, y: 750, font });
+  const middle = [second.ref, "XYZ", null, 1100, 2];
+  const lower = [second.ref, "FitH", 785];
+  pdf.catalog.set(PDFName.of("Dests"), pdf.context.obj({ middle }));
+  const outline = pdf.context.obj({ Type: "Outlines" });
+  const outlineRef = pdf.context.register(outline);
+  const firstEntry = pdf.context.obj({ Title: PDFString.of("Middle heading"), Parent: outlineRef, Dest: PDFName.of("middle") });
+  const firstRef = pdf.context.register(firstEntry);
+  const lastRef = pdf.context.register(pdf.context.obj({ Title: PDFString.of("Lower heading"), Parent: outlineRef, Prev: firstRef, Dest: lower }));
+  firstEntry.set(PDFName.of("Next"), lastRef);
+  outline.set(PDFName.of("First"), firstRef);
+  outline.set(PDFName.of("Last"), lastRef);
+  outline.set(PDFName.of("Count"), pdf.context.obj(2));
+  pdf.catalog.set(PDFName.of("Outlines"), outlineRef);
+  first.node.set(PDFName.of("Annots"), pdf.context.obj([pdf.context.register(pdf.context.obj({
+    Type: "Annot", Subtype: "Link", Rect: [25, 1015, 140, 1040], Dest: PDFName.of("middle"), Border: [0, 0, 0],
+  }))]));
+  const folder = await mkdtemp(join(tmpdir(), "nr-pdf-destinations-"));
+  try {
+    await writeFile(join(folder, "positions.pdf"), await pdf.save());
+    await page.goto("/file-workbench.html");
+    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
+    const file = page.getByRole("option", { name: /^positions\.pdf/ }).first();
+    await file.click();
+    await page.getByRole("button", { name: "快速预览", exact: true }).click();
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    const jump = async (heading: string) => {
+      await openPreviewReaderPanel(preview, "PDF", "目录");
+      await preview.getByRole("button", { name: heading, exact: true }).click();
+    };
+    const expectHeading = async (heading: string) => {
+      const text = preview.locator(".textLayer:visible").getByText(heading, { exact: true });
+      await expect(text).toBeVisible();
+      await expect.poll(() => text.evaluate(element => {
+        const viewport = element.closest(".file-browser-pdf-scroll, .reader-pdf-continuous")!;
+        const offset = element.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+        return offset >= -4 && offset < 100;
+      })).toBe(true);
+    };
+    await preview.getByRole("link", { name: "跳转到 PDF 内部链接", exact: true }).click();
+    await expectHeading("Middle heading");
+    await jump("Lower heading");
+    await expectHeading("Lower heading");
+    await preview.getByRole("button", { name: "返回阅读位置", exact: true }).click();
+    await expectHeading("Middle heading");
+    await preview.getByRole("button", { name: "关闭快速预览", exact: true }).click();
+    await file.dblclick();
+    await expect(preview.getByRole("button", { name: "返回文件浏览", exact: true })).toBeVisible();
+    await jump("Middle heading");
+    await expectHeading("Middle heading");
+    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
+    await preview.getByRole("button", { name: "PDF 连续滚动", exact: true }).click();
+    await expect(preview.locator('.reader-pdf-continuous .page[data-page-number="2"] canvas')).toBeVisible();
+    await jump("Lower heading");
+    await expectHeading("Lower heading");
+    await jump("Middle heading");
+    await expectHeading("Middle heading");
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
 test("PDF 页码标签、25%–400% 缩放、宽度锁和全屏在两种布局中可用", async ({ page }) => {
   const { PDFDocument, PDFName, PDFString, StandardFonts } = await import("pdf-lib");
   const pdf = await PDFDocument.create();
@@ -5868,9 +5936,10 @@ test("EPUB 目录筛选保留层级，专注模式和背景色适用于整页阅
   const { unzipSync, zipSync, strToU8, strFromU8 } = await import("fflate");
   const files = unzipSync(createEpubFixture());
   const path = "OEBPS/chapter-2.xhtml";
-  files[path] = strToU8(strFromU8(files[path]).replace("</body>", '<p id="example"> Term <em>term</em> terminal </p></body>'));
+  const spacer = "<p>Chapter paragraph to make the anchor scrollable.</p>".repeat(50);
+  files[path] = strToU8(strFromU8(files[path]).replace("</body>", `${spacer}<p id="术语"> Term <em>term</em> terminal </p>${spacer}</body>`));
   const nav = "OEBPS/nav.xhtml";
-  files[nav] = strToU8(strFromU8(files[nav]).replace("继续阅读</a></li>", '继续阅读</a></li><li><a href="chapter-2.xhtml#example">术语示例</a></li>'));
+  files[nav] = strToU8(strFromU8(files[nav]).replace("继续阅读</a></li>", `继续阅读</a></li><li><a href="chapter-2.xhtml#${encodeURIComponent("术语")}">术语示例</a></li>`));
   const folder = await mkdtemp(join(tmpdir(), "nr-epub-focus-outline-"));
   try {
     await writeFile(join(folder, "book.epub"), zipSync(files));
@@ -5900,6 +5969,7 @@ test("EPUB 目录筛选保留层级，专注模式和背景色适用于整页阅
     await toc.click();
     await filter.fill("术语");
     await filter.press("Enter");
+    await expect(frame.locator('[id="术语"]')).toBeInViewport();
     await toc.click();
     await expect(outline.getByRole("button", { name: "术语示例", exact: true })).toHaveAttribute("aria-current", "location");
     await openPreviewReaderPanel(preview, "EPUB", "阅读设置");
