@@ -1588,9 +1588,9 @@ fn list_with_options(
             })
             .then_with(|| {
                 if matches!(options.sort, FileSort::NameDesc) {
-                    b.name.cmp(&a.name)
+                    compare_file_names(&b.name, &a.name)
                 } else {
-                    a.name.cmp(&b.name)
+                    compare_file_names(&a.name, &b.name)
                 }
             })
     });
@@ -1616,6 +1616,11 @@ fn list_with_options(
             .collect(),
         next,
     })
+}
+
+/// Name order used by the file list and the editor's directory-based tab insertion.
+pub fn compare_file_names(left: &str, right: &str) -> std::cmp::Ordering {
+    left.cmp(right)
 }
 #[cfg(test)]
 fn list(root: &Path, node: &str, offset: usize) -> Result<Page, String> {

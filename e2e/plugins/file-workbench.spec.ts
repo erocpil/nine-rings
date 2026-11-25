@@ -3540,7 +3540,21 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           }
           if (!existing) {
             if (args.rootId !== "root" || sources[args.node] === undefined) throw new Error("文件未授权");
-            state.files.push({ id: `/root/${args.node}`, file: { rootId: "root", rootName: "Root", node: { id: args.node, name: args.node.split("/").pop(), size: sources[args.node].length, directory: false } } });
+            const id = `/root/${args.node}`;
+            const parent = id.slice(0, id.lastIndexOf("/"));
+            const name = id.slice(parent.length + 1);
+            let position = state.files.length;
+            for (const [index, item] of state.files.entries()) {
+              const path = (item.file as { bufferPath?: string }).bufferPath ?? item.id;
+              const separator = path.lastIndexOf("/");
+              if (path.slice(0, separator) !== parent) continue;
+              if (name < path.slice(separator + 1)) {
+                position = index;
+                break;
+              }
+              position = index + 1;
+            }
+            state.files.splice(position, 0, { id, file: { rootId: "root", rootName: "Root", node: { id: args.node, name, size: sources[args.node].length, directory: false } } });
           }
           activate(`/root/${args.node}`); persistSession(); state.revision++; emit("workbench:editor-changed"); return;
         }
@@ -3705,8 +3719,40 @@ test("Editor 文件树展开、定位和切换标签保留草稿，宽度及展�
   await expect(page.getByRole("heading", { name: "One", exact: true })).toBeVisible();
 });
 
+test("Editor 文件树按名称插入同目录标签，并保留手动排序与重开位置", async ({ page }) => {
+  await setupIndependentEditor(page, {
+    "docs/file10.txt": "ten",
+    "docs/file2.txt": "two",
+    "docs/file3.txt": "three",
+    "extra/other.txt": "other",
+  }, "docs/file2.txt", {}, false, 50);
+  const tree = page.getByRole("complementary", { name: "文件树" });
+  const treeItem = (name: string) => tree.getByRole("button", { name, exact: true });
+  const tabs = page.getByRole("tablist", { name: "编辑文件标签" }).getByRole("tab");
+  const tabPaths = () => tabs.evaluateAll(items => items.map(item => item.closest("[data-editor-tab-id]")?.getAttribute("data-editor-tab-id")));
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  await treeItem("extra").click();
+  await treeItem("other.txt").click();
+  await treeItem("file3.txt").click();
+  await treeItem("file10.txt").click();
+  const sorted = ["/root/docs/file10.txt", "/root/docs/file2.txt", "/root/docs/file3.txt", "/root/extra/other.txt"];
+  await expect.poll(tabPaths).toEqual(sorted);
+  const ten = tabs.filter({ hasText: "file10.txt" });
+  await expect(ten).toHaveAttribute("aria-selected", "true");
+  await ten.press("Alt+ArrowRight");
+  const manual = [sorted[1], sorted[0], sorted[2], sorted[3]];
+  await expect.poll(tabPaths).toEqual(manual);
+  await treeItem("other.txt").click();
+  await treeItem("file10.txt").click();
+  await expect(ten).toHaveAttribute("aria-selected", "true");
+  await expect.poll(tabPaths).toEqual(manual);
+  await page.reload();
+  await expect.poll(tabPaths).toEqual(manual);
+  await expect(ten).toHaveAttribute("aria-selected", "true");
+});
+
 test("Editor Command 单击文件树替换标签，保留取消、缺失目标和外部变化的原标签", async ({ page }) => {
-  await setupIndependentEditor(page, { "start.c": "int start;", "beta.c": "int beta;", "other.c": "int other;", "next.c": "int next;", "missing.c": "int missing;" }, "start.c", {}, true, 50);
+  await setupIndependentEditor(page, { "a-start.c": "int start;", "beta.c": "int beta;", "other.c": "int other;", "next.c": "int next;", "missing.c": "int missing;" }, "a-start.c", {}, true, 50);
   const tabs = page.getByRole("tablist", { name: "编辑文件标签" }).getByRole("tab");
   const tree = page.getByRole("complementary", { name: "文件树", exact: true });
   const replace = (name: string) => tree.getByRole("button", { name, exact: true }).click({ modifiers: ["Meta"] });
@@ -3718,19 +3764,19 @@ test("Editor Command 单击文件树替换标签，保留取消、缺失目标�
   await tabs.first().click();
   await page.getByRole("button", { name: "允许编辑", exact: true }).click();
   await replaceSource(source, "int edited;");
-  await replace("start.c");
+  await replace("a-start.c");
   await expect(source).toContainText("int edited;");
   await replace("next.c");
   const leave = page.getByRole("dialog", { name: "未保存的文件编辑", exact: true });
   await leave.getByRole("button", { name: "取消", exact: true }).click();
-  await expect(tabs.first()).toHaveText(/start.c/);
+  await expect(tabs.first()).toHaveText(/a-start.c/);
   await expect(source).toContainText("int edited;");
   await replace("next.c");
   await leave.getByRole("button", { name: "保存后继续", exact: true }).click();
   await expect(tabs.first()).toHaveText("next.c");
   await expect(tabs).toHaveCount(3);
   await expect(source).toContainText("int next;");
-  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.sources["start.c"])).toBe("int edited;");
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.sources["a-start.c"])).toBe("int edited;");
   await page.evaluate(() => { (window as any).__editorFixture.rejectTreeTarget = "missing.c"; });
   await replace("missing.c");
   await expect(tree.getByRole("status").filter({ hasText: "目标文件不存在" })).toBeVisible();

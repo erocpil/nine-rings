@@ -4,6 +4,7 @@ use relocation::{PendingRelocation, RelocationRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    path::Path,
     sync::{
         atomic::{AtomicU64, Ordering},
         Mutex,
@@ -25,6 +26,19 @@ pub struct EditorFile {
     pub id: String,
     pub file: Value,
     pub open_revision: u64,
+}
+impl EditorFile {
+    fn directory_entry(&self) -> Option<(&Path, &str)> {
+        let path = Path::new(if self.file["bufferId"].is_string() {
+            self.file["bufferPath"].as_str()?
+        } else {
+            &self.id
+        });
+        if !path.is_absolute() {
+            return None;
+        }
+        Some((path.parent()?, path.file_name()?.to_str()?))
+    }
 }
 #[derive(Clone, Serialize)]
 pub struct Close {
@@ -65,7 +79,30 @@ impl Session {
             ..Self::default()
         };
     }
-    fn open(&mut self, mut file: EditorFile) -> Result<(), String> {
+    fn open(&mut self, file: EditorFile) -> Result<(), String> {
+        self.open_at(file, self.files.len())
+    }
+    fn tree_tab_position(&self, file: &EditorFile) -> usize {
+        let Some((directory, name)) = file.directory_entry() else {
+            return self.files.len();
+        };
+        let mut position = self.files.len();
+        // Insert beside a sibling without reordering tabs the user may have moved.
+        for (index, sibling) in self.files.iter().enumerate() {
+            let Some((_, sibling_name)) = sibling
+                .directory_entry()
+                .filter(|(parent, _)| *parent == directory)
+            else {
+                continue;
+            };
+            if local_files::compare_file_names(name, sibling_name).is_lt() {
+                return index;
+            }
+            position = index + 1;
+        }
+        position
+    }
+    fn open_at(&mut self, mut file: EditorFile, position: usize) -> Result<(), String> {
         if self.closing.is_some() {
             return Err("编辑器正在确认关闭，请先完成或取消".into());
         }
@@ -84,7 +121,7 @@ impl Session {
             {
                 file.file["sessionKey"] = json!(format!("{}\0{}", file.id, self.revision));
             }
-            self.files.push(file.clone());
+            self.files.insert(position, file.clone());
         }
         self.activate(file.id);
         self.revision += 1;
@@ -609,7 +646,12 @@ fn publish_restored_file(
             }
             return Ok(());
         }
-        next.open(file)?;
+        if matches!(origin, EditorOpenOrigin::Tree(_, None)) {
+            let position = next.tree_tab_position(&file);
+            next.open_at(file, position)?;
+        } else {
+            next.open(file)?;
+        }
         next.persist(app)?;
         *state = next;
         Ok::<_, String>(())
@@ -1137,6 +1179,52 @@ mod tests {
         state.close("a").unwrap();
         assert_eq!(state.current.as_deref(), Some("b"));
         assert!(state.close("a").is_err());
+    }
+    #[test]
+    fn tree_open_inserts_by_name_using_the_actual_parent_and_preserves_existing_tabs() {
+        let root = if cfg!(windows) { "C:/root" } else { "/root" };
+        let path = |relative| format!("{root}/{relative}");
+        let mut state = Session::default();
+        let mut saved = file("workbench-buffer:saved");
+        saved.file["bufferId"] = json!("saved");
+        saved.file["bufferPath"] = json!(path("docs/file2.md"));
+        let mut unsaved = file("workbench-buffer:unsaved");
+        unsaved.file["bufferId"] = json!("unsaved");
+        for item in [saved, file(&path("other/file1.md")), unsaved] {
+            state.open(item).unwrap();
+        }
+        let open_from_tree = |state: &mut Session, relative| {
+            let item = file(&path(relative));
+            let position = state.tree_tab_position(&item);
+            state.open_at(item, position).unwrap();
+        };
+        open_from_tree(&mut state, "docs/file10.md");
+        open_from_tree(&mut state, "docs/file3.md");
+        open_from_tree(&mut state, "docs/nested/file1.md");
+        assert_eq!(
+            state
+                .files
+                .iter()
+                .map(|item| item.id.clone())
+                .collect::<Vec<_>>(),
+            [
+                path("docs/file10.md"),
+                "workbench-buffer:saved".into(),
+                path("docs/file3.md"),
+                path("other/file1.md"),
+                "workbench-buffer:unsaved".into(),
+                path("docs/nested/file1.md")
+            ]
+        );
+        state
+            .reorder(&path("docs/file10.md"), &path("other/file1.md"), true)
+            .unwrap();
+        open_from_tree(&mut state, "docs/file10.md");
+        assert_eq!(state.files[3].id, path("docs/file10.md"));
+        assert_eq!(state.files[3].open_revision, 2);
+        open_from_tree(&mut state, "docs/File9.md");
+        assert_eq!(state.files[0].id, path("docs/File9.md"));
+        assert_eq!(state.files[4].id, path("docs/file10.md"));
     }
     #[test]
     fn replace_keeps_the_slot_reuses_the_target_and_rejects_a_stale_active_tab() {
