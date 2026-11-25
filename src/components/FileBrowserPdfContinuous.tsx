@@ -8,7 +8,9 @@ import {
 } from "pdfjs-dist/web/pdf_viewer.mjs";
 import { browserPreviewMatches, type PreviewSearchOptions } from "../lib/local-files/browser-preview";
 import { lockedPdfScale } from "../lib/reader-width";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import { alignPdfTextVariants, bindPdfPreviewCopy } from "../lib/local-files/pdf-preview-selection";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
+import type { TextContent } from "pdfjs-dist/types/src/display/api";
 export interface ContinuousPdfHandle {
   location(): { page: number; top: number; left: number };
   jump(page: number, top?: number): void;
@@ -93,6 +95,8 @@ export function FileBrowserPdfContinuous({
     links.setViewer(viewer);
     links.setDocument(doc);
     let active = true, frame = 0, destinationRequest = 0;
+    const unbindCopy = bindPdfPreviewCopy(root);
+    const textSources = new WeakMap<Element, Promise<TextContent>>();
     const currentPage = () => viewer.getPageView(viewer.currentPageNumber - 1);
     const handle: ContinuousPdfHandle = {
       location: () => {
@@ -202,8 +206,23 @@ export function FileBrowserPdfContinuous({
       if (active) { live.current.onPage(pageNumber); scheduleLockedScale(); }
     });
     bus.on("pagerendered", scheduleLockedScale);
-    bus.on("textlayerrendered", () => {
-      if (active) live.current.onTextReady();
+    bus.on("textlayerrendered", ({ pageNumber }: { pageNumber: number }) => {
+      if (!active) return;
+      live.current.onTextReady();
+      const page = viewer.getPageView(pageNumber - 1);
+      const pdfPage: PDFPageProxy | undefined = page?.pdfPage;
+      const layer: Element | null | undefined = page?.div.querySelector(".textLayer");
+      if (!pdfPage || !layer) return;
+      const text = textSources.get(layer) ?? pdfPage.getTextContent({
+        includeMarkedContent: true,
+        disableNormalization: true,
+      });
+      textSources.set(layer, text);
+      void text.then(content => {
+        if (active && layer.isConnected) {
+          alignPdfTextVariants(pdfPage, content, layer);
+        }
+      }).catch(() => { textSources.delete(layer); });
     });
     const click = (event: MouseEvent) => {
       if ((event.target as Element)?.closest?.("a"))
@@ -224,6 +243,7 @@ export function FileBrowserPdfContinuous({
     viewer.setDocument(doc);
     return () => {
       active = false;
+      unbindCopy();
       cancelAnimationFrame(frame);
       scaleView.current = () => {};
       live.current.onReady(null);

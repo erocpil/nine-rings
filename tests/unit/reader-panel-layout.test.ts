@@ -8,6 +8,7 @@ it("round-trips the shared dock and drops duplicate and unsupported panels", () 
   let raw = JSON.stringify({
     version: 1,
     panels: ["bookmarks", "files", "outline", "bookmarks"],
+    hiddenPanels: ["files", "outline", "outline"],
     width: 900,
   });
   const store = {
@@ -20,6 +21,7 @@ it("round-trips the shared dock and drops duplicate and unsupported panels", () 
   expect(layout).toEqual({
     version: 1,
     panels: ["bookmarks", "outline"],
+    hiddenPanels: ["outline"],
     width: 600,
   });
   saveReaderPanelLayout(store, { ...layout, panels: [], width: 200 });

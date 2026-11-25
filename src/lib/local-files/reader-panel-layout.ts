@@ -9,6 +9,7 @@ const budget = 4096;
 interface ReaderPanelLayout {
   version: 1;
   panels: PinnedReaderPanel[];
+  hiddenPanels?: PinnedReaderPanel[];
   width: number;
 }
 
@@ -32,11 +33,16 @@ export function readReaderPanelLayout(
       return defaults;
     const value = JSON.parse(raw);
     if (value?.version !== 1 || !Array.isArray(value.panels)) return defaults;
+    const panels = [
+      ...new Set<PinnedReaderPanel>(value.panels.filter(isPinnedReaderPanel)),
+    ];
+    const hiddenPanels = Array.isArray(value.hiddenPanels)
+      ? panels.filter((panel) => value.hiddenPanels.includes(panel))
+      : [];
     return {
       ...defaults,
-      panels: [
-        ...new Set<PinnedReaderPanel>(value.panels.filter(isPinnedReaderPanel)),
-      ],
+      panels,
+      ...(hiddenPanels.length ? { hiddenPanels } : {}),
       width: Number.isFinite(value.width)
         ? normalizeReaderPanelWidth(value.width)
         : defaults.width,

@@ -5893,6 +5893,77 @@ test("PDF 阅读视图支持缩略图、旋转、整页、连续滚动及书签�
   } finally { await rm(folder,{recursive:true,force:true}); }
 });
 
+test("PDF 粗体文字按页面坐标拖选，复制保留文字和排版换行", async ({ page }) => {
+  const { PDFDocument, PDFName, StandardFonts } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const surface = pdf.addPage([500, 400]);
+  const firstLine = "software engineer";
+  const secondLine = "userspace data plane";
+  const glyphSize = 24, startX = 36;
+  surface.drawText(firstLine, { x: startX, y: 330, size: glyphSize, font });
+  surface.drawText(secondLine, { x: startX, y: 288, size: glyphSize, font });
+  const endX = startX + font.widthOfTextAtSize("software", glyphSize);
+  const linkX = startX + font.widthOfTextAtSize(secondLine, glyphSize) + 8;
+  const link = pdf.context.register(pdf.context.obj({
+    Type: "Annot", Subtype: "Link", Rect: [linkX, 285, linkX + 24, 308],
+    Dest: [surface.ref, "Fit"], Border: [0, 0, 0],
+  }));
+  surface.node.set(PDFName.of("Annots"), pdf.context.obj([link]));
+  const folder = await mkdtemp(join(tmpdir(), "nr-pdf-select-"));
+  try {
+    await writeFile(join(folder, "typeset.pdf"), await pdf.save());
+    await page.goto("/file-workbench.html");
+    await page.getByLabel("选择目录快照").setInputFiles(folder);
+    await page.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /^typeset\.pdf/ }).dblclick();
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    const layer = (continuous: boolean) => preview.locator(continuous
+      ? ".reader-pdf-continuous .textLayer" : ".file-browser-pdf-page .textLayer");
+    const copiedSelection = () => page.evaluate(() => {
+      const clipboard = new DataTransfer();
+      const node = window.getSelection()!.anchorNode!;
+      node.dispatchEvent(new ClipboardEvent("copy", { clipboardData: clipboard, bubbles: true, cancelable: true }));
+      return clipboard.getData("text/plain");
+    });
+    const verify = async (continuous: boolean) => {
+      const textLayer = layer(continuous);
+      const first = textLayer.getByText(firstLine, { exact: true });
+      await expect(first).toHaveCSS("font-weight", "700");
+      if (continuous) {
+        await expect(textLayer.getByText(secondLine, { exact: true })).toHaveAttribute("aria-owns", /.+/);
+      }
+      const canvas = preview.locator(continuous
+        ? ".reader-pdf-continuous .page canvas" : ".file-browser-pdf-page canvas");
+      const bounds = (await canvas.boundingBox())!;
+      const scale = bounds.width / 500;
+      const lineBounds = (await first.boundingBox())!;
+      const y = lineBounds.y + lineBounds.height / 2;
+      await page.mouse.move(bounds.x + (startX + 1) * scale, y);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + (endX + 1) * scale, y, { steps: 10 });
+      await page.mouse.up();
+      await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("software");
+      expect(await copiedSelection()).toBe("software");
+      await textLayer.evaluate((element, lines) => {
+        const content = [...element.querySelectorAll("span[dir]")];
+        const from = content.find(span => span.textContent === lines[0])!.firstChild!;
+        const to = content.find(span => span.textContent === lines[1])!.firstChild!;
+        const range = document.createRange();
+        range.setStart(from, 0);
+        range.setEnd(to, to.textContent!.length);
+        window.getSelection()!.removeAllRanges();
+        window.getSelection()!.addRange(range);
+      }, [firstLine, secondLine]);
+      expect(await copiedSelection()).toBe(`${firstLine}\n${secondLine}`);
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
+    };
+    await verify(false);
+    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
+    await preview.getByRole("button", { name: "PDF 连续滚动", exact: true }).click();
+    await verify(true);
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
 test("PDF 目录和内部链接在分页与连续模式定位到页内坐标", async ({ page }) => {
   const { PDFDocument, PDFName, PDFString, StandardFonts } = await import("pdf-lib");
   const pdf = await PDFDocument.create();
@@ -5957,6 +6028,15 @@ test("PDF 目录和内部链接在分页与连续模式定位到页内坐标", a
     const originalWidth = await pdfWidth();
     await pdfOutline.getByRole("button", { name: "固定 PDF 目录", exact: true }).click();
     await expect(pdfOutline).toHaveAttribute("data-pinned", "true");
+    const panelHeading = pdfOutline.locator(".file-browser-reader-panel-heading");
+    const views = panelHeading.getByRole("group", { name: "PDF 导航视图" });
+    const thumbnailToggle = views.getByRole("button", { name: "PDF 缩略图" });
+    const dockPin = panelHeading.getByRole("button", { name: "取消固定 PDF 目录" });
+    expect((await thumbnailToggle.boundingBox())!.x).toBeLessThan((await dockPin.boundingBox())!.x);
+    await expect(thumbnailToggle).toHaveClass("btn-icon");
+    await thumbnailToggle.click();
+    await expect(pdfOutline.getByLabel("PDF 页缩略图")).toBeVisible();
+    await views.getByRole("button", { name: "目录", exact: true }).click();
     await expect.poll(pdfWidth).toBeLessThan(originalWidth - 200);
     await expectHeading("Middle heading");
     await openPreviewReaderPanel(preview, "PDF", "阅读设置");
@@ -5966,7 +6046,7 @@ test("PDF 目录和内部链接在分页与连续模式定位到页内坐标", a
     await expectHeading("Lower heading");
     await expect(pdfOutline).toBeVisible();
     const separator = preview.getByRole("separator", { name: "阅读侧栏宽度" });
-    await separator.press("ArrowLeft");
+    await separator.press("ArrowRight");
     await expect(separator).toHaveAttribute("aria-valuenow", "296");
     await expectHeading("Lower heading");
     await jump("Middle heading");
@@ -5993,14 +6073,16 @@ test("整页阅读固定侧栏可同时显示目录和书签，切换格式、�
     const pdfBar = preview.locator('header[aria-label="PDF 阅读栏"]');
     await expect(pdfBar.locator(".file-browser-preview-title > span")).toHaveText("book.pdf");
     const outlineButton = pdfBar.getByRole("button", { name: "PDF 目录", exact: true });
+    const bookmarkButton = pdfBar.getByRole("button", { name: "PDF 书签", exact: true });
     const pageNumber = pdfBar.getByRole("spinbutton", { name: "PDF 页码" });
     const sizeControl = pdfBar.getByRole("combobox", { name: "PDF 缩放" });
     const fileInfo = pdfBar.getByRole("button", { name: "预览文件信息" });
     await expect(pageNumber).toHaveValue("1");
-    const [outlineBox, pageBox, sizeBox, infoBox] = await Promise.all([outlineButton, pageNumber, sizeControl, fileInfo].map(item => item.boundingBox()));
-    expect(outlineBox!.x).toBeLessThan(pageBox!.x);
+    const [outlineBox, pageBox, sizeBox, bookmarkBox, infoBox] = await Promise.all([outlineButton, pageNumber, sizeControl, bookmarkButton, fileInfo].map(item => item.boundingBox()));
     expect(pageBox!.x).toBeLessThan(sizeBox!.x);
-    expect(sizeBox!.x).toBeLessThan(infoBox!.x);
+    expect(sizeBox!.x).toBeLessThan(outlineBox!.x);
+    expect(outlineBox!.x).toBeLessThan(bookmarkBox!.x);
+    expect(bookmarkBox!.x).toBeLessThan(infoBox!.x);
     expect(Math.abs(outlineBox!.y + outlineBox!.height / 2 - infoBox!.y - infoBox!.height / 2)).toBeLessThan(2);
     await expect(preview.getByLabel("阅读进度", { exact: true })).toHaveCount(0);
     await openPreviewReaderPanel(preview, "PDF", "目录");
@@ -6012,6 +6094,20 @@ test("整页阅读固定侧栏可同时显示目录和书签，切换格式、�
     await expect(outline).toHaveAttribute("data-pinned", "true");
     await expect(bookmarks).toHaveAttribute("data-pinned", "true");
     await expect(bookmarks).toBeVisible();
+    const body = preview.getByLabel("PDF 内容", { exact: true });
+    expect((await outline.boundingBox())!.x + (await outline.boundingBox())!.width).toBeLessThan((await body.boundingBox())!.x);
+    await expect(outline.getByRole("button", { name: "关闭 PDF 目录", exact: true })).toHaveCount(0);
+    await outline.getByRole("button", { name: "隐藏 PDF 目录", exact: true }).click();
+    await expect(outlineButton).toHaveAttribute("aria-expanded", "false");
+    await expect(outlineButton).toBeFocused();
+    await expect(outline).toBeHidden();
+    await expect(bookmarks).toBeVisible();
+    await outlineButton.click();
+    await expect(outline).toHaveAttribute("data-pinned", "true");
+    await bookmarks.getByRole("button", { name: "隐藏 PDF 书签", exact: true }).click();
+    await expect(bookmarks).toBeHidden();
+    await bookmarkButton.click();
+    await expect(bookmarks).toHaveAttribute("data-pinned", "true");
     await openPreviewReaderPanel(preview, "PDF", "查找");
     await expect(preview.getByRole("region", { name: "PDF 查找面板" })).toBeVisible();
     await expect(outline).toBeVisible();
@@ -6028,7 +6124,7 @@ test("整页阅读固定侧栏可同时显示目录和书签，切换格式、�
     const bounds = (await sep.boundingBox())!;
     await page.mouse.move(bounds.x + 4, bounds.y + 40);
     await page.mouse.down();
-    await page.mouse.move(bounds.x - 36, bounds.y + 40, { steps: 5 });
+    await page.mouse.move(bounds.x + 44, bounds.y + 40, { steps: 5 });
     await expect(sep).toHaveAttribute("aria-valuenow", "280");
     await page.mouse.up();
     await expect(sep).toHaveAttribute("aria-valuenow", "320");
@@ -6062,6 +6158,7 @@ test("整页阅读固定侧栏可同时显示目录和书签，切换格式、�
     await preview.getByRole("button", { name: "返回文件浏览" }).click();
     await pdf.dblclick();
     await expect(bookmarks.getByRole("button", { name: "第二页书签" })).toBeVisible();
+    await outline.getByRole("button", { name: "隐藏 PDF 目录", exact: true }).click();
     await page.reload();
     await grant();
     await pdf.click();
@@ -6074,6 +6171,10 @@ test("整页阅读固定侧栏可同时显示目录和书签，切换格式、�
     await pdf.dblclick();
     await expect(sep).toHaveAttribute("aria-valuenow", "320");
     await expect(bookmarks).toHaveAttribute("data-pinned", "true");
+    await expect(outlineButton).toHaveAttribute("aria-expanded", "false");
+    await expect(outline).toBeHidden();
+    await outlineButton.click();
+    await expect(outline).toHaveAttribute("data-pinned", "true");
     await outline.getByRole("button", { name: "取消固定 PDF 目录" }).click();
     await expect(outline).toBeVisible();
     await expect(outline).not.toHaveAttribute("data-pinned");
@@ -6215,10 +6316,11 @@ test("EPUB 目录筛选保留层级，专注模式和背景色适用于整页阅
     await expect.poll(readerWidth).toBeLessThan(beforePin - 200);
     await expect.poll(async () => Math.abs((await height()) - previousTop)).toBeLessThan(36);
     const afterPin = await readerWidth();
-    await preview.getByRole("separator", { name: "阅读侧栏宽度" }).press("ArrowLeft");
+    await preview.getByRole("separator", { name: "阅读侧栏宽度" }).press("ArrowRight");
     await expect.poll(readerWidth).toBeLessThan(afterPin - 12);
     await expect.poll(async () => Math.abs((await height()) - previousTop)).toBeLessThan(36);
-    await outline.getByRole("button", { name: "关闭 EPUB 目录", exact: true }).click();
+    await outline.getByRole("button", { name: "隐藏 EPUB 目录", exact: true }).click();
+    await expect(outline).toBeHidden();
     await openPreviewReaderPanel(preview, "EPUB", "阅读设置");
     const color = preview.getByLabel("自定义 EPUB 背景色");
     await color.fill("#c3d6b4");

@@ -37,6 +37,10 @@ import { PdfBlobRange } from "../lib/local-files/pdf-blob-range";
 import { lockedPdfScale, normalizePdfWidth } from "../lib/reader-width";
 import { resolvePdfPage } from "../lib/local-files/pdf-page-labels";
 import {
+  alignPdfTextVariants,
+  bindPdfPreviewCopy,
+} from "../lib/local-files/pdf-preview-selection";
+import {
   FileBrowserReaderChrome,
   FileBrowserReaderSizeControls,
   type PreviewReaderHeader,
@@ -356,6 +360,7 @@ export function FileBrowserPreviewPdf({
     surface = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = viewport.current!;
+    const unbindCopy = bindPdfPreviewCopy(element);
     let previousWidth = element.clientWidth,
       previousHeight = element.clientHeight;
     const measure = () => {
@@ -385,6 +390,7 @@ export function FileBrowserPreviewPdf({
     measure();
     window.addEventListener("resize", measure);
     return () => {
+      unbindCopy();
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };
@@ -581,6 +587,8 @@ export function FileBrowserPreviewPdf({
         return;
       }
       await layer.render();
+      if (!live) return;
+      alignPdfTextVariants(pdfPage, content, text);
       const annotations = await pdfPage.getAnnotations();
       if (!live) return;
       for (const annotation of annotations) {
@@ -1039,54 +1047,58 @@ export function FileBrowserPreviewPdf({
             </div>
           </>
         }
+        outlineActions={
+          outline.length > 0 && (
+            <div
+              className="file-browser-reader-outline-views"
+              role="group"
+              aria-label="PDF 导航视图"
+            >
+              <button
+                type="button"
+                className="btn-icon"
+                aria-label="目录"
+                title="目录"
+                aria-pressed={!thumbnails}
+                onClick={() => setThumbnails(false)}
+              >
+                <ToolbarIcon name="listChars" />
+              </button>
+              <button
+                type="button"
+                className="btn-icon"
+                aria-label="PDF 缩略图"
+                title="缩略图"
+                aria-pressed={thumbnails}
+                onClick={() => setThumbnails(true)}
+              >
+                <ToolbarIcon name="fileStack" />
+              </button>
+            </div>
+          )
+        }
         outline={
           doc
-            ? (close, visible) => (
-                <>
-                  {outline.length > 0 && (
-                    <div
-                      className="file-browser-reader-outline-tabs"
-                      role="group"
-                      aria-label="PDF 导航视图"
-                    >
-                      <button
-                        type="button"
-                        aria-pressed={!thumbnails}
-                        onClick={() => setThumbnails(false)}
-                      >
-                        目录
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="PDF 缩略图"
-                        aria-pressed={thumbnails}
-                        onClick={() => setThumbnails(true)}
-                      >
-                        缩略图
-                      </button>
-                    </div>
-                  )}
-                  {thumbnails || !outline.length ? (
-                    visible && (
-                      <FileBrowserPdfThumbnails
-                        doc={doc}
-                        current={page}
-                        labels={pageLabels}
-                        onJump={(number) => {
-                          jump(number);
-                          close();
-                        }}
-                      />
-                    )
-                  ) : (
-                    <FileBrowserReaderOutline
-                      format="PDF"
-                      entries={outlineEntries}
-                      onNavigate={close}
+            ? (close, visible) =>
+                thumbnails || !outline.length ? (
+                  visible && (
+                    <FileBrowserPdfThumbnails
+                      doc={doc}
+                      current={page}
+                      labels={pageLabels}
+                      onJump={(number) => {
+                        jump(number);
+                        close();
+                      }}
                     />
-                  )}
-                </>
-              )
+                  )
+                ) : (
+                  <FileBrowserReaderOutline
+                    format="PDF"
+                    entries={outlineEntries}
+                    onNavigate={close}
+                  />
+                )
             : undefined
         }
         search={
