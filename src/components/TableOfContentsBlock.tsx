@@ -1,3 +1,4 @@
+import { BlockCopyButton } from "./BlockCopyButton";
 import { holdReadingPositionAnchor } from "../lib/reading-position";
 import { EditorFoldIcon } from "./EditorFoldIcon";
 import {
@@ -23,10 +24,12 @@ export const TableOfContentsBlock = memo(function TableOfContentsBlock({
   source,
   collapsed = false,
   onToggleCollapse,
+  copy,
 }: {
   source: string;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  copy(): Promise<void>;
 }) {
   const root = useRef<HTMLElement>(null);
   const pending = useRef<{ restore: () => void; dispose: () => void } | null>(
@@ -102,6 +105,7 @@ export const TableOfContentsBlock = memo(function TableOfContentsBlock({
         <span className="document-toc-levels" aria-label="目录标题级别">
           {levels.map((level) => `H${level}`).join(" · ")}
         </span>
+        <BlockCopyButton subject="目录块" copy={copy} />
         {onToggleCollapse && (
           <button
             type="button"

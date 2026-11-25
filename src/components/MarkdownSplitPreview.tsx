@@ -1,3 +1,6 @@
+import { BlockCopyButton } from "./BlockCopyButton";
+import { copyBlockMarkdown } from "../lib/block-clipboard";
+import { structuredCopySubject } from "../lib/structured-block-copy";
 import { documentRenderingExtensions } from "../extensions/document-rendering";
 import { mapScrollPosition, type ScrollAnchor } from "../lib/scroll-position-map";
 import { DocumentOutlineContext } from "./TableOfContentsBlock";
@@ -243,30 +246,36 @@ export function MarkdownSplitPreview({
             style={{ ...previewStyle, fontSize }}
           >
             <div className="ProseMirror" contentEditable={false}>
-              {blocks.map(({ node, pos, offset }, index) => (
-                <div
-                  key={pos}
-                  data-source-offset={offset}
-                  className="markdown-preview-block"
-                  data-next-heading={blocks[index + 1]?.node.type.name === "heading" || undefined}
-                data-next-heading-level={blocks[index + 1]?.node.type.name === "heading" ? blocks[index + 1].node.attrs.level : undefined}
-                >
-                  {decorateFlowBlock(renderReadonlyBlock(
-                    node,
-                    pos,
-                    states,
-                    (at, value) =>
-                      setStates((previous) =>
-                        new Map(previous).set(at, {
-                          ...previous.get(at),
-                          ...value,
-                        }),
-                      ),
-                    undefined,
-                    true,
-                  ), flowAttributes.get(pos))}
-                </div>
-              ))}
+              {blocks.map(({ node, pos, offset }, index) => {
+                const copy = structuredCopySubject(node);
+                const nextHeading = blocks[index + 1]?.node;
+                const nextHeadingLevel = nextHeading?.type.name === "heading" ? nextHeading.attrs.level : undefined;
+                return (
+                  <div
+                    key={pos}
+                    data-source-offset={offset}
+                    className={`markdown-preview-block${copy ? " structured-block-copy-space" : ""}`}
+                    data-next-heading={nextHeadingLevel !== undefined || undefined}
+                    data-next-heading-level={nextHeadingLevel}
+                  >
+                    {decorateFlowBlock(renderReadonlyBlock(
+                      node,
+                      pos,
+                      states,
+                      (at, value) =>
+                        setStates((previous) =>
+                          new Map(previous).set(at, {
+                            ...previous.get(at),
+                            ...value,
+                          }),
+                        ),
+                      undefined,
+                      true,
+                    ), flowAttributes.get(pos))}
+                    {copy && <BlockCopyButton subject={copy} className="block-copy-anchor" copy={() => copyBlockMarkdown(node)} />}
+                  </div>
+                );
+              })}
             </div>
             {documentHover.preview}
           </div>

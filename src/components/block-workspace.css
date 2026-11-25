@@ -91,7 +91,7 @@
 .block-workspace .blockquote-node-view[data-workspace-collapsed="true"] > .blockquote-content { display: none; }
 .block-workspace .blockquote-node-view[data-workspace-collapsed="false"] > .blockquote-content { display: block; }
 .block-workspace[data-block-type="codeBlock"] .code-block-collapse-toggle,
-.block-workspace-body .ProseMirror > .blockquote-wrap > .blockquote-node-view > .blockquote-toolbar > button:not(.block-workspace-open) { display: none; }
+.block-workspace-body .ProseMirror > .blockquote-wrap > .blockquote-node-view > .blockquote-toolbar > button:not(.block-workspace-open, .block-copy-button) { display: none; }
 .block-workspace-body .code-block-inner { max-height: none; overflow: visible; }
 .block-workspace-body:has(.mermaid-diagram-interactive) { display: flex; flex-direction: column; overflow: hidden; }
 .mermaid-diagram-interactive { position: relative; display: flex; flex: 1 1 auto; min-height: 0; padding: 44px 8px 8px; overflow: hidden; }

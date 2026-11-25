@@ -5,7 +5,8 @@ import { NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, type NodeViewP
 import { EditorFoldIcon } from "../components/EditorFoldIcon";
 import { ToolbarIcon } from "../components/ToolbarIcon";
 import { openBlockWorkspace } from "../lib/block-workspace";
-import { copyToClipboard } from "../lib/clipboard";
+import { copyBlockMarkdown } from "../lib/block-clipboard";
+import { BlockCopyButton } from "../components/BlockCopyButton";
 import { editorReadingBlocks } from "./ReadingBlockSession";
 
 export function KaTeXFormula({ source, displayMode = false }: { source: string; displayMode?: boolean }) {
@@ -65,7 +66,6 @@ export const FootnoteReference = Mark.create({
 });
 
 function DetailsView({ node, editor, getPos }: NodeViewProps) {
-  const [copied, setCopied] = useState(false);
   const [readingOpen, setReadingOpen] = useState<boolean | null>(() => {
     const pos = getPos();
     const collapsed = typeof pos === "number" ? editorReadingBlocks(editor)?.get(pos)?.collapsed : undefined;
@@ -90,9 +90,7 @@ function DetailsView({ node, editor, getPos }: NodeViewProps) {
       <span className="nr-details-fold-icon"><EditorFoldIcon scope="block" expanded={open} /></span>
       <span className="nr-details-title">{String(node.attrs.summary ?? "点击展开")}</span>
       <span className="nr-details-actions">
-        <button type="button" title={copied ? "已复制" : "复制折叠区块"} aria-label="复制折叠区块"
-          onMouseDown={event => event.preventDefault()}
-          onClick={event => { event.preventDefault(); event.stopPropagation(); void copyToClipboard(`${String(node.attrs.summary ?? "点击展开")}\n\n${node.textBetween(0, node.content.size, "\n")}`, { reportFailure: true }).then(() => setCopied(true)).catch(() => setCopied(false)); }}><ToolbarIcon name="copy" /></button>
+        <BlockCopyButton subject="折叠区块" copy={() => copyBlockMarkdown(node)} />
         <button type="button" className="block-workspace-open" title="块模式" aria-label="块模式"
           onMouseDown={event => event.preventDefault()}
           onClick={event => { event.preventDefault(); event.stopPropagation(); openBlockWorkspace(editor, getPos(), event.currentTarget); }}><ToolbarIcon name="expand" /></button>

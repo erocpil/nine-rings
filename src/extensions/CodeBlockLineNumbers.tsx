@@ -1,3 +1,5 @@
+import { BlockCopyButton } from "../components/BlockCopyButton";
+import { copyBlockMarkdown } from "../lib/block-clipboard";
 import { Fragment } from "@tiptap/pm/model";
 import { tocLevels } from "../lib/heading-links";
 import { DeferredFlowBlock } from "../components/DeferredFlowBlock";
@@ -241,8 +243,6 @@ function CodeBlockView({ node, editor, updateAttributes, getPos, extension }: No
     frame.addEventListener(FLOW_BLOCK_FOCUS_EVENT, focus);
     return () => frame.removeEventListener(FLOW_BLOCK_FOCUS_EVENT, focus);
   }, [editor, getPos, node.attrs.language]);
-  const [copied, setCopied] = useState(false);
-  const [copyError, setCopyError] = useState(false);
   const [editable, setEditable] = useState(editor.isEditable);
   const [readonlyWrapOverride, setReadonlyWrapOverride] = useState<boolean | null>(() => {
     const pos = getPos();
@@ -348,16 +348,6 @@ function CodeBlockView({ node, editor, updateAttributes, getPos, extension }: No
     };
   }, [editor]);
 
-  const handleCopy = async () => {
-    // Copy model text, never rendered decorations such as whitespace markers.
-    try {
-      await copyToClipboard(code, { reportFailure: true });
-      setCopyError(false);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2200);
-    } catch { setCopyError(true); }
-  };
-
   const toggleCollapsed = () => {
     const nextCollapsed = !collapsed;
     const pos = getPos();
@@ -368,7 +358,7 @@ function CodeBlockView({ node, editor, updateAttributes, getPos, extension }: No
   };
 
   if (node.attrs.language === "toc" && !inWorkspace) return <NodeViewWrapper className="code-block-wrap toc-block-wrap" data-indent={node.attrs.indent > 0 ? node.attrs.indent : undefined}>
-    <TableOfContentsBlock source={code} collapsed={collapsed} onToggleCollapse={toggleCollapsed} />
+    <TableOfContentsBlock source={code} copy={() => copyBlockMarkdown(node)} collapsed={collapsed} onToggleCollapse={toggleCollapsed} />
     <pre hidden><NodeViewContent as="code" /></pre>
   </NodeViewWrapper>;
   return (
@@ -415,16 +405,8 @@ function CodeBlockView({ node, editor, updateAttributes, getPos, extension }: No
                 setShowDiagram(!showDiagram);
               }}
             >{showDiagram ? "源码" : isFlow ? "流程" : "图形"}</button>}
-            <button
-              className="code-block-copy"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={handleCopy}
-              type="button"
-              title={isFlow ? "复制流程源码" : "复制代码"}
-              aria-label={copyError ? (isFlow ? "复制流程失败" : "复制代码失败") : copied ? (isFlow ? "流程已复制" : "代码已复制") : isFlow ? "复制流程源码" : "复制代码"}
-            >
-              <ToolbarIcon name={copyError ? "warning" : copied ? "check" : "copy"} />
-            </button>
+            <BlockCopyButton className="code-block-copy" subject={isFlow ? "流程" : "代码"}
+              label={isFlow ? "复制流程源码" : "复制代码"} copy={() => copyToClipboard(code, { reportFailure: true })} />
             <button
               type="button"
               hidden={isRendered && showDiagram}

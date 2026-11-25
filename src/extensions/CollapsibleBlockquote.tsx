@@ -2,6 +2,7 @@ import Blockquote from "@tiptap/extension-blockquote";
 import { NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
 import { useState } from "react";
 import { openBlockWorkspace } from "../lib/block-workspace";
+import { copyBlockMarkdown } from "../lib/block-clipboard";
 import { BlockquoteToolbar } from "../components/BlockquoteToolbar";
 import { editorReadingBlocks } from "./ReadingBlockSession";
 import { calloutCaption } from "../lib/markdown-callout";
@@ -49,7 +50,7 @@ function CollapsibleBlockquoteView({ node, editor, getPos }: NodeViewProps) {
       className="blockquote-node-view"
       data-workspace-collapsed={readingCollapsed === null ? undefined : String(readingCollapsed)}
     >
-      <BlockquoteToolbar alert={node.attrs.alert} title={calloutCaption(node.attrs.callout)} text={node.textContent} collapsed={collapsed} toggle={toggle}
+      <BlockquoteToolbar alert={node.attrs.alert} title={calloutCaption(node.attrs.callout)} text={node.textContent} collapsed={collapsed} toggle={toggle} copy={() => copyBlockMarkdown(node)}
         onOpen={event => openBlockWorkspace(editor, getPos(), event.currentTarget)} />
       <NodeViewContent className="blockquote-content" />
     </NodeViewWrapper>

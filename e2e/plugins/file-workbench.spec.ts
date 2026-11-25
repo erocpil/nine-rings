@@ -1,3 +1,4 @@
+import { captureBlockClipboard, expectCopiedStructure, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 import { clickOutlineRowWithoutCentering, dragDockPanel, dragDockPanelToSide, expectNarrowDocumentDock } from "../helpers/document-dock";
 import { expectCodeCopyBeforeLineNumbers, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
 import { expectFoldContextSubmenu } from "../helpers/context-submenu";
@@ -8588,4 +8589,20 @@ test("批量关闭保存期间发现磁盘版本竞争时留在清单并允许�
   await page.getByRole("tab", { name: "beta.c", exact: true }).click();
   await page.getByRole("button", { name: "恢复草稿", exact: true }).click();
   await expect(editor).toHaveText("int local_beta;");
+});
+
+test("Workbench Editor 块结构复制在只读与渲染编辑中保留 Markdown", async ({ page }) => {
+  await setupIndependentEditor(page, { "blocks.md": structuredCopyMarkdown }, "blocks.md");
+  const workspace = page.getByRole("region", { name: "文件源码工作区", exact: true });
+  await captureBlockClipboard(page);
+  await expectCopiedStructure(page, workspace, "引用块", /> \*\*引用内容\*\*[\s\S]*> 引用第二段/);
+  await expectCopiedStructure(page, workspace, "表格", /\| 表头\s*\|[\s\S]*第一格/);
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expectCopiedStructure(page, workspace, "任务列表", /\[x\] 已完成任务/);
+  await expectCopiedStructure(page, workspace, "公式块", /x\^2\+y\^2/);
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  await expect(workspace.getByRole("button", { name: "复制引用块", exact: true })).toHaveCount(0);
+  await expect.poll(async () => (await sourceInfo(workspace.locator(".cm-content:visible"))).value).toBe(structuredCopyMarkdown);
+  await workspace.getByRole("button", { name: "并排预览", exact: true }).click();
+  await expectCopiedStructure(page, workspace.locator(".markdown-preview-scroll"), "表格", /第一格/);
 });

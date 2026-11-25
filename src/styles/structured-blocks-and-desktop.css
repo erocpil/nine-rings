@@ -36,14 +36,15 @@
   -webkit-text-fill-color: currentColor;
 }
 
-.code-block-copy,
+.block-copy-button,
 .code-block-collapse-toggle,
 .code-block-wrap-toggle:not([hidden]) {
   display: inline-flex;
 }
 
+.block-copy-button,
 :is(.code-block-actions, .vr-code-toolbar) >
-  :is(.code-block-copy, .code-block-collapse-toggle, .code-block-wrap-toggle, .block-workspace-open) {
+  :is(.block-copy-button, .code-block-collapse-toggle, .code-block-wrap-toggle, .block-workspace-open) {
   box-sizing: border-box;
   align-items: center;
   justify-content: center;
@@ -61,7 +62,7 @@
   user-select: none;
 }
 
-:is(.code-block-copy, .code-block-wrap-toggle) .toolbar-icon,
+:is(.block-copy-button, .code-block-wrap-toggle) .toolbar-icon,
 :is(.code-block-actions, .vr-code-toolbar) > .block-workspace-open .toolbar-icon {
   width: 14px;
   height: 14px;
@@ -151,10 +152,33 @@
   padding: 1px 3px;
 }
 
+.block-copy-button:is(:hover, :focus-visible),
 :is(.code-block-actions, .vr-code-toolbar) >
-  :is(.code-block-copy, .code-block-collapse-toggle, .code-block-wrap-toggle, .block-workspace-open):hover:not(:disabled) {
+  :is(.block-copy-button, .code-block-collapse-toggle, .code-block-wrap-toggle, .block-workspace-open):hover:not(:disabled) {
   color: var(--text);
   border-color: var(--accent);
+}
+
+/* Keep the controls out of the ProseMirror content DOM. Only structural
+   blocks without a header reserve space for the right-aligned button. */
+.editor-content-shell > .editor-content .ProseMirror > .structured-block-copy-space,
+.vr-note .vr-block.structured-block-copy-space,
+.markdown-preview-block.structured-block-copy-space {
+  padding-block-start: 26px;
+}
+
+.editor-content-shell > .editor-content .ProseMirror > hr.structured-block-copy-space {
+  border-block-start: 0;
+  border-block-end: 1px solid var(--border);
+}
+
+.markdown-preview-block.structured-block-copy-space { position: relative; }
+
+.block-copy-button.block-copy-anchor {
+  position: absolute;
+  inset-inline-end: 5px;
+  inset-block-start: 2px;
+  z-index: 2;
 }
 
 .code-block-inner {
@@ -314,7 +338,7 @@
 .nr-details-fold-icon { display: grid; place-items: center; width: 18px; flex: 0 0 18px; }
 .nr-details-title { min-width: 0; overflow-wrap: anywhere; }
 .nr-details-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; flex: 0 0 auto; }
-.nr-details-actions button {
+.nr-details-actions button:not(.block-copy-button) {
   display: grid;
   place-items: center;
   width: 24px;
@@ -325,8 +349,8 @@
   color: inherit;
   cursor: pointer;
 }
-.nr-details-actions button:hover,
-.nr-details-actions button:focus-visible { background: var(--hover-bg); color: var(--accent); }
+.nr-details-actions button:not(.block-copy-button):hover,
+.nr-details-actions button:not(.block-copy-button):focus-visible { background: var(--hover-bg); color: var(--accent); }
 .nr-details-content { padding: 0 12px 10px 32px; }
 .nr-details-content > :first-child { margin-top: 0; }
 .nr-details-content > :last-child { margin-bottom: 0; }
@@ -374,7 +398,7 @@
   white-space: nowrap;
 }
 
-.blockquote-toolbar button:not(.block-workspace-open) {
+.blockquote-toolbar button:not(.block-workspace-open, .block-copy-button) {
   flex: 0 0 22px;
   width: 22px;
   height: 22px;
@@ -437,7 +461,7 @@
     margin-bottom: 0;
   }
 
-  .blockquote-toolbar button:not(.block-workspace-open) {
+  .blockquote-toolbar button:not(.block-workspace-open, .block-copy-button) {
     flex-basis: 36px;
     width: 36px;
     height: 36px;

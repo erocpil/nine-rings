@@ -1,3 +1,5 @@
+import { BlockCopyButton } from "./BlockCopyButton";
+import { copyRenderedBlock, structuredCopySubject } from "../lib/structured-block-copy";
 import { firstLineTextCenter } from "../lib/block-gutter-geometry";
 import { fencedBlockLabel } from "../lib/block-format-label";
 import { EditorFoldIcon } from "./EditorFoldIcon";
@@ -27,6 +29,7 @@ interface GutterBlock {
   pos: number;
   endPos: number;
   format: string;
+  copy?: { subject: string; dom: HTMLElement };
   top: number;
   firstLineCenter: number;
   bottom: number;
@@ -103,13 +106,6 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
     if (!documentActive || !root || !scrollRoot || editor.isDestroyed) return;
 
     const needsAllBlocks = hasBlockMenu || showNumbers || (showInsertButtons && !readonly) || bookmarkPositions.length > 0 || selectingBlocks;
-    const needsHeadings = Boolean(onHeadingFoldToggle);
-    if (!needsAllBlocks && !needsHeadings) {
-      setBlocks((current) => current.length === 0 ? current : []);
-      onBlockCountChange?.(editor.state.doc.childCount);
-      return;
-    }
-
     let measureFrame = 0;
     let rebuildFrame = 0;
     let windowFrame = 0;
@@ -189,12 +185,14 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
         : null;
       let id = blockIds.get(dom);
       if (id === undefined) { id = ++nextBlockId; blockIds.set(dom, id); }
+      const subject = structuredCopySubject(node);
       return {
         id,
         index,
         pos,
         endPos: pos + node.nodeSize,
         format: blockFormat(node.type.name, node.attrs),
+        copy: subject ? { subject, dom } : undefined,
         top: rect.top - rootTop,
         firstLineCenter: firstLineTextCenter(
           dom,
@@ -409,7 +407,7 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
         if (!(dom instanceof HTMLElement)) continue;
         nextLayoutElements.add(dom);
         if (!layoutElements.has(dom)) blockResizeObserver?.observe(dom, { box: "border-box" });
-        if (!needsAllBlocks && !block.heading) continue;
+        if (!needsAllBlocks && !block.heading && !structuredCopySubject(block.node)) continue;
         nextObservedIndexes.set(dom, block.index);
         if (intersectionObserver) {
           if (!observedIndexes.has(dom)) intersectionObserver.observe(dom);
@@ -719,7 +717,7 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
     action();
   };
 
-  return (
+  return (<>
     <div
       ref={rootRef}
       className="editor-block-gutter"
@@ -846,5 +844,10 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
         </button>
       ))}
     </div>
-  );
+    {blocks.map(block => {
+      const target = block.copy;
+      return target ? <BlockCopyButton key={block.id} subject={target.subject} className="block-copy-anchor"
+        style={{ top: block.top + 2 }} copy={() => copyRenderedBlock(editor, target.dom, target.subject)} /> : null;
+    })}
+  </>);
 }

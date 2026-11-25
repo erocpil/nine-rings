@@ -1,10 +1,11 @@
 import { QUOTE_ALERTS, type QuoteAlert } from "../lib/quote-alert-colors";
 import { useRef, type MouseEventHandler } from "react";
 import { EditorFoldIcon } from "./EditorFoldIcon";
+import { BlockCopyButton } from "./BlockCopyButton";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { blockquoteCaption } from "../lib/structured-block-display";
 
-export function BlockquoteToolbar({ text, collapsed, toggle, onOpen, position, alert, title }: {
+export function BlockquoteToolbar({ text, collapsed, toggle, onOpen, position, alert, title, copy }: {
   text: string;
   collapsed: boolean;
   toggle: () => void;
@@ -12,6 +13,7 @@ export function BlockquoteToolbar({ text, collapsed, toggle, onOpen, position, a
   position?: number;
   alert?: string;
   title?: string;
+  copy(): Promise<void>;
 }) {
   const kind = alert && Object.prototype.hasOwnProperty.call(QUOTE_ALERTS, alert) ? QUOTE_ALERTS[alert as QuoteAlert] : null;
   const suppressClickUntilRef = useRef(0);
@@ -20,6 +22,7 @@ export function BlockquoteToolbar({ text, collapsed, toggle, onOpen, position, a
       <div className="blockquote-toolbar" data-pdf-exclude contentEditable={false}>
         <span className="structured-block-symbol" aria-hidden="true">{kind?.symbol ?? "❝"}</span>
         <span className="structured-block-caption">{title ?? kind?.label ?? (alert || blockquoteCaption(text, collapsed))}</span>
+        <BlockCopyButton subject="引用块" copy={copy} />
         <button type="button" className="block-workspace-open" title="放大阅读引用块" aria-label="放大阅读引用块"
           onMouseDown={event => event.preventDefault()}
           data-workspace-position={position} onClick={onOpen}><ToolbarIcon name="expand" /></button>

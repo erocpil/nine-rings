@@ -13,6 +13,8 @@ import { KaTeXFormula } from "../extensions/MarkdownExtras";
 import { isRelativeMarkdownLink } from "../lib/relative-document-link";
 import { internalNoteId } from "../lib/internal-note-link";
 import { copyToClipboard } from "../lib/clipboard";
+import { copyBlockMarkdown } from "../lib/block-clipboard";
+import { BlockCopyButton } from "./BlockCopyButton";
 import { ReadonlyImage } from "./ReadonlyImage";
 import { BlockquoteToolbar } from "./BlockquoteToolbar";
 import { EditorFoldIcon } from "./EditorFoldIcon";
@@ -171,7 +173,7 @@ export function renderReadonlyBlock(
           <span className="nr-details-fold-icon"><EditorFoldIcon scope="block" expanded={!collapsed} /></span>
           <span className="nr-details-title">{String(node.attrs.summary ?? "点击展开")}</span>
           <span className="nr-details-actions">
-            <button type="button" title="复制折叠区块" aria-label="复制折叠区块" onClick={event => { event.preventDefault(); event.stopPropagation(); void copyToClipboard(`${String(node.attrs.summary ?? "点击展开")}\n\n${node.textBetween(0, node.content.size, "\n")}`); }}><ToolbarIcon name="copy" /></button>
+            <BlockCopyButton subject="折叠区块" copy={() => copyBlockMarkdown(node)} />
             <button type="button" className="block-workspace-open" title="块模式" aria-label="块模式" data-workspace-position={pos}><ToolbarIcon name="expand" /></button>
           </span>
         </summary>
@@ -221,14 +223,14 @@ export function renderReadonlyBlock(
           data-collapsed={String(collapsed)}
         >
           <BlockquoteToolbar alert={node.attrs.alert} title={calloutCaption(node.attrs.callout)} text={node.textContent} collapsed={collapsed}
-            position={pos} toggle={() => update(pos, { collapsed: !collapsed })} />
+            position={pos} toggle={() => update(pos, { collapsed: !collapsed })} copy={() => copyBlockMarkdown(node)} />
           {!collapsed && <div className="blockquote-content">{children}</div>}
         </blockquote>
       );
     }
     case "codeBlock": {
       const { collapsed, isMermaid, showDiagram, isFlow, showFlow, wrap } = codeBlockDisplay(node.attrs, state, defaultWrap);
-      if (node.attrs.language === "toc") return <div {...attrs} className="toc-block-wrap"><TableOfContentsBlock source={node.textContent} collapsed={collapsed} onToggleCollapse={() => update(pos, { collapsed: !collapsed })} /></div>;
+      if (node.attrs.language === "toc") return <div {...attrs} className="toc-block-wrap"><TableOfContentsBlock source={node.textContent} copy={() => copyBlockMarkdown(node)} collapsed={collapsed} onToggleCollapse={() => update(pos, { collapsed: !collapsed })} /></div>;
       const lineNumbers = codeLineNumbersEnabled();
       const lines = node.textContent.split("\n");
       let linePosition = pos + 1;
@@ -245,9 +247,8 @@ export function renderReadonlyBlock(
             {isFlow && <button type="button" aria-label={showFlow ? "显示 Flow 源码" : "显示 Flow 流程"} aria-pressed={showFlow} onClick={() => update(pos, { diagram: !showFlow })}>{showFlow ? "源码" : "流程"}</button>}
             {isMermaid && <button type="button" aria-label={showDiagram ? "显示 Mermaid 源码" : "显示 Mermaid 图形"} aria-pressed={showDiagram} onClick={() => update(pos, { diagram: !showDiagram })}>{showDiagram ? "源码" : "图形"}</button>}
             {isMermaid && <span data-mermaid-controls hidden={!showDiagram || collapsed} />}
-            <button type="button" className="code-block-copy" title={isFlow ? "复制流程源码" : "复制代码"} aria-label={isFlow ? "复制流程源码" : "复制代码"} onClick={() => void copyToClipboard(node.textContent)}>
-              <ToolbarIcon name="copy" />
-            </button>
+            <BlockCopyButton className="code-block-copy" subject={isFlow ? "流程" : "代码"}
+              label={isFlow ? "复制流程源码" : "复制代码"} copy={() => copyToClipboard(node.textContent, { reportFailure: true })} />
             <button hidden={isMermaid && showDiagram || isFlow && showFlow} type="button" className={`code-block-wrap-toggle ${lineNumbers ? "active" : ""}`} title="代码行号（仅改变显示）" aria-label={lineNumbers ? "隐藏代码行号" : "显示代码行号"} aria-pressed={lineNumbers} onClick={() => saveBlockWorkspacePreferences({ lineNumbers: !lineNumbers })}><ToolbarIcon name="listChars" /></button>
             <button
               type="button"

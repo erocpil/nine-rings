@@ -2,6 +2,7 @@ import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { flowBlockAttributes } from "../lib/flow-presentation";
+import { structuredCopySubject } from "../lib/structured-block-copy";
 
 export const flowPresentationKey = new PluginKey<{
   level: number;
@@ -14,13 +15,20 @@ export const FlowPresentation = Extension.create<{ level: number }>({
     const build = (
       doc: Parameters<typeof flowBlockAttributes>[0],
       level: number,
-    ) =>
-      DecorationSet.create(
-        doc,
-        [...flowBlockAttributes(doc, level)].map(([pos, attrs]) =>
-          Decoration.node(pos, pos + doc.nodeAt(pos)!.nodeSize, attrs),
-        ),
-      );
+    ) => {
+      // Share the root-block presentation pass for flow styles and copy space.
+      const attributes = flowBlockAttributes(doc, level);
+      const decorations: Decoration[] = [];
+      doc.forEach((node, pos) => {
+        const flow = attributes.get(pos);
+        const copy = structuredCopySubject(node);
+        if (!flow && !copy) return;
+        decorations.push(Decoration.node(pos, pos + node.nodeSize, copy
+          ? { ...flow, class: [flow?.class, "structured-block-copy-space"].filter(Boolean).join(" ") }
+          : flow!));
+      });
+      return DecorationSet.create(doc, decorations);
+    };
     return [
       new Plugin({
         key: flowPresentationKey,

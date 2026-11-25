@@ -180,15 +180,13 @@ html:is([data-interface-style="calm"], [data-interface-style="calm-compact"], [d
   gap: 3px;
 }
 html:is([data-interface-style="calm"], [data-interface-style="calm-compact"], [data-interface-style="paper"], [data-interface-style="minimal"], [data-interface-style="nine-rings"], [data-interface-style="mono-aware"], [data-interface-style="yugen"], [data-interface-style="wabi-sabi"])
-  :is(.code-block-toolbar, .vr-code-toolbar, .blockquote-toolbar)
-  button {
+  :is(:is(.code-block-toolbar, .vr-code-toolbar, .blockquote-toolbar) button, .block-copy-button) {
   border-color: transparent;
   background: transparent;
   border-radius: 4px;
 }
 html:is([data-interface-style="calm"], [data-interface-style="calm-compact"], [data-interface-style="paper"], [data-interface-style="minimal"], [data-interface-style="nine-rings"], [data-interface-style="mono-aware"], [data-interface-style="yugen"], [data-interface-style="wabi-sabi"])
-  :is(.code-block-toolbar, .vr-code-toolbar, .blockquote-toolbar)
-  button:hover:not(:disabled) {
+  :is(:is(.code-block-toolbar, .vr-code-toolbar, .blockquote-toolbar) button, .block-copy-button):hover:not(:disabled) {
   background: var(--hover-bg);
   border-color: var(--style-rule);
 }
