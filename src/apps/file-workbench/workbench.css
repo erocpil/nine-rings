@@ -180,8 +180,9 @@ html[data-workbench-palette] .workspace-dialog:has(.workbench-tool-execution) { 
 .workbench-document-properties:focus { outline: none; }
 .workbench-document-properties .document-info-card { position: static; width: auto; border: 0; background: none; box-shadow: none; }
 .workbench-document-properties > p { margin: 12px 16px; }
-.workbench-document-properties-actions { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-top: 1px solid var(--border); }
-.workbench-document-properties-actions > span { flex: 1; color: var(--text-secondary); font-size: 12px; }
+.workbench-document-properties .document-info-card-title { display: flex; align-items: center; gap: 6px; }
+.workbench-document-properties .document-info-card-title > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.workbench-document-properties-status { flex: none; color: var(--text-secondary); font-size: 12px; }
 @media (max-width: 760px) {
   html[data-workbench-palette] .editor-appearance-overlay { padding: max(8px, var(--safe-top, 0px)) 8px max(8px, var(--safe-bottom, 0px)); }
   html[data-workbench-palette] .editor-appearance-panel { border: 1px solid var(--border); border-radius: 14px; }

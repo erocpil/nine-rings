@@ -141,13 +141,11 @@ export function WorkbenchFileProperties({ target, info, title, close, leave, kee
     <div className="workbench-document-properties" ref={panel} role={mode === "click" ? "dialog" : "region"} aria-label={`${title} 的文档属性`} tabIndex={-1}
       style={position ?? { visibility: "hidden" }}
       onPointerEnter={keep} onPointerLeave={leave} onPointerDown={hold}>
-      {info ? <DocumentInfoCard {...info} role="presentation" /> : <p role="status">正在读取文档属性…</p>}
-      <div className="workbench-document-properties-actions">
-        <span role="status">{status}</span>
+      {info ? <DocumentInfoCard {...info} role="presentation" titleEnd={<>
+        <span className="workbench-document-properties-status" role="status">{status}</span>
         <button type="button" className="btn-icon" aria-label="复制文档属性" title="复制选中文字或全部属性"
-          disabled={!info} onPointerDown={event => event.preventDefault()} onClick={() => void copy()}><ToolbarIcon name="copy" /></button>
-        <button type="button" className="btn-icon" aria-label="关闭文档属性" onClick={() => { close(); anchor.focus({ preventScroll: true }); }}><ToolbarIcon name="close" /></button>
-      </div>
+          onPointerDown={event => event.preventDefault()} onClick={() => void copy()}><ToolbarIcon name="copy" /></button>
+      </>} /> : <p role="status">正在读取文档属性…</p>}
     </div>, document.body,
   );
 }

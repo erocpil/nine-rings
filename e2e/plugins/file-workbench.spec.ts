@@ -6285,6 +6285,8 @@ for (const markdown of [false, true]) test(`内置编辑器标题和标签共用
   for (const time of times) await expect(info).toContainText(time);
   const content = info.locator(".document-info-card");
   await expect(content).toContainText(`/root/${name}`);
+  await expect(info.locator(".document-info-card-title").getByRole("button", { name: "复制文档属性" })).toBeVisible();
+  await expect(info.getByRole("button")).toHaveCount(1);
   const titleInfo = await content.innerText();
   await title.click();
   await expect(info).toHaveCount(0);
@@ -6314,7 +6316,8 @@ for (const markdown of [false, true]) test(`内置编辑器标题和标签共用
   await page.mouse.move(bounds.right + 1, bounds.y, { steps: 8 });
   await page.mouse.up();
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toContain("/root/");
-  await hover.getByRole("button", { name: "复制文档属性" }).click();
+  await expect(hover.getByRole("button")).toHaveCount(1);
+  await hover.locator(".document-info-card-title").getByRole("button", { name: "复制文档属性" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-copied-properties", `/root/${name}`);
   await page.keyboard.press("Escape");
   await expect(hover).toHaveCount(0);
