@@ -13,6 +13,7 @@ export interface ContinuousPdfHandle {
   location(): { page: number; top: number; left: number };
   jump(page: number, top?: number): void;
   jumpDestination(page: number, destination: unknown[]): void;
+  scale(): number;
   widthRatio(): number | null;
   highlight(query: string, occurrence: number, options: PreviewSearchOptions): void;
 }
@@ -154,6 +155,7 @@ export function FileBrowserPdfContinuous({
         const width = currentPage()?.viewport.width;
         return width ? width / Math.max(160, root.clientWidth - 24) : null;
       },
+      scale: () => viewer.currentScale,
     };
     const applyScale = () => {
       if (!active || !viewer.pagesCount) return;

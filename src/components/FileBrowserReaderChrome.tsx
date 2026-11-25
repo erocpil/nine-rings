@@ -40,12 +40,77 @@ export function usePreviewReaderPanels() {
 const MIN_READING_WIDTH = 420;
 const SEPARATOR_WIDTH = 8;
 
+export interface PreviewReaderHeader {
+  title: ReactNode;
+  fileActions: ReactNode;
+  focusActions: ReactNode;
+  close: ReactNode;
+}
+
+export function FileBrowserReaderSizeControls({
+  label,
+  value,
+  onChange,
+  decrease,
+  increase,
+  decrementLabel,
+  incrementLabel,
+  disabled,
+  children,
+}: {
+  label: string;
+  value: string | number;
+  onChange(value: string): void;
+  decrease?: () => void;
+  increase?: () => void;
+  decrementLabel: string;
+  incrementLabel: string;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className="file-browser-reader-size">
+      <button
+        type="button"
+        className="btn-icon"
+        aria-label={decrementLabel}
+        title={decrementLabel}
+        disabled={!decrease || disabled}
+        onClick={decrease}
+      >
+        <ToolbarIcon name="minus" />
+      </button>
+      <select
+        aria-label={label}
+        title={label}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {children}
+      </select>
+      <button
+        type="button"
+        className="btn-icon"
+        aria-label={incrementLabel}
+        title={incrementLabel}
+        disabled={!increase || disabled}
+        onClick={increase}
+      >
+        <ToolbarIcon name="plus" />
+      </button>
+    </div>
+  );
+}
+
 export function FileBrowserReaderChrome({
   format,
+  header,
   hidden,
   panel,
   onPanel,
   navigation,
+  sizing,
   history,
   outline,
   bookmarks,
@@ -56,10 +121,12 @@ export function FileBrowserReaderChrome({
   children,
 }: {
   format: "PDF" | "EPUB";
+  header: PreviewReaderHeader;
   hidden?: boolean;
   panel: PreviewReaderPanel | null;
   onPanel(panel: PreviewReaderPanel | null): void;
   navigation: ReactNode;
+  sizing: ReactNode;
   history: ReactNode;
   outline?: (close: () => void, visible: boolean) => ReactNode;
   bookmarks: ReactNode;
@@ -70,7 +137,7 @@ export function FileBrowserReaderChrome({
   children: ReactNode;
 }) {
   const id = useId();
-  const bar = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLElement>(null);
   const activePanel = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointer: number; start: number; width: number }>();
@@ -149,6 +216,31 @@ export function FileBrowserReaderChrome({
     search,
     settings,
   };
+  const toggleButton = ({ key, label, icon }: (typeof panels)[number]) => {
+    const isPinned = pinned.some((item) => item === key);
+    return (
+      <button
+        key={key}
+        type="button"
+        className="btn-icon"
+        aria-label={`${format} ${label}`}
+        title={label}
+        aria-expanded={panel === key || isPinned}
+        aria-controls={contents[key] ? `${id}-${key}` : undefined}
+        data-preview-panel-toggle={key}
+        disabled={!contents[key]}
+        onClick={() => {
+          if (isPinned)
+            stage.current
+              ?.querySelector<HTMLElement>(`[data-reader-panel="${key}"]`)
+              ?.focus({ preventScroll: true });
+          else onPanel(panel === key ? null : key);
+        }}
+      >
+        <ToolbarIcon name={icon} />
+      </button>
+    );
+  };
   return (
     <div
       className="file-browser-reader-frame"
@@ -165,36 +257,40 @@ export function FileBrowserReaderChrome({
         close();
       }}
     >
-      <div ref={bar} className="file-browser-reader-bar" hidden={hidden}>
-        <div className="file-browser-reader-step">{navigation}</div>
-        <div className="file-browser-reader-tools">
-          {history}
-          {panels.map(({ key, label, icon }) => (
-            <button
-              key={key}
-              type="button"
-              className="btn-icon"
-              aria-label={`${format} ${label}`}
-              title={label}
-              aria-expanded={
-                panel === key || pinned.some((item) => item === key)
-              }
-              aria-controls={`${id}-${key}`}
-              data-preview-panel-toggle={key}
-              disabled={!contents[key]}
-              onClick={() => {
-                if (pinned.some((item) => item === key)) {
-                  stage.current
-                    ?.querySelector<HTMLElement>(`[data-reader-panel="${key}"]`)
-                    ?.focus({ preventScroll: true });
-                } else onPanel(panel === key ? null : key);
-              }}
-            >
-              <ToolbarIcon name={icon} />
-            </button>
-          ))}
+      <header
+        ref={bar}
+        className="file-browser-reader-bar"
+        aria-label={`${format} 阅读栏`}
+      >
+        <div
+          className="file-browser-reader-bar-layout"
+          data-tools-hidden={hidden || undefined}
+        >
+          <div className="file-browser-reader-heading">
+            {!hidden && toggleButton(panels[0])}
+            {header.title}
+          </div>
+          {!hidden && (
+            <div className="file-browser-reader-middle">
+              <div className="file-browser-reader-step">{navigation}</div>
+              {sizing}
+            </div>
+          )}
+          <div className="file-browser-reader-end">
+            {!hidden && (
+              <div className="file-browser-reader-tools">
+                {history}
+                {panels.slice(1).map(toggleButton)}
+              </div>
+            )}
+            <div className="file-browser-reader-actions">
+              {!focusMode && header.fileActions}
+              {header.focusActions}
+              {!focusMode && header.close}
+            </div>
+          </div>
         </div>
-      </div>
+      </header>
       <div
         ref={stage}
         className="file-browser-reader-stage"

@@ -38,6 +38,8 @@ import {
 } from "./FileBrowserReaderOutline";
 import {
   FileBrowserReaderChrome,
+  FileBrowserReaderSizeControls,
+  type PreviewReaderHeader,
   usePreviewReaderPanels,
 } from "./FileBrowserReaderChrome";
 import { FileBrowserReaderSearch } from "./FileBrowserReaderSearch";
@@ -79,6 +81,7 @@ function captureEpubReflowAnchor(doc: Document, win: Window) {
 
 export function FileBrowserPreviewEpub({
   blob,
+  header,
   identity,
   settings = browserSettings(),
   fallback,
@@ -89,6 +92,7 @@ export function FileBrowserPreviewEpub({
   toolsHidden = false,
 }: {
   blob: Blob;
+  header: PreviewReaderHeader;
   identity: string;
   settings?: BrowserSettingsStore;
   fallback?: ReactNode;
@@ -566,6 +570,14 @@ export function FileBrowserPreviewEpub({
     }
     return entries;
   }, [book]);
+  const fontSizes = [75, 100, 125, 150, 175, 200];
+  const smallerFont = [...fontSizes].reverse().find((size) => size < font);
+  const largerFont = fontSizes.find((size) => size > font);
+  const changeFont = (value: number) => {
+    persist();
+    restored.current = false;
+    setFont(value);
+  };
   return (
     <div
       className="file-browser-epub-preview"
@@ -603,6 +615,7 @@ export function FileBrowserPreviewEpub({
     >
       <FileBrowserReaderChrome
         format="EPUB"
+        header={header}
         hidden={toolsHidden}
         dockSettings={dockSettings}
         focusMode={focusMode}
@@ -648,6 +661,32 @@ export function FileBrowserPreviewEpub({
               <ToolbarIcon name="chevronRight" />
             </button>
           </div>
+        }
+        sizing={
+          <FileBrowserReaderSizeControls
+            label="EPUB 字号"
+            value={font}
+            onChange={(value) => changeFont(Number(value))}
+            disabled={!book}
+            decrementLabel="减小 EPUB 字号"
+            incrementLabel="增大 EPUB 字号"
+            decrease={
+              smallerFont === undefined
+                ? undefined
+                : () => changeFont(smallerFont)
+            }
+            increase={
+              largerFont === undefined
+                ? undefined
+                : () => changeFont(largerFont)
+            }
+          >
+            {fontSizes.map((size) => (
+              <option key={size} value={size}>
+                {size}%
+              </option>
+            ))}
+          </FileBrowserReaderSizeControls>
         }
         settings={
           <div className="reader-epub-preferences">
@@ -742,24 +781,6 @@ export function FileBrowserPreviewEpub({
                 恢复默认背景
               </button>
             )}
-            <label>
-              字号{" "}
-              <select
-                aria-label="EPUB 字号"
-                value={font}
-                onChange={(event) => {
-                  persist();
-                  restored.current = false;
-                  setFont(Number(event.target.value));
-                }}
-              >
-                {[75, 100, 125, 150, 175, 200].map((value) => (
-                  <option key={value} value={value}>
-                    {value}%
-                  </option>
-                ))}
-              </select>
-            </label>
           </div>
         }
         outline={

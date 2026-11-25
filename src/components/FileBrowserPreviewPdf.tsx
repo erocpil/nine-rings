@@ -38,6 +38,8 @@ import { lockedPdfScale, normalizePdfWidth } from "../lib/reader-width";
 import { resolvePdfPage } from "../lib/local-files/pdf-page-labels";
 import {
   FileBrowserReaderChrome,
+  FileBrowserReaderSizeControls,
+  type PreviewReaderHeader,
   usePreviewReaderPanels,
 } from "./FileBrowserReaderChrome";
 import { FileBrowserReaderOutline } from "./FileBrowserReaderOutline";
@@ -99,6 +101,7 @@ function destinationOffset(view: PageViewport, destination: unknown[]) {
 /** Read-only, one-page-at-a-time projection; never imports the document library. */
 export function FileBrowserPreviewPdf({
   blob,
+  header,
   fallback,
   showTools,
   dockSettings,
@@ -108,6 +111,7 @@ export function FileBrowserPreviewPdf({
   settings = browserSettings(),
 }: {
   blob: Blob;
+  header: PreviewReaderHeader;
   fallback?: ReactNode;
   showTools?: () => void;
   dockSettings?: BrowserSettingsStore;
@@ -756,6 +760,35 @@ export function FileBrowserPreviewPdf({
           : "未找到此页码，可输入 # 加实际页序。",
       );
   };
+  const selectZoom = (value: string) => {
+    if (value === "fit-page") {
+      reading.update({ fitPage: true, lockedWidthRatio: null });
+      return;
+    }
+    reading.update({ fitPage: false, lockedWidthRatio: null });
+    persist();
+    restore.current = {
+      top: viewport.current?.scrollTop ?? 0,
+      left: viewport.current?.scrollLeft ?? 0,
+    };
+    setZoom(Number(value));
+  };
+  const zoomValue =
+    reading.extras.lockedWidthRatio !== null
+      ? "locked"
+      : reading.extras.fitPage
+        ? "fit-page"
+        : zoom;
+  const effectiveZoom =
+    zoomValue === zoom && zoom > 0
+      ? zoom
+      : (continuousHandle.current?.scale() ??
+        paintedPage.current?.view.scale ??
+        1);
+  const lowerZoom = [...zoomChoices]
+    .reverse()
+    .find((size) => size < effectiveZoom - 0.01);
+  const higherZoom = zoomChoices.find((size) => size > effectiveZoom + 0.01);
   return (
     <div
       className="file-browser-pdf-preview"
@@ -809,6 +842,7 @@ export function FileBrowserPreviewPdf({
     >
       <FileBrowserReaderChrome
         format="PDF"
+        header={header}
         hidden={toolsHidden}
         dockSettings={dockSettings}
         focusMode={focusMode}
@@ -888,6 +922,57 @@ export function FileBrowserPreviewPdf({
             </button>
           </div>
         }
+        sizing={
+          <>
+            <FileBrowserReaderSizeControls
+              label="PDF 缩放"
+              value={zoomValue}
+              onChange={selectZoom}
+              disabled={!doc}
+              decrementLabel="缩小 PDF"
+              incrementLabel="放大 PDF"
+              decrease={
+                lowerZoom === undefined
+                  ? undefined
+                  : () => selectZoom(String(lowerZoom))
+              }
+              increase={
+                higherZoom === undefined
+                  ? undefined
+                  : () => selectZoom(String(higherZoom))
+              }
+            >
+              <option value="fit-page">适应整页</option>
+              <option value={0}>适应宽度</option>
+              {reading.extras.lockedWidthRatio !== null && (
+                <option value="locked" disabled>
+                  已锁定宽度
+                </option>
+              )}
+              {zoomChoices.map((value) => (
+                <option key={value} value={value}>
+                  {value * 100}%
+                </option>
+              ))}
+            </FileBrowserReaderSizeControls>
+            <button
+              type="button"
+              className="btn-icon"
+              disabled={!doc}
+              aria-label="PDF 适应整页"
+              title="PDF 适应整页"
+              aria-pressed={reading.extras.fitPage}
+              onClick={() =>
+                reading.update({
+                  fitPage: !reading.extras.fitPage,
+                  lockedWidthRatio: null,
+                })
+              }
+            >
+              <ToolbarIcon name="expand" />
+            </button>
+          </>
+        }
         settings={
           <>
             <div className="reader-pdf-options">
@@ -904,22 +989,6 @@ export function FileBrowserPreviewPdf({
                 }
               >
                 <ToolbarIcon name="rotate" />
-              </button>
-              <button
-                type="button"
-                className="btn-icon"
-                disabled={!doc}
-                aria-label="PDF 适应整页"
-                title="PDF 适应整页"
-                aria-pressed={reading.extras.fitPage}
-                onClick={() =>
-                  reading.update({
-                    fitPage: !reading.extras.fitPage,
-                    lockedWidthRatio: null,
-                  })
-                }
-              >
-                <ToolbarIcon name="expand" />
               </button>
               <button
                 type="button"
@@ -968,42 +1037,6 @@ export function FileBrowserPreviewPdf({
                 <ToolbarIcon name="sortSource" />
               </button>
             </div>
-            <select
-              aria-label="PDF 缩放"
-              value={
-                reading.extras.lockedWidthRatio !== null
-                  ? "locked"
-                  : reading.extras.fitPage
-                    ? "fit-page"
-                    : zoom
-              }
-              onChange={(event) => {
-                if (event.target.value === "fit-page") {
-                  reading.update({ fitPage: true, lockedWidthRatio: null });
-                  return;
-                }
-                reading.update({ fitPage: false, lockedWidthRatio: null });
-                persist();
-                restore.current = {
-                  top: viewport.current?.scrollTop ?? 0,
-                  left: viewport.current?.scrollLeft ?? 0,
-                };
-                setZoom(Number(event.target.value));
-              }}
-            >
-              <option value="fit-page">适应整页</option>
-              <option value={0}>适应宽度</option>
-              {reading.extras.lockedWidthRatio !== null && (
-                <option value="locked" disabled>
-                  已锁定宽度
-                </option>
-              )}
-              {zoomChoices.map((value) => (
-                <option key={value} value={value}>
-                  {value * 100}%
-                </option>
-              ))}
-            </select>
           </>
         }
         outline={
@@ -1111,10 +1144,6 @@ export function FileBrowserPreviewPdf({
             {fallback}
           </>
         )}
-        <div aria-label="阅读进度" className="reader-preview-progress">
-          第{page}/{doc?.numPages ?? "…"}页
-          {doc ? ` · ${Math.round((page / doc.numPages) * 100)}%` : ""}
-        </div>
         {reading.extras.continuous && doc && (
           <Suspense fallback={<p role="status">正在加载连续阅读…</p>}>
             <FileBrowserPdfContinuous

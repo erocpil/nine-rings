@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-11-25",
     title: "File Workbench 外观设置与文件树导航",
     changes: [
+      "PDF／EPUB 合并标题和阅读工具栏，顶部直接调节缩放或字号。PDF 的页数显示在页码旁。",
       "File Workbench 整页阅读可同时固定 PDF／EPUB 目录与书签，并记住侧栏宽度。快速预览仍可用浮层查看。",
       "PDF 目录和内部链接定位到页内坐标，EPUB 目录支持跳转到含编码字符的章内锚点。",
       "Editor 文件标签可移到首尾、最近访问标签之后，也可按 Vim 的位置参数移动。",
