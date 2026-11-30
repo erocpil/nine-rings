@@ -28,7 +28,8 @@ import type { FileNode } from "../../lib/local-files/file-model";
 import { localFileService } from "../../lib/local-files/service";
 import { DocumentDockFileTreeContext } from "../../components/DocumentDockFileTree";
 import { useDocumentWorkspace } from "../../hooks/useDocumentWorkspace";
-import { saveDocumentDock } from "../../lib/document-workspace-layout";
+import { updatePanelDock } from "../../lib/panel-preferences";
+import { usePanelPreferences } from "../../components/PanelPreferencesContext";
 import { openDockPanel, type DockDrop, type DockSide } from "../../lib/document-dock-layout";
 import { useWorkbenchFileProperties, WorkbenchFileProperties } from "./WorkbenchFileProperties";
 import { WorkbenchMenuBar } from "./WorkbenchMenuBar";
@@ -117,6 +118,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     side: treeLayout.side,
     moveStandalone,
   }), [connectTreeDockDrag, moveStandalone, treeLayout.side, treeLayout.visible]);
+  const panelPreferences = usePanelPreferences();
   const savedTreeGroup = useDocumentWorkspace().docks?.local?.groups.find(group => group.panels.includes("files"));
   useLayoutEffect(() => {
     const host = dockedTreeHost ?? standaloneTreeHost.current;
@@ -439,7 +441,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     setTreeReveal({ ...location, request, fileId: activeFile.id });
   };
   const showTree = (visible: boolean) => {
-    if (visible && savedTreeGroup) saveDocumentDock("local", layout => layout && openDockPanel(layout, "files"));
+    if (visible && savedTreeGroup) updatePanelDock(panelPreferences, "local", layout => layout && openDockPanel(layout, "files"));
     setTreeLayout(layout => ({ ...layout, visible }));
   };
   const treeBehindTab = Boolean(dockedTreeHost && savedTreeGroup?.active !== "files");

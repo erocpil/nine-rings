@@ -7,6 +7,8 @@ import "./styles.css";
 import { recordReaderDiagnostic } from "./lib/reader-diagnostics";
 import { PasswordDialogHost } from "./components/PasswordDialog";
 import { GitHubPushStatus } from "./components/GitHubPushStatus";
+import { PanelPreferencesContext } from "./components/PanelPreferencesContext";
+import { browserPanelPreferences } from "./lib/browser-panel-preferences";
 
 const QuickTooltips = React.lazy(() =>
   import("./components/QuickTooltips").then((module) => ({
@@ -30,7 +32,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <GitHubPushStatus />
       <Suspense fallback={null}><QuickTooltips /></Suspense>
       <Suspense fallback={<div style={{ padding: "1rem", fontSize: 13, color: "var(--text-muted)" }}>加载中...</div>}>
-        <App />
+        <PanelPreferencesContext.Provider value={browserPanelPreferences}><App /></PanelPreferencesContext.Provider>
       </Suspense>
     </ErrorBoundary>
   </React.StrictMode>

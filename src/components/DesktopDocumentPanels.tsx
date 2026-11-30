@@ -1,3 +1,4 @@
+import { usePanelPreferences } from "./PanelPreferencesContext";
 import {
   useEffect,
   useLayoutEffect,
@@ -16,7 +17,6 @@ import { CustomDocumentDock } from "./CustomDocumentDock";
 import { DocumentDockDropPreview, DocumentDockEdgeTargets } from "./DocumentDockDropPreview";
 import { DocumentDockWidthHandle } from "./DocumentDockWidthHandle";
 import { NotesContextMenu } from "./NotesContextMenu";
-import { saveWorkspaceLayout } from "../lib/workspace-layout";
 export function desktopPanelStyle(
   controller: DesktopDocumentPanelController,
 ): CSSProperties {
@@ -229,6 +229,7 @@ export function DesktopDocumentPanels({
       owner.removeEventListener("contextmenu", menu);
     };
   }, [begin, controller.enabled]);
+  const { updateWorkspace } = usePanelPreferences();
   const { connectDockDrag } = controller;
   useLayoutEffect(() => {
     connectDockDrag(begin);
@@ -247,7 +248,7 @@ export function DesktopDocumentPanels({
 
   const saveRatio = (value: number) => {
     setError("");
-    if (!saveWorkspaceLayout({ panelRatio: value })) {
+    if (!updateWorkspace({ panelRatio: value })) {
       setRatio(controller.layout.panelRatio);
       setError("面板比例保存失败，请重试。");
     }
@@ -311,7 +312,7 @@ export function DesktopDocumentPanels({
         handle.releasePointerCapture(pointer);
       cleanup.current = undefined;
       if (mode === "matches") {
-        if (!saveWorkspaceLayout({ matchesRatio: nextRatio })) {
+        if (!updateWorkspace({ matchesRatio: nextRatio })) {
           setMatchesRatio(controller.layout.matchesRatio);
           setError("匹配列表高度保存失败，请重试。");
         }
@@ -454,7 +455,7 @@ export function DesktopDocumentPanels({
                 event.preventDefault();
                 const next = event.key === "Home" ? 0.15 : event.key === "End" ? 0.85 : Math.max(0.15, Math.min(0.85, matchesRatio + delta));
                 setMatchesRatio(next);
-                if (!saveWorkspaceLayout({ matchesRatio: next })) setError("匹配列表高度保存失败，请重试。");
+                if (!updateWorkspace({ matchesRatio: next })) setError("匹配列表高度保存失败，请重试。");
               }}
             />}
             <div className={`document-panel-matches-slot${hasPinned ? " has-pinned-panels" : ""}`} data-panel="matches" data-dock-target="matches" data-dock-drop={hint("matches")} style={hasPinned && !compactMain ? { flex: `0 0 calc(${matchesRatio * 100}% - 3px)` } : undefined}>{matches}</div>

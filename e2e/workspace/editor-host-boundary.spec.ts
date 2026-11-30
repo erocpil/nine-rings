@@ -33,6 +33,10 @@ test("编辑器可在独立宿主中运行源码、渲染和命令，无需应�
   await expect(body.locator("strong")).toHaveText("Markdown");
   await expect(page.getByRole("group", { name: "文档状态栏" })).toBeVisible();
   await expect(page.getByRole("group", { name: "位置历史" })).toHaveCount(0);
+  await page.getByRole("button", { name: "文档目录", exact: true }).click();
+  const dock = page.getByRole("complementary", { name: "固定阅读面板", exact: true });
+  await expect(dock).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("nr:documentWorkspaceLayout"))).toBeNull();
   await page.keyboard.press("ControlOrMeta+f");
   await expect(page.getByRole("search", { name: "文档查找", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -47,6 +51,8 @@ test("编辑器可在独立宿主中运行源码、渲染和命令，无需应�
   await page.getByRole("button", { name: "Show source", exact: true }).click();
   await expect(source).toHaveAttribute("contenteditable", "false");
   await expect.poll(async () => (await sourceInfo(source)).value).toContain("Rendered edit.");
+  await page.getByRole("button", { name: "Show Markdown", exact: true }).click();
+  await expect(dock).toBeVisible();
   await expect(page.locator("[data-unexpected-database]")).toHaveCount(0);
 });
 

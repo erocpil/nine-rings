@@ -4,6 +4,8 @@ import type { EditorState } from "@codemirror/state";
 import { DocumentSourceSurface } from "../../../src/components/DocumentSourceSurface";
 import { LocalMarkdownWorkspace, type LocalRenderedFlush } from "../../../src/components/LocalMarkdownWorkspace";
 import { useEditorCommandShortcuts } from "../../../src/hooks/useEditorCommandShortcuts";
+import { PanelPreferencesContext } from "../../../src/components/PanelPreferencesContext";
+import { createMemoryPanelPreferences } from "../../../src/lib/panel-preferences";
 import type { SourceEditorHandle } from "../../../src/lib/source-editor-handle";
 import "../../../src/styles.css";
 import "../../../src/styles/local-files.css";
@@ -51,6 +53,8 @@ function EditorHost() {
       onError={setError}
       saveStatus="clean"
       pdfExport={false}
+      titleActions={null}
+      viewToggle={null}
     /> : <DocumentSourceSurface editor={{
       value: source, readonly, onChange: setSource, fontSize: 16,
       documentLanguage: "markdown", highlightActiveLine: true, showLineNumbers: true, showStatusBar: true,
@@ -59,4 +63,8 @@ function EditorHost() {
   </main>;
 }
 
-createRoot(document.getElementById("editor-host")!).render(<EditorHost />);
+createRoot(document.getElementById("editor-host")!).render(
+  <PanelPreferencesContext.Provider value={createMemoryPanelPreferences()}>
+    <EditorHost />
+  </PanelPreferencesContext.Provider>,
+);

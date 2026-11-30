@@ -1,14 +1,15 @@
 import { sourceVimOwnsEscape } from "../lib/vim-escape";
 import { outlineLabel } from "../lib/heading-links";
 import { useDocumentWorkspace } from "./useDocumentWorkspace";
-import { saveCompactPanel, saveDocumentDock, type DocumentWorkspaceOrigin } from "../lib/document-workspace-layout";
+import type { DocumentWorkspaceOrigin } from "../lib/document-workspace-layout";
+import { updateCompactPanel, updatePanelDock } from "../lib/panel-preferences";
+import { usePanelPreferences } from "../components/PanelPreferencesContext";
 import { useDocumentActive } from "../components/RetainedDocument";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { DocumentDockFileTreeContext } from "../components/DocumentDockFileTree";
 import { useWorkspaceLayout } from "./useWorkspaceLayout";
 import {
   DEFAULT_WORKSPACE_LAYOUT,
-  saveWorkspaceLayout,
 } from "../lib/workspace-layout";
 import { openDockPanel, visibleDockGroups, type DockPanel, type DockSide, type DocumentDockLayout } from "../lib/document-dock-layout";
 
@@ -29,6 +30,7 @@ export function useDesktopDocumentPanels(
 ) {
   const active = useDocumentActive();
   enabled = enabled && active;
+  const port = usePanelPreferences();
   const baseLayout = useWorkspaceLayout();
   const preferences = useDocumentWorkspace();
   const mode = compactOnly ? "compact" : preferences[origin];
@@ -64,10 +66,10 @@ export function useDesktopDocumentPanels(
   const [preview, setPreview] = useState<DocumentPanelKind | null>(null);
   const [error, setError] = useState("");
   const changeDock = useCallback((change: (current: DocumentDockLayout | undefined) => DocumentDockLayout | undefined) => {
-    const saved = saveDocumentDock(origin, change);
+    const saved = updatePanelDock(port, origin, change);
     setError(saved ? "" : "面板布局保存失败，请检查本机存储权限。");
     return saved;
-  }, [origin]);
+  }, [origin, port]);
   const showDockPanel = useCallback((kind: DockPanel, close = false) => {
     return changeDock(current => current && openDockPanel(current, kind, close));
   }, [changeDock]);
@@ -197,7 +199,7 @@ export function useDesktopDocumentPanels(
         return;
       }
       if (
-        !(mode === "compact" ? saveCompactPanel(origin, { active: compact.active === kind ? null : kind }) : saveWorkspaceLayout(
+        !(mode === "compact" ? updateCompactPanel(port, origin, { active: compact.active === kind ? null : kind }) : port.updateWorkspace(
           kind === "outline"
             ? { outlinePinned: !layout.outlinePinned }
             : { bookmarkPinned: !layout.bookmarkPinned },
@@ -206,7 +208,7 @@ export function useDesktopDocumentPanels(
         setError("面板设置保存失败，请检查本机存储权限。");
       else setError("");
     },
-    [dismiss, dock, dockActive, showDockPanel, layout, mode, origin, compact.active, outlineEnabled],
+    [dismiss, dock, dockActive, showDockPanel, layout, mode, origin, compact.active, outlineEnabled, port],
   );
   useEffect(() => {
     dismiss();
@@ -247,7 +249,7 @@ export function useDesktopDocumentPanels(
     startDockDrag,
     mode,
     origin,
-    saveWidth: (width: number) => mode === "compact" ? saveCompactPanel(origin, { width }) : saveWorkspaceLayout(layout.panelsArrangement === "horizontal" ? { horizontalPanelWidth: width } : { panelWidth: width }),
+    saveWidth: (width: number) => mode === "compact" ? updateCompactPanel(port, origin, { width }) : port.updateWorkspace(layout.panelsArrangement === "horizontal" ? { horizontalPanelWidth: width } : { panelWidth: width }),
     layout,
     widths,
     previewWidths,

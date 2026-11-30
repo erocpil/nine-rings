@@ -2,7 +2,9 @@ import { bindViewportEdgeSwipe, swipeViewport } from "../lib/edge-swipe";
 import { DocumentPanelDrawer } from "./DocumentPanelDrawer";
 import type { DockSide } from "../lib/document-dock-layout";
 import { sourceVimOwnsEscape } from "../lib/vim-escape";
-import { saveCompactPanel, type DocumentWorkspaceOrigin } from "../lib/document-workspace-layout";
+import type { DocumentWorkspaceOrigin } from "../lib/document-workspace-layout";
+import { updateCompactPanel } from "../lib/panel-preferences";
+import { usePanelPreferences } from "./PanelPreferencesContext";
 import { OutlineJumpControls, SourceSymbolSearch, SourceSymbolTools } from "./DocumentNavigationTools";
 import { SourceWordMatchList } from "./SourceWordMatchList";
 import { useSourceWordMatches } from "../hooks/useSourceWordMatches";
@@ -267,6 +269,7 @@ export function DocumentNavigationWorkspace({
   const currentSourceBlock = local ? undefined : revision.blockAt(offset);
   const currentLineStart = offset > 0 ? revision.source.lastIndexOf("\n", offset - 1) + 1 : 0;
   const currentBookmark = local ? bookmarks.find(bookmark => bookmark.offset === currentLineStart) : bookmarks.find(bookmark => bookmark.position === (currentSourceBlock?.position ?? -2) + 1);
+  const port = usePanelPreferences();
   const controller = useDesktopDocumentPanels(!mobile, outline, bookmarks, [], symbolOutline ? 35 : undefined, origin, local && narrow, outlineEnabled, sourceWordEnabled, documentActive, panelSide);
   const matchesOpen = controller.dock
     ? Boolean(controller.dockActive?.some(group => group.panels.includes("matches")))
@@ -280,8 +283,8 @@ export function DocumentNavigationWorkspace({
   }, [matchesOpen, documentActive, mobile, sourceWordEnabled]);
   const dismissPanelPreview = controller.dismiss;
   useEffect(() => {
-    if (documentActive && !mobile && !controller.dock && controller.mode === "compact" && matchesOpen && (controller.layout.outlinePinned || controller.layout.bookmarkPinned)) saveCompactPanel(origin, { active: null });
-  }, [documentActive, mobile, controller.dock, controller.mode, controller.layout.outlinePinned, controller.layout.bookmarkPinned, matchesOpen, origin]);
+    if (documentActive && !mobile && !controller.dock && controller.mode === "compact" && matchesOpen && (controller.layout.outlinePinned || controller.layout.bookmarkPinned)) updateCompactPanel(port, origin, { active: null });
+  }, [documentActive, mobile, controller.dock, controller.mode, controller.layout.outlinePinned, controller.layout.bookmarkPinned, matchesOpen, origin, port]);
   const { state: wordState, groups: groupedWordMatches } = useSourceWordMatches(sourceHandle, documentActive && !mobile && sourceWordEnabled, from => {
     setOffset(from); if (controller.dock) controller.showDockPanel("matches"); else setMatchesOpen(true); dismissPanelPreview();
   });

@@ -1,3 +1,4 @@
+import { usePanelPreferences } from "../../components/PanelPreferencesContext";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { EditorAppearancePanel } from "../../components/EditorAppearancePanel";
@@ -8,7 +9,6 @@ import { SettingsNumberInput } from "../../components/SettingsNumberInput";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { useWorkspaceLayout } from "../../hooks/useWorkspaceLayout";
 import { DEFAULT_CONFIG } from "../../lib/storage/types";
-import { saveWorkspaceLayout } from "../../lib/workspace-layout";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
 import type { AppConfig } from "../../types/models";
 import { WorkbenchAppearanceFields } from "./Palette";
@@ -24,6 +24,7 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, onClo
 }) {
   const [draft, setDraft] = useState<Partial<WorkbenchTypography> | null>(null);
   const [error, setError] = useState("");
+  const { updateWorkspace } = usePanelPreferences();
   const { panelsSide } = useWorkspaceLayout();
   const editorConfig = { ...DEFAULT_CONFIG, ...typography, ...config, interface_style: "classic" as const };
   const update = (save: () => void) => {
@@ -78,7 +79,7 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, onClo
           {([["left", "左侧"], ["right", "右侧"]] as const).map(([side, name]) => (
             <button key={side} type="button" className={`settings-radio ${panelsSide === side ? "active" : ""}`}
               aria-pressed={panelsSide === side}
-              onClick={() => setError(saveWorkspaceLayout({ panelsSide: side }) ? "" : "默认停靠位置保存失败，请重试。")}>
+              onClick={() => setError(updateWorkspace({ panelsSide: side }) ? "" : "默认停靠位置保存失败，请重试。")}>
               {name}
             </button>
           ))}

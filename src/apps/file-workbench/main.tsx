@@ -1,3 +1,5 @@
+import { PanelPreferencesContext } from "../../components/PanelPreferencesContext";
+import { browserPanelPreferences } from "../../lib/browser-panel-preferences";
 import type { MarkdownMoveBatch } from "./MarkdownLinkUpdateDialog";
 import type { LocalFileSnapshot } from "../../lib/local-files/file-model";
 import { LinkHistory, type LinkDestination, type LinkRequest, type LinkViewPosition } from "./link-navigation";
@@ -331,7 +333,7 @@ async function bootstrap() {
         try { removeNativeApplicationMenu = await installWorkbenchApplicationMenu("editor"); }
         catch (cause) { console.error("Editor menu unavailable", cause); }
       }
-      createRoot(document.getElementById("root")!).render(<ErrorBoundary><QuickTooltips /><SelectionHoverToolbar /><WorkbenchEditorWindow host={host} preferences={preferences} nativeApplicationMenu={Boolean(removeNativeApplicationMenu)} /></ErrorBoundary>);
+      createRoot(document.getElementById("root")!).render(<PanelPreferencesContext.Provider value={browserPanelPreferences}><ErrorBoundary><QuickTooltips /><SelectionHoverToolbar /><WorkbenchEditorWindow host={host} preferences={preferences} nativeApplicationMenu={Boolean(removeNativeApplicationMenu)} /></ErrorBoundary></PanelPreferencesContext.Provider>);
       return;
     }
     if (nativeRole === "browser") {
@@ -365,6 +367,6 @@ async function bootstrap() {
       catch (cause) { console.error("Workbench menu unavailable", cause); }
     }
   }
-  createRoot(document.getElementById("root")!).render(<ErrorBoundary><QuickTooltips pathHoverDelay={350} /><SelectionHoverToolbar /><Workbench /></ErrorBoundary>);
+  createRoot(document.getElementById("root")!).render(<PanelPreferencesContext.Provider value={browserPanelPreferences}><ErrorBoundary><QuickTooltips pathHoverDelay={350} /><SelectionHoverToolbar /><Workbench /></ErrorBoundary></PanelPreferencesContext.Provider>);
 }
 void bootstrap();

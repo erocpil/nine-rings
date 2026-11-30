@@ -1,21 +1,11 @@
 import { useMemo, useSyncExternalStore } from "react";
-import {
-  DOCUMENT_WORKSPACE_EVENT,
-  readDocumentWorkspace,
-} from "../lib/document-workspace-layout";
-const snapshot = () => JSON.stringify(readDocumentWorkspace());
-const subscribe = (notify: () => void) => {
-  window.addEventListener(DOCUMENT_WORKSPACE_EVENT, notify);
-  window.addEventListener("storage", notify);
-  return () => {
-    window.removeEventListener(DOCUMENT_WORKSPACE_EVENT, notify);
-    window.removeEventListener("storage", notify);
-  };
-};
+import type { DocumentWorkspacePreferences } from "../lib/document-workspace-layout";
+import { usePanelPreferences } from "../components/PanelPreferencesContext";
 export function useDocumentWorkspace() {
-  const value = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const { subscribe, documentSnapshot } = usePanelPreferences();
+  const value = useSyncExternalStore(subscribe, documentSnapshot, documentSnapshot);
   return useMemo(
-    () => JSON.parse(value) as ReturnType<typeof readDocumentWorkspace>,
+    () => JSON.parse(value) as DocumentWorkspacePreferences,
     [value],
   );
 }
