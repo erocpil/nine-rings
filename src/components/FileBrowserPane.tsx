@@ -1,4 +1,5 @@
 import { useBrowserDisplay } from "../hooks/useBrowserDisplay";
+import { flushSync } from "react-dom";
 import { BROWSER_LIST_FONTS, browserDateText, browserDisplayColumns } from "../lib/local-files/browser-display";
 import { FileBrowserDisplaySettings } from "./FileBrowserDisplaySettings";
 import { useBrowserModifiedWidth } from "../hooks/useBrowserModifiedWidth";
@@ -6,7 +7,7 @@ import { isMacPlatform, isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT 
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { FileBrowserFileDetails } from "./FileBrowserFileDetails";
 import { browserTabAnchor, browserTabAllows, type BrowserWorkspaceTab } from "../lib/local-files/browser-tabs";
-import { useCallback, useEffect, useLayoutEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Dispatch, type SetStateAction, type ReactNode, type CSSProperties, type DragEvent, type Ref } from "react";
+import { useCallback, useEffect, useLayoutEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Dispatch, type SetStateAction, type ReactNode, type CSSProperties, type ClipboardEvent, type DragEvent, type Ref } from "react";
 import { browserLocation, moveBrowserHistory, navigateBrowserPane, selectBrowserItems, updateBrowserLocation, type BrowserPaneState } from "../lib/local-files/browser-state";
 import { fileSegments, localFileLinkLabel, type FileNode, type FileRoot, type LocalFileFingerprint } from "../lib/local-files/file-model";
 import type { BrowserDirectoryProvider } from "../lib/local-files/browser-contract";
@@ -31,6 +32,7 @@ import { BROWSER_DRAG_TYPE } from "../lib/local-files/browser-drag";
 import { browserPreviewIndex, browserSelectionSummary, type BrowserPreviewNavigation } from "../lib/local-files/browser-preview";
 import { isLocalFileTreeReadOnly } from "../lib/local-files/access";
 import { useInlineFileRename } from "../hooks/useInlineFileRename";
+import { useBrowserFileClipboard } from "../hooks/useBrowserFileClipboard";
 import { InlineFileRename } from "./InlineFileRename";
 
 const sizeText = (size: number) => size < 1024 ? `${size} B` : size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
@@ -63,12 +65,13 @@ interface Props {
   onOperation: (kind: BrowserOperation["kind"], selection?: readonly string[]) => void;
   operationDisabled: (kind: BrowserOperation["kind"], count: number) => boolean;
   onPreview: () => void;
+  onClipboardPasteQueued: () => void;
   onDragStart: (event: DragEvent, nodes: readonly string[]) => void;
   onDragEnd: () => void;
   canDrop: (parent: string, moving: boolean) => boolean;
   onDrop: (event: DragEvent, parent: string) => void;
 }
-export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCurrentChange, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell }: Props) {
+export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCurrentChange, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, onClipboardPasteQueued, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell }: Props) {
   const workspace = useFileBrowserHost();
   const { display, inherited, change: changeDisplay } = useBrowserDisplay(workspace.settings, side);
   const ROW = display.rowHeight;
@@ -112,7 +115,17 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
   const [columns, setColumns] = useState(() => { try { return parseBrowserColumns(workspace.settings.getItem(`nr:file-browser-columns:${side}`)); } catch { return { ...DEFAULT_BROWSER_COLUMNS }; } });
   const [paging, setPaging] = useState(false), [autoFailed, setAutoFailed] = useState(false);
   const [menu, setMenu] = useState<{ target: NotesMenuTarget; item: FileNode; selection: string[]; path: string | null } | null>(null);
+  const [backgroundMenu, setBackgroundMenu] = useState<NotesMenuTarget | null>(null);
   const { message, showMessage } = useTransientMessage();
+  const clipboard = useBrowserFileClipboard(workspace, onClipboardPasteQueued, showMessage);
+  const clipboardTarget = (parent = node) => root ? { rootId, rootName: root.name, parent } : null;
+  const clipboardSource = (selection: readonly string[]) => {
+    const location = clipboardTarget();
+    if (!location || !selection.length) return null;
+    const transferable = new Set(nodes.filter(item => !item.link).map(item => item.id));
+    if (selection.some(id => !transferable.has(id))) return null;
+    return { ...location, nodes: selection };
+  };
   const listId = useId();
   const rowId = (id: string) => `${listId}-${encodeURIComponent(id)}`;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -211,7 +224,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     catch (reason) { setError(String(reason)); }
   };
   useEffect(() => { try { workspace.settings.setItem(`nr:file-browser-columns:${side}`, JSON.stringify(columns)); } catch { showMessage("无法保存列宽，本次仍可调整", "error"); } }, [columns, side, showMessage, workspace]);
-  useEffect(() => { setMenu(null); }, [key, visible]);
+  useEffect(() => { setMenu(null); setBackgroundMenu(null); }, [key, visible]);
   const menuTarget = menu?.target;
   useEffect(() => {
     if (!menuTarget) return;
@@ -312,9 +325,12 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
   useLayoutEffect(() => {
     const list = scrollRef.current;
     if (!list) return;
-    list.addEventListener(SELECT_FOCUSED_CONTENT_EVENT, selectAll);
-    return () => list.removeEventListener(SELECT_FOCUSED_CONTENT_EVENT, selectAll);
-  }, [selectAll]);
+    // The native Select All command dispatches a custom event outside React.
+    // Commit it before a following clipboard shortcut can read the selection.
+    const select = clipboard.enabled ? () => flushSync(selectAll) : selectAll;
+    list.addEventListener(SELECT_FOCUSED_CONTENT_EVENT, select);
+    return () => list.removeEventListener(SELECT_FOCUSED_CONTENT_EVENT, select);
+  }, [clipboard.enabled, selectAll]);
   const chooseItem = (item: FileNode, toggle = false, range = false) => {
     const rangeAnchor = anchor.current ?? cursor.current ?? selected[selected.length - 1] ?? item.id;
     onChange(current => updateBrowserLocation(current, { selected: selectBrowserItems(browserLocation(current)?.selected ?? [], nodes.map(value => value.id), item.id, rangeAnchor, toggle, range).slice(0, 2000) }));
@@ -363,7 +379,16 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     const selection = selectedSet.has(item.id) ? [...selected] : [item.id];
     if (!selectedSet.has(item.id)) chooseItem(item);
     else { cursor.current = item.id; setFocused(item.id); onCurrentChange(side, tabId, rootId, item.id); }
+    setBackgroundMenu(null);
     setMenu({ target: { id: `${rootId}:${item.id}`, title: item.name, x, y, trigger: scrollRef.current }, item, selection, path: null });
+  };
+  const openBackgroundMenu = (trigger: HTMLElement, x: number, y: number) => {
+    setMenu(null);
+    setBackgroundMenu({ id: `${rootId}:${node}`, title: node || root?.name || "当前目录", trigger, x, y });
+  };
+  const clipboardEvent = (event: ClipboardEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget && !loading && loadedKey.current === key)
+      clipboard.keys(event, clipboardSource(selected), clipboardTarget());
   };
   const copy = (value: string, label: string) => { void copyToClipboard(value, { reportFailure: true }).then(() => showMessage(`已复制${label}`)).catch(error => showMessage(`复制失败：${String(error)}`, "error")); };
   const [propertyNode, setPropertyNode] = useState<FileNode | null>(null);
@@ -418,6 +443,8 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     ] }] : []),
     ...(!compact || (menu.selection.length === 1 && !menu.item.directory) ? [{ label: "快速预览", disabled: menu.selection.length !== 1 || menu.item.directory, run: onPreview }] : []),
     ...(menu.selection.length === 1 ? [{ label: "属性", run: showProperties, separator: true }] : []),
+    ...clipboard.actions(clipboardSource(menu.selection), clipboardTarget(menu.item.directory ? menu.item.id : node),
+      menu.item.directory ? "粘贴到此目录" : "粘贴", menu.target.trigger),
     { label: "复制名称", separator: true, run: () => copy(menu.selection.map(id => id.split("/").pop()).join("\n"), "名称") },
     { label: "复制路径", disabled: menu.path === null, run: () => menu.path !== null && copy(menu.path, "路径") },
     { label: "复制完整路径", disabled: menu.path === null, run: () => menu.path !== null && copy(menu.selection.map(id => browserFullPath(menu.path!, id.split("/").pop()!)).join("\n"), "完整路径") },
@@ -489,7 +516,13 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     <FileBrowserColumnHeaders visibleColumns={visibleColumns} showType={compact} columns={layoutColumns} sort={pane.sort} width={width} scrollLeft={scrollLeft} onSort={sortColumn} onResize={changeColumn} onReset={column => setColumns(current => ({ ...current, [column]: DEFAULT_BROWSER_COLUMNS[column], autoName: column === "name" ? true : current.autoName, autoModified: column === "modified" ? true : current.autoModified }))} />
     {!compact && canGoUp && <ParentDirectoryButton className="file-browser-parent-directory file-browser-name" onUp={() => navigate(parent)} />}
     {drop && <div className="file-browser-drop-hint" role="status">{drop.moving ? "移动" : "复制"}到：{root?.name}/{drop.parent} · 松开后确认（Shift 切换移动）</div>}
-    <div ref={scrollRef} className="file-browser-list" data-drop-target={Boolean(drop)} onDragOver={event => {
+    <div ref={scrollRef} className="file-browser-list" data-drop-target={Boolean(drop)}
+      onCopy={clipboardEvent} onCut={clipboardEvent} onPaste={clipboardEvent}
+      onContextMenu={event => {
+        if (!clipboard.enabled || !root || loading || loadedKey.current !== key) return;
+        event.preventDefault(); event.stopPropagation();
+        openBackgroundMenu(event.currentTarget, event.clientX, event.clientY);
+      }} onDragOver={event => {
       if (loading || loadedKey.current !== key || !event.dataTransfer.types.includes(BROWSER_DRAG_TYPE)) return;
       const row = (event.target as Element).closest<HTMLElement>('[data-directory="true"]');
       const parent = row?.dataset.nodeId ?? node;
@@ -516,7 +549,8 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
       if (event.target !== event.currentTarget) return;
       if (loading || loadedKey.current !== key) return;
       if (event.nativeEvent.isComposing || event.altKey) return;
-      if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) { event.preventDefault(); event.stopPropagation(); const item = nodes.find(item => item.id === cursor.current); if (item) { const rect = document.getElementById(rowId(item.id))?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect(); openMenu(item, rect.left + 20, rect.top + 20); } return; }
+      if (clipboard.enabled && (event.ctrlKey || event.metaKey) && clipboard.keys(event, clipboardSource(selected), clipboardTarget())) return;
+      if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) { event.preventDefault(); event.stopPropagation(); const item = nodes.find(item => item.id === cursor.current); if (item) { const rect = document.getElementById(rowId(item.id))?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect(); openMenu(item, rect.left + 20, rect.top + 20); } else if (clipboard.enabled && root) { const rect = event.currentTarget.getBoundingClientRect(); openBackgroundMenu(event.currentTarget, rect.left + 20, rect.top + 20); } return; }
       if (event.key === "Enter") { const item = nodes.find(value => value.id === (cursor.current ?? selected[selected.length - 1])); if (item) { event.preventDefault(); openItem(item); } }
       else if (event.key === "Backspace" && node) { event.preventDefault(); navigate(pieces.slice(0, -1).join("/")); }
       else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") { event.preventDefault(); selectAll(); }
@@ -539,7 +573,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
       }
     }}>
       <div style={{ height: start * ROW }} aria-hidden="true" />
-      {nodes.slice(start, end).map(item => <div key={item.id} id={rowId(item.id)} className="file-browser-row" role="option" aria-selected={selectedSet.has(item.id)} aria-description={item.link ? localFileLinkLabel[item.link] : undefined} data-current={focused === item.id} data-node-id={item.id} data-directory={item.directory} onPointerDown={rename.pointerDown} draggable={rename.entry?.item.id !== item.id && !item.link && !loading && workspace.canTransfer()} onDragStart={event => {
+      {nodes.slice(start, end).map(item => <div key={item.id} id={rowId(item.id)} className="file-browser-row" role="option" aria-selected={selectedSet.has(item.id)} aria-description={item.link ? localFileLinkLabel[item.link] : undefined} data-current={focused === item.id} data-node-id={item.id} data-directory={item.directory} data-file-cut={clipboard.isCut(rootId, item.id) || undefined} onPointerDown={rename.pointerDown} draggable={rename.entry?.item.id !== item.id && !item.link && !loading && workspace.canTransfer()} onDragStart={event => {
         if (loading || loadedKey.current !== key) { event.preventDefault(); return; }
         const selection = selectedSet.has(item.id) ? selected : [item.id];
         if (hasLink(selection)) { event.preventDefault(); return; }
@@ -563,6 +597,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     {error && <div className="file-browser-error" role="alert">{error}<button type="button" aria-label="关闭目录错误" onClick={() => setError("")}>×</button></div>}
     <footer className="file-browser-pane-status">{filterActive && <span className="file-browser-active-filter" title={query ? `名称过滤：${query}` : "已应用筛选选项"}><span>{query ? `过滤：${query}` : "已筛选"}</span><button type="button" aria-label="清除名称过滤" title="清除名称过滤（Esc）" onClick={() => { clearFilter(); resetListPosition(); scrollRef.current?.focus({ preventScroll: true }); }}>×</button></span>}<span title="选择操作最多 2000 项；目录数量不包含其内部文件">{selected.length ? `选中 ${selected.length} 项 · ` : ""}{nodes.length} 项{next !== null ? "（已加载）" : ""} · {nodes.filter(item => item.directory).length} 目录 / {nodes.filter(item => !item.directory).length} 文件</span>{selected.length > 0 && <span className="file-browser-selection-size" aria-label="选中大小" title={`已知 ${selectionSummary.files} 个文件，共 ${selectionSummary.bytes} bytes；不扫描目录正文或子项`}>已知文件 {sizeText(selectionSummary.bytes)}{selectionSummary.directories ? ` · ${selectionSummary.directories} 目录未统计内部` : ""}{selectionSummary.unknown ? ` · ${selectionSummary.unknown} 项大小未知` : ""}</span>}{typeahead.query && <span className="file-browser-typeahead" role="status">定位：{typeahead.query}（已加载）</span>}{next !== null && <button type="button" disabled={paging} onClick={() => void more(true)}>{paging ? "加载中…" : "加载更多"}</button>}</footer>
     {menu && visible && <FileBrowserContextMenu target={menu.target} close={() => setMenu(null)} actions={menuActions} />}
+    {backgroundMenu && visible && <FileBrowserContextMenu target={backgroundMenu} close={() => setBackgroundMenu(null)} label="当前目录菜单" actions={clipboard.pasteAction(clipboardTarget(), "粘贴", backgroundMenu.trigger)} />}
     {message && <div className="file-browser-notice" role="status">{message}</div>}
   </section>;
 }

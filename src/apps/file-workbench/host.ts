@@ -1,5 +1,6 @@
 import { canonicalChildPath } from "../../lib/local-files/workbench-path-protection";
 import { createBrowserViewMenu } from "../../lib/local-files/browser-view-menu";
+import { BrowserFileClipboard } from "../../lib/local-files/browser-file-clipboard";
 import { isTauriRuntime } from "../../lib/runtime";
 import { pluginRuntime } from "../../lib/plugin-system/runtime";
 import { workspacePanels } from "../../lib/plugin-system/panel-registry";
@@ -26,8 +27,12 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
   const owner = pluginRuntime.activate(WORKBENCH_ID, ["panels.present", "filesystem.files.read", "filesystem.files.write"]);
   workspacePanels.register(owner, { id: "browser", label: "文件工作台", icon: "compare", renderer: "file-browser" });
   const assertActive = () => pluginRuntime.assert(owner, "filesystem.files.read");
+  const fileClipboard = isTauriRuntime() ? new BrowserFileClipboard(request => invoke("workbench_file_clipboard", { request })) : undefined;
   const mutations = new Set<(change: import("../../lib/local-files/browser-operation-contract").BrowserMutation) => void>();
-  const notify = (change: import("../../lib/local-files/browser-operation-contract").BrowserMutation) => { for (const listener of mutations) { try { listener(change); } catch { /* Observers cannot change a confirmed filesystem result. */ } } };
+  const notify = (change: import("../../lib/local-files/browser-operation-contract").BrowserMutation) => {
+    fileClipboard?.reconcile(change);
+    for (const listener of mutations) { try { listener(change); } catch { /* Observers cannot change a confirmed filesystem result. */ } }
+  };
   const drafts = createLocalDraftStore("file-workbench-local-recovery", () => {
     window.dispatchEvent(new Event("file-workbench:drafts"));
     try { localStorage.setItem("file-workbench:drafts-revision", crypto.randomUUID()); } catch { /* The confirmed IndexedDB transaction remains authoritative. */ }
@@ -82,6 +87,7 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
   const viewMenu = createBrowserViewMenu();
   const workspace: BrowserWorkspaceHost = {
     viewMenu,
+    fileClipboard,
     shortcutReservations: () => [
       { shortcut: "Mod+Shift+P", label: "命令面板" },
       ...(isTauriRuntime() ? [
@@ -105,7 +111,13 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
     provider, queue, settings: browserSettings(WORKBENCH_SETTINGS_PREFIX), showQueueHistory: false, presentation: "compact",
     assertActive, roots: () => localFileService.roots(), choose: () => localFileService.choose(),
     addFiles: files => localFileService.addFiles(files),
-    async revokeRoot(rootId) { operations.assertIdle(); if (!directoryOperationsAllowed()) throw new Error("请先关闭独立编辑器，再撤销目录授权。"); await localFileService.remove(rootId); assertActive(); },
+    async revokeRoot(rootId) {
+      operations.assertIdle();
+      if (!directoryOperationsAllowed()) throw new Error("请先关闭独立编辑器，再撤销目录授权。");
+      await localFileService.remove(rootId);
+      fileClipboard?.reconcile({ kind: "trash", rootId, node: "" });
+      assertActive();
+    },
     externalOpen: isTauriRuntime() ? { open: (rootId, node, chooseApplication) => localFileService.openExternal(rootId, node, chooseApplication) } : undefined,
     zipArchive: {
       async read(rootId, node, signal) { assertActive(); const blob = await localFileService.readZipPreview(rootId, node, signal); assertActive(); return blob; },

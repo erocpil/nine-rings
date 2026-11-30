@@ -10,6 +10,7 @@ export interface BrowserSettingsStore {
 }
 /** Trusted application composition, never an installed plugin permission grant. */
 export interface BrowserWorkspaceHost {
+  readonly fileClipboard?: import("./browser-file-clipboard").BrowserFileClipboard;
   /** Optional multi-session editor capability; hosts without it retain single-file opening. */
   openEditors?(files: readonly import("./browser-contract").BrowserFileOpen[]): Promise<void>;
   readonly provider: BrowserDirectoryProvider;

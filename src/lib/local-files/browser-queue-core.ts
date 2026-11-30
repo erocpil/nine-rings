@@ -15,7 +15,8 @@ export interface BrowserQueuePersistence {
 
 export const browserOperationTitles = { copy: "复制到另一栏", move: "移动到另一栏", rename: "重命名", "batch-rename": "批量重命名", file: "新建文件", directory: "新建文件夹", trash: "移入系统回收站" } as const;
 export const browserOperationTitle = (operation: BrowserOperation) =>
-  operation.kind === "move" && operation.pickedDirectory ? "移动到目录" : browserOperationTitles[operation.kind];
+  operation.pickedDirectory && operation.kind === "copy" ? "复制到目录"
+    : operation.pickedDirectory && operation.kind === "move" ? "移动到目录" : browserOperationTitles[operation.kind];
 export interface BrowserJob {
   readonly id: number; readonly operation: BrowserOperation; readonly name: string;
   readonly status: "queued" | "running" | "waiting" | "completed" | "stopped" | "failed";

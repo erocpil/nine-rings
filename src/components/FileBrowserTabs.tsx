@@ -1,18 +1,28 @@
 import { ToolbarIcon } from "./ToolbarIcon";
 import { WorkspaceDialog } from "./WorkspaceDialog";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent } from "react";
 import { browserLocation } from "../lib/local-files/browser-state";
-import { browserTabAnchor, MAX_BROWSER_TABS, type BrowserTabAction, type BrowserTabGroup } from "../lib/local-files/browser-tabs";
+import { browserTabAnchor, MAX_BROWSER_TABS, type BrowserTabAction, type BrowserTabGroup, type BrowserWorkspaceTab } from "../lib/local-files/browser-tabs";
 import type { FileRoot } from "../lib/local-files/service";
 import { NotesContextMenu, type NotesMenuTarget } from "./NotesContextMenu";
+import { useFileBrowserHost } from "./FileBrowserHost";
+import { useBrowserFileClipboard } from "../hooks/useBrowserFileClipboard";
 
 type Action = BrowserTabAction;
-export function FileBrowserTabs({ compact, group, roots, side, targetFull, onSelect, onAdd, onAction, onReorder, onTransfer }: {
+export function FileBrowserTabs({ compact, group, roots, side, targetFull, onSelect, onAdd, onAction, onReorder, onTransfer, onClipboardPasteQueued, onClipboardError }: {
   compact?: boolean; group: BrowserTabGroup; roots: FileRoot[]; side: 0 | 1; targetFull: boolean;
   onSelect: (index: number, close?: boolean, confirmedPinned?: boolean) => void; onAdd: () => void;
   onAction: (id: string, action: Action, confirmedPinned?: boolean) => void; onReorder: (id: string, targetId: string) => void;
   onTransfer: (id: string, copy: boolean) => void;
+  onClipboardPasteQueued: () => void;
+  onClipboardError: (error: string) => void;
 }) {
+  const clipboard = useBrowserFileClipboard(useFileBrowserHost(), onClipboardPasteQueued, onClipboardError);
+  const pasteTarget = (tab: BrowserWorkspaceTab) => {
+    const location = browserLocation(tab);
+    const root = roots.find(root => root.id === location?.rootId);
+    return root && location ? { rootId: root.id, rootName: root.name, parent: location.node } : null;
+  };
   // A native sheet can interrupt a press; an unpaired mouse click must not
   // become a new tab. Keyboard/accessibility activation keeps detail=0.
   const addPointer = useRef(false);
@@ -37,6 +47,8 @@ export function FileBrowserTabs({ compact, group, roots, side, targetFull, onSel
       const path = (at: { rootId: string; node: string }) => `${roots.find(root => root.id === at.rootId)?.name ?? at.rootId}/${at.node}`;
       const label = tab.pinned && anchor ? anchor.label || roots.find(root => root.id === anchor.rootId)?.name || "固定目录" : location?.node.split("/").pop() || roots.find(root => root.id === location?.rootId)?.name || "目录";
       const away = Boolean(anchor && (anchor.missing || location?.rootId !== anchor.rootId || location?.node !== anchor.node));
+      const paste = (event: ClipboardEvent<HTMLButtonElement>) => clipboard.keys(event, null, pasteTarget(tab));
+      const openMenu = (trigger: HTMLButtonElement, x: number, y: number) => setMenu({ id: tab.tabId, title: label, x, y, trigger });
       return <div key={tab.tabId} className="file-browser-tab" data-tab-id={tab.tabId} data-pinned={Boolean(tab.pinned)} data-away={away} data-drop-target={dropTarget === tab.tabId}>
         <button role="tab" type="button" tabIndex={index === group.active ? 0 : -1} aria-label={label} aria-description={tab.pinned ? "固定标签" : undefined} aria-selected={index === group.active} title={anchor && tab.pinned ? `固定目录：${path(anchor)}${anchor.missing ? "（已失效）" : ""}\n当前位置：${location ? path(location) : "未选择"}` : location ? path(location) : label}
           onDoubleClick={event => { event.preventDefault(); if (tab.pinned || group.tabs.length > 1) requestClose(tab.tabId, "single"); }}
@@ -52,8 +64,11 @@ export function FileBrowserTabs({ compact, group, roots, side, targetFull, onSel
           }}
           onPointerUp={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); const current = pointer.current; if (current?.moved && current.lastTarget) onReorder(current.id, current.lastTarget); pointer.current = null; setDropTarget(null); timer.current = setTimeout(() => { suppressClick.current = false; }, 0); }}
           onPointerCancel={() => { setDropTarget(null); pointer.current = null; suppressClick.current = false; }}
-          onContextMenu={event => { event.preventDefault(); event.stopPropagation(); const selection = window.getSelection(); if (selection?.anchorNode && event.currentTarget.contains(selection.anchorNode)) selection.removeAllRanges(); setMenu({ id: tab.tabId, title: label, x: event.clientX, y: event.clientY, trigger: event.currentTarget }); }}
+          onPaste={paste}
+          onContextMenu={event => { event.preventDefault(); event.stopPropagation(); const selection = window.getSelection(); if (selection?.anchorNode && event.currentTarget.contains(selection.anchorNode)) selection.removeAllRanges(); openMenu(event.currentTarget, event.clientX, event.clientY); }}
           onKeyDown={event => {
+            if (event.key.toLowerCase() === "v" && clipboard.keys(event, null, pasteTarget(tab))) return;
+            if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) { event.preventDefault(); event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); openMenu(event.currentTarget, rect.left, rect.bottom); return; }
             if (event.altKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); event.stopPropagation(); onAction(tab.tabId, event.key === "ArrowLeft" ? "left" : "next"); return; }
             if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
             event.preventDefault(); event.stopPropagation(); const count = group.tabs.length;
@@ -79,6 +94,7 @@ export function FileBrowserTabs({ compact, group, roots, side, targetFull, onSel
       ...(index < group.tabs.length - 1 ? [{ label: "向右移动标签", run: () => onAction(tab.tabId, "next") }] : []),
       { label: "移动到另一侧", disabled: targetFull, run: () => onTransfer(tab.tabId, false) },
       { label: "复制到另一侧", disabled: targetFull, run: () => onTransfer(tab.tabId, true) },
+      ...clipboard.pasteAction(pasteTarget(tab), "粘贴到此目录", menu.trigger),
       { label: "关闭标签", separator: true, disabled: !tab.pinned && group.tabs.length === 1, run: () => requestClose(tab.tabId, "single") },
       { label: "关闭其它标签", disabled: group.tabs.length <= 1, run: () => requestClose(tab.tabId, "others") },
       { label: "关闭右侧标签", disabled: index === group.tabs.length - 1, run: () => requestClose(tab.tabId, "right") },

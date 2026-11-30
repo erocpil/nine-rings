@@ -5,7 +5,7 @@ import { expectCodeCopyBeforeLineNumbers, expectCompactCodeActions, measureDocum
 import { expectFoldContextSubmenu } from "../helpers/context-submenu";
 import { settingsBackdropFilter } from "../helpers/settings";
 import { replaceSource, sourceInfo, selectDocumentLanguage, selectSource } from "../helpers/source-editor";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { mkdtemp, mkdir, open, writeFile, readFile, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1580,8 +1580,9 @@ test("目录标签可从右栏移动到左栏，并沿用原浏览历史", async
   await expect(left.getByRole("option", { name: /^alpha.c/ })).toBeVisible();
 });
 
-async function setupRoadmapFileBrowser(page: Page, entries: Record<string, string | null>) {
-  await page.addInitScript(entries => {
+async function setupRoadmapFileBrowser(page: Page, entries: Record<string, string | null>, platform?: string) {
+  await page.addInitScript(({ entries, platform }) => {
+    if (platform) Object.defineProperty(navigator, "platform", { value: platform });
     const key = "file-workbench:nr:local-file-browser";
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
       version: 2, active: 0, ratio: .5,
@@ -1596,6 +1597,7 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
       if (["plugin:event|unlisten", "workbench_ready", "workbench_set_view_menu"].includes(command)) return;
       if (command === "workbench_window_role") return "browser";
       if (command === "workbench_editor_presence") return { present: false, revision: 0 };
+      if (command === "workbench_file_clipboard") return (window as any).__workbenchTestFileClipboard?.(args.request) ?? { revision: 0, contents: null, busy: false };
       if (command === "workbench_open_editor") { (window as any).__roadmapEditor = args; return; }
       if (command === "local_files_roots") return [{ id: "root", name: "Root" }];
       if (command === "local_files_display_path") return ["/fixture", args.node].filter(Boolean).join("/");
@@ -1615,9 +1617,118 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
       }
       throw new Error("Unexpected command: " + command);
     } };
-  }, entries);
+  }, { entries, platform });
   await page.goto("/file-workbench.html");
 }
+
+async function mockFileClipboard(context: BrowserContext) {
+  let revision = 0, busy = false;
+  let contents: { mode: "copy" | "cut"; rootId: string; parent: string; nodes: string[] } | null = null;
+  const writes: string[] = [];
+  await context.exposeFunction("__workbenchTestFileClipboard", request => {
+    if (request.action === "write") {
+      if (busy) throw new Error("文件剪贴板正在粘贴");
+      contents = request.contents;
+      writes.push(request.contents.mode);
+      revision++;
+    } else if (request.action === "reserve") {
+      if (busy || request.revision !== revision || contents?.mode !== "cut") throw new Error("剪切已变化");
+      busy = true;
+      revision++;
+    } else if (request.action === "finish") {
+      if (!busy || request.revision !== revision || !contents) throw new Error("剪切已变化");
+      const nodes = contents.nodes.filter(node => !request.consumed.includes(node));
+      contents = nodes.length ? { ...contents, nodes } : null;
+      busy = false;
+      revision++;
+    } else if (request.action === "forgetSource" && !busy && contents?.rootId === request.rootId) {
+      const nodes = contents.nodes.filter(node => node !== request.node && !node.startsWith(`${request.node}/`));
+      contents = nodes.length ? { ...contents, nodes } : null;
+      revision++;
+    }
+    return { revision, busy, contents };
+  });
+  return { nodes: () => contents?.nodes ?? [], writes };
+}
+
+test("文件剪贴板可粘贴到未选中的目录标签，剪切保留跳过项", async ({ context, page }) => {
+  const clipboard = await mockFileClipboard(context);
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "from/b.txt": "b", "to/other": null }, "Linux x86_64");
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  const file = (name: string) => left.getByRole("option").filter({ hasText: name });
+  const pathContents = () => page.evaluate(() => (window as any).__roadmapFiles);
+  const queue = page.getByRole("dialog", { name: "文件操作队列" });
+  const closeQueue = () => queue.getByRole("button", { name: "收起操作队列" }).click();
+  await right.getByRole("button", { name: "新建目录标签", exact: true }).click();
+  await right.getByRole("option").filter({ hasText: "other" }).dblclick();
+  const inactive = right.getByRole("tab", { name: "to", exact: true });
+  const rowMenu = page.getByRole("menu", { name: "文件菜单" });
+  const tabPaste = async () => {
+    await expect(inactive).toHaveAttribute("aria-selected", "false");
+    await inactive.click({ button: "right" });
+    await page.getByRole("menu", { name: "目录标签菜单" }).getByRole("menuitem", { name: "粘贴到此目录", exact: true }).click();
+  };
+  await file("a.txt").click({ button: "right" });
+  await rowMenu.getByRole("menuitem", { name: /^复制(?:\s|$)/ }).click();
+  await expect.poll(clipboard.nodes).toEqual(["from/a.txt"]);
+  await tabPaste();
+  await expect.poll(async () => (await pathContents())["to/a.txt"]).toBe("a");
+  await closeQueue();
+  await expect(right.getByRole("tab", { name: "other" })).toHaveAttribute("aria-selected", "true");
+  await file("a.txt").click();
+  const list = left.getByRole("listbox");
+  await list.press("Control+a");
+  await list.press("Control+x");
+  await expect(file("a.txt")).toHaveAttribute("data-file-cut", "true");
+  await expect(file("b.txt")).toHaveAttribute("data-file-cut", "true");
+  expect((await pathContents())["from/b.txt"]).toBe("b");
+  await tabPaste();
+  await queue.getByRole("button", { name: "跳过此项", exact: true }).click();
+  await expect.poll(clipboard.nodes).toEqual(["from/a.txt"]);
+  expect(await pathContents()).toMatchObject({ "to/a.txt": "a", "to/b.txt": "b", "from/a.txt": "a" });
+  expect((await pathContents())["from/b.txt"]).toBeUndefined();
+  await closeQueue();
+  await expect(file("a.txt")).toHaveAttribute("data-file-cut", "true");
+  const active = right.getByRole("tab", { name: "other", exact: true });
+  await active.press("Control+v");
+  await expect.poll(clipboard.nodes).toEqual([]);
+  expect(await pathContents()).toMatchObject({ "to/other/a.txt": "a" });
+  expect((await pathContents())["from/a.txt"]).toBeUndefined();
+});
+
+test("文件剪贴板的剪切在保护拒绝后保留，队列重试成功后清除", async ({ context, page }) => {
+  const clipboard = await mockFileClipboard(context);
+  await setupRoadmapFileBrowser(page, { "from/locked.txt": "current" }, "Linux x86_64");
+  await page.evaluate(() => {
+    const bridge = (window as any).__TAURI_INTERNALS__;
+    const invoke = bridge.invoke.bind(bridge);
+    let protectedOnce = true;
+    bridge.invoke = async (command: string, args: any) => {
+      if (command === "local_files_transfer" && args.moving && protectedOnce) {
+        protectedOnce = false;
+        throw new Error("PATH_IN_USE: 文件正在打开");
+      }
+      if (command === "workbench_move_open_file") throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 文件正在打开");
+      return invoke(command, args);
+    };
+  });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  await left.getByRole("option").filter({ hasText: "locked.txt" }).click({ button: "right" });
+  await page.getByRole("menu", { name: "文件菜单" }).getByRole("menuitem", { name: /^剪切/ }).click();
+  await expect(left.getByRole("listbox")).toBeFocused();
+  await expect.poll(clipboard.nodes).toEqual(["from/locked.txt"]);
+  await right.getByRole("listbox").press("Control+v");
+  const queue = page.getByRole("dialog", { name: "文件操作队列" });
+  await expect(queue.getByText("MOVE_RELOCATION_NOT_WRITTEN: 文件正在打开", { exact: false }).first()).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__roadmapFiles["from/locked.txt"])).toBe("current");
+  expect(clipboard.nodes()).toEqual(["from/locked.txt"]);
+  await queue.getByRole("button", { name: /^重试未完成项/ }).click();
+  await queue.getByRole("button", { name: "继续排队任务", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__roadmapFiles["to/locked.txt"])).toBe("current");
+  await expect.poll(clipboard.nodes).toEqual([]);
+});
 
 test("队列可只显示需处理项，需核对的文件仍不可重试", async ({ page }) => {
   await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "from/b.txt": "b", "from/c.txt": "c" });
@@ -2625,7 +2736,9 @@ test("大量目录标签使用4px横向滚动条并保留触控板滚动", async
   for (let n = 0; n < 10; n++) await left.getByRole("button", { name: "新建目录标签", exact: true }).click();
   const tabs = left.getByRole("tablist", { name: "左栏目录标签", exact: true });
   await expect.poll(() => tabs.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
-  expect(await tabs.evaluate(element => getComputedStyle(element, "::-webkit-scrollbar").height)).toBe("4px");
+  const hasWebKitTrack = await tabs.evaluate(() => CSS.supports("selector(::-webkit-scrollbar)"));
+  if (hasWebKitTrack) expect(await tabs.evaluate(element => getComputedStyle(element, "::-webkit-scrollbar").height)).toBe("4px");
+  await expect(tabs).toHaveCSS("overflow-x", "auto");
   expect(await tabs.evaluate(element => getComputedStyle(element).overflowY)).toBe("hidden");
   await tabs.evaluate(element => { element.scrollLeft = 0; });
   await tabs.hover(); await page.mouse.wheel(200, 0);
@@ -3698,6 +3811,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           return { record: structuredClone(record), snapshot: { source: record.source, revision: record.baseRevision, size: record.source.length, modifiedMs: 1, bom: false, lineEnding: "lf" } };
         }
         if (command === "workbench_window_role") return "editor";
+        if (command === "workbench_file_clipboard") return (window as any).__workbenchTestFileClipboard?.(args.request) ?? { revision: 0, contents: null, busy: false };
         if (command === "plugin:window|is_focused") return true;
         if (command === "workbench_set_editor_menu") { (window as any).__editorMenuStates = args.states; return; }
         if (command === "plugin:event|listen") { handlers.set(args.event, args.handler); return next++; }
@@ -3844,7 +3958,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
             for (const path of Object.keys(sources)) {
               if (path !== args.node && !path.startsWith(`${args.node}/`)) continue;
               targetFiles[target + path.slice(args.node.length)] = sources[path];
-              delete sources[path];
+              if (command !== "local_files_transfer" || args.moving) delete sources[path];
             }
           }
           fixture.treeWrites.push(command);
@@ -3875,6 +3989,60 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
   }, { sources, initial, images, macMenu, treePageSize, nativeWatches });
   await page.goto("/file-workbench.html");
 }
+
+test("文件剪贴板在浏览窗口和 Editor 文件树间共享，正文快捷键保持文本操作", async ({ browserName, context, page }) => {
+  const clipboard = await mockFileClipboard(context);
+  const editorPage = await context.newPage();
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "from/b.txt": "b" }, "Linux x86_64");
+  await setupIndependentEditor(editorPage, { "start.txt": "current text", "from/a.txt": "a", "from/b.txt": "b", "to/existing.txt": "existing" }, "start.txt", {}, true, 50);
+  await displayWorkbenchPalette(editorPage, "calm");
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  await left.getByRole("option").filter({ hasText: "a.txt" }).click();
+  await left.getByRole("listbox").press("Control+c");
+  await expect.poll(clipboard.nodes).toEqual(["from/a.txt"]);
+
+  await editorPage.evaluate(() => (window as any).__editorEmit("workbench:file-clipboard-changed"));
+  await editorPage.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = editorPage.getByRole("complementary", { name: "文件树", exact: true });
+  const to = tree.getByRole("button", { name: "to", exact: true });
+  await to.click({ button: "right" });
+  await editorPage.getByRole("menu", { name: "文件树菜单" }).getByRole("menuitem", { name: "粘贴到此目录", exact: true }).click();
+  const editorFiles = () => editorPage.evaluate(() => (window as any).__editorFixture.sources);
+  await expect.poll(async () => (await editorFiles())["to/a.txt"]).toBe("a");
+  expect((await editorFiles())["from/a.txt"]).toBe("a");
+  await editorPage.getByRole("dialog", { name: "文件操作队列" }).getByRole("button", { name: "收起操作队列" }).click();
+
+  await editorPage.getByRole("button", { name: "允许编辑", exact: true }).click();
+  const text = editorPage.locator(".cm-content:visible");
+  await selectSource(text, 0, 7);
+  await text.press("Meta+c");
+  expect(clipboard.writes).toEqual(["copy"]);
+  if (browserName === "chromium") {
+    await text.evaluate(element => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "pasted");
+      element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+    });
+    await expect(text).toHaveText("pasted text");
+    expect((await editorFiles())["to/a.txt"]).toBe("a");
+  }
+
+  const from = tree.getByRole("button", { name: "from", exact: true });
+  if (await from.getAttribute("aria-expanded") !== "true") await from.click();
+  const b = tree.getByRole("button", { name: "b.txt", exact: true });
+  await b.press("Meta+x");
+  await expect(b).toHaveAttribute("data-file-cut", "true");
+  expect((await editorFiles())["from/b.txt"]).toBe("b");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const destinationList = right.getByRole("listbox");
+  await destinationList.click({ button: "right", position: { x: 36, y: 70 } });
+  await page.getByRole("menu", { name: "当前目录菜单" }).getByRole("menuitem", { name: /^粘贴/ }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__roadmapFiles["to/b.txt"])).toBe("b");
+  await expect.poll(clipboard.nodes).toEqual([]);
+  await editorPage.evaluate(() => (window as any).__editorEmit("workbench:file-clipboard-changed"));
+  await expect(b).not.toHaveAttribute("data-file-cut");
+});
 
 test("Editor 文件树打开符号链接时复用目标标签，目标失效时保留当前文件", async ({ page }) => {
   await setupIndependentEditor(page, { "start.txt": "start", "target.txt": "actual content" }, "start.txt", {}, false, 50);

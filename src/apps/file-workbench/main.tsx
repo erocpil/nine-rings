@@ -306,6 +306,15 @@ async function bootstrap() {
     const { listen } = await import("@tauri-apps/api/event");
     try { removeNativeFileEvents.push(await listen("workbench:select-all", selectFocusedContent)); }
     catch (cause) { console.error("Select All menu unavailable", cause); }
+    const clipboard = host.workspace.fileClipboard;
+    if (clipboard) {
+      const refresh = () => { void clipboard.refresh().catch(() => { /* A manual paste reads the native state again. */ }); };
+      try { removeNativeFileEvents.push(await listen("workbench:file-clipboard-changed", refresh)); }
+      catch (cause) { console.error("File clipboard notifications unavailable", cause); }
+      window.addEventListener("focus", refresh);
+      removeNativeFileEvents.push(() => window.removeEventListener("focus", refresh));
+      refresh();
+    }
     if (nativeRole === "editor") {
       const { WorkbenchEditorWindow } = await import("./EditorWindow");
       createRoot(document.getElementById("root")!).render(<ErrorBoundary><QuickTooltips /><SelectionHoverToolbar /><WorkbenchEditorWindow host={host} preferences={preferences} /></ErrorBoundary>);

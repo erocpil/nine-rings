@@ -4,6 +4,7 @@ mod close_policy;
 mod editor_session;
 mod editor_window;
 mod external_open;
+mod file_clipboard;
 #[cfg(target_os = "macos")]
 mod macos_zoom;
 mod tools;
@@ -205,6 +206,7 @@ fn main() {
         .manage(window_activation::WindowActivation::default())
         .manage(editor_window::EditorWindows::default())
         .manage(external_open::Requests(open_requests))
+        .manage(file_clipboard::FileClipboard::default())
         .manage(nine_rings_file_host::window_access::FileWindowAccess::default())
         .manage(tools::ToolJobs::default())
         .setup(move |app| {
@@ -295,6 +297,9 @@ fn main() {
                 let _ = window.hide();
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                window
+                    .state::<file_clipboard::FileClipboard>()
+                    .release_window(window.app_handle(), window.label());
                 if window.label().starts_with("workbench-editor-") {
                     editor_window::destroyed(window.app_handle(), window.label());
                 }
@@ -315,6 +320,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            file_clipboard::workbench_file_clipboard,
             buffers::workbench_new_document,
             buffers::workbench_buffer_read,
             buffers::workbench_buffer_checkpoint,

@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { FileEntryIcon } from "../../components/FileEntryIcon";
 import { NotesContextMenu, type NotesMenuTarget } from "../../components/NotesContextMenu";
 import { FileBrowserOperationDialog } from "../../components/FileBrowserOperationDialog";
@@ -22,6 +22,7 @@ import { EditorTreeDirectoryPath } from "./EditorTreeDirectoryPath";
 import { EditorTreeMoveDialog } from "./EditorTreeMoveDialog";
 import { InlineFileRename } from "../../components/InlineFileRename";
 import { useInlineFileRename } from "../../hooks/useInlineFileRename";
+import { useBrowserFileClipboard } from "../../hooks/useBrowserFileClipboard";
 
 export type TreeLocation = { rootId: string; node: string };
 type TreeMenuEntry = { rootId: string; item: FileNode; inlineDirectory?: boolean };
@@ -99,6 +100,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     setQueueOpen(false);
   }, cause => setError(`文件已创建，无法在 Editor 中打开：${String(cause)}`));
   const { message, showMessage } = useTransientMessage();
+  const clipboard = useBrowserFileClipboard(workspace, () => setQueueOpen(true), showMessage);
   const closeMenu = useCallback(() => setMenu(undefined), []);
   const listId = useId();
   const filterId = useId();
@@ -523,24 +525,44 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     rename.entry?.rootId === entry.rootId && rename.entry.item.id === entry.item.id
       ? <div className="workbench-tree-row">{icons}<InlineFileRename rename={rename} /></div>
       : null;
-  const rowMenu = (entry: TreeMenuEntry) => ({
-    onPointerDown: rename.pointerDown,
-    onContextMenu: (event: MouseEvent<HTMLButtonElement>) => {
-      event.preventDefault();
-      event.stopPropagation();
-      openMenu(event.currentTarget, entry, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
-    },
-    onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
-      if (event.key === "F2" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-        if (beginRename(entry)) { event.preventDefault(); event.stopPropagation(); }
-        return;
-      }
-      if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-      event.preventDefault();
-      event.stopPropagation();
-      openMenu(event.currentTarget, entry);
-    },
-  });
+  const clipboardDirectory = (rootId: string, parent: string) => {
+    const root = roots.find(root => root.id === rootId);
+    return root ? { rootId, rootName: root.name, parent } : null;
+  };
+  const parentOf = (node: string) => node.slice(0, Math.max(0, node.lastIndexOf("/")));
+  const clipboardSource = ({ rootId, item }: TreeMenuEntry) => {
+    const parent = clipboardDirectory(rootId, parentOf(item.id));
+    return parent && item.id && !item.link ? { ...parent, nodes: [item.id] } : null;
+  };
+  const clipboardTarget = ({ rootId, item }: TreeMenuEntry) =>
+    clipboardDirectory(rootId, item.directory && !item.link ? item.id : parentOf(item.id));
+  const currentClipboardTarget = directory ? clipboardDirectory(directory.rootId, directory.node) : null;
+  const rowMenu = (entry: TreeMenuEntry) => {
+    const clipboardEvent = (event: ClipboardEvent<HTMLButtonElement>) => clipboard.keys(event, clipboardSource(entry), clipboardTarget(entry));
+    return {
+      "data-file-cut": clipboard.isCut(entry.rootId, entry.item.id) || undefined,
+      onCopy: clipboardEvent,
+      onCut: clipboardEvent,
+      onPaste: clipboardEvent,
+      onPointerDown: rename.pointerDown,
+      onContextMenu: (event: MouseEvent<HTMLButtonElement>) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openMenu(event.currentTarget, entry, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
+      },
+      onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
+        if (clipboard.enabled && (event.ctrlKey || event.metaKey) && clipboard.keys(event, clipboardSource(entry), clipboardTarget(entry))) return;
+        if (event.key === "F2" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          if (beginRename(entry)) { event.preventDefault(); event.stopPropagation(); }
+          return;
+        }
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openMenu(event.currentTarget, entry);
+      },
+    };
+  };
 
   const renderDirectory = (rootId: string, node: string, name: string) => {
     const key = directoryKey(rootId, node);
@@ -618,7 +640,15 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
   };
   const menuKey = entry && directoryKey(entry.rootId, entry.item.id);
   const directoryAction = directoryMode ? "返回完整文件树" : "浏览此目录";
-  return <div className="workbench-tree-body" tabIndex={-1} onMouseDown={event => {
+  const clipboardBackgroundEvent = (event: ClipboardEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget || event.target === rows.current) clipboard.keys(event, null, currentClipboardTarget);
+  };
+  return <div className="workbench-tree-body" tabIndex={-1}
+    onCopy={clipboardBackgroundEvent} onCut={clipboardBackgroundEvent} onPaste={clipboardBackgroundEvent}
+    onKeyDown={event => {
+      if ((event.ctrlKey || event.metaKey) && (event.target === event.currentTarget || event.target === rows.current))
+        clipboard.keys(event, null, currentClipboardTarget);
+    }} onMouseDown={event => {
     if ((event.button === 2 || (event.button === 0 && event.ctrlKey && /Mac/.test(navigator.platform))) && event.target instanceof Element &&
       !event.target.closest("input, textarea")) event.preventDefault();
   }} onContextMenu={event => {
@@ -672,9 +702,9 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     </div>}
     {error && <p className="workbench-tree-note" role="status">{error}</p>}
     {ready && !roots.length && <p className="workbench-tree-note">在文件浏览中授权目录后即可查看。 <button type="button" onClick={onShowBrowser}>打开文件浏览</button></p>}
-    {directoryMode ? <ul key={browsedKey} id={listId} ref={rows} className="workbench-tree-list" aria-label="此目录内容">
+    {directoryMode ? <ul key={browsedKey} id={listId} ref={rows} className="workbench-tree-list" aria-label="此目录内容" tabIndex={clipboard.enabled ? 0 : undefined}>
       {browsed ? renderEntries(browsed.rootId, browsed.node, true) : <li className="workbench-tree-note">当前没有可浏览的授权目录。</li>}
-    </ul> : <ul key="tree" id={listId} ref={rows} className="workbench-tree-list" aria-label="已授权目录" onScroll={event => {
+    </ul> : <ul key="tree" id={listId} ref={rows} className="workbench-tree-list" aria-label="已授权目录" tabIndex={clipboard.enabled ? 0 : undefined} onScroll={event => {
       const { scrollLeft, scrollTop } = event.currentTarget;
       treeScroll.current = { left: scrollLeft, top: scrollTop };
     }}>
@@ -700,6 +730,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
         { label: "复制文件名", run: () => copy(entry.item.name, "文件名") },
       ]),
       { label: "复制完整路径", disabled: !menu.path, run: () => { if (menu.path) copy(menu.path, "完整路径"); } },
+      ...clipboard.actions(clipboardSource(entry), clipboardTarget(entry), entry.item.directory && !entry.item.link ? "粘贴到此目录" : "粘贴", menu.target.trigger),
       ...(entry.item.id ? [
         { label: "重命名", separator: true, disabled: !canRenameEntry(entry), run: () => beginRename(entry) },
         ...(!entry.item.directory ? [{ label: "移动到…", disabled: !canRelocate || !workspace.canTransfer(), run: () => startOperation("move", entry) }] : []),
@@ -707,6 +738,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
       ] : []),
     ] : [
       { label: "刷新文件树", run: refreshTree },
+      ...clipboard.pasteAction(currentClipboardTarget, "粘贴", menu.target.trigger),
       { label: "显示隐藏项", checked: showHidden, run: () => setShowHidden(value => !value) },
       ...(query ? [{ label: "清除过滤", run: () => changeQuery("") }] : []),
       { label: "查看文件操作队列", run: () => setQueueOpen(true) },
