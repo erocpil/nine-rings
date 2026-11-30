@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { readingHeadingAtPoint, toggleReadingHeading } from "../lib/reading-heading-navigation";
 import { DocumentFindPanel, DocumentBlockJumpPanel } from "./DocumentToolPanels";
 import { useDocumentFindControls, useDocumentToolPanel } from "../hooks/useDocumentTools";
-import { documentToolMenuActions } from "../lib/document-tool-commands";
+import { editorSessionMenuActions } from "../lib/editor-session-commands";
 import { documentBlockOrdinal, resolveDocumentBlockJump, evaluateDocumentFind } from "../lib/document-tools";
 import { DocumentReadingToolbar } from "./DocumentReadingToolbar";
 import { DocumentTitleBar, DocumentToolbar, DocumentAccessToggle } from "./DocumentChrome";
@@ -1915,9 +1915,9 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
   const findCommand = {
     run: openEditorFind,
     toggle: editorFindOpen ? closeEditorFind : openEditorFind,
-    expanded: editorFindOpen,
+    checked: editorFindOpen,
   };
-  const jumpCommand = { run: openLineJump, expanded: lineJumpOpen };
+  const jumpCommand = { run: openLineJump, checked: lineJumpOpen };
 
   const replaceEditorText = (all: boolean) => {
     if (readonly || !editor?.isEditable || editor.isDestroyed || !editorFindQuery) return;
@@ -2013,7 +2013,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
     if (!editor || !documentActive) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (!blockEditContextRef.current.active || !editor.view.dom.getClientRects().length || editor.view.dom.closest("[inert]")) return;
+      if (!blockEditContextRef.current.active || editor.view.dom.closest("[inert], [hidden]")) return;
       // The find panel is a floating surface inside the editor, but pointer
       // clicks on its padding/header may leave focus on the page body. Handle
       // Escape before editor inertness and focus-target checks so dismissal
@@ -2022,7 +2022,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
         event.preventDefault();
         event.stopImmediatePropagation();
         closeEditorFind();
-        editor.commands.focus();
+        if (editor.view.dom.getClientRects().length) editor.commands.focus();
         return;
       }
       if (event.target instanceof Element && event.target.closest(".settings-overlay, .block-workspace")) return;
@@ -3268,16 +3268,30 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
   const vimState = editor && vimModePluginKey.getState(editor.state);
   const nativeFormatShortcut = !vimState?.enabled || vimState.mode === "insert";
   const editingTable = !readonly && Boolean(editor?.isActive("table"));
+  const outlineCommand = {
+    run: toggleDocumentOutline,
+    checked: isMobileToolbarViewport ? outlineOpen : desktopPanels.selected("outline") || desktopPanels.preview === "outline",
+    enabled: documentOutline.length > 0,
+  };
+  const bookmarksCommand = {
+    run: toggleDocumentBookmarks,
+    checked: isMobileToolbarViewport ? bookmarkOpen : desktopPanels.selected("bookmark") || desktopPanels.preview === "bookmark",
+  };
+  const undoCommand = { run: () => editor?.chain().focus().undo().run(), enabled: !readonly && Boolean(editor?.can().undo()) };
+  const redoCommand = { run: () => editor?.chain().focus().redo().run(), enabled: !readonly && Boolean(editor?.can().redo()) };
+  const foldedHeadings = Boolean(editor && getCollapsedHeadingKeys(editor).size);
+  const collapseCommand = { run: () => setAllHeadingFoldsKeepingViewport(true), enabled: headingSections.length > 0, checked: foldedHeadings };
+  const expandCommand = { run: () => setAllHeadingFoldsKeepingViewport(false), enabled: headingSections.length > 0, checked: !foldedHeadings };
   useNativeMenuActions({
-    "document.outline": { run: toggleDocumentOutline, checked: outlineOpen, enabled: documentOutline.length > 0 },
-    "document.bookmarks": { run: toggleDocumentBookmarks, checked: bookmarkOpen },
-    "edit.undo": { run: () => editor?.chain().focus().undo().run(), enabled: !readonly && editor?.can().undo() },
-    "edit.redo": { run: () => editor?.chain().focus().redo().run(), enabled: !readonly && editor?.can().redo() },
-    "document.collapse": { run: () => setAllHeadingFoldsKeepingViewport(true), enabled: documentOutline.length > 0 },
-    "document.expand": { run: () => setAllHeadingFoldsKeepingViewport(false), enabled: documentOutline.length > 0 },
-    ...documentToolMenuActions({
+    ...editorSessionMenuActions({
+      "document.outline": outlineCommand,
+      "document.bookmarks": bookmarksCommand,
+      "edit.undo": undoCommand,
+      "edit.redo": redoCommand,
+      "document.collapse": collapseCommand,
+      "document.expand": expandCommand,
       "document.find": findCommand,
-      "document.replace": { run: openEditorReplace, enabled: !readonly, expanded: editorReplaceOpen },
+      "document.replace": { run: openEditorReplace, enabled: !readonly, checked: editorReplaceOpen },
       "document.jump": jumpCommand,
     }),
     "document.export-md": { run: () => handleExportMarkdown() },
@@ -4405,11 +4419,11 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
                 className={`focus-btn document-outline-toggle ${outlineOpen ? "active" : ""}`}
                 onClick={(event) => {
                   event.stopPropagation();
-                  toggleDocumentOutline();
+                  outlineCommand.run();
                 }}
                 title="文档目录"
                 aria-label="文档目录"
-                aria-expanded={isMobileToolbarViewport ? outlineOpen : desktopPanels.selected("outline") || desktopPanels.preview === "outline"}
+                aria-expanded={outlineCommand.checked}
                 type="button"
               ><FocusModeIcon name="outline" /></button>
             </div>
@@ -4421,11 +4435,11 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
             className={`focus-btn document-bookmark-toggle ${bookmarkOpen ? "active" : ""}`}
             onClick={(event) => {
               event.stopPropagation();
-              toggleDocumentBookmarks();
+              bookmarksCommand.run();
             }}
             title={bookmarkPanelTotal > 0 ? `${bookmarkPanelLabel}（${bookmarkPanelTotal}）` : "添加书签"}
             aria-label="文档书签"
-            aria-expanded={isMobileToolbarViewport ? bookmarkOpen : desktopPanels.selected("bookmark") || desktopPanels.preview === "bookmark"}
+            aria-expanded={bookmarksCommand.checked}
             type="button"
           ><FocusModeIcon name="bookmark" />{bookmarkPanelTotal > 0 && <span className="focus-bookmark-count" aria-hidden="true">{bookmarkPanelTotal > 99 ? "99+" : bookmarkPanelTotal}</span>}</button>
           <MoreToolsButton className="focus-btn" title={shortcutTitle("view.tools", "更多工具")} expanded={focusToolbarExpanded} onToggle={() => setToolbarExpandedPreference(!focusToolbarExpanded)} />
@@ -4577,10 +4591,10 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
               onPointerEnter={event => desktopPanels.enter("outline", event.pointerType)} onPointerLeave={desktopPanels.leave}
               type="button"
               className={outlineOpen ? "active" : undefined}
-              aria-expanded={isMobileToolbarViewport ? outlineOpen : desktopPanels.selected("outline") || desktopPanels.preview === "outline"}
+              aria-expanded={outlineCommand.checked}
               onClick={(event) => {
                 event.stopPropagation();
-                        toggleDocumentOutline();
+                outlineCommand.run();
               }}
               title="文档目录"
               aria-label="文档目录"
@@ -4592,10 +4606,10 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
             onPointerEnter={event => desktopPanels.enter("bookmark", event.pointerType)} onPointerLeave={desktopPanels.leave}
             type="button"
             className={bookmarkOpen ? "active" : undefined}
-            aria-expanded={isMobileToolbarViewport ? bookmarkOpen : desktopPanels.selected("bookmark") || desktopPanels.preview === "bookmark"}
+            aria-expanded={bookmarksCommand.checked}
             onClick={(event) => {
               event.stopPropagation();
-                    toggleDocumentBookmarks();
+              bookmarksCommand.run();
             }}
             title={bookmarkPanelTotal > 0 ? `${bookmarkPanelLabel}（${bookmarkPanelTotal}）` : "添加书签"}
             aria-label="文档书签"
@@ -4652,9 +4666,9 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
         {!workspaceHost?.separateTitle && isMobileToolbarViewport && renderDocumentHeader()}
         {renderDocumentTags()}
         {/* ── 工具栏 ── */}
-        {readonly && focusToolbarExpanded && <DocumentReadingToolbar active={documentActive} toolbarRef={toolbarRef} headingLevels={headingSections.map(section => section.level)} folded={getCollapsedHeadingKeys(editor).size > 0}
+        {readonly && focusToolbarExpanded && <DocumentReadingToolbar active={documentActive} toolbarRef={toolbarRef} headingLevels={headingSections.map(section => section.level)}
           findCommand={findCommand} jumpCommand={jumpCommand}
-          onCollapse={() => setAllHeadingFoldsKeepingViewport(true)} onExpand={() => setAllHeadingFoldsKeepingViewport(false)}
+          collapseCommand={collapseCommand} expandCommand={expandCommand}
           onFoldLevel={level => {
             cancelReadonlyHeadingAnchor(); allHeadingFoldRoundTripRef.current = null;
             const sections = extractHeadingSections(editor.state.doc), root = scrollRef.current;
@@ -4751,6 +4765,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
         >
           <EditorToolbarContents
             editor={editor} readonly={readonly} saveStatus={saveStatus === "saved" ? undefined : saveStatus}
+            history={{ undo: undoCommand, redo: redoCommand }}
             layout={{ showBlankBlockShortcut: isMobileToolbarViewport && renderedFoldGutter, toolbarRef }}
             menus={{
               backgroundOpen, setBackgroundOpen, colorOpen, setColorOpen, sizeOpen, setSizeOpen,

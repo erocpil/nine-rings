@@ -9,6 +9,7 @@ import { useSourceWordMatches } from "../hooks/useSourceWordMatches";
 import { sourceOutlineItems, outlineVisibleEntries, type SourceOutlineItem } from "../lib/source-navigation-view";
 import { useDocumentActive } from "./RetainedDocument";
 import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
+import { editorSessionMenuActions } from "../lib/editor-session-commands";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { DocumentPanelTitle, OutlinePanelTitle } from "./OutlinePanelTitle";
 import { PanelDisplayTools, revealPanelItem } from "./PanelDisplayTools";
@@ -369,11 +370,18 @@ export function DocumentNavigationWorkspace({
     if (controller.dock) controller.showDockPanel("matches", controller.dockActive?.some(group => group.active === "matches"));
     else setMatchesOpen(open => !open);
   };
+  const navigationCommands = {
+    outline: { run: () => toggleNavigationPanel("outline"), checked: mobile ? mobilePanel === "outline" : controller.selected("outline") || controller.preview === "outline", enabled: outlineEnabled },
+    bookmark: { run: () => toggleNavigationPanel("bookmark"), checked: mobile ? mobilePanel === "bookmark" : controller.selected("bookmark") || controller.preview === "bookmark" },
+  };
+  const matchesCommand = { run: toggleMatchesPanel, checked: (controller.dock ? controller.selected("matches") : matchesOpen) || matchesPreview, enabled: sourceWordEnabled && !mobile };
   useNativeMenuActions({
-    "document.outline": { run: () => toggleNavigationPanel("outline"), checked: mobile ? mobilePanel === "outline" : controller.selected("outline") || controller.preview === "outline", enabled: outlineEnabled },
-    "document.bookmarks": { run: () => toggleNavigationPanel("bookmark"), checked: mobile ? mobilePanel === "bookmark" : controller.selected("bookmark") || controller.preview === "bookmark" },
+    ...editorSessionMenuActions({
+      "document.outline": navigationCommands.outline,
+      "document.bookmarks": navigationCommands.bookmark,
+      "source.matches": matchesCommand,
+    }),
     "document.toggle-bookmark": { run: () => onToggleBookmark(sourceHandle?.selectionStart ?? offset), enabled: Boolean(sourceHandle) },
-    "source.matches": { run: toggleMatchesPanel, checked: matchesOpen, enabled: sourceWordEnabled && !mobile },
   }, documentActive);
   const controls = mobile ? null : (
     <>
@@ -385,14 +393,14 @@ export function DocumentNavigationWorkspace({
           className="btn-icon"
           title={kind === "outline" ? (symbolOutline ? "源码符号" : "文档目录") : "文档书签"}
           aria-label={kind === "outline" ? (symbolOutline ? "源码符号" : local ? "目录" : "文档目录") : local ? "书签" : "文档书签"}
-          aria-expanded={controller.selected(kind) || controller.preview === kind}
+          aria-expanded={navigationCommands[kind].checked}
           aria-pressed={controller.pinned(kind)}
           data-document-panel-trigger={kind}
           onPointerDown={event => controller.startDockDrag(kind, event.nativeEvent)}
           data-pinned={controller.pinned(kind)}
           onPointerEnter={(event) => { cancelMatchesPreview(); setMatchesPreview(false); controller.enter(kind, event.pointerType); }}
           onPointerLeave={controller.leave}
-          onClick={() => toggleNavigationPanel(kind)}
+          onClick={navigationCommands[kind].run}
         >
           <FocusModeIcon name={kind} />
         </button>
@@ -403,14 +411,14 @@ export function DocumentNavigationWorkspace({
         title={`同词匹配：显示或隐藏匹配列表（${/Mac/i.test(navigator.platform) ? "⌘" : "Ctrl"}+单击单词可直接打开）`}
         aria-label="同词匹配"
         ref={matchesTrigger}
-        aria-expanded={(controller.dock ? controller.selected("matches") : matchesOpen) || matchesPreview}
+        aria-expanded={matchesCommand.checked}
         aria-pressed={matchesOpen}
         data-document-panel-trigger="matches"
         data-tooltip-always={controller.dock ? controller.selected("matches") : matchesOpen}
         onPointerDown={event => { cancelMatchesPreview(); setMatchesPreview(false); controller.startDockDrag("matches", event.nativeEvent); }}
         onPointerEnter={event => { if (controller.mode === "compact" || event.pointerType !== "mouse" || matchesOpen) return; cancelMatchesPreview(); matchesTimer.current = setTimeout(() => { dismissPanelPreview(); setMatchesPreview(true); }, 140); }}
         onPointerLeave={leaveMatchesPreview}
-        onClick={toggleMatchesPanel}
+        onClick={matchesCommand.run}
       ><ToolbarIcon name="search" /></button>}
     </>
   );

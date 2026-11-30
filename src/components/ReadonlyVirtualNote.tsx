@@ -4,7 +4,7 @@ import { RenderedGutterSettings } from "./RenderedGutterSettings";
 import { DocumentBlockJumpPanel } from "./DocumentToolPanels";
 import { renderReadonlyBlock, decorateFlowBlock } from "./DocumentBlockContent";
 import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
-import { documentToolMenuActions } from "../lib/document-tool-commands";
+import { editorSessionMenuActions } from "../lib/editor-session-commands";
 import { EditorStatusBar } from "./EditorStatusBar";
 import { useStatusBarDisplay } from "../hooks/useStatusBarDisplay";
 import { PanelDisplayTools, revealPanelItem } from "./PanelDisplayTools";
@@ -1012,6 +1012,15 @@ export function ReadonlyVirtualNote(
     if (format === "html") exportDocumentAsHtml(options);
     else if (!exportDocumentAsPdf(options)) window.alert("无法打开 PDF 打印页，请允许此站点打开弹出窗口后重试。");
   };
+  const outlineCommand = {
+    run: () => mobileDrawerViewport ? openPanel(panel === "outline" ? null : "outline") : togglePinnedPanel("outline"),
+    checked: mobileDrawerViewport ? panel === "outline" : desktopPanels.selected("outline") || preview === "outline",
+    enabled: sections.length > 0,
+  };
+  const bookmarksCommand = {
+    run: () => mobileDrawerViewport ? openPanel(panel === "bookmarks" ? null : "bookmarks") : togglePinnedPanel("bookmark"),
+    checked: mobileDrawerViewport ? panel === "bookmarks" : desktopPanels.selected("bookmark") || preview === "bookmarks",
+  };
   const toolbar = (
     <>
       {!props.showLineNumbers && <button type="button" title="块级操作" aria-label="块级操作" data-title-block-menu="true" aria-haspopup="menu" aria-expanded={blockMenu !== null} onMouseDown={event => event.preventDefault()} onClick={event => {
@@ -1031,10 +1040,10 @@ export function ReadonlyVirtualNote(
         type="button"
         title="文档目录"
         aria-label="文档目录"
-        aria-expanded={mobileDrawerViewport ? panel === "outline" : desktopPanels.selected("outline") || preview === "outline"}
+        aria-expanded={outlineCommand.checked}
         onPointerDown={event => desktopPanels.startDockDrag("outline", event.nativeEvent)} data-document-panel-trigger="outline" data-pinned={desktopPanels.pinned("outline")}
         onPointerEnter={event => desktopPanels.enter("outline", event.pointerType)} onPointerLeave={desktopPanels.leave}
-        onClick={() => mobileDrawerViewport ? openPanel(panel === "outline" ? null : "outline") : togglePinnedPanel("outline")}
+        onClick={outlineCommand.run}
       >
         <FocusModeIcon name="outline" />
       </button>
@@ -1043,10 +1052,10 @@ export function ReadonlyVirtualNote(
         type="button"
         title={bookmarkPanelLabel}
         aria-label="文档书签"
-        aria-expanded={mobileDrawerViewport ? panel === "bookmarks" : desktopPanels.selected("bookmark") || preview === "bookmarks"}
+        aria-expanded={bookmarksCommand.checked}
         onPointerDown={event => desktopPanels.startDockDrag("bookmark", event.nativeEvent)} data-document-panel-trigger="bookmark" data-pinned={desktopPanels.pinned("bookmark")}
         onPointerEnter={event => desktopPanels.enter("bookmark", event.pointerType)} onPointerLeave={desktopPanels.leave}
-        onClick={() => mobileDrawerViewport ? openPanel(panel === "bookmarks" ? null : "bookmarks") : togglePinnedPanel("bookmark")}
+        onClick={bookmarksCommand.run}
       >
         <FocusModeIcon name="bookmark" />
         {annotationTotal > 0 && <span className="focus-bookmark-count" aria-hidden="true">{annotationTotal > 99 ? "99+" : annotationTotal}</span>}
@@ -1229,11 +1238,11 @@ export function ReadonlyVirtualNote(
           </section>
   );
   useNativeMenuActions({
-    "document.outline": { run: () => desktopPanels.toggle("outline"), checked: desktopPanels.pinned("outline") || preview === "outline", enabled: sections.length > 0 },
-    "document.bookmarks": { run: () => desktopPanels.toggle("bookmark"), checked: desktopPanels.pinned("bookmark") || preview === "bookmarks" },
-    ...documentToolMenuActions({
-      "document.find": { run: openFind, expanded: panel === "search" },
-      "document.jump": { run: toggleBlockJump, expanded: blockJumpValue !== null },
+    ...editorSessionMenuActions({
+      "document.outline": outlineCommand,
+      "document.bookmarks": bookmarksCommand,
+      "document.find": { run: openFind, checked: panel === "search" },
+      "document.jump": { run: toggleBlockJump, checked: blockJumpValue !== null },
     }),
     "document.export-pdf": { run: () => exportDocument("pdf"), enabled: props.workspaceHost?.pdfExport !== false },
     "document.export-html": { run: () => exportDocument("html") },

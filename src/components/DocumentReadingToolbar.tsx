@@ -3,7 +3,7 @@ import { DocumentToolbar } from "./DocumentChrome";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { BlockActionMenu } from "./BlockActionMenu";
 import { editorCommandTrigger } from "../lib/editor-command-surface";
-import type { DocumentToolCommand } from "../lib/document-tool-commands";
+import type { EditorSessionCommand } from "../lib/editor-session-commands";
 import { DocumentToolButton } from "./DocumentToolButton";
 
 /** Read commands have no persistence or file identity. Each host supplies the
@@ -12,11 +12,10 @@ export function DocumentReadingToolbar({
   toolbarRef,
   active = true,
   headingLevels,
-  folded,
   findCommand,
   jumpCommand,
-  onCollapse,
-  onExpand,
+  collapseCommand,
+  expandCommand,
   onFoldLevel,
   onCopy,
   onExportPdf,
@@ -26,11 +25,10 @@ export function DocumentReadingToolbar({
   toolbarRef?: RefObject<HTMLDivElement>;
   active?: boolean;
   headingLevels: readonly number[];
-  folded: boolean;
-  findCommand: DocumentToolCommand;
-  jumpCommand: DocumentToolCommand;
-  onCollapse: () => void;
-  onExpand: () => void;
+  findCommand: EditorSessionCommand;
+  jumpCommand: EditorSessionCommand;
+  collapseCommand: EditorSessionCommand;
+  expandCommand: EditorSessionCommand;
   onFoldLevel: (level: number) => void;
   onCopy?: () => void;
   onExportPdf?: () => void;
@@ -38,8 +36,8 @@ export function DocumentReadingToolbar({
   canCopy?: boolean;
 }) {
   const [foldMenu, setFoldMenu] = useState<HTMLElement | null>(null);
-  const { expanded: findOpen } = findCommand;
-  const { expanded: jumpOpen } = jumpCommand;
+  const { checked: findOpen } = findCommand;
+  const { checked: jumpOpen } = jumpCommand;
   useEffect(() => {
     if (!active || findOpen || jumpOpen) setFoldMenu(null);
   }, [active, findOpen, jumpOpen]);
@@ -58,9 +56,9 @@ export function DocumentReadingToolbar({
           className="menu-btn"
           aria-label="折叠全部标题"
           title="折叠全部标题"
-          disabled={!levels.length}
-          aria-pressed={folded}
-          onClick={onCollapse}
+          disabled={collapseCommand.enabled === false}
+          aria-pressed={collapseCommand.checked}
+          onClick={collapseCommand.run}
         >
           <ToolbarIcon name="minus" />
         </button>
@@ -69,9 +67,9 @@ export function DocumentReadingToolbar({
           className="menu-btn"
           aria-label="展开全部标题"
           title="展开全部标题"
-          disabled={!levels.length}
-          aria-pressed={!folded}
-          onClick={onExpand}
+          disabled={expandCommand.enabled === false}
+          aria-pressed={expandCommand.checked}
+          onClick={expandCommand.run}
         >
           <ToolbarIcon name="plus" />
         </button>

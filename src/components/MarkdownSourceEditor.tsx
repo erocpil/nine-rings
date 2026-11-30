@@ -1,7 +1,7 @@
 import { isPrimaryShortcutModifier } from "../lib/shortcuts";
 import { markdownSourceLinkAt, semanticMarkdownSourceHref } from "../lib/markdown-source-link";
 import { DocumentToolButton } from "./DocumentToolButton";
-import { documentToolMenuActions } from "../lib/document-tool-commands";
+import { editorSessionMenuActions } from "../lib/editor-session-commands";
 import { SOURCE_SHORTCUT_EVENT, sourceNavigationKeybindings } from "../lib/source-navigation-shortcuts";
 import { SourceNavigationControls } from "./SourceNavigationControls";
 import { sourceNavigationExtension } from "../lib/source-navigation-actions";
@@ -1330,8 +1330,12 @@ export function MarkdownSourceEditor({
     </span>
   );
   const findLabel = editingReadonly ? "查找" : "查找替换";
-  const findCommand = { run: () => run((v) => toggleSourcePanel(v, "search")), expanded: tools.search };
-  const jumpCommand = { run: () => run((v) => toggleSourcePanel(v, "goto")), expanded: tools.goto };
+  const findCommand = { run: () => run((v) => toggleSourcePanel(v, "search")), checked: tools.search };
+  const jumpCommand = { run: () => run((v) => toggleSourcePanel(v, "goto")), checked: tools.goto };
+  const undoCommand = { run: () => run(undo), enabled: !editingReadonly && tools.undo };
+  const redoCommand = { run: () => run(redo), enabled: !editingReadonly && tools.redo };
+  const collapseCommand = { run: () => run(collapseAllSource), checked: tools.folded };
+  const expandCommand = { run: () => run(expandAllSource), checked: !tools.folded };
   const toolbar = (
     <DocumentToolbar kind="source"
       className="markdown-source-tools"
@@ -1347,10 +1351,8 @@ export function MarkdownSourceEditor({
               type="button"
               title={collapse ? "折叠全部" : "展开全部"}
               aria-label={collapse ? "折叠全部" : "展开全部"}
-              aria-pressed={collapse ? tools.folded : !tools.folded}
-              onClick={() =>
-                run(collapse ? collapseAllSource : expandAllSource)
-              }
+              aria-pressed={(collapse ? collapseCommand : expandCommand).checked}
+              onClick={(collapse ? collapseCommand : expandCommand).run}
             >
               <ToolbarIcon name={collapse ? "folderCollapse" : "folderKeep"} />
             </button>
@@ -1389,9 +1391,7 @@ export function MarkdownSourceEditor({
             title={tools.folded ? "展开全部" : "折叠全部"}
             aria-label={tools.folded ? "展开全部" : "折叠全部"}
             aria-pressed={tools.folded}
-            onClick={() =>
-              run(tools.folded ? expandAllSource : collapseAllSource)
-            }
+            onClick={(tools.folded ? expandCommand : collapseCommand).run}
           >
             <ToolbarIcon
               name={tools.folded ? "folderKeep" : "folderCollapse"}
@@ -1408,8 +1408,7 @@ export function MarkdownSourceEditor({
           actions={[
             {
               label: foldMenu.collapse ? "折叠全部" : "展开全部",
-              run: () =>
-                run(foldMenu.collapse ? collapseAllSource : expandAllSource),
+              run: (foldMenu.collapse ? collapseCommand : expandCommand).run,
             },
             ...Array.from({ length: 6 }, (_, i) => ({
               label: foldMenu.collapse
@@ -1450,8 +1449,8 @@ export function MarkdownSourceEditor({
             type="button"
             title={shortcutTitle("edit.undo", "撤销")}
             aria-label="撤销"
-            disabled={editingReadonly || !tools.undo}
-            onClick={() => run(undo)}
+            disabled={!undoCommand.enabled}
+            onClick={undoCommand.run}
           >
             <ToolbarIcon name="undo" />
           </button>
@@ -1459,8 +1458,8 @@ export function MarkdownSourceEditor({
             type="button"
             title={shortcutTitle("edit.redo", "重做")}
             aria-label="重做"
-            disabled={editingReadonly || !tools.redo}
-            onClick={() => run(redo)}
+            disabled={!redoCommand.enabled}
+            onClick={redoCommand.run}
           >
             <ToolbarIcon name="redo" />
           </button>
@@ -1630,19 +1629,15 @@ export function MarkdownSourceEditor({
   const formatShortcutEnabled = !sourceVim || sourceVimMode === "INSERT";
   useNativeMenuActions(
     {
-      ...documentToolMenuActions({
+      ...editorSessionMenuActions({
         "document.find": findCommand,
         "document.replace": { run: findCommand.run, enabled: !readonly },
         "document.jump": jumpCommand,
+        "edit.undo": undoCommand,
+        "edit.redo": redoCommand,
+        "document.collapse": collapseCommand,
+        "document.expand": expandCommand,
       }),
-      "edit.undo": {
-        run: () => run(undo),
-        enabled: !editingReadonly && tools.undo,
-      },
-      "edit.redo": {
-        run: () => run(redo),
-        enabled: !editingReadonly && tools.redo,
-      },
       "source.autoIndentSelection": {
         run: () => autoIndent("selection"),
         enabled: !editingReadonly && tools.selection,
@@ -1651,8 +1646,6 @@ export function MarkdownSourceEditor({
         run: () => autoIndent("document"),
         enabled: !editingReadonly,
       },
-      "document.collapse": { run: () => run(collapseAllSource) },
-      "document.expand": { run: () => run(expandAllSource) },
       "source.wrap": {
         run: () =>
           saveBlockWorkspacePreferences({ wrap: preferences.wrap === false }),
@@ -1776,6 +1769,29 @@ export function MarkdownSourceEditor({
     const range = main.empty ? nativeContextRange(currentView) : { anchor: main.anchor, head: main.head };
     sourceContextSelection.current = { view: currentView, doc, range };
   };
+  const sourceStatus = (
+    <EditorStatusBar
+      statusAlert={statusAlert}
+      savedLabel={savedLabel}
+      navigation={navigation}
+      sourceViewControls={gutterControls}
+      sourceIndentControls={indentationControls}
+      documentLanguage={documentLanguage}
+      documentLanguageValue={documentLanguageValue}
+      documentLanguageOptions={documentLanguageOptions}
+      onDocumentLanguageChange={onDocumentLanguageChange}
+      onCreateDocument={onCreateDocument}
+      createDocumentLabel={createDocumentLabel}
+      sourceModeControl={<><SourceWhitespaceToggle className="source-status-whitespace" />{vimControl}</>}
+      enabled={showStatusBar}
+      focusMode={focusMode}
+      className="markdown-source-status"
+      label="源码状态栏"
+      saveStatus={saveStatus ?? "clean"}
+      sourcePosition={cursor}
+      characters={value.length}
+    />
+  );
   return (
     <div
       className={`markdown-source-input markdown-cm-source${sourceContextMenu ? " has-source-context-menu" : ""}`}
@@ -1959,50 +1975,7 @@ export function MarkdownSourceEditor({
           </button>
         </div>
       )}
-      {statusTarget ? (
-        createPortal(
-          <EditorStatusBar
-            statusAlert={statusAlert}
-        savedLabel={savedLabel} navigation={navigation}
-            sourceViewControls={gutterControls}
-            sourceIndentControls={indentationControls}
-            documentLanguage={documentLanguage}
-            documentLanguageValue={documentLanguageValue}
-            documentLanguageOptions={documentLanguageOptions}
-            onDocumentLanguageChange={onDocumentLanguageChange}
-            onCreateDocument={onCreateDocument} createDocumentLabel={createDocumentLabel}
-            sourceModeControl={<><SourceWhitespaceToggle className="source-status-whitespace" />{vimControl}</>}
-            enabled={showStatusBar}
-            focusMode={focusMode}
-            className="markdown-source-status"
-            label="源码状态栏"
-            saveStatus={saveStatus ?? "clean"}
-            sourcePosition={cursor}
-            characters={value.length}
-          />,
-          statusTarget,
-        )
-      ) : statusTarget === undefined ? (
-        <EditorStatusBar
-          statusAlert={statusAlert}
-        savedLabel={savedLabel} navigation={navigation}
-          sourceViewControls={gutterControls}
-          sourceIndentControls={indentationControls}
-          documentLanguage={documentLanguage}
-          documentLanguageValue={documentLanguageValue}
-          documentLanguageOptions={documentLanguageOptions}
-          onDocumentLanguageChange={onDocumentLanguageChange}
-          onCreateDocument={onCreateDocument} createDocumentLabel={createDocumentLabel}
-            sourceModeControl={<><SourceWhitespaceToggle className="source-status-whitespace" />{vimControl}</>}
-          enabled={showStatusBar}
-          focusMode={focusMode}
-          className="markdown-source-status"
-          label="源码状态栏"
-          saveStatus={saveStatus ?? "clean"}
-          sourcePosition={cursor}
-          characters={value.length}
-        />
-      ) : null}
+      {statusTarget ? createPortal(sourceStatus, statusTarget) : statusTarget === undefined ? sourceStatus : null}
     </div>
   );
 }

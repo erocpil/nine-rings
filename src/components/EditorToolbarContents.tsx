@@ -17,12 +17,14 @@ import { ToolbarIcon } from "./ToolbarIcon";
 import { useLayoutEffect } from "react";
 import { useSelectionFontSize } from "../hooks/useSelectionFontSize";
 import { preserveReadingPositions } from "../lib/reading-position";
+import type { EditorSessionCommand } from "../lib/editor-session-commands";
 
 // Controlled by the editor session: extraction must not remount menu state or
 // move selection restoration/native touch handlers away from .editor-menu.
 export interface EditorToolbarProps {
   editor: Editor;
   readonly?: boolean;
+  history: { undo: EditorSessionCommand; redo: EditorSessionCommand };
   saveStatus?: "clean" | "dirty" | "saving" | "saved" | "error";
   layout: {
     showBlankBlockShortcut: boolean;
@@ -119,7 +121,7 @@ const btn = (label: ReactNode, action: () => void, active?: boolean, title?: str
 );
 
 /** No wrapper DOM and no second EditorView; commands use the owning session. */
-export function EditorToolbarContents({ editor, readonly, saveStatus, layout, menus, actions, editorFontSize, onEditorFontSizeChange, showCodeLineNumbers, onCodeLineNumbersChange, selectedTableCellCount }: EditorToolbarProps) {
+export function EditorToolbarContents({ editor, readonly, history, saveStatus, layout, menus, actions, editorFontSize, onEditorFontSizeChange, showCodeLineNumbers, onCodeLineNumbersChange, selectedTableCellCount }: EditorToolbarProps) {
   const { toolbarRef } = layout;
   const [lastColor, rememberColor] = useToolbarColor("text", "#d91e18");
   const applyColor = (color: string) => { rememberColor(color); applyToolbarColor(editor, "text", color); };
@@ -216,8 +218,8 @@ export function EditorToolbarContents({ editor, readonly, saveStatus, layout, me
     {btn(<ToolbarIcon name="search" />, actions.openEditorReplace, false, "查找与替换", readonly, "document.replace")}
     {btn(<ToolbarIcon name="copyBlock" />, () => { void actions.handleCopyBlock(); }, false, "复制块", false)}
     <span className="toolbar-history-actions">
-      {btn(<span className="toolbar-history-icon toolbar-history-icon-undo"><ToolbarIcon name="undo" /></span>, () => editor.chain().focus().undo().run(), false, "撤销 (Ctrl+Z)", readonly || !editor.can().undo(), "edit.undo")}
-      {btn(<span className="toolbar-history-icon toolbar-history-icon-redo"><ToolbarIcon name="redo" /></span>, () => editor.chain().focus().redo().run(), false, "重做 (Ctrl+Y)", readonly || !editor.can().redo(), "edit.redo")}
+      {btn(<span className="toolbar-history-icon toolbar-history-icon-undo"><ToolbarIcon name="undo" /></span>, history.undo.run, false, "撤销 (Ctrl+Z)", history.undo.enabled === false, "edit.undo")}
+      {btn(<span className="toolbar-history-icon toolbar-history-icon-redo"><ToolbarIcon name="redo" /></span>, history.redo.run, false, "重做 (Ctrl+Y)", history.redo.enabled === false, "edit.redo")}
     </span>
     <span className="menu-sep" />
     {(<>

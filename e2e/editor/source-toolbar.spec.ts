@@ -116,6 +116,10 @@ test("源码常用格式操作单步撤销，只读隐藏写入而保留折叠",
   const foldPalette = await foldPlaceholder.evaluate(element => {
     const root = document.documentElement;
     const originalClassName = root.className;
+    const placeholder = element as HTMLElement;
+    const originalTransition = placeholder.style.transition;
+    // Snapshot the two theme values without sampling the CSS transition.
+    placeholder.style.transition = "none";
     const styleFor = (theme: "theme-light" | "theme-dark") => {
       root.classList.remove("theme-light", "theme-dark", "theme-azure-dark", "theme-nord", "theme-dracula");
       root.classList.add(theme);
@@ -126,6 +130,7 @@ test("源码常用格式操作单步撤销，只读隐藏写入而保留折叠",
       return { light: styleFor("theme-light"), dark: styleFor("theme-dark") };
     } finally {
       root.className = originalClassName;
+      placeholder.style.transition = originalTransition;
     }
   });
   expect(foldPalette.light.background).not.toBe("rgb(255, 255, 255)");

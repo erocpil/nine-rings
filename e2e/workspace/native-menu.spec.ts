@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createBlankDocument, waitForSavedText } from "../helpers/document";
+import { createBlankDocument, setRenderedFixture, waitForSavedText } from "../helpers/document";
+import { replaceSource, sourceInfo } from "../helpers/source-editor";
 const run = (page: Page, id: string) => page.evaluate(async id => {
   const menu = await import("/src/lib/native-menu-registry.ts");
   await menu.runNativeMenuAction(id);
@@ -33,6 +34,47 @@ test("原生菜单复用活动文档编辑、源码切换及只读保护", async
   await expect.poll(() => state(page, "format.bold")).toMatchObject({ enabled: false });
   await run(page, "format.bold");
   await expect(editor.locator("strong")).toHaveText("菜单");
+});
+
+test("菜单与工具栏共享当前视图的撤销、重做和目录状态", async ({ page }) => {
+  await createBlankDocument(page, "两套撤销历史");
+  await setRenderedFixture(page, "<h1>History</h1><p>Original text</p>");
+  const editor = page.locator(".ProseMirror:visible");
+  await editor.locator("p").click();
+  await page.keyboard.insertText("rendered addition");
+  await expect(editor).toContainText("rendered addition");
+  await expect.poll(() => state(page, "edit.undo")).toMatchObject({ enabled: true });
+  await run(page, "edit.undo");
+  await expect(editor).not.toContainText("rendered addition");
+  await page.getByRole("button", { name: /^重做 \(/ }).click();
+  await expect(editor).toContainText("rendered addition");
+
+  const outline = page.getByRole("button", { name: "文档目录", exact: true });
+  await expect.poll(() => state(page, "document.outline")).toMatchObject({ enabled: true });
+  // The editor may have restored a pinned outline before this document opened.
+  if (await outline.getAttribute("aria-expanded") === "true") await run(page, "document.outline");
+  await expect(outline).toHaveAttribute("aria-expanded", "false");
+  await run(page, "document.outline");
+  await expect(outline).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => state(page, "document.outline")).toMatchObject({ checked: true });
+  await outline.click();
+  await expect.poll(() => state(page, "document.outline")).toMatchObject({ checked: false });
+
+  await run(page, "document.source");
+  const source = page.locator(".cm-content:visible");
+  await expect(source).toContainText("rendered addition");
+  const before = (await sourceInfo(source)).value;
+  const after = before + "\n\nsource addition";
+  await replaceSource(source, after);
+  await page.getByRole("button", { name: "撤销", exact: true }).click();
+  await expect.poll(async () => (await sourceInfo(source)).value).toBe(before);
+  await expect.poll(() => state(page, "edit.redo")).toMatchObject({ enabled: true });
+  await run(page, "edit.redo");
+  await expect.poll(async () => (await sourceInfo(source)).value).toBe(after);
+  await run(page, "document.readonly");
+  await expect.poll(() => state(page, "edit.undo")).toMatchObject({ enabled: false });
+  await run(page, "edit.undo");
+  await expect.poll(async () => (await sourceInfo(source)).value).toBe(after);
 });
 
 test("菜单设置弹层阻止背景命令，风格配色与专注状态同步", async ({ page }) => {

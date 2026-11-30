@@ -1,12 +1,12 @@
-import type { DocumentToolCommand, DocumentToolId } from "../lib/document-tool-commands";
+import type { EditorSessionCommand } from "../lib/editor-session-commands";
 import { withEditorCommandTrigger } from "../lib/editor-command-surface";
 import { shortcutTitle } from "../lib/editor-shortcuts";
 import { ToolbarIcon } from "./ToolbarIcon";
 
 export function DocumentToolButton({ id, label, command, className, announceExpanded = false }: {
-  id: Exclude<DocumentToolId, "document.replace">;
+  id: "document.find" | "document.jump";
   label: string;
-  command: DocumentToolCommand;
+  command: EditorSessionCommand;
   className?: string;
   announceExpanded?: boolean;
 }) {
@@ -15,8 +15,8 @@ export function DocumentToolButton({ id, label, command, className, announceExpa
     className={className}
     title={shortcutTitle(id, label)}
     aria-label={label}
-    aria-pressed={command.expanded}
-    aria-expanded={announceExpanded ? command.expanded : undefined}
+    aria-pressed={command.checked}
+    aria-expanded={announceExpanded ? command.checked : undefined}
     disabled={command.enabled === false}
     onClick={event => withEditorCommandTrigger(event.currentTarget, command.toggle ?? command.run)}
   ><ToolbarIcon name={id === "document.find" ? "search" : "jumpLine"} /></button>;
