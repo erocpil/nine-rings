@@ -152,7 +152,7 @@ export function LocalMarkdownWorkspace({
   navigationControls?: ReactNode;
   toolbarPreference?: RenderedWorkspaceHost["toolbarPreference"];
   panelSideToggle?: boolean;
-  resolveResource: (source: string) => Promise<string | null>;
+  resolveResource?: import("./DocumentResourceContext").DocumentImageReader;
   saveStatus: "clean" | "dirty" | "saving" | "saved" | "error";
   onRename?: (title: string) => Promise<void>;
   onOpenProperties?: () => void;
@@ -352,7 +352,7 @@ export function LocalMarkdownWorkspace({
   useEffect(() => { if (error) onError?.(error); }, [error, onError]);
   return (
     <DocumentActiveBoundary active={active}>
-      <DocumentResourceContext.Provider value={resolveResource}>
+      <DocumentResourceContext.Provider value={resolveResource ?? null}>
         {error && !onError && (
           <p role="alert" className="local-files-message">
             {error}

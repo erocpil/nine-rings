@@ -41,7 +41,10 @@ export function useLocalMarkdownImages(provider: BrowserDirectoryProvider, rootI
         return request;
       },
     };
-  }, [provider, rootId, node]);
-  useLayoutEffect(() => scope.activate(), [scope, reload]);
+  // A disk reload gets a new reader identity even when the path is unchanged.
+  // Consumers discard their previous resolved image when that identity changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [provider, rootId, node, reload]);
+  useLayoutEffect(() => scope.activate(), [scope]);
   return scope.resolve;
 }

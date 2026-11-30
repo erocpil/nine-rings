@@ -3,12 +3,11 @@ import { blobToBase64 } from "../lib/storage/core";
 
 /** Resolve display resources without replacing their stored Markdown addresses.
  * The source adapter owns authorization, caching and URI lifetime. */
-export const DocumentResourceContext = createContext<
-  ((source: string) => Promise<string | null>) | null
->(null);
+export type DocumentImageReader = (source: string) => Promise<string | Blob | null>;
+export const DocumentResourceContext = createContext<DocumentImageReader | null>(null);
 
 /** Independent file viewers must not resolve database-owned nr-image resources. */
-export const DocumentImageLibraryContext = createContext(true);
+export const DocumentImageLibraryContext = createContext(false);
 
 /** The host may store attachments separately. Standalone and protected
  * documents carry their own image bytes. */

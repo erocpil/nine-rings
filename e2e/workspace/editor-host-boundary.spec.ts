@@ -51,14 +51,27 @@ test("编辑器可在独立宿主中运行源码、渲染和命令，无需应�
 });
 
 test("数据库宿主粘贴图片继续保存数据库附件引用", async ({ page }) => {
+  const revoked: string[] = [];
+  await page.exposeFunction("recordRevokedImage", (url: string) => { revoked.push(url); });
+  await page.addInitScript(() => {
+    const revoke = URL.revokeObjectURL;
+    URL.revokeObjectURL = url => {
+      void (window as Window & { recordRevokedImage: (value: string) => Promise<void> }).recordRevokedImage(url);
+      revoke.call(URL, url);
+    };
+  });
   await createBlankDocument(page, "数据库图片能力");
   const body = page.locator(".ProseMirror:visible");
   await body.fill("Image attachment");
   await pasteTestImage(body);
-  await expect(body.locator("img")).toHaveAttribute("src", /^blob:/);
+  const image = body.locator("img");
+  await expect(image).toHaveAttribute("src", /^blob:/);
+  const url = (await image.getAttribute("src"))!;
   await expect.poll(() => page.evaluate(async () => {
     const { api } = await import("/src/lib/api.ts");
     const note = await api.notes.get(localStorage.getItem("nr:lastNote")!);
     return JSON.stringify(note?.content ?? "");
   })).toContain("nr-image://");
+  await page.getByRole("button", { name: "源码", exact: true }).click();
+  await expect.poll(() => revoked).toContain(url);
 });

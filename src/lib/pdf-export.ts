@@ -425,7 +425,7 @@ function exportRenderedDocument({ title, contentHtml, metadata, resolveImage, on
 async function printableImage(source: string, resolve?: PdfExportOptions["resolveImage"]): Promise<string> {
   if (/^(https?:|data:image\/)/i.test(source)) return source;
   let asset = await resolve?.(source);
-  if (!asset && isBundledImageSource(source)) {
+  if (asset == null && isBundledImageSource(source)) {
     const response = await fetch(source);
     asset = response.ok ? await response.blob() : null;
   }

@@ -13,7 +13,7 @@ import React, { useCallback, useContext, useEffect, useRef, useState, useSyncExt
 import { Node } from "@tiptap/core";
 import { ReactNodeViewRenderer, NodeViewWrapper } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
-import { getImageUrl } from "../lib/storage/db-images";
+import { useDocumentImage } from "../hooks/useDocumentImage";
 import { useCompactImage } from "../hooks/useCompactImage";
 import { isDirectMarkdownImageSource } from "../lib/local-files/browser-preview";
 
@@ -42,32 +42,7 @@ function ResizableImageView({ node, updateAttributes, selected, editor }: NodeVi
   const rawSrc = node.attrs.src as string;
   const resolveResource = useContext(DocumentResourceContext);
   const allowLibrary = useContext(DocumentImageLibraryContext);
-  const libraryImage = rawSrc?.startsWith("nr-image://");
-  const [resolved, setResolved] = useState<{ raw: string; resolver: typeof resolveResource; uri: string }>();
-
-  useEffect(() => {
-    if (!rawSrc || (libraryImage ? !allowLibrary : !resolveResource)) return;
-    let cancelled = false;
-    let owned: string | null = null;
-    const request = libraryImage ? getImageUrl(rawSrc) : resolveResource!(rawSrc);
-    void request.then(value => {
-      if (cancelled) {
-        if (libraryImage && value) URL.revokeObjectURL(value);
-        return;
-      }
-      if (libraryImage) owned = value;
-      setResolved({ raw: rawSrc, resolver: resolveResource, uri: value ?? (libraryImage ? "" : rawSrc) });
-    }, () => { if (!cancelled) setResolved({ raw: rawSrc, resolver: resolveResource, uri: "" }); });
-    return () => {
-      cancelled = true;
-      if (owned) URL.revokeObjectURL(owned);
-    };
-  }, [rawSrc, resolveResource, allowLibrary, libraryImage]);
-
-  const displaySrc = libraryImage && !allowLibrary ? ""
-    : (libraryImage || resolveResource)
-      ? resolved?.raw === rawSrc && resolved.resolver === resolveResource ? resolved.uri : ""
-      : rawSrc;
+  const displaySrc = useDocumentImage(rawSrc ?? "");
 
   const openImage = async () => {
     const images = documentImages(editor.getJSON());
@@ -76,7 +51,7 @@ function ResizableImageView({ node, updateAttributes, selected, editor }: NodeVi
       ...image,
       src: image.src.startsWith("nr-image://")
         ? allowLibrary ? image.src : ""
-        : resolveResource ? await resolveResource(image.src).catch(() => "") ?? image.src : image.src,
+        : resolveResource ? await resolveResource(image.src).then(value => typeof value === "string" ? value : value === null ? image.src : "", () => "") : image.src,
     })));
     const current = gallery[index];
     if (current?.src) requestImageView(current, gallery.filter(image => image.src));

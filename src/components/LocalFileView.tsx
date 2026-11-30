@@ -11,6 +11,8 @@ import { checkpointLocalSource } from "../lib/local-files/source-checkpoint";
 import { downloadLocalSource } from "../lib/local-files/source-download";
 import { activeLinePluginKey } from "../extensions/EditorHighlights";
 import { DocumentResourceContext } from "./DocumentResourceContext";
+import { isDirectMarkdownImageSource } from "../lib/local-files/browser-preview";
+import { localMarkdownImageNode } from "../lib/local-files/markdown-images";
 import { DocumentTitleField } from "./DocumentTitleField";
 import { useDocumentTitleDraft } from "../hooks/useDocumentTitleDraft";
 import { consumeRenamedFileFocus, renameLocalDocument } from "../lib/local-files/rename";
@@ -715,8 +717,9 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
     void openMarkdownLink(href);
   };
   const resolveResource = useCallback(async (href: string) => {
-    if (!href || /^(?:[a-z][a-z0-9+.-]*:|\/\/|\/|#)/i.test(href)) return null;
-    return localFileService.readImageAsset(data.rootId, resolveRelativeNode(data.nodeId, href));
+    if (isDirectMarkdownImageSource(href)) return null;
+    const node = localMarkdownImageNode(data.nodeId, href);
+    return node ? localFileService.readImageAsset(data.rootId, node) : "";
   }, [data.rootId, data.nodeId]);
   const changeView = () => {
     const rendered = !preview;
