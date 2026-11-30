@@ -643,13 +643,7 @@ mod tests {
         fixture.change("main.txt", "main\n");
         fixture.run(&["commit", "-qm", "base"]);
         let linked = fixture.root.join("linked");
-        fixture.run(&[
-            "worktree",
-            "add",
-            "-qb",
-            "feature",
-            linked.to_str().unwrap(),
-        ]);
+        fixture.run(&["worktree", "add", "-qb", "feature", "linked"]);
         let main = fixture.repo();
         let worktree = Repository::discover(&fixture.root, &linked)
             .unwrap()

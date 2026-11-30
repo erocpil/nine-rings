@@ -355,6 +355,20 @@
     border: 0;
     background: transparent;
   }
+  .blockquote-toolbar > .blockquote-collapse-toggle {
+    outline: none;
+  }
+  .blockquote-fold-icon {
+    width: 22px;
+    height: 22px;
+    border: 1px solid transparent;
+    border-radius: 3px;
+  }
+  .blockquote-collapse-toggle:is(:active, :focus-visible) .blockquote-fold-icon {
+    border-color: var(--accent);
+    background: var(--surface);
+    color: var(--accent);
+  }
   .vr-code-toolbar > span[aria-label="代码语言"] { flex: 0 0 auto; }
   .vr-note .vr-body { margin-left: -4px; margin-right: 4px; }
 
