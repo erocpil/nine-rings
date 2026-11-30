@@ -2632,6 +2632,44 @@ test("工具单击无参数直接启动，右键传文件并支持复制排列�
 });
 
 
+test("点击列头空白可排序，拖动列边界只调整宽度", async ({ page }) => {
+  await page.goto("/file-workbench.html");
+  await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  await expect(left.getByRole("option", { name: /^alpha\.c/ })).toBeVisible();
+  for (const palette of ["light", "calm"]) {
+    await displayWorkbenchPalette(page, palette);
+    for (const label of ["类型", "大小", "修改时间", "名称"]) {
+      const button = left.getByRole("button", { name: `按${label}排序`, exact: true });
+      for (const arrow of ["↑", "↓"]) {
+        const spot = await button.evaluate(element => {
+          const column = element.parentElement!.getBoundingClientRect();
+          const label = document.createRange();
+          label.selectNodeContents(element);
+          return { x: column.right - 10, y: column.top + column.height / 2, labelEnd: label.getBoundingClientRect().right };
+        });
+        expect(spot.x).toBeGreaterThan(spot.labelEnd);
+        await page.mouse.click(spot.x, spot.y);
+        await expect(button).toHaveText(`${label} ${arrow}`);
+      }
+    }
+    const handle = left.getByRole("separator", { name: "调整名称列宽", exact: true });
+    const initial = Number(await handle.getAttribute("aria-valuenow"));
+    const bounds = (await handle.boundingBox())!;
+    const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 24, y, { steps: 4 });
+    await page.mouse.up();
+    await expect(handle).toHaveAttribute("aria-valuenow", String(initial + 24));
+    const name = left.getByRole("button", { name: "按名称排序", exact: true });
+    await expect(name).toHaveText("名称 ↓");
+    await handle.dblclick();
+    await expect(handle).toHaveAttribute("aria-valuenow", String(initial));
+    await expect(name).toHaveText("名称 ↓");
+  }
+});
+
 for (const locale of ["en-US", "de-DE"]) test.describe(`日期列测量 ${locale}`, () => {
   test.use({ locale });
   test("修改时间按实际文本收紧，表头行对齐且手动宽度优先", async ({ page }) => {

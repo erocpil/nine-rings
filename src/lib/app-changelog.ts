@@ -13,6 +13,7 @@ export const APP_CHANGELOG = [
       "File Workbench 双栏和 Editor 文件树可在名称处直接改名，支持慢速二次点击、F2 和右键菜单。",
       "Markdown 列表的复制按钮与首项同排，渲染编辑输入待办标记后可按空格或回车建立任务。",
       "File Workbench 文件列表和 Editor 文件树通过右键与 Command/Ctrl+C、X、V 共用文件剪贴板，目录标签可直接粘贴。",
+      "File Workbench 文件列表可点击列头空白排序，拖动列边缘可调整列宽。",
     ],
   },
   {
