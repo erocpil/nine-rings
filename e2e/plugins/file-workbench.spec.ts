@@ -1228,12 +1228,13 @@ test("桌面关闭桥接等待保存决定，取消或草稿失败不退出，�
   await page.getByRole("menuitem", { name: "其它应用程序…", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__workbenchNative.external.length)).toBe(2);
   await expect(browser).toBeVisible();
-  await item.dblclick({ modifiers: ["ControlOrMeta"] });
+  // The fixture emulates macOS independently of the Playwright runner OS.
+  await item.dblclick({ modifiers: ["Meta"] });
   await expect.poll(() => page.evaluate(() => (window as any).__workbenchNative.viewMenu?.enabled)).toBe(false);
   const view = page.getByRole("region", { name: "文件源码工作区", exact: true });
   await view.getByRole("button", { name: "允许编辑", exact: true }).click();
   const content = view.locator(".cm-content");
-  await content.click(); await page.keyboard.press("ControlOrMeta+A"); await page.keyboard.insertText("int native_edit;\n");
+  await content.fill("int native_edit;\n");
   await view.getByRole("button", { name: "导出副本", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__workbenchNative.copies)).toBe(1);
   await expect(view.getByRole("button", { name: "保存文件", exact: true })).toBeEnabled();
@@ -2342,8 +2343,7 @@ test("固定目录标签保持名称，显式返回、子树限制和切换自�
   await list.focus(); await list.press("Alt+Home");
   await expect(list.getByRole("option", { name: /^base.txt/ })).toBeVisible();
   await tab.click({ button: "right" }); await page.getByRole("menuitemcheckbox", { name: "限制在固定目录内", exact: true }).click();
-  await left.getByRole("button", { name: "上级目录", exact: true }).click();
-  await expect(left.getByRole("status")).toContainText("限制在固定目录内");
+  await expect(left.getByRole("button", { name: "上级目录", exact: true })).toBeDisabled();
   await expect(list.getByRole("option", { name: /^base.txt/ })).toBeVisible();
   await tab.click({ button: "right" });
   await expect(page.getByRole("menuitemcheckbox", { name: "限制在固定目录内", exact: true })).toBeChecked();
@@ -2944,15 +2944,21 @@ test("大量目录标签使用4px横向滚动条并保留触控板滚动", async
   await expect.poll(() => tabs.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
 });
 
-async function loadTextSnapshot(page: Page, relativePath: string, source: string) {
-  await page.getByLabel("选择目录快照", { exact: true }).evaluate((element, { path, text }) => {
-    const file = new File([text], path.split("/").pop()!);
-    Object.defineProperty(file, "webkitRelativePath", { value: path });
+async function loadSnapshot(page: Page, files: { path: string; content: string | number[] }[]) {
+  await page.getByLabel("选择目录快照", { exact: true }).evaluate((element, files) => {
     const transfer = new DataTransfer();
-    transfer.items.add(file);
+    for (const { path, content } of files) {
+      const file = new File([typeof content === "string" ? content : Uint8Array.from(content)], path.split("/").pop()!);
+      Object.defineProperty(file, "webkitRelativePath", { value: path });
+      transfer.items.add(file);
+    }
     (element as HTMLInputElement).files = transfer.files;
     element.dispatchEvent(new Event("change", { bubbles: true }));
-  }, { path: relativePath, text: source });
+  }, files);
+}
+
+function loadTextSnapshot(page: Page, relativePath: string, source: string) {
+  return loadSnapshot(page, [{ path: relativePath, content: source }]);
 }
 
 test("活动列表选中背景更明显，非活动侧保留淡色选择并随焦点交换", async ({ page }) => {
@@ -6022,7 +6028,10 @@ test("长 Markdown 快速预览解析截断边界后的定义，并可打开完�
   await expect(preview.getByText("Footnote definition beyond the quick preview boundary.")).toHaveCount(1);
   await expect(preview.getByRole("heading", { name: "Full document destination" })).toHaveCount(0);
   await preview.getByRole("button", { name: "打开完整 Markdown" }).click();
-  await expect(page.locator(".workbench-rendered-session:visible").getByRole("heading", { name: "Full document destination" })).toHaveCount(1);
+  const full = page.locator(".workbench-rendered-session:visible");
+  await full.getByRole("button", { name: "搜索", exact: true }).click();
+  await full.getByLabel("搜索正文", { exact: true }).fill("Full document destination");
+  await expect(full.getByRole("heading", { name: "Full document destination" })).toBeInViewport();
 });
 
 test("Markdown 快速预览直接查找渲染正文并连续定位", async ({ page }, testInfo) => {
@@ -7207,102 +7216,99 @@ test("整页阅读固定侧栏可同时显示目录和书签，切换格式、�
 for (const palette of ["light", "yugen"]) {
   test(`PDF 和 EPUB 共用 Editor 停靠操作，恢复分组及左右侧宽度 ${palette}`, async ({ page }) => {
     const { createPdfFixture, createEpubFixture } = await import("../helpers/reader-fixtures");
-    const folder = await mkdtemp(join(tmpdir(), "nr-shared-reader-dock-"));
-    try {
-      await writeFile(join(folder, "book.pdf"), createPdfFixture());
-      await writeFile(join(folder, "book.epub"), createEpubFixture());
-      await page.goto("/file-workbench.html");
-      const grant = () => page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
-      await grant();
-      if (palette === "yugen") {
-        const appearance = await openBrowserAppearance(page);
-        await appearance.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("yugen");
-        await appearance.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
-        await appearance.getByRole("button", { name: "关闭外观设置", exact: true }).click();
-      }
-      const open = (ext: string) => page.getByRole("region", { name: "左侧目录", exact: true })
-        .getByRole("option", { name: new RegExp(`^book\\.${ext}`) }).dblclick();
-      const reader = page.getByRole("region", { name: "快速预览", exact: true });
-      const back = () => reader.getByRole("button", { name: "返回文件浏览", exact: true }).click();
-      const left = reader.locator('[data-dock-side="left"]');
-      const right = reader.locator('[data-dock-side="right"]');
-      const groups = left.locator(".document-dock-group");
-      const outline = left.locator('[data-dock-target="outline"]');
-      const bookTab = left.getByRole("tab", { name: "书签", exact: true });
-      const outlineTab = left.getByRole("tab", { name: "目录", exact: true });
-      const rightWidth = reader.getByRole("separator", { name: "右侧阅读侧栏宽度", exact: true });
-      const checkColumns = async () => {
-        await expect.poll(() => reader.evaluate(host => {
-          const left = host.querySelector('[data-dock-side="left"]')?.getBoundingClientRect();
-          const right = host.querySelector('[data-dock-side="right"]')?.getBoundingClientRect();
-          const body = host.querySelector(".file-browser-reader-content")?.getBoundingClientRect();
-          return Boolean(left && right && body && left.right < body.left && body.right < right.left && body.width >= 420);
-        })).toBe(true);
-      };
-      await open("pdf");
-      const pdfOutline = reader.getByRole("button", { name: "PDF 目录", exact: true });
-      await expect(pdfOutline).toBeEnabled();
-      await dragDockPanelToSide(page, pdfOutline, "left");
-      await dragDockPanel(page, reader.getByRole("button", { name: "PDF 书签", exact: true }), outline, "tab", true);
-      await expect(bookTab).toHaveCount(0);
-      await dragDockPanel(page, reader.getByRole("button", { name: "PDF 书签", exact: true }), outline, "tab");
-      await expect(bookTab).toHaveAttribute("aria-selected", "true");
-      await bookTab.press("ArrowLeft");
-      await expect(outlineTab).toHaveAttribute("aria-selected", "true");
-      await dragDockPanelToSide(page, bookTab, "right");
-      await checkColumns();
-      await rightWidth.press("ArrowLeft");
-      await expect(rightWidth).toHaveAttribute("aria-valuenow", "296");
-      await expect(reader.getByRole("separator", { name: "左侧阅读侧栏宽度" })).toHaveAttribute("aria-valuenow", "280");
-      await page.setViewportSize({ width: 750, height: 800 });
-      await expect(left).toHaveCount(0);
-      await expect(right).toHaveCount(0);
-      await pdfOutline.click();
-      const drawer = reader.getByRole("dialog", { name: "PDF 目录面板" });
-      await expect(drawer).toBeVisible();
-      await expect(drawer).not.toHaveAttribute("data-pinned");
-      await page.setViewportSize({ width: 1280, height: 800 });
-      await checkColumns();
-      await back();
-      await open("epub");
-      await checkColumns();
-      await expect(rightWidth).toHaveAttribute("aria-valuenow", "296");
-      await page.setViewportSize({ width: 900, height: 800 });
-      await checkColumns();
-      const leftWidth = reader.getByRole("separator", { name: "左侧阅读侧栏宽度" });
-      await expect.poll(async () => Number(await leftWidth.getAttribute("aria-valuenow"))).toBeLessThan(280);
-      const compressedLeft = await leftWidth.getAttribute("aria-valuenow");
-      const compressedRight = Number(await rightWidth.getAttribute("aria-valuenow"));
-      await rightWidth.press("ArrowRight");
-      await expect(rightWidth).toHaveAttribute("aria-valuenow", String(compressedRight - 16));
-      await expect(leftWidth).toHaveAttribute("aria-valuenow", compressedLeft!);
-      await page.setViewportSize({ width: 1280, height: 800 });
-      await checkColumns();
-      await right.getByRole("button", { name: "隐藏 EPUB 书签", exact: true }).press("Shift+F10");
-      const placement = page.getByRole("menu", { name: "移动面板" });
-      await expect(placement).toBeVisible();
-      await page.evaluate(() => window.dispatchEvent(new Event("resize")));
-      await placement.getByRole("menuitem", { name: "停靠到「目录」下方", exact: true }).click();
-      await expect(right).toHaveCount(0);
-      await expect(groups.nth(0)).toHaveAttribute("data-dock-target", "outline");
-      await expect(groups.nth(1)).toHaveAttribute("data-dock-target", "bookmark");
-      const groupHeight = left.getByRole("separator", { name: "调整固定面板高度", exact: true });
-      await groupHeight.press("End");
-      await expect(groupHeight).toHaveAttribute("aria-valuenow", "85");
-      const before = (await groups.first().boundingBox())!.height;
-      expect(before).toBeGreaterThan((await groups.last().boundingBox())!.height * 2);
-      await page.reload();
-      await grant();
-      await open("pdf");
-      await expect(groupHeight).toHaveAttribute("aria-valuenow", "85");
-      await expect(groups.last()).toContainText("暂无书签");
-      await left.getByRole("button", { name: "恢复默认面板布局", exact: true }).click();
-      await expect(groupHeight).toHaveAttribute("aria-valuenow", "50");
-      await expect(left.getByRole("button", { name: "恢复默认面板布局", exact: true })).toHaveCount(0);
-      await expect(reader.getByRole("spinbutton", { name: "PDF 页码" })).toHaveValue("1");
-    } finally {
-      await rm(folder, { recursive: true, force: true });
+    const files = [
+      { path: "reader-dock/book.pdf", content: [...createPdfFixture()] },
+      { path: "reader-dock/book.epub", content: [...createEpubFixture()] },
+    ];
+    await page.goto("/file-workbench.html");
+    const grant = () => loadSnapshot(page, files);
+    await grant();
+    if (palette === "yugen") {
+      const appearance = await openBrowserAppearance(page);
+      await appearance.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("yugen");
+      await appearance.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
+      await appearance.getByRole("button", { name: "关闭外观设置", exact: true }).click();
     }
+    const open = (ext: string) => page.getByRole("region", { name: "左侧目录", exact: true })
+      .getByRole("option", { name: new RegExp(`^book\\.${ext}`) }).dblclick();
+    const reader = page.getByRole("region", { name: "快速预览", exact: true });
+    const back = () => reader.getByRole("button", { name: "返回文件浏览", exact: true }).click();
+    const left = reader.locator('[data-dock-side="left"]');
+    const right = reader.locator('[data-dock-side="right"]');
+    const groups = left.locator(".document-dock-group");
+    const outline = left.locator('[data-dock-target="outline"]');
+    const bookTab = left.getByRole("tab", { name: "书签", exact: true });
+    const outlineTab = left.getByRole("tab", { name: "目录", exact: true });
+    const rightWidth = reader.getByRole("separator", { name: "右侧阅读侧栏宽度", exact: true });
+    const checkColumns = async () => {
+      await expect.poll(() => reader.evaluate(host => {
+        const left = host.querySelector('[data-dock-side="left"]')?.getBoundingClientRect();
+        const right = host.querySelector('[data-dock-side="right"]')?.getBoundingClientRect();
+        const body = host.querySelector(".file-browser-reader-content")?.getBoundingClientRect();
+        return Boolean(left && right && body && left.right < body.left && body.right < right.left && body.width >= 420);
+      })).toBe(true);
+    };
+    await open("pdf");
+    const pdfOutline = reader.getByRole("button", { name: "PDF 目录", exact: true });
+    await expect(pdfOutline).toBeEnabled();
+    await dragDockPanelToSide(page, pdfOutline, "left");
+    await dragDockPanel(page, reader.getByRole("button", { name: "PDF 书签", exact: true }), outline, "tab", true);
+    await expect(bookTab).toHaveCount(0);
+    await dragDockPanel(page, reader.getByRole("button", { name: "PDF 书签", exact: true }), outline, "tab");
+    await expect(bookTab).toHaveAttribute("aria-selected", "true");
+    await bookTab.press("ArrowLeft");
+    await expect(outlineTab).toHaveAttribute("aria-selected", "true");
+    await dragDockPanelToSide(page, bookTab, "right");
+    await checkColumns();
+    await rightWidth.press("ArrowLeft");
+    await expect(rightWidth).toHaveAttribute("aria-valuenow", "296");
+    await expect(reader.getByRole("separator", { name: "左侧阅读侧栏宽度" })).toHaveAttribute("aria-valuenow", "280");
+    await page.setViewportSize({ width: 750, height: 800 });
+    await expect(left).toHaveCount(0);
+    await expect(right).toHaveCount(0);
+    await pdfOutline.click();
+    const drawer = reader.getByRole("dialog", { name: "PDF 目录面板" });
+    await expect(drawer).toBeVisible();
+    await expect(drawer).not.toHaveAttribute("data-pinned");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await checkColumns();
+    await back();
+    await open("epub");
+    await checkColumns();
+    await expect(rightWidth).toHaveAttribute("aria-valuenow", "296");
+    await page.setViewportSize({ width: 900, height: 800 });
+    await checkColumns();
+    const leftWidth = reader.getByRole("separator", { name: "左侧阅读侧栏宽度" });
+    await expect.poll(async () => Number(await leftWidth.getAttribute("aria-valuenow"))).toBeLessThan(280);
+    const compressedLeft = await leftWidth.getAttribute("aria-valuenow");
+    const compressedRight = Number(await rightWidth.getAttribute("aria-valuenow"));
+    await rightWidth.press("ArrowRight");
+    await expect(rightWidth).toHaveAttribute("aria-valuenow", String(compressedRight - 16));
+    await expect(leftWidth).toHaveAttribute("aria-valuenow", compressedLeft!);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await checkColumns();
+    await right.getByRole("button", { name: "隐藏 EPUB 书签", exact: true }).press("Shift+F10");
+    const placement = page.getByRole("menu", { name: "移动面板" });
+    await expect(placement).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+    await placement.getByRole("menuitem", { name: "停靠到「目录」下方", exact: true }).click();
+    await expect(right).toHaveCount(0);
+    await expect(groups.nth(0)).toHaveAttribute("data-dock-target", "outline");
+    await expect(groups.nth(1)).toHaveAttribute("data-dock-target", "bookmark");
+    const groupHeight = left.getByRole("separator", { name: "调整固定面板高度", exact: true });
+    await groupHeight.press("End");
+    await expect(groupHeight).toHaveAttribute("aria-valuenow", "85");
+    const before = (await groups.first().boundingBox())!.height;
+    expect(before).toBeGreaterThan((await groups.last().boundingBox())!.height * 2);
+    await page.reload();
+    await grant();
+    await open("pdf");
+    await expect(groupHeight).toHaveAttribute("aria-valuenow", "85");
+    await expect(groups.last()).toContainText("暂无书签");
+    await left.getByRole("button", { name: "恢复默认面板布局", exact: true }).click();
+    await expect(groupHeight).toHaveAttribute("aria-valuenow", "50");
+    await expect(left.getByRole("button", { name: "恢复默认面板布局", exact: true })).toHaveCount(0);
+    await expect(reader.getByRole("spinbutton", { name: "PDF 页码" })).toHaveValue("1");
   });
 }
 
@@ -8443,7 +8449,7 @@ test("本机文档读取失败局限于对应标签，退出保留会话", async
   await page.evaluate(() => (window as any).__editorClose(true));
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished)).toMatchObject([{ cancelled: false }]);
   await page.reload();
-  await expect(tabs.getByRole("tab")).toHaveText(["alpha.c", "beta.c", "未命名"]);
+  await expect(tabs.getByRole("tab").locator(".workbench-editor-tab-name")).toHaveText(["alpha.c", "beta.c", "未命名"]);
   await tabs.getByRole("tab", { name: /未命名$/ }).click();
   await expect(page.locator(".cm-content[contenteditable=true]:visible")).toBeVisible();
 });

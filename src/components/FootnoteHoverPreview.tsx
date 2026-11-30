@@ -50,7 +50,16 @@ export function useDocumentHoverPreview(getDocument: () => PMNode | null, root: 
     const clear = () => { if (hideTimer.current !== null) clearTimeout(hideTimer.current); hideTimer.current = null; setBubble(null); };
     const pointer = (event: Event) => { if (!previewRef.current?.contains(event.target as Node)) clear(); };
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); clear(); }
+      if (event.key === "Escape") {
+        const foreground = event.target instanceof Element && event.target.closest("dialog[open], [role='dialog'], [role='menu']");
+        // A link may regain focus while the image viewer opens. Its tooltip
+        // can dismiss itself without taking Escape from the foreground dialog.
+        if (!event.defaultPrevented && (!foreground || previewRef.current?.contains(foreground))) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        clear();
+      }
       else if (event.key !== "Tab" && !previewRef.current?.contains(document.activeElement)) clear();
     };
     window.addEventListener("resize", clear);

@@ -38,13 +38,14 @@
 
 .block-copy-button,
 .code-block-collapse-toggle,
+.blockquote-collapse-toggle,
 .code-block-wrap-toggle:not([hidden]) {
   display: inline-flex;
 }
 
 .block-copy-button,
-:is(.code-block-actions, .vr-code-toolbar) >
-  :is(.block-copy-button, .code-block-collapse-toggle, .code-block-wrap-toggle, .block-workspace-open) {
+:is(.code-block-actions, .vr-code-toolbar, .blockquote-toolbar) >
+  :is(.block-copy-button, .code-block-collapse-toggle, .blockquote-collapse-toggle, .code-block-wrap-toggle, .block-workspace-open) {
   box-sizing: border-box;
   align-items: center;
   justify-content: center;
@@ -63,18 +64,18 @@
 }
 
 :is(.block-copy-button, .code-block-wrap-toggle) .toolbar-icon,
-:is(.code-block-actions, .vr-code-toolbar) > .block-workspace-open .toolbar-icon {
+:is(.code-block-actions, .vr-code-toolbar, .blockquote-toolbar) > .block-workspace-open .toolbar-icon {
   width: 14px;
   height: 14px;
   flex: 0 0 14px;
 }
 
-:is(.code-block-actions, .vr-code-toolbar) > .block-workspace-open {
+:is(.code-block-actions, .vr-code-toolbar, .blockquote-toolbar) > .block-workspace-open {
   flex: 0 0 22px;
 }
 
 @media (pointer: coarse) {
-  :is(.code-block-actions, .vr-code-toolbar) > .block-workspace-open {
+  :is(.code-block-actions, .vr-code-toolbar, .blockquote-toolbar) > .block-workspace-open {
     flex-basis: 32px;
     width: 32px;
     height: 32px;
@@ -153,8 +154,8 @@
 }
 
 .block-copy-button:is(:hover, :focus-visible),
-:is(.code-block-actions, .vr-code-toolbar) >
-  :is(.block-copy-button, .code-block-collapse-toggle, .code-block-wrap-toggle, .block-workspace-open):hover:not(:disabled) {
+:is(.code-block-actions, .vr-code-toolbar, .blockquote-toolbar) >
+  :is(.block-copy-button, .code-block-collapse-toggle, .blockquote-collapse-toggle, .code-block-wrap-toggle, .block-workspace-open):hover:not(:disabled) {
   color: var(--text);
   border-color: var(--accent);
 }
@@ -396,47 +397,14 @@
   white-space: nowrap;
 }
 
-.blockquote-toolbar button:not(.block-workspace-open, .block-copy-button) {
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  outline: none;
-  box-shadow: none;
+.blockquote-collapse-toggle {
   -webkit-tap-highlight-color: transparent;
-  -webkit-user-select: none;
-  user-select: none;
 }
 
 .blockquote-fold-icon {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
-  border: 1px solid transparent;
-  border-radius: 3px;
   font: 10px/1 var(--font);
-}
-
-.blockquote-toolbar button:active .blockquote-fold-icon,
-.blockquote-toolbar button:focus-visible .blockquote-fold-icon {
-  border-color: var(--accent);
-  background: var(--surface);
-  color: var(--accent);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .blockquote-toolbar button:hover .blockquote-fold-icon {
-    border-color: var(--border);
-    color: var(--accent);
-  }
 }
 
 .blockquote-wrap[data-collapsed="true"] .blockquote-content {
@@ -447,7 +415,8 @@
 }
 
 @media (max-width: 768px) {
-  .code-block-collapse-toggle {
+  :is(.code-block-actions, .vr-code-toolbar, .blockquote-toolbar) >
+    :is(.code-block-collapse-toggle, .blockquote-collapse-toggle) {
     flex: 0 0 36px;
     width: 36px;
     height: 36px;
@@ -457,13 +426,6 @@
   .blockquote-toolbar {
     min-height: 36px;
     margin-bottom: 0;
-  }
-
-  .blockquote-toolbar button:not(.block-workspace-open, .block-copy-button) {
-    flex-basis: 36px;
-    width: 36px;
-    height: 36px;
-    touch-action: manipulation;
   }
 
   .blockquote-content > :first-child {

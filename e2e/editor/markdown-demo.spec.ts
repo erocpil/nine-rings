@@ -109,16 +109,16 @@ test("局部只读开启时全景示例保留块号与标题折叠按钮", async
   await expect.poll(() => page.evaluate(() => localStorage.getItem("nr:builtin-markdown-demo:v1"))).not.toBeNull();
   await openDocumentSidebar(page);
   await page.getByRole("button", { name: "Markdown 全景：GFM、GitHub 与 Nine Rings", exact: true }).click();
-  await expect(page.getByRole("button", { name: "点击设为可编辑", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^(点击)?设为可编辑$/ })).toBeVisible();
   const root = page.locator(".note-editor:visible");
   await expect(root).toBeVisible();
   // Unsupported demo features may use the full readonly renderer; its gutter
   // must still be present when the experimental setting is enabled.
   await expect(root.locator(".editor-block-number, .vr-gutter > span").first()).toHaveText("1");
-  await expect(root.locator(".editor-heading-fold, .vr-gutter > button").first()).toBeVisible();
+  await expect(root.getByRole("button", { name: /^折叠切换 / }).first()).toBeVisible();
   await root.getByRole("link", { name: "独立流程块：flow", exact: true }).click();
   const heading = root.locator('.tiptap.ProseMirror > h3, .vr-row[data-block-type="heading"]').filter({ hasText: "独立流程块：flow" });
-  await expect(heading.locator(".editor-heading-fold, .vr-gutter > button")).toBeVisible();
+  await expect(heading.getByRole("button", { name: "折叠切换 独立流程块：flow", exact: true })).toBeVisible();
 });
 
 for (const showNumbers of [undefined, false, true]) test(`已有 Markdown 全景只升级原始 H2 流程，重启后渲染与源码都是 H3 块号=${showNumbers}`, async ({ page }) => {

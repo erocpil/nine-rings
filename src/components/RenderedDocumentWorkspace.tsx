@@ -2642,7 +2642,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
   const rendererHandoffRef = useRef<ReturnType<typeof takeReadingAnchor>>();
   const rendererHandoffNoteRef = useRef(noteId);
   useLayoutEffect(() => {
-    if (!editor || !scrollRef.current) return;
+    if (!editor || editor.isDestroyed || !scrollRef.current) return;
     const root = scrollRef.current;
     // Keep the one-shot handoff through StrictMode's effect replay. Otherwise
     // the replay consumes nothing and persistent scroll restoration wins.

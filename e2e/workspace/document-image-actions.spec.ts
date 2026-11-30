@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createBlankDocument, waitForSavedText } from "../helpers/document";
 import { closeDocumentSidebar, openDocumentSidebar } from "../helpers/workspace";
@@ -24,7 +24,8 @@ for (const mode of ["edit", "readonly", "virtual", "local"] as const) test(`小�
     await page.getByRole("button", { name: "本地文件", exact: true }).click();
     const root = testInfo.outputPath("image-badge");
     await mkdir(root, { recursive: true });
-    await writeFile(join(root, "badge.md"), markdown);
+    await copyFile("public/icon-192.png", join(root, "large.png"));
+    await writeFile(join(root, "badge.md"), markdown.replace("/icon-192.png", "large.png"));
     const panel = page.getByRole("region", { name: "本地文件树" });
     await panel.locator("input[type=file]").setInputFiles(root);
     await panel.getByRole("button", { name: "badge.md", exact: true }).click();
@@ -63,6 +64,7 @@ for (const mode of ["edit", "readonly", "virtual", "local"] as const) test(`小�
   expect(Math.abs(bounds.y + bounds.height / 2 - viewport.height / 2)).toBeLessThanOrEqual(1);
   await expect(viewer.getByRole("heading")).toHaveText("build");
   await expect(viewer.locator(".image-viewer-viewport img")).toHaveAttribute("src", badge);
+  await expect(viewer.getByRole("button", { name: "关闭图片查看器" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(viewer).toHaveCount(0);
   await expect(sidebar).not.toHaveClass(/sidebar-hidden/);

@@ -9,7 +9,7 @@
 - [手机右侧导航与应用设置的手势职责](decisions/004-mobile-edge-navigation.md)
 - [磁盘 Markdown 跨文件内容嵌入（设计稿）](planning/markdown-transclusion.md)
 
-## 2026-12-16 Workbench Git 查询与窗口组合
+## 2026-12-01 Workbench Git 查询与窗口组合
 
 采用独立 Rust crate 和可注入的前端查询接口。Git 查询、缓存与数据格式独立于 Tauri、文件浏览、编辑器和草稿。Workbench 宿主负责路径授权、双窗口路由及开关，文件浏览通过通用插槽接入。曾考虑把 Git 命令接在通用目录服务或工具命令上，现有权限与会话边界更适合保留独立的 Git 服务。
 

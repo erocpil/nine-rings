@@ -1,16 +1,12 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
-    date: "2026-12-16",
-    title: "File Workbench Git 查看",
+    date: "2026-12-01",
+    title: "File Workbench Git 查看与编辑器预览",
     changes: [
       "桌面版可在设置中启用 Git 可视化。浏览窗口显示工作树状态，Editor 支持查看已暂存与未暂存差异、文件历史和提交详情。",
-    ],
-  },
-  {
-    date: "2026-12-01",
-    title: "编辑器预览与可靠性",
-    changes: [
+      "编辑器中引用块与代码块的放大阅读和折叠按钮对齐。",
+      "图片查看器打开后，按 Esc 可直接关闭，链接悬停提示不会拦截按键。",
       "查找、替换和跳转命令只作用于当前编辑视图；九环局部只读可从应用菜单跳转到指定块。",
       "九环和 File Workbench Editor 的长篇只读磁盘 Markdown 可分段渲染，保留全文查找、章节跳转和相对图片，也可切换到完整渲染。",
       "File Workbench Editor 支持独立 Mermaid 和 Flow 文件的整页渲染及并排预览，返回源码保留编辑与撤销。",

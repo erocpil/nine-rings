@@ -28,6 +28,7 @@ export function BlockquoteToolbar({ text, collapsed, toggle, onOpen, position, a
           data-workspace-position={position} onClick={onOpen}><ToolbarIcon name="expand" /></button>
         <button
           type="button"
+          className="blockquote-collapse-toggle"
           onMouseDown={(event) => event.preventDefault()}
           onTouchStart={(event) => {
             const touch = event.changedTouches[0];
