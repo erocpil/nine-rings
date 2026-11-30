@@ -2632,6 +2632,100 @@ test("工具单击无参数直接启动，右键传文件并支持复制排列�
 });
 
 
+for (const { width, height, palette } of [{ width: 1280, height: 800, palette: "light" }, { width: 390, height: 620, palette: "mono-aware" }]) {
+  test(`工具栏工具弹层内拖动命令和分隔符，切换表单时尺寸固定 ${palette}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => {
+      const key = "file-workbench:custom-tools-v1";
+      if (localStorage.getItem(key)) return;
+      const icon = { kind: "preset", value: "document" };
+      localStorage.setItem(key, JSON.stringify([
+        { id: "first", name: "命令甲", command: "utility", arguments: "", hint: "", icon },
+        { id: "separator", name: "分组线", kind: "separator", command: "", arguments: "", hint: "", icon },
+        { id: "last", name: "命令乙", command: "utility", arguments: "", hint: "", icon },
+      ]));
+    });
+    await page.goto("/file-workbench.html");
+    await displayWorkbenchPalette(page, palette);
+    const open = page.getByRole("button", { name: "添加工具", exact: true });
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "工具栏工具", exact: true });
+    const aside = dialog.getByRole("complementary", { name: "已配置工具", exact: true });
+    const first = aside.getByRole("button", { name: "命令甲", exact: true });
+    const separator = aside.getByRole("button", { name: "分组线（分隔符）", exact: true });
+    const last = aside.getByRole("button", { name: "命令乙", exact: true });
+    const field = dialog.getByRole("textbox", { name: "工具名称", exact: true });
+    const command = dialog.getByRole("textbox", { name: "工具命令", exact: true });
+    const save = dialog.getByRole("button", { name: "保存工具", exact: true });
+    const order = () => aside.locator("[data-workbench-tool-id]").evaluateAll(rows => rows.map(row => row.getAttribute("data-workbench-tool-id")));
+    const shape = await dialog.boundingBox();
+    const stable = async () => {
+      await expect.poll(() => dialog.boundingBox()).toEqual(shape);
+      await expect(save).toBeInViewport({ ratio: 1 });
+    };
+    await separator.click();
+    await expect(command).toHaveCount(0);
+    await stable();
+    await first.click();
+    await expect(command).toBeVisible();
+    await stable();
+    await field.fill("未保存的名称");
+
+    const drag = async (from: Locator, to: Locator, end: "before" | "after") => {
+      const origin = (await from.boundingBox())!, target = (await to.boundingBox())!;
+      await page.mouse.move(origin.x + origin.width / 2, origin.y + origin.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(target.x + target.width / 2, target.y + target.height * (end === "before" ? .35 : .65), { steps: 8 });
+      await expect(to).toHaveAttribute("data-tool-insertion", end);
+    };
+    await drag(separator, first, "before");
+    await page.mouse.up();
+    await expect.poll(order).toEqual(["separator", "first", "last"]);
+    await expect(field).toHaveValue("未保存的名称");
+    await drag(first, last, "after");
+    const lastBounds = (await last.boundingBox())!;
+    const blank = lastBounds.y + lastBounds.height + 1;
+    await page.mouse.move(lastBounds.x + lastBounds.width / 2, blank);
+    await expect(last).toHaveAttribute("data-tool-insertion", "after");
+    await page.mouse.up();
+    await expect.poll(order).toEqual(["separator", "last", "first"]);
+    await drag(last, separator, "before");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect.poll(order).toEqual(["separator", "last", "first"]);
+    await expect(field).toHaveValue("未保存的名称");
+    await stable();
+    await page.reload();
+    await open.click();
+    await expect.poll(order).toEqual(["separator", "last", "first"]);
+    await expect(field).toHaveValue("");
+  });
+}
+
+test("工具栏工具列表拖拽靠近底边时可滚动至后续工具", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 540 });
+  await page.addInitScript(() => {
+    const icon = { kind: "preset", value: "document" };
+    const tools = Array.from({ length: 30 }, (_, i) => ({ id: String(i), name: `工具 ${i}`, command: "utility", arguments: "", hint: "", icon }));
+    localStorage.setItem("file-workbench:custom-tools-v1", JSON.stringify(tools));
+  });
+  await page.goto("/file-workbench.html");
+  await page.getByRole("button", { name: "添加工具", exact: true }).click();
+  const list = page.getByRole("complementary", { name: "已配置工具", exact: true }).locator(".workbench-tool-config-list");
+  const first = list.getByRole("button", { name: "工具 0", exact: true });
+  const bounds = (await list.boundingBox())!;
+  const start = (await first.boundingBox())!;
+  const x = bounds.x + bounds.width / 2;
+  await page.mouse.move(x, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, bounds.y + bounds.height - 5, { steps: 8 });
+  await expect.poll(() => list.evaluate(element => element.scrollTop)).toBeGreaterThan(45);
+  await page.mouse.move(x, bounds.y + bounds.height / 2);
+  await expect(list.locator("[data-tool-insertion]")).toHaveCount(1);
+  await page.mouse.up();
+  await expect(list.getByRole("button").first()).toHaveAccessibleName("工具 1");
+});
+
 test("点击列头空白可排序，拖动列边界只调整宽度", async ({ page }) => {
   await page.goto("/file-workbench.html");
   await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);

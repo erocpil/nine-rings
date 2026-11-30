@@ -21,17 +21,42 @@ function ToolIcon({ tool }: { tool: WorkbenchTool }) {
   return tool.icon.kind === "image" && tool.icon.value ? <img src={tool.icon.value} alt="" /> : tool.icon.kind === "unicode" ? <span aria-hidden="true">{tool.icon.value}</span> : <ToolbarIcon name={TOOLBAR_ICON_NAMES.find(name => name === tool.icon.value) ?? "plus"} />;
 }
 const blank = (): WorkbenchTool => ({ id: crypto.randomUUID(), name: "", command: "", arguments: "", hint: "", icon: { kind: "preset", value: "plus" } });
-type ToolDrop = { id: string; after: boolean };
+type ToolSurface = "toolbar" | "dialog";
+type ToolDrop = { id: string; after: boolean; surface: ToolSurface };
+type ToolPointer = { id: number; row: HTMLElement; surface: ToolSurface; startX: number; startY: number; x: number; y: number };
+
+function locateToolDrop(pointer: ToolPointer): ToolDrop | null {
+  const { row, surface, x, y, startX, startY } = pointer;
+  if (Math.hypot(x - startX, y - startY) < 6) return null;
+  const hit = document.elementFromPoint(x, y);
+  const list = row.parentElement;
+  if (surface === "dialog" && list && hit === list) {
+    const next = Array.from(list.children).find(child => child.getBoundingClientRect().top > y);
+    const target = (next ?? list.lastElementChild) as HTMLElement | null;
+    if (!target?.dataset.workbenchToolId || target === row) return null;
+    return { id: target.dataset.workbenchToolId, after: !next, surface };
+  }
+  const target = hit?.closest<HTMLElement>("[data-workbench-tool-id]");
+  if (!target?.dataset.workbenchToolId || target === row || target.parentElement !== list) return null;
+  const bounds = target.getBoundingClientRect();
+  const after = surface === "dialog"
+    ? y >= bounds.top + bounds.height / 2
+    : (x >= bounds.left + bounds.width / 2) !== (getComputedStyle(target).direction === "rtl");
+  return { id: target.dataset.workbenchToolId, after, surface };
+}
 
 export function CustomTools({ settings, context, onRun, onShowResult, hasResult, tools, onToolsChange }: { settings: BrowserSettingsStore; context: BrowserToolContext | null; onRun: (tool: WorkbenchTool, context: BrowserToolContext | null, direct?: boolean) => void; onShowResult: () => void; hasResult: boolean; tools: WorkbenchTool[]; onToolsChange: (tools: WorkbenchTool[]) => void }) {
   const [menu, setMenu] = useState<NotesMenuTarget | null>(null);
   const dragging = useContext(FileBrowserDragContext);
   const [dropTool, setDropTool] = useState<string | null>(null);
   const [movingTool, setMovingTool] = useState<string | null>(null);
+  const [dialogMovingTool, setDialogMovingTool] = useState<string | null>(null);
   const [insertion, setInsertion] = useState<ToolDrop | null>(null);
-  const pointer = useRef<{ id: number; x: number; y: number }>();
+  const pointer = useRef<ToolPointer>();
   const suppressClick = useRef(false);
+  const suppressDialogClick = useRef(false);
   const formId = useId();
+  const toolForm = useRef<HTMLFormElement>(null);
   const [open, setOpen] = useState(false), [draft, setDraft] = useState(blank), [error, setError] = useState(""), [notice, setNotice] = useState(""), [category, setCategory] = useState("文件与目录");
 
   const imageReader = useRef<FileReader | null>(null);
@@ -41,16 +66,18 @@ export function CustomTools({ settings, context, onRun, onShowResult, hasResult,
   const message = (text: string) => { clearTimeout(noticeTimer.current); setNotice(text); noticeTimer.current = setTimeout(() => setNotice(""), 5000); };
   const change = (value: Partial<WorkbenchTool>) => setDraft(current => ({ ...current, ...value }));
   const persist = (next: WorkbenchTool[]) => { try { settings.setItem(TOOLS_KEY, serializeWorkbenchTools(next)); onToolsChange(next); setError(""); return true; } catch (cause) { setError(`无法保存工具：${String(cause)}`); message(`无法保存工具：${String(cause)}`); return false; } };
-  const configure = (tool?: WorkbenchTool) => { cancelMove(); imageReader.current?.abort(); setDraft(tool ? { ...tool, icon: { ...tool.icon } } : blank()); setError(""); setOpen(true); };
+  const configure = (tool?: WorkbenchTool) => { cancelMove(); imageReader.current?.abort(); if (toolForm.current) toolForm.current.scrollTop = 0; setDraft(tool ? { ...tool, icon: { ...tool.icon } } : blank()); setError(""); setOpen(true); };
+  const closeConfig = () => { cancelMove(); setOpen(false); };
   const showMenu = (event: React.MouseEvent<HTMLElement>, tool: WorkbenchTool) => { event.preventDefault(); event.stopPropagation(); cancelMove(); setMenu({ id: tool.id, title: tool.name, x: event.clientX, y: event.clientY, trigger: event.currentTarget }); };
   const move = (id: string, direction: number) => { const next = [...tools], at = next.findIndex(tool => tool.id === id), to = at + direction; if (at >= 0 && to >= 0 && to < next.length) { [next[at], next[to]] = [next[to], next[at]]; persist(next); } };
   const cancelMove = useCallback(() => {
     pointer.current = undefined;
     setInsertion(null);
     setMovingTool(null);
+    setDialogMovingTool(null);
   }, []);
   useEffect(() => {
-    if (!movingTool) return;
+    if (!movingTool && !dialogMovingTool) return;
     const dismiss = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || menu) return;
       event.preventDefault();
@@ -63,16 +90,31 @@ export function CustomTools({ settings, context, onRun, onShowResult, hasResult,
       window.removeEventListener("keydown", dismiss, true);
       window.removeEventListener("blur", cancelMove);
     };
-  }, [movingTool, menu, cancelMove]);
-  const locateDrop = (event: PointerEvent<HTMLElement>): ToolDrop | null => {
-    const start = pointer.current;
-    if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6) return null;
-    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-workbench-tool-id]");
-    if (!target || !target.dataset.workbenchToolId || target === event.currentTarget || target.parentElement !== event.currentTarget.parentElement) return null;
-    const bounds = target.getBoundingClientRect();
-    const rightHalf = event.clientX >= bounds.left + bounds.width / 2;
-    return { id: target.dataset.workbenchToolId, after: rightHalf !== (getComputedStyle(target).direction === "rtl") };
-  };
+  }, [movingTool, dialogMovingTool, menu, cancelMove]);
+  const updateInsertion = useCallback((drag: ToolPointer) => {
+    const next = locateToolDrop(drag);
+    setInsertion(previous => previous?.id === next?.id && previous?.after === next?.after && previous?.surface === next?.surface ? previous : next);
+  }, []);
+  useEffect(() => {
+    if (!dialogMovingTool) return;
+    let frame = requestAnimationFrame(function scrollAtEdge() {
+      const drag = pointer.current;
+      const list = drag?.row.parentElement;
+      if (!drag || drag.surface !== "dialog" || !list) return;
+      const bounds = list.getBoundingClientRect();
+      if (drag.x >= bounds.left && drag.x < bounds.right && drag.y >= bounds.top && drag.y < bounds.bottom) {
+        const edge = 24;
+        const speed = Math.max(0, edge - (bounds.bottom - drag.y)) - Math.max(0, edge - (drag.y - bounds.top));
+        if (speed) {
+          const before = list.scrollTop;
+          list.scrollTop += Math.sign(speed) * Math.ceil(Math.abs(speed) / 3);
+          if (list.scrollTop !== before) updateInsertion(drag);
+        }
+      }
+      frame = requestAnimationFrame(scrollAtEdge);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [dialogMovingTool, updateInsertion]);
   const reorder = (id: string, drop: ToolDrop) => {
     const tool = tools.find(item => item.id === id);
     if (!tool) return;
@@ -82,26 +124,42 @@ export function CustomTools({ settings, context, onRun, onShowResult, hasResult,
     next.splice(target + (drop.after ? 1 : 0), 0, tool);
     if (next.some((item, index) => item !== tools[index])) persist(next);
   };
-  const reorderProps = (tool: WorkbenchTool) => ({
+  const reorderProps = (tool: WorkbenchTool, surface: ToolSurface = "toolbar") => ({
     "data-workbench-tool-id": tool.id,
-    "data-tool-moving": movingTool === tool.id || undefined,
-    "data-tool-insertion": insertion?.id === tool.id ? insertion.after ? "after" : "before" : undefined,
+    "data-tool-moving": (surface === "toolbar" ? movingTool : dialogMovingTool) === tool.id || undefined,
+    "data-tool-insertion": insertion?.surface === surface && insertion.id === tool.id ? insertion.after ? "after" : "before" : undefined,
     onPointerDown(event: PointerEvent<HTMLElement>) {
       if (event.button !== 0 || !event.isPrimary) return;
-      suppressClick.current = movingTool !== null;
-      if (movingTool !== tool.id || (event.ctrlKey && isMacPlatform())) return;
-      event.preventDefault();
-      pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      if (surface === "toolbar") {
+        suppressClick.current = movingTool !== null;
+        if (movingTool !== tool.id) return;
+      } else {
+        suppressDialogClick.current = false;
+        // Touch can scroll the list by swiping the labels. The grip starts a drag.
+        if (tools.length < 2 || (event.pointerType === "touch" && !(event.target as Element).closest(".workbench-tool-reorder-grip"))) return;
+      }
+      if (event.ctrlKey && isMacPlatform()) return;
+      if (surface === "toolbar") event.preventDefault();
+      pointer.current = { id: event.pointerId, row: event.currentTarget, surface, startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY };
       event.currentTarget.setPointerCapture(event.pointerId);
     },
     onPointerMove(event: PointerEvent<HTMLElement>) {
-      if (pointer.current?.id !== event.pointerId) return;
-      const next = locateDrop(event);
-      setInsertion(previous => previous?.id === next?.id && previous?.after === next?.after ? previous : next);
+      const drag = pointer.current;
+      if (drag?.id !== event.pointerId || drag.row !== event.currentTarget) return;
+      drag.x = event.clientX; drag.y = event.clientY;
+      if (surface === "dialog" && !suppressDialogClick.current) {
+        if (Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 6) return;
+        suppressDialogClick.current = true;
+        setDialogMovingTool(tool.id);
+      }
+      updateInsertion(drag);
     },
     onPointerUp(event: PointerEvent<HTMLElement>) {
-      if (pointer.current?.id !== event.pointerId) return;
-      const drop = locateDrop(event);
+      const drag = pointer.current;
+      if (drag?.id !== event.pointerId || drag.row !== event.currentTarget) return;
+      drag.x = event.clientX; drag.y = event.clientY;
+      const drop = locateToolDrop(drag);
+      if (surface === "dialog" && drop) suppressDialogClick.current = true;
       cancelMove();
       if (drop) reorder(tool.id, drop);
     },
@@ -152,9 +210,23 @@ export function CustomTools({ settings, context, onRun, onShowResult, hasResult,
     </div>, document.body)}
     {notice && createPortal(<div className="workbench-tool-notice" role="status">{notice}<button type="button" aria-label="关闭工具结果" onPointerDown={event => event.preventDefault()} onClick={() => setNotice("")}>×</button></div>, document.body)}
     {menu && selectedTool && <FileBrowserContextMenu target={menu} actions={menuActions(selectedTool)} close={() => setMenu(null)} />}
-    {open && <WorkspaceDialog title="工具栏工具" onClose={() => setOpen(false)} previewBackdrop><div className="workbench-tool-config">
-      <aside aria-label="已配置工具"><button type="button" onClick={() => configure()}>新建工具</button>{tools.map(tool => <button key={tool.id} type="button" aria-pressed={draft.id === tool.id} onClick={() => configure(tool)}>{tool.kind === "separator" ? <><span aria-hidden="true">│</span>{tool.name}（分隔符）</> : <><ToolIcon tool={tool} />{tool.name}</>}</button>)}</aside>
-      <form id={formId} onSubmit={event => { event.preventDefault(); try { validateWorkbenchTool(draft); const next = tools.some(tool => tool.id === draft.id) ? tools.map(tool => tool.id === draft.id ? draft : tool) : [...tools, draft]; if (persist(next)) message("工具已保存"); } catch (cause) { setError(String(cause)); } }}>
+    {open && <WorkspaceDialog title="工具栏工具" onClose={closeConfig} className="workbench-tools-dialog" previewBackdrop><div className="workbench-tool-config">
+      <aside aria-label="已配置工具">
+        <button type="button" onClick={() => configure()}>新建工具</button>
+        <div className="workbench-tool-config-list">
+          {tools.map(tool => <button key={tool.id} type="button" {...reorderProps(tool, "dialog")} aria-pressed={draft.id === tool.id}
+            onDragStart={event => event.preventDefault()} onClick={event => {
+              const dragged = event.detail > 0 && suppressDialogClick.current;
+              suppressDialogClick.current = false;
+              if (!dragged) configure(tool);
+            }}>
+            {tool.kind === "separator" ? <span aria-hidden="true">│</span> : <ToolIcon tool={tool} />}
+            <span>{tool.name}{tool.kind === "separator" ? "（分隔符）" : ""}</span>
+            {tools.length > 1 && <span className="workbench-tool-reorder-grip" aria-hidden="true" title="拖动调整位置" />}
+          </button>)}
+        </div>
+      </aside>
+      <form ref={toolForm} id={formId} onSubmit={event => { event.preventDefault(); try { validateWorkbenchTool(draft); const next = tools.some(tool => tool.id === draft.id) ? tools.map(tool => tool.id === draft.id ? draft : tool) : [...tools, draft]; if (persist(next)) message("工具已保存"); } catch (cause) { setError(String(cause)); } }}>
         <label>名称<input aria-label="工具名称" value={draft.name} maxLength={80} required onChange={event => change({ name: event.target.value })} /></label>
         <label>工具类型<select aria-label="工具类型" value={draft.kind ?? "command"} onChange={event => change({ kind: event.target.value as WorkbenchTool["kind"], ...(event.target.value === "separator" && !draft.name ? { name: "分隔符" } : {}) })}><option value="command">命令按钮</option><option value="separator">竖线分隔符</option></select></label>
         {draft.kind !== "separator" && <>
@@ -177,7 +249,7 @@ export function CustomTools({ settings, context, onRun, onShowResult, hasResult,
         <button type="button" aria-label="工具向右移动" disabled={tools[tools.length - 1].id === draft.id} onClick={() => move(draft.id, 1)}>→</button>
         <button type="button" onClick={() => { if (persist(tools.filter(tool => tool.id !== draft.id))) setDraft(blank()); }}>删除工具</button>
       </>}
-      <button type="button" onClick={() => setOpen(false)}>关闭</button><button type="submit" form={formId}>保存工具</button>
+      <button type="button" onClick={closeConfig}>关闭</button><button type="submit" form={formId}>保存工具</button>
     </footer></WorkspaceDialog>}
   </>;
 }
