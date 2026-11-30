@@ -1,4 +1,5 @@
 import type { Editor } from "@tiptap/core";
+import { createBlankDocument } from "../helpers/document";
 import { sourceInfo, replaceSource } from "../helpers/source-editor";
 import { expect, test, type Page, type Locator } from "@playwright/test";
 
@@ -38,6 +39,25 @@ async function seed(page: Page, readonly = false) {
   await page.reload();
   await expect(page.locator(".editor-content")).toContainText("待处理");
 }
+
+test("渲染编辑输入 Markdown 待办标记会建立任务，而转义和链接保留原义", async ({ page }) => {
+  await createBlankDocument(page, "输入 Markdown 待办");
+  const editor = page.locator(".ProseMirror:visible");
+  await editor.pressSequentially("- [ ] ");
+  await expect(editor.getByRole("checkbox")).toHaveAttribute("aria-checked", "false");
+  await page.keyboard.insertText("待办正文");
+  await page.getByRole("button", { name: "源码", exact: true }).click();
+  const source = page.getByRole("textbox", { name: "Markdown 源码", exact: true });
+  await expect.poll(async () => (await sourceInfo(source)).value).toContain("- [ ] 待办正文");
+  const markdown = String.raw`- \[ \] 字面标记
+- [x](https://example.com)
+- [ ]`;
+  await replaceSource(source, markdown);
+  await page.getByRole("button", { name: "渲染", exact: true }).click();
+  await expect(editor.getByRole("checkbox")).toHaveCount(1);
+  await expect(editor.getByText("[ ] 字面标记", { exact: true })).toBeVisible();
+  await expect(editor.getByRole("link", { name: "x", exact: true })).toBeVisible();
+});
 
 for (const width of [390, 1280]) {
   test(`任务列表渲染、源码编辑与反复切换不累积转义 ${width}`, async ({ page }) => {

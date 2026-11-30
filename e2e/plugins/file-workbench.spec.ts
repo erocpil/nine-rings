@@ -1,4 +1,4 @@
-import { captureBlockClipboard, expectCopiedStructure, structuredCopyMarkdown } from "../helpers/structured-block-copy";
+import { captureBlockClipboard, expectCopiedStructure, expectInlineListCopy, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 import { expectHeadingOutlineContrast, headingOutlineMarkdown } from "../helpers/outline-colors";
 import { clickOutlineRowWithoutCentering, dragDockPanel, dragDockPanelToSide, expectNarrowDocumentDock } from "../helpers/document-dock";
 import { expectCodeCopyBeforeLineNumbers, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
@@ -5542,6 +5542,8 @@ test("Markdown 快速预览直接查找渲染正文并连续定位", async ({ pa
   await writeFile(join(root, "guide.md"), [
     "# Search sample",
     "First needle **phrase**.",
+    "---",
+    "3. Ordered item preview",
     ...Array.from({ length: 40 }, () => "A paragraph between the matches. ".repeat(7)),
     "Second needle *phrase*.",
     "[Link label](only-in-url.md)",
@@ -5552,6 +5554,7 @@ test("Markdown 快速预览直接查找渲染正文并连续定位", async ({ pa
   await page.getByRole("button", { name: "快速预览", exact: true }).click();
   const preview = page.getByRole("region", { name: "快速预览", exact: true });
   await expect(preview.getByRole("heading", { name: "Search sample" })).toBeVisible();
+  await expectInlineListCopy(preview, "有序列表", "Ordered item preview");
   await preview.getByRole("button", { name: "查找预览", exact: true }).click();
   const query = preview.getByRole("searchbox", { name: "查找预览文本" });
   await query.fill("needle phrase");
@@ -9274,17 +9277,49 @@ test("批量关闭保存期间发现磁盘版本竞争时留在清单并允许�
 });
 
 test("Workbench Editor 块结构复制在只读与渲染编辑中保留 Markdown", async ({ page }) => {
-  await setupIndependentEditor(page, { "blocks.md": structuredCopyMarkdown }, "blocks.md");
+  const markdown = structuredCopyMarkdown.replace("有序一", `有序一${"这段正文应在复制按钮左侧自动换行".repeat(4)}`);
+  await setupIndependentEditor(page, { "blocks.md": markdown }, "blocks.md");
   const workspace = page.getByRole("region", { name: "文件源码工作区", exact: true });
   await captureBlockClipboard(page);
+  await expectInlineListCopy(workspace, "有序列表", "有序一");
+  await expectCopiedStructure(page, workspace, "有序列表", /^3\. 有序一/);
   await expectCopiedStructure(page, workspace, "引用块", /> \*\*引用内容\*\*[\s\S]*> 引用第二段/);
   await expectCopiedStructure(page, workspace, "表格", /\| 表头\s*\|[\s\S]*第一格/);
+  await displayWorkbenchPalette(page, "calm");
+  await page.setViewportSize({ width: 820, height: 800 });
   await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expectInlineListCopy(workspace, "有序列表", "有序一");
+  await expectInlineListCopy(workspace, "任务列表", "已完成任务");
   await expectCopiedStructure(page, workspace, "任务列表", /\[x\] 已完成任务/);
   await expectCopiedStructure(page, workspace, "公式块", /x\^2\+y\^2/);
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
   await expect(workspace.getByRole("button", { name: "复制引用块", exact: true })).toHaveCount(0);
-  await expect.poll(async () => (await sourceInfo(workspace.locator(".cm-content:visible"))).value).toBe(structuredCopyMarkdown);
+  await expect.poll(async () => (await sourceInfo(workspace.locator(".cm-content:visible"))).value).toBe(markdown);
   await workspace.getByRole("button", { name: "并排预览", exact: true }).click();
-  await expectCopiedStructure(page, workspace.locator(".markdown-preview-scroll"), "表格", /第一格/);
+  const preview = workspace.locator(".markdown-preview-scroll");
+  await expectInlineListCopy(preview, "有序列表", "有序一", true);
+  await expectCopiedStructure(page, preview, "有序列表", /^3\. 有序一/);
+  await expectCopiedStructure(page, preview, "表格", /第一格/);
+});
+
+test("Workbench Editor 可直接输入待办标记并保存为 Markdown", async ({ page }) => {
+  await setupIndependentEditor(page, { "tasks.md": "# 待办\n\n" }, "tasks.md");
+  const body = page.locator(".ProseMirror:visible");
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  const source = page.locator(".cm-content:visible");
+  await selectSource(source, "# 待办\n\n".length);
+  await source.pressSequentially("- [ ]");
+  await expect.poll(async () => (await sourceInfo(source)).value).toBe("# 待办\n\n- [ ]");
+  await page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true }).click();
+  await expect(body.getByRole("checkbox")).toHaveAttribute("aria-checked", "false");
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  await replaceSource(source, "");
+  await page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true }).click();
+  await body.pressSequentially("- [X]");
+  await body.press("Enter");
+  await expect(body.getByRole("checkbox")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.insertText("已完成事项");
+  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.sources["tasks.md"])).toMatch(/^- \[x\] 已完成事项\s*$/);
 });

@@ -2,7 +2,7 @@ import type { Node } from "@tiptap/pm/model";
 import { copyBlockMarkdown } from "./block-clipboard";
 
 // Blocks with their own toolbar (code, quotes, details and TOC) supply the
-// button there. These top-level structures reserve a row in the document body.
+// button there. These top-level structures reserve room in the document body.
 export function structuredCopySubject(node: Node): string | undefined {
   switch (node.type.name) {
     case "table": return "表格";

@@ -1,4 +1,4 @@
-import { captureBlockClipboard, expectCopiedStructure, structuredCopyMarkdown } from "../helpers/structured-block-copy";
+import { captureBlockClipboard, expectCopiedStructure, expectInlineListCopy, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 import { readFile } from "node:fs/promises";
 import { test, expect, type Locator } from "@playwright/test";
 import { createBlankDocument, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
@@ -444,8 +444,10 @@ test("Nine Rings 磁盘 Markdown 块结构复制支持只读和渲染编辑", as
   await workspace.getByRole("button", { name: "设为只读", exact: true }).click();
   await workspace.getByRole("button", { name: "渲染", exact: true }).click();
   await captureBlockClipboard(page);
+  await expectInlineListCopy(workspace, "有序列表", "有序一");
   await expectCopiedStructure(page, workspace, "引用块", /> \*\*引用内容\*\*[\s\S]*> 引用第二段/);
   await expectCopiedStructure(page, workspace, "表格", /第一格/);
   await workspace.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expectInlineListCopy(workspace, "有序列表", "有序一");
   await expectCopiedStructure(page, workspace, "有序列表", /^3\. 有序一/);
 });

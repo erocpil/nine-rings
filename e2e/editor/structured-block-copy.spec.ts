@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createBlankDocument, setRenderedFixture } from "../helpers/document";
 import { closeDocumentSidebar } from "../helpers/workspace";
-import { captureBlockClipboard, expectCopiedStructure, structuredCopyMarkdown } from "../helpers/structured-block-copy";
+import { captureBlockClipboard, expectCopiedStructure, expectInlineListCopy, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 
 for (const virtual of [false, true]) test(`块结构复制保留 Markdown 语义且不改正文 virtual=${virtual}`, async ({ page }) => {
   if (virtual) await page.addInitScript(() => localStorage.setItem("nr:experimentalReadonlyRendering", "true"));
@@ -23,6 +23,9 @@ for (const virtual of [false, true]) test(`块结构复制保留 Markdown 语义
   await captureBlockClipboard(page);
   const readModel = () => surface.locator(".tiptap.ProseMirror").evaluate(element => (element as any).editor.getJSON());
   const before = virtual ? null : await readModel();
+  await expectInlineListCopy(surface, "无序列表", "无序一");
+  await expectInlineListCopy(surface, "有序列表", "有序一");
+  await expectInlineListCopy(surface, "任务列表", "已完成任务");
   await expectCopiedStructure(page, surface, "引用块", /> \*\*引用内容\*\*[\s\S]*> 引用第二段/);
   await expectCopiedStructure(page, surface, "表格", /\| 表头\s*\|[\s\S]*第一格/);
   await expectCopiedStructure(page, surface, "无序列表", /^[-*] 无序一\n[-*] 无序二/);
@@ -62,12 +65,10 @@ test("块结构复制沿用代码按钮的图标、位置、主题和提示", as
     await page.evaluate(style => { document.documentElement.dataset.interfaceStyle = style; }, style);
     expect(await presentation(quote)).toEqual(await presentation(code));
     expect(await presentation(list)).toEqual(await presentation(code));
+    await expectInlineListCopy(page.locator(".note-editor:visible"), "无序列表", "列表");
   }
   const open = page.getByRole("button", { name: "放大阅读引用块", exact: true });
   expect((await quote.boundingBox())!.x).toBeLessThan((await open.boundingBox())!.x);
-  const content = page.locator(".tiptap.ProseMirror > ul li");
-  const button = (await list.boundingBox())!;
-  expect(button.y + button.height).toBeLessThanOrEqual((await content.boundingBox())!.y);
   await quote.hover();
   await expect(page.getByRole("tooltip").filter({ hasText: "复制引用块" })).toBeVisible();
   await captureBlockClipboard(page);

@@ -16,6 +16,20 @@ export const MarkdownTaskState = Extension.create({
         if (!this.editor.isActive("listItem")) commands.wrapInList("bulletList");
         commands.updateAttributes("listItem", { taskChecked: false }).run();
       },
+    }), new InputRule({
+      // Wait for the separator so a list item can still start with [x](url).
+      find: /^\[([ xX])\][ \u00a0\n]$/,
+      handler: ({ state, range, match }) => {
+        const start = state.doc.resolve(range.from);
+        if (!state.selection.empty || start.depth < 2 || start.parent.type.name !== "paragraph"
+          || start.parentOffset !== 0 || start.index(-1) !== 0 || start.parent.firstChild?.marks.length)
+          return null;
+        const item = start.node(-1);
+        if (item.type.name !== "listItem" || typeof item.attrs.taskChecked === "boolean")
+          return null;
+        state.tr.delete(range.from, range.to)
+          .setNodeAttribute(start.before(-1), "taskChecked", match[1].toLowerCase() === "x");
+      },
     })];
   },
   addKeyboardShortcuts() {
