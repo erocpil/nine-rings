@@ -14,6 +14,25 @@ export interface LocalFileListOptions {
 export interface ListedFilePage extends FilePage { listingKey: string }
 export const localFileListKey = (options: LocalFileListOptions) => JSON.stringify([options.sort, options.showHidden, (options.filter?.matchCase ? options.query.trim() : options.query.trim().toLowerCase()), Boolean(options.includeLinks), Boolean(options.filterDirectories), options.filter]);
 export const appendLocalFileNodes = (previous: readonly FileNode[], next: readonly FileNode[]) => [...new Map([...previous, ...next].map(node => [node.id, node])).values()];
+
+/** Continue one directory listing until the caller has its extent or target. */
+export async function extendLocalFilePage(
+  page: ListedFilePage,
+  read: (offset: number) => Promise<ListedFilePage>,
+  needsMore: (page: ListedFilePage) => boolean,
+) {
+  let offset = 0;
+  while (page.next !== null && needsMore(page)) {
+    const cursor = page.next;
+    if (!Number.isSafeInteger(cursor) || cursor <= offset) throw new Error("目录分页位置无效");
+    const next = await read(cursor);
+    if (next.listingKey !== page.listingKey) throw new DOMException("目录显示条件已变化", "AbortError");
+    page = { ...next, nodes: appendLocalFileNodes(page.nodes, next.nodes) };
+    offset = cursor;
+  }
+  return page;
+}
+
 export const DEFAULT_LOCAL_FILE_LIST: LocalFileListOptions = { sort: "name", showHidden: true, query: "" };
 const KEY = "nr:local-files-tree-preferences";
 export function readLocalFileTreePreferences(): Omit<LocalFileListOptions, "query"> {

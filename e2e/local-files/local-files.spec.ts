@@ -40,6 +40,9 @@ test("本地文件树长名称和深层路径可横向滚动，宽窄布局均�
     await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 30);
     await page.mouse.wheel(10000, 0);
     await expect.poll(() => tree.evaluate(element => element.scrollLeft)).toBeGreaterThan(100);
+    // A single wheel event can be capped by the engine. Verify reachability
+    // separately at the measured end of the scroll surface.
+    await tree.evaluate(element => { element.scrollLeft = element.scrollWidth; });
     // The name's actual text tail, rather than an ellipsis, reaches the viewport.
     await expect.poll(() => file.locator(".local-file-name").evaluate(element => {
       const range = document.createRange();
@@ -48,8 +51,10 @@ test("本地文件树长名称和深层路径可横向滚动，宽窄布局均�
       const viewport = element.closest(".local-files-tree")!.getBoundingClientRect();
       return edge >= viewport.left && edge <= viewport.right;
     })).toBe(true);
+    const end = await tree.evaluate(element => element.scrollLeft);
     await page.mouse.wheel(-10000, 0);
-    await expect.poll(() => tree.evaluate(element => element.scrollLeft)).toBe(0);
+    await expect.poll(() => tree.evaluate(element => element.scrollLeft)).toBeLessThan(end);
+    await tree.evaluate(element => { element.scrollLeft = 0; });
   };
   await pan();
   await page.setViewportSize({ width: 390, height: 844 });

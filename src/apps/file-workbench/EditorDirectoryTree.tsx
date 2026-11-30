@@ -17,7 +17,7 @@ import { browserLocation, emptyBrowserPane, moveBrowserHistory, navigateBrowserP
 import type { BrowserSettingsStore, BrowserWorkspaceHost } from "../../lib/local-files/browser-workspace-contract";
 import { localFileLinkLabel, type FileNode, type FileRoot } from "../../lib/local-files/file-model";
 import { localFileService } from "../../lib/local-files/service";
-import { appendLocalFileNodes, localFileListKey, visibleLocalFileDirectories, type ListedFilePage, type LocalFileListOptions } from "../../lib/local-files/tree";
+import { appendLocalFileNodes, extendLocalFilePage, localFileListKey, visibleLocalFileDirectories, type ListedFilePage, type LocalFileListOptions } from "../../lib/local-files/tree";
 import { EditorTreeDirectoryPath } from "./EditorTreeDirectoryPath";
 import { EditorTreeMoveDialog } from "./EditorTreeMoveDialog";
 import { InlineFileRename } from "../../components/InlineFileRename";
@@ -148,7 +148,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     : !browsed || browsedKey === parentKey ? directoryPath : undefined;
   const directoryTitle = directory && (absoluteDirectoryPath ?? [roots.find(root => root.id === directory.rootId)?.name, directory.node].filter(Boolean).join("/"));
   const extraDirectory = browsedKey && pages[browsedKey]?.listingKey === listingKey ? browsedKey : undefined;
-  const { readPage, reload } = useLocalFileTree({ active, ready, roots, expanded: directoryMode ? noExpandedDirectories : expanded, pages, options, busy: opening, extraDirectory, setPages, onError: setError });
+  const { readPage, reload } = useLocalFileTree({ directory: localFileService, active, ready, roots, expanded: directoryMode ? noExpandedDirectories : expanded, pages, options, busy: opening, extraDirectory, setPages, onError: setError });
   const readTreePage = useCallback((rootId: string, node: string, offset = 0) => {
     const key = `${listingKey}\0${directoryKey(rootId, node)}\0${offset}`;
     const existing = pendingReads.get(key);
@@ -249,16 +249,13 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     pending.add(token);
     const colon = key.indexOf(":");
     const rootId = key.slice(0, colon), node = key.slice(colon + 1);
-    const read = async () => {
-      let page = await readTreePage(rootId, node, offset);
-      const count = offset || filter || !restoreExtent ? 0 : extents.get(key) ?? 0;
-      while (page.next !== null && page.nodes.length < count) {
-        const next = await readTreePage(rootId, node, page.next);
-        page = { ...next, nodes: appendLocalFileNodes(page.nodes, next.nodes) };
-      }
-      return page;
+    const restorePageExtent = async () => {
+      const page = await readTreePage(rootId, node, offset);
+      if (offset || filter || !restoreExtent) return page;
+      const count = extents.get(key) ?? 0;
+      return extendLocalFilePage(page, cursor => readTreePage(rootId, node, cursor), current => current.nodes.length < count);
     };
-    void read().then(page => {
+    void restorePageExtent().then(page => {
       setPages(previous => {
         const before = previous[key];
         if (offset === 0 && before?.listingKey === page.listingKey && before.nodes.length >= page.nodes.length) return previous;
@@ -330,11 +327,10 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
             if (remaining-- <= 0) break;
             page = await readTreePage(rootId, directory);
           }
-          while (live && !contains(page) && page.next !== null && remaining > 0) {
+          page = await extendLocalFilePage(page, offset => {
             remaining--;
-            const next = await readTreePage(rootId, directory, page.next);
-            page = { ...next, nodes: appendLocalFileNodes(page.nodes, next.nodes) };
-          }
+            return readTreePage(rootId, directory, offset);
+          }, current => live && remaining > 0 && !contains(current));
           if (!live) return;
           loaded[key] = page;
           if (!contains(page)) {

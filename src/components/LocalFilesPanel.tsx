@@ -32,7 +32,7 @@ import { NotesContextMenu, type NotesMenuTarget } from "./NotesContextMenu";
 import { BlockActionMenu } from "./BlockActionMenu";
 import { createPortal } from "react-dom";
 import { useLocalFileTree } from "../hooks/useLocalFileTree";
-import { appendLocalFileNodes, localFileListKey, localFileTreeNodes, readLocalFileTreePreferences, saveLocalFileTreePreferences, type ListedFilePage } from "../lib/local-files/tree";
+import { appendLocalFileNodes, extendLocalFilePage, localFileListKey, localFileTreeNodes, readLocalFileTreePreferences, saveLocalFileTreePreferences, type ListedFilePage } from "../lib/local-files/tree";
 import "../styles/local-files.css";
 
 const NAVIGATION_KEY = "nr:local-files-navigation";
@@ -251,7 +251,7 @@ export function LocalFilesPanel({ active, onBack, onCloseFiles }: {
   const filterInput = useRef<HTMLInputElement>(null);
   const listOptions = useMemo(() => ({ ...preferences, query: appliedQuery, includeLinks: true }), [preferences, appliedQuery]);
   const listingKey = localFileListKey(listOptions);
-  const { readPage, reload: reloadTree } = useLocalFileTree({ active, ready: rootsReady, roots, expanded, pages, options: listOptions, busy: busy.size > 0, setPages, onError: setError });
+  const { readPage, reload: reloadTree } = useLocalFileTree({ directory: localFileService, active, ready: rootsReady, roots, expanded, pages, options: listOptions, busy: busy.size > 0, setPages, onError: setError });
   const browserMutationReload = useRef(reloadTree);
   browserMutationReload.current = reloadTree;
   useEffect(() => {
@@ -319,11 +319,10 @@ export function LocalFilesPanel({ active, onBack, onCloseFiles }: {
       try {
         for (let index = 0; index < directories.length; index++) {
           const node = directories[index]!, target = parts.slice(0, index + 1).join("/");
-          let page = await readPage(rootId, node);
-          while (!page.nodes.some(child => child.id === target) && page.next !== null) {
-            const next = await readPage(rootId, node, page.next);
-            page = { ...next, nodes: appendLocalFileNodes(page.nodes, next.nodes) };
-          }
+          const page = await extendLocalFilePage(
+            await readPage(rootId, node), offset => readPage(rootId, node, offset),
+            current => !cancelled && !current.nodes.some(child => child.id === target),
+          );
           if (cancelled) return;
           if (!page.nodes.some(child => child.id === target)) {
             // Windows hidden attributes cannot be inferred from the path name.
