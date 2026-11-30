@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 function Thumbnail({
   doc,
@@ -20,7 +20,7 @@ function Thumbnail({
     const element = root.current!;
     const observer = new IntersectionObserver(
       (entries) => setVisible(entries.some((entry) => entry.isIntersecting)),
-      { root: element.closest(".reader-pdf-thumbnails"), rootMargin: "100px" },
+      { root: element.closest(".file-browser-reader-panel-body"), rootMargin: "100px" },
     );
     observer.observe(element);
     return () => observer.disconnect();
@@ -82,14 +82,33 @@ export function FileBrowserPdfThumbnails({
   labels: readonly string[];
   onJump: (page: number) => void;
 }) {
-  const [start, setStart] = useState(Math.floor((current - 1) / 50) * 50);
+  const currentStart = Math.floor((current - 1) / 50) * 50;
+  const [browse, setBrowse] = useState({ current, start: currentStart });
+  const start = browse.current === current ? browse.start : currentStart;
+  const grid = useRef<HTMLDivElement>(null);
+  const pages = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const viewport = grid.current?.closest<HTMLElement>(".file-browser-reader-panel-body");
+    const selected = grid.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!viewport) return;
+    if (!selected) {
+      viewport.scrollTop = 0;
+      return;
+    }
+    const button = selected.getBoundingClientRect();
+    const bounds = viewport.getBoundingClientRect();
+    const top = bounds.top + (pages.current?.offsetHeight ?? 0);
+    if (button.top < top) viewport.scrollTop += button.top - top;
+    else if (button.bottom > bounds.bottom) viewport.scrollTop += button.bottom - bounds.bottom;
+  }, [current, start]);
+  const selectRange = (delta: number) => setBrowse({ current, start: start + delta });
   return (
     <div>
-      <div className="reader-thumbnail-pages">
+      <div className="reader-thumbnail-pages" ref={pages}>
         <button
           type="button"
           disabled={start === 0}
-          onClick={() => setStart((value) => Math.max(0, value - 50))}
+          onClick={() => selectRange(-50)}
         >
           前50页
         </button>
@@ -99,12 +118,12 @@ export function FileBrowserPdfThumbnails({
         <button
           type="button"
           disabled={start + 50 >= doc.numPages}
-          onClick={() => setStart((value) => value + 50)}
+          onClick={() => selectRange(50)}
         >
           后50页
         </button>
       </div>
-      <div className="reader-pdf-thumbnails" aria-label="PDF 页缩略图">
+      <div className="reader-pdf-thumbnails" ref={grid} aria-label="PDF 页缩略图">
         {Array.from({ length: Math.min(50, doc.numPages - start) }, (_, i) => (
           <Thumbnail
             key={start + i}

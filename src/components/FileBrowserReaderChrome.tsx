@@ -1,5 +1,7 @@
 import {
   Fragment,
+  useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -7,6 +9,8 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { useDialogFocus } from "../hooks/useDialogFocus";
+import { useMobileViewport } from "../hooks/useEdgeDrawer";
 import { useDocumentDockPlacement } from "../hooks/useDocumentDockPlacement";
 import type { DockPlacement } from "../hooks/useDocumentDockDrag";
 import {
@@ -53,10 +57,10 @@ const panels = [
 export function usePreviewReaderPanels() {
   const [panel, setPanel] = useState<PreviewReaderPanel | null>(null);
   const live = useRef(panel);
-  const change = (value: PreviewReaderPanel | null) => {
+  const change = useCallback((value: PreviewReaderPanel | null) => {
     live.current = value;
     setPanel(value);
-  };
+  }, []);
   return { panel, live, change };
 }
 
@@ -153,7 +157,7 @@ export function FileBrowserReaderChrome({
   history: ReactNode;
   outline?: (close: () => void, visible: boolean) => ReactNode;
   outlineActions?: ReactNode;
-  bookmarks: ReactNode;
+  bookmarks: (onNavigate: () => void) => ReactNode;
   search: ReactNode;
   settings: ReactNode;
   dockSettings?: BrowserSettingsStore;
@@ -162,8 +166,14 @@ export function FileBrowserReaderChrome({
 }) {
   const id = useId();
   const bar = useRef<HTMLElement>(null);
+  const readerContent = useRef<HTMLDivElement>(null);
   const activePanel = useRef<HTMLDivElement>(null);
+  const drawerTrigger = useRef<HTMLButtonElement | null>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const mobile = useMobileViewport();
+  const [hoverPanel, setHoverPanel] = useState<"outline" | "bookmark" | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout>>();
+  const cancelHoverTimer = useCallback(() => clearTimeout(hoverTimer.current), []);
   const [layout, setLayout] = useState(() =>
     readReaderPanelLayout(dockSettings),
   );
@@ -189,7 +199,7 @@ export function FileBrowserReaderChrome({
       columns * MIN_READER_PANEL_WIDTH
     );
   };
-  const canPin = Boolean(dockSettings && !focusMode && !hidden && fits(layout));
+  const canPin = Boolean(dockSettings && !mobile && !focusMode && !hidden && fits(layout));
   const groups = canPin ? visibleDockGroups(layout, panelAvailable) : [];
   const sides = dockSides.filter((side) =>
     groups.some((group) => sideOf(group) === side),
@@ -207,6 +217,12 @@ export function FileBrowserReaderChrome({
     layout.groups.some((group) => group.panels.includes(key));
   const isShown = (key: PreviewReaderPanel) =>
     groups.some((group) => group.active === key);
+  const displayPanel = panel ?? (!mobile && hoverPanel && !isPinned(hoverPanel) ? hoverPanel : null);
+  const drawerOpen = Boolean(mobile && panel && !hidden);
+  const endHover = useCallback(() => {
+    cancelHoverTimer();
+    setHoverPanel(null);
+  }, [cancelHoverTimer]);
   const changeDock = (
     change: (
       current: DocumentDockLayout | undefined,
@@ -314,11 +330,15 @@ export function FileBrowserReaderChrome({
     return () => observer.disconnect();
   }, [dockSettings]);
   const floatingBecamePinned = Boolean(panel && isPinned(panel));
+  useEffect(() => {
+    endHover();
+    return cancelHoverTimer;
+  }, [cancelHoverTimer, endHover, hidden, mobile, panel]);
   useLayoutEffect(() => {
     if (floatingBecamePinned) onPanel(null);
   }, [floatingBecamePinned, onPanel]);
   useLayoutEffect(() => {
-    if (panel && !hidden && !floatingBecamePinned) {
+    if (panel && !mobile && !hidden && !floatingBecamePinned) {
       const surface = activePanel.current;
       const target =
         surface?.querySelector<HTMLElement>(
@@ -326,28 +346,62 @@ export function FileBrowserReaderChrome({
         ) ?? surface;
       target?.focus({ preventScroll: true });
     }
-  }, [panel, hidden, floatingBecamePinned]);
+  }, [panel, mobile, hidden, floatingBecamePinned]);
+  useLayoutEffect(() => {
+    readerContent.current?.toggleAttribute("inert", drawerOpen);
+    bar.current?.toggleAttribute("inert", drawerOpen);
+  }, [drawerOpen]);
+  useDialogFocus(activePanel, drawerOpen, activePanel, drawerTrigger, true);
+  useEffect(() => {
+    if (hidden || mobile || !isPinnedReaderPanel(displayPanel)) return;
+    const document = stage.current?.ownerDocument;
+    if (!document) return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (!(event.target instanceof Node) || bar.current?.contains(event.target) ||
+        activePanel.current?.contains(event.target)) return;
+      endHover();
+      if (panel) onPanel(null);
+    };
+    const dismissHover = (event: KeyboardEvent) => {
+      if (panel || event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.querySelector("[role=dialog][aria-modal=true], dialog[open]")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      endHover();
+    };
+    document.addEventListener("pointerdown", dismissOutside, true);
+    document.addEventListener("keydown", dismissHover, true);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside, true);
+      document.removeEventListener("keydown", dismissHover, true);
+    };
+  }, [displayPanel, endHover, hidden, mobile, onPanel, panel]);
   const focusToggle = (key: PreviewReaderPanel | null) => {
     bar.current
       ?.querySelector<HTMLElement>(`[data-preview-panel-toggle="${key}"]`)
       ?.focus({ preventScroll: true });
   };
   const close = () => {
+    endHover();
     onPanel(null);
-    focusToggle(panel);
+    focusToggle(displayPanel);
   };
   const outlinePinned = isPinned("outline");
   const contents = {
     outline: outline?.(
       outlinePinned ? () => {} : close,
-      !hidden && (outlinePinned ? isShown("outline") : panel === "outline"),
+      !hidden && (outlinePinned ? isShown("outline") : displayPanel === "outline"),
     ),
-    bookmark: bookmarks,
+    bookmark: bookmarks(isPinned("bookmark") ? () => {} : close),
     search,
     settings,
   };
   const available = (key: PreviewReaderPanel) =>
     Boolean(key === "outline" ? outline : contents[key]);
+  const leaveHover = () => {
+    cancelHoverTimer();
+    if (!panel) hoverTimer.current = setTimeout(() => setHoverPanel(null), 220);
+  };
   const toggleButton = ({ key, label, icon }: (typeof panels)[number]) => {
     const pinned = isPinned(key);
     return (
@@ -357,7 +411,7 @@ export function FileBrowserReaderChrome({
         className="btn-icon"
         aria-label={`${format} ${label}`}
         title={label}
-        aria-expanded={pinned ? isShown(key) : panel === key}
+        aria-expanded={pinned ? isShown(key) : displayPanel === key}
         aria-controls={
           available(key) &&
           (!pinned ||
@@ -367,10 +421,22 @@ export function FileBrowserReaderChrome({
         }
         data-preview-panel-toggle={key}
         disabled={!available(key)}
+        onPointerEnter={(event) => {
+          cancelHoverTimer();
+          if (mobile || hidden || panel || pinned || event.pointerType !== "mouse" ||
+              !isPinnedReaderPanel(key) || !available(key)) {
+            if (hoverPanel) leaveHover();
+            return;
+          }
+          hoverTimer.current = setTimeout(() => setHoverPanel(key), 180);
+        }}
+        onPointerLeave={leaveHover}
         onPointerDown={(event) => {
           if (isPinnedReaderPanel(key)) begin(key, event.nativeEvent);
         }}
-        onClick={() => {
+        onClick={(event) => {
+          if (mobile) drawerTrigger.current = event.currentTarget;
+          endHover();
           if (pinned && isPinnedReaderPanel(key)) showPanel(key, isShown(key));
           else onPanel(panel === key ? null : key);
         }}
@@ -386,21 +452,25 @@ export function FileBrowserReaderChrome({
     <div
       key={key}
       id={`${id}-${key}`}
-      ref={!pinned && panel === key ? activePanel : undefined}
-      hidden={!pinned && (hidden || panel !== key)}
+      ref={!pinned && displayPanel === key ? activePanel : undefined}
+      hidden={!pinned && (hidden || displayPanel !== key)}
       className="file-browser-reader-panel"
       data-pinned={pinned || undefined}
       data-reader-panel={key}
+      data-hover-preview={!pinned && !panel && displayPanel === key || undefined}
       data-panel={isPinnedReaderPanel(key) ? key : undefined}
       tabIndex={-1}
-      role="region"
+      role={drawerOpen && panel === key ? "dialog" : "region"}
+      aria-modal={drawerOpen && panel === key || undefined}
       aria-label={`${format} ${label}面板`}
+      onPointerEnter={() => { if (!pinned && displayPanel === key) cancelHoverTimer(); }}
+      onPointerLeave={() => { if (!pinned) leaveHover(); }}
     >
       <div
         className="file-browser-reader-panel-heading"
         data-dock-header={isPinnedReaderPanel(key) || undefined}
       >
-        {isPinnedReaderPanel(key) ? (
+        {isPinnedReaderPanel(key) && !mobile ? (
           <button
             type="button"
             className="file-browser-reader-panel-title"
@@ -442,7 +512,7 @@ export function FileBrowserReaderChrome({
             <ToolbarIcon name="pin" />
           </button>
         )}
-        {!isPinnedReaderPanel(key) && (
+        {(!isPinnedReaderPanel(key) || mobile) && (
           <button
             type="button"
             className="btn-icon"
@@ -454,7 +524,7 @@ export function FileBrowserReaderChrome({
           </button>
         )}
       </div>
-      {contents[key]}
+      <div className="file-browser-reader-panel-body">{contents[key]}</div>
     </div>
   );
   const dockPanels = Object.fromEntries(
@@ -514,6 +584,7 @@ export function FileBrowserReaderChrome({
         className="file-browser-reader-stage"
         data-dockable={Boolean(dockSettings) || undefined}
         data-dock-enabled={canPin || undefined}
+        data-reader-mobile={mobile || undefined}
         style={
           {
             "--reader-dock-left": `${widths.left}px`,
@@ -524,7 +595,7 @@ export function FileBrowserReaderChrome({
           } as CSSProperties
         }
       >
-        <div className="file-browser-reader-content">{children}</div>
+        <div className="file-browser-reader-content" ref={readerContent}>{children}</div>
         {target && <DocumentDockDropPreview target={target} />}
         {placementMenu && (
           <NotesContextMenu label="移动面板" {...placementMenu} />
@@ -593,6 +664,7 @@ export function FileBrowserReaderChrome({
           />
         )}
         <div className="file-browser-reader-panels" {...bindColumn}>
+          {drawerOpen && <div className="file-browser-reader-drawer-backdrop" aria-hidden="true" onClick={close} />}
           {panels
             .filter(({ key }) => available(key) && !isPinned(key))
             .map((item) => renderPanel(item, false))}

@@ -666,14 +666,21 @@ test("原始字节比较支持二进制，默认与正文模式分开，超预�
   await expect(page.getByRole("dialog").filter({ hasText: "a.txt" })).toBeVisible();
  });
 
-test("Nine Rings 双栏复用 EPUB 预览且手机及经典风格不超出可视区", async ({ page }) => {
-  const { createEpubFixture } = await import("../helpers/reader-fixtures");
+test("Nine Rings 双栏共用 EPUB 抽屉和 PDF 连续预览，适应窄屏和不同风格", async ({ page }) => {
+  const { createEpubFixture, createPdfFixture } = await import("../helpers/reader-fixtures");
   const { browser, left } = await fixture(page);
-  const root = await page.evaluate(async bytes => {
+  const root = await page.evaluate(async sources => {
     const { localFileService } = await import("/src/lib/local-files/service.ts");
-    const file = new File([new Uint8Array(bytes)], "book.epub"); Object.defineProperty(file, "webkitRelativePath", { value: "Books/book.epub" });
-    return localFileService.addFiles([file])!;
-  }, Array.from(createEpubFixture()));
+    const files = sources.map(({ name, bytes }) => {
+      const file = new File([new Uint8Array(bytes)], name);
+      Object.defineProperty(file, "webkitRelativePath", { value: `Books/${name}` });
+      return file;
+    });
+    return localFileService.addFiles(files)!;
+  }, [
+    { name: "book.epub", bytes: Array.from(createEpubFixture()) },
+    { name: "book.pdf", bytes: Array.from(createPdfFixture()) },
+  ]);
   await left.getByRole("button", { name: "刷新目录", exact: true }).click();
   await left.getByRole("combobox", { name: "选择授权目录" }).selectOption(root.id);
   await left.getByRole("option", { name: /^book.epub/ }).click();
@@ -681,7 +688,11 @@ test("Nine Rings 双栏复用 EPUB 预览且手机及经典风格不超出可视
   const preview = browser.getByRole("region", { name: "快速预览", exact: true });
   const frame = preview.frameLocator('iframe[title="EPUB 内容"]');
   await expect(frame.getByRole("heading", { name: "第一章", exact: true })).toBeVisible();
-  await preview.getByRole("combobox", { name: "EPUB 目录", exact: true }).selectOption("1");
+  const outline = preview.getByRole("button", { name: "EPUB 目录", exact: true });
+  await outline.hover();
+  const popup = preview.getByRole("region", { name: "EPUB 目录面板" });
+  await expect(popup).toHaveAttribute("data-hover-preview", "true");
+  await popup.getByRole("button", { name: "继续阅读", exact: true }).click();
   await expect(frame.getByRole("heading", { name: "第二章", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   for (const style of ["classic", "calm"]) {
@@ -689,6 +700,20 @@ test("Nine Rings 双栏复用 EPUB 预览且手机及经典风格不超出可视
     expect(await preview.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     expect((await preview.locator("iframe").boundingBox())!.height).toBeGreaterThan(100);
   }
+  await outline.click();
+  const drawer = preview.getByRole("dialog", { name: "EPUB 目录面板" });
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole("button", { name: "开始阅读", exact: true }).click();
+  await expect(drawer).toBeHidden();
+  await expect(frame.getByRole("heading", { name: "第一章", exact: true })).toBeVisible();
   await preview.getByRole("button", { name: "关闭快速预览", exact: true }).click();
   await expect(left).toBeVisible();
+  await left.getByRole("option", { name: /^book.pdf/ }).click();
+  await browser.getByRole("button", { name: "快速预览", exact: true }).click();
+  const mode = preview.getByRole("button", { name: "PDF 连续滚动", exact: true });
+  await expect(mode).toHaveAttribute("aria-pressed", "true");
+  await expect(preview.locator('.page[data-page-number="1"] canvas')).toBeVisible();
+  await mode.click();
+  await expect(mode).toHaveAttribute("aria-pressed", "false");
+  await expect(preview.getByLabel("PDF 内容", { exact: true }).locator("canvas")).toBeVisible();
 });

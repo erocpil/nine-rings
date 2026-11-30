@@ -102,7 +102,7 @@ function destinationOffset(view: PageViewport, destination: unknown[]) {
   };
 }
 
-/** Read-only, one-page-at-a-time projection; never imports the document library. */
+/** Read-only preview that supports continuous and single-page reading. */
 export function FileBrowserPreviewPdf({
   blob,
   header,
@@ -203,24 +203,27 @@ export function FileBrowserPreviewPdf({
         ready.current = true;
       } else setPage(point.page);
     },
+    true,
   );
   const persist = () => {
     if (!fingerprint.current) return;
     const value = live.current;
+    const point = continuousHandle.current?.location();
     try {
       saveReaderPreviewState(value.settings, value.identity, {
         fingerprint: fingerprint.current,
-        page: continuousHandle.current?.location().page ?? value.page,
+        page: point?.page ?? value.page,
         zoom: value.zoom,
         top:
-          continuousHandle.current?.location().top ??
+          point?.top ??
           (ready.current && viewport.current
             ? viewport.current.scrollTop
             : (restore.current?.top ?? lastScroll.current.top)),
         left:
-          ready.current && viewport.current
+          point?.left ??
+          (ready.current && viewport.current
             ? viewport.current.scrollLeft
-            : (restore.current?.left ?? lastScroll.current.left),
+            : (restore.current?.left ?? lastScroll.current.left)),
         font: 100,
         ...(reading.extras.continuous ? { continuous: true } : {}),
       });
@@ -616,11 +619,10 @@ export function FileBrowserPreviewPdf({
           items: content.items.flatMap(item => "str" in item && item.str ? [item.str] : []),
         };
         setTextRevision((value) => value + 1);
-        setBusy(false);
-        const saved = restore.current;
-        restore.current = null;
         requestAnimationFrame(() => {
           if (!live || !viewport.current) return;
+          const saved = restore.current;
+          restore.current = null;
           const destination = pendingDestination.current;
           const anchor = resizeAnchor.current;
           resizeAnchor.current = null;
@@ -640,6 +642,7 @@ export function FileBrowserPreviewPdf({
             top: viewport.current.scrollTop,
           };
           ready.current = true;
+          setBusy(false);
         });
       }
     })().catch((cause) => {
@@ -973,6 +976,32 @@ export function FileBrowserPreviewPdf({
             >
               <ToolbarIcon name="expand" />
             </button>
+            <button
+              type="button"
+              className="btn-icon file-browser-pdf-mode"
+              disabled={!doc || busy}
+              aria-label="PDF 连续滚动"
+              title={
+                reading.extras.continuous
+                  ? "连续竖向滚动 · 切换到逐页浏览"
+                  : "逐页浏览 · 切换到连续竖向滚动"
+              }
+              aria-pressed={reading.extras.continuous}
+              onClick={() => {
+                const point = continuousHandle.current?.location() ?? {
+                  page,
+                  top: viewport.current?.scrollTop ?? 0,
+                  left: viewport.current?.scrollLeft ?? 0,
+                };
+                restore.current = { top: Math.max(0, point.top), left: point.left };
+                ready.current = false;
+                setBusy(true);
+                setPage(point.page);
+                reading.update({ continuous: !reading.extras.continuous });
+              }}
+            >
+              <ToolbarIcon name="sortSource" />
+            </button>
           </>
         }
         settings={
@@ -1022,21 +1051,6 @@ export function FileBrowserPreviewPdf({
                 }}
               >
                 <ToolbarIcon name="lock" />
-              </button>
-              <button
-                type="button"
-                className="btn-icon"
-                disabled={!doc}
-                aria-label="PDF 连续滚动"
-                title="PDF 连续滚动"
-                aria-pressed={reading.extras.continuous}
-                onClick={() => {
-                  persist();
-                  restore.current = { top: 0, left: 0 };
-                  reading.update({ continuous: !reading.extras.continuous });
-                }}
-              >
-                <ToolbarIcon name="sortSource" />
               </button>
             </div>
           </>
@@ -1159,6 +1173,7 @@ export function FileBrowserPreviewPdf({
               rotation={reading.extras.rotation}
               fitPage={reading.extras.fitPage}
               lockedWidthRatio={reading.extras.lockedWidthRatio}
+              initialLeft={restore.current?.left ?? 0}
               initialTop={restore.current?.top ?? 0}
               onPage={setPage}
               onReady={(value) => {
@@ -1176,8 +1191,8 @@ export function FileBrowserPreviewPdf({
                     value.jumpDestination(destination.page, destination.value);
                   pendingDestination.current = null;
                   restore.current = null;
+                  setBusy(false);
                 }
-                setBusy(false);
                 ready.current = Boolean(value);
               }}
               onTextReady={() => setTextRevision((value) => value + 1)}

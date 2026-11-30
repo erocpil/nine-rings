@@ -3,6 +3,24 @@ import {
   readReaderExtras,
   saveReaderExtras,
 } from "../../src/lib/local-files/reader-extras";
+it("uses the format default until the file has a saved reading mode", () => {
+  const store = {
+    getItem: () =>
+      JSON.stringify({
+        single: { fingerprint: "h", continuous: false },
+        scroll: { fingerprint: "h", continuous: true },
+        legacy: { fingerprint: "h", rotation: 90 },
+      }),
+    setItem: () => {},
+  };
+  expect(readReaderExtras(store, "new", "h", true).continuous).toBe(true);
+  expect(readReaderExtras(store, "legacy", "h", true).continuous).toBe(true);
+  expect(readReaderExtras(store, "single", "h", true).continuous).toBe(false);
+  expect(readReaderExtras(store, "single", "changed", true).continuous).toBe(
+    true,
+  );
+  expect(readReaderExtras(store, "scroll", "h").continuous).toBe(true);
+});
 it("preserves file-specific bookmarks, chapter positions and reading preferences with fingerprint invalidation", () => {
   const values = new Map<string, string>();
   const store = {

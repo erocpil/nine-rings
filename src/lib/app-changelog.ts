@@ -1,6 +1,15 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-11-30",
+    title: "File Workbench 阅读导航",
+    changes: [
+      "PDF 默认连续竖向浏览，顶部工具栏可切换逐页浏览，并记住每份文档的选择。",
+      "桌面 PDF／EPUB 可悬停查看目录和书签，触屏窄屏通过点击打开底部抽屉。",
+      "PDF 缩略图默认竖排，固定侧栏拉宽后可显示两列或三列。",
+    ],
+  },
+  {
     date: "2026-11-26",
     title: "Editor 交互改进",
     changes: [

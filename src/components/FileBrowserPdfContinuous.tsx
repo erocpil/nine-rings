@@ -26,6 +26,7 @@ export function FileBrowserPdfContinuous({
   rotation,
   fitPage,
   lockedWidthRatio,
+  initialLeft,
   initialTop,
   onPage,
   onReady,
@@ -39,6 +40,7 @@ export function FileBrowserPdfContinuous({
   rotation: number;
   fitPage: boolean;
   lockedWidthRatio: number | null;
+  initialLeft: number;
   initialTop: number;
   onPage: (page: number) => void;
   onReady: (value: ContinuousPdfHandle | null) => void;
@@ -54,6 +56,7 @@ export function FileBrowserPdfContinuous({
     rotation,
     fitPage,
     lockedWidthRatio,
+    initialLeft,
     initialTop,
     onPage,
     onReady,
@@ -67,6 +70,7 @@ export function FileBrowserPdfContinuous({
     rotation,
     fitPage,
     lockedWidthRatio,
+    initialLeft,
     initialTop,
     onPage,
     onReady,
@@ -200,6 +204,7 @@ export function FileBrowserPdfContinuous({
           : "page-width";
       handle.jump(value.page, value.initialTop);
       applyScale();
+      root.scrollLeft = value.initialLeft;
       live.current.onReady(handle);
     });
     bus.on("pagechanging", ({ pageNumber }: { pageNumber: number }) => {

@@ -282,11 +282,18 @@
 .reader-pdf-continuous {position:relative;flex:1;min-height:0;}
 .reader-pdf-continuous-scroll {position:absolute;inset:0;overflow:auto;background:var(--bg-secondary);scrollbar-width:thin;}
 .reader-pdf-continuous-scroll .pdfViewer {--scale-factor:1;}
-.reader-pdf-thumbnails {display:flex;gap:8px;overflow:auto;height:145px;padding:4px 8px;scrollbar-width:thin;}
-.reader-pdf-thumbnails button {flex-shrink:0;width:108px;display:flex;flex-direction:column;align-items:center;border:1px solid transparent;background:var(--bg-secondary);color:var(--text);}
+.reader-pdf-thumbnails {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:4px 8px;}
+.reader-pdf-thumbnails button {min-width:0;width:100%;display:flex;flex-direction:column;align-items:center;border:1px solid transparent;background:var(--bg-secondary);color:var(--text);}
 .reader-pdf-thumbnails button[aria-current="page"] {border-color:var(--accent);background:var(--active-bg);}
 .reader-pdf-thumbnails button>span {height:120px;display:flex;align-items:center;justify-content:center;}
-.reader-thumbnail-pages {display:flex;gap:8px;justify-content:center;font-size:11px;}
+.reader-thumbnail-pages {position:sticky;inset-block-start:0;z-index:1;display:flex;gap:8px;justify-content:center;align-items:center;padding:4px 0;background:var(--surface,var(--bg));font-size:11px;}
+.file-browser-reader-panel[data-pinned] .file-browser-reader-panel-body {container: reader-side-panel / inline-size;}
+@container reader-side-panel (min-width: 280px) {
+  .reader-pdf-thumbnails {grid-template-columns:repeat(2,minmax(0,1fr));}
+}
+@container reader-side-panel (min-width: 420px) {
+  .reader-pdf-thumbnails {grid-template-columns:repeat(3,minmax(0,1fr));}
+}
 .reader-pdf-internal-link {position:absolute;z-index:4;border:1px solid transparent;}
 .reader-pdf-internal-link:hover {border-color:var(--accent);}
 .file-browser-epub-preview {position:relative;}
@@ -470,18 +477,21 @@
 .file-browser-reader-panel:not([hidden]) {
   position: absolute; inset-block-start: 0; inset-inline-end: 0; z-index: 32;
   width: min(360px, 100%); max-height: min(54dvh, 420px);
-  overflow: auto; overscroll-behavior: contain; box-sizing: border-box;
+  display: flex; flex-direction: column;
+  overflow: hidden; box-sizing: border-box;
   padding: 0 8px 8px; background: var(--surface, var(--bg)); color: var(--text);
   border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px #0003;
 }
 [data-preview-panel-side="left"] .file-browser-reader-panel,
 .file-browser-reader-stage[data-dockable] :is([data-reader-panel="outline"], [data-reader-panel="bookmark"]) { inset-inline: 0 auto; }
+.file-browser-reader-stage .file-browser-reader-panel[data-hover-preview] { inset-inline: auto 0; }
 .file-browser-reader-panel[data-pinned]:not([hidden]) {
   position: static; z-index: auto; height: 100%; min-height: 0; width: auto; max-height: none;
   border-radius: 0; box-shadow: none; scrollbar-width: thin;
 }
 .file-browser-reader-panel[data-reader-panel="search"] { width: min(500px, 100%); }
-.file-browser-reader-panel-heading { display: flex; align-items: center; gap: 4px; padding: 4px 0; border-bottom: 1px solid var(--border); }
+.file-browser-reader-panel-body { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.file-browser-reader-panel-heading { display: flex; flex: none; align-items: center; gap: 4px; padding: 4px 0; border-bottom: 1px solid var(--border); }
 .file-browser-reader-panel[data-pinned] .file-browser-reader-panel-heading { position: sticky; top: 0; z-index: 1; background: var(--surface, var(--bg)); }
 .file-browser-reader-panel-heading :is(strong, .file-browser-reader-panel-title) { margin-inline-end: auto; }
 .file-browser-reader-panel-title {
@@ -492,6 +502,12 @@
 .file-browser-reader-stage[data-dock-enabled] .file-browser-reader-panel-title { cursor: grab; }
 .file-browser-reader-panel-heading [aria-pressed="true"] { color: var(--accent); background: var(--active-bg); }
 .file-browser-reader-panel :is(.file-browser-reader-search,.reader-epub-preferences,.reader-pdf-options) { padding-inline: 0; }
+.file-browser-pdf-mode[aria-pressed="true"] { background: var(--active-bg); color: var(--accent); }
+.file-browser-reader-stage[data-reader-mobile] .file-browser-reader-panel:not([hidden]) {
+  inset: auto 0 0; width: 100%; max-height: min(80dvh, 100%);
+  border-radius: 12px 12px 0 0; padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+}
+.file-browser-reader-drawer-backdrop { position: absolute; inset: 0; z-index: 31; background: rgb(0 0 0 / 25%); }
 .file-browser-reader-outline-views { display: flex; align-items: center; gap: 4px; }
 .file-browser-reader-bookmarks { display: grid; gap: 6px; padding: 6px 0; }
 .file-browser-reader-bookmarks > .btn-icon { justify-self: start; }

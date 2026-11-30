@@ -2619,6 +2619,7 @@ test("扩展预览支持 PDF 翻页缩放和 Markdown 渲染原文切换", async
     await left.getByRole("option", { name: /^sample.pdf/ }).click();
     await page.getByRole("button", { name: "快速预览", exact: true }).click();
     const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    await selectPdfMode(preview, false);
     await expect(preview.locator(".textLayer")).toContainText("First PDF page");
     const resolution = await preview.locator("canvas").evaluate(element => ({ pixels: element.width, css: parseFloat(element.style.width), total: element.width * element.height }));
     expect(resolution.pixels / resolution.css).toBeGreaterThan(1.95);
@@ -6087,8 +6088,186 @@ test("源码解锁编辑后恢复焦点与原光标位置，点击正文即时�
 
 async function openPreviewReaderPanel(preview: Locator, format: "PDF" | "EPUB", panel: string) {
   const button = preview.getByRole("button", { name: `${format} ${panel}`, exact: true });
-  if (await button.getAttribute("aria-expanded") !== "true") await button.click();
+  if (await button.getAttribute("aria-expanded") !== "true" ||
+      await preview.locator("[data-hover-preview]").count()) await button.click();
 }
+
+async function selectPdfMode(preview: Locator, continuous: boolean) {
+  const toggle = preview.getByRole("button", { name: "PDF 连续滚动", exact: true });
+  await expect(toggle).toBeEnabled();
+  if (await toggle.getAttribute("aria-pressed") !== String(continuous)) await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", String(continuous));
+}
+
+test("PDF 默认连续竖向浏览，切换模式后保留页码和已保存选择", async ({ page }) => {
+  const { PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  for (let i = 0; i < 3; i++) pdf.addPage([400, 900]);
+  const folder = await mkdtemp(join(tmpdir(), "nr-pdf-default-scroll-"));
+  try {
+    await writeFile(join(folder, "continuous.pdf"), await pdf.save());
+    await page.goto("/file-workbench.html");
+    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
+    const file = page.getByRole("option", { name: /^continuous\.pdf/ }).first();
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    await file.dblclick();
+    const toggle = preview.getByRole("button", { name: "PDF 连续滚动", exact: true });
+    const number = preview.getByRole("spinbutton", { name: "PDF 页码" });
+    const scroller = preview.getByLabel("PDF 连续内容");
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(scroller.locator(".page").first().locator("canvas")).toBeVisible();
+    await scroller.evaluate(element => {
+      const first = element.querySelector(".page")!;
+      const second = first.nextElementSibling!;
+      element.scrollTop += second.getBoundingClientRect().top - element.getBoundingClientRect().top + 80;
+    });
+    await expect(number).toHaveValue("2");
+    await selectPdfMode(preview, false);
+    const single = preview.getByLabel("PDF 内容", { exact: true });
+    await expect(single.locator("canvas")).toBeVisible();
+    await expect(number).toHaveValue("2");
+    await expect.poll(() => single.evaluate(element => element.scrollTop)).toBeGreaterThan(30);
+    await preview.getByRole("button", { name: "返回文件浏览" }).click();
+    await file.dblclick();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(number).toHaveValue("2");
+    await expect.poll(() => single.evaluate(element => element.scrollTop)).toBeGreaterThan(30);
+    await selectPdfMode(preview, true);
+    await expect(scroller.locator('.page[data-page-number="2"] canvas')).toBeVisible();
+    await expect(number).toHaveValue("2");
+    await expect.poll(() => scroller.evaluate(element => {
+      const current = element.querySelector<HTMLElement>('.page[data-page-number="2"]')!;
+      return element.scrollTop - current.offsetTop;
+    })).toBeGreaterThan(30);
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
+test("PDF 导航可悬停预览，缩略图只在宽固定侧栏中增加列数", async ({ page }) => {
+  const { PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  for (let i = 0; i < 8; i++) pdf.addPage([400, 650]);
+  const folder = await mkdtemp(join(tmpdir(), "nr-pdf-thumbnail-grid-"));
+  try {
+    await writeFile(join(folder, "thumbnails.pdf"), await pdf.save());
+    await page.goto("/file-workbench.html");
+    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
+    const file = page.getByRole("option", { name: /^thumbnails\.pdf/ }).first();
+    await file.click();
+    await page.getByRole("button", { name: "快速预览", exact: true }).click();
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    const outline = preview.getByRole("button", { name: "PDF 目录", exact: true });
+    const bookmark = preview.getByRole("button", { name: "PDF 书签", exact: true });
+    const panel = preview.getByRole("region", { name: "PDF 目录面板" });
+    const thumbnails = panel.getByLabel("PDF 页缩略图");
+    const tiles = thumbnails.getByRole("button");
+    const columns = () => thumbnails.evaluate(element =>
+      getComputedStyle(element).gridTemplateColumns.split(/\s+/).length);
+    const pageInput = preview.getByRole("spinbutton", { name: "PDF 页码" });
+    await expect(outline).toBeEnabled();
+    await pageInput.focus();
+    await outline.hover();
+    await expect(panel).toHaveAttribute("data-hover-preview", "true");
+    await expect(pageInput).toBeFocused();
+    await expect(tiles).toHaveCount(8);
+    await tiles.first().hover();
+    await expect(tiles.first().locator("canvas")).toBeVisible();
+    await expect.poll(columns).toBe(1);
+    expect((await tiles.nth(1).boundingBox())!.y).toBeGreaterThan((await tiles.first().boundingBox())!.y);
+    const bounds = (await preview.boundingBox())!;
+    const panelBounds = (await panel.boundingBox())!;
+    expect(panelBounds.x).toBeGreaterThanOrEqual(bounds.x);
+    expect(panelBounds.x + panelBounds.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+    await page.mouse.move(1, 1);
+    await expect(panel).toBeHidden();
+    await bookmark.hover();
+    const bookmarkPanel = preview.getByRole("region", { name: "PDF 书签面板" });
+    await expect(bookmarkPanel).toHaveAttribute("data-hover-preview", "true");
+    await page.keyboard.press("Escape");
+    await expect(bookmarkPanel).toBeHidden();
+    await bookmark.click();
+    await page.mouse.move(1, 1);
+    await expect(bookmarkPanel.getByRole("button", { name: "添加阅读书签" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(bookmarkPanel).toBeHidden();
+
+    await preview.getByRole("button", { name: "关闭快速预览", exact: true }).click();
+    await file.dblclick();
+    await outline.click();
+    await panel.getByRole("button", { name: "固定 PDF 目录" }).click();
+    await expect(panel).toHaveAttribute("data-pinned", "true");
+    await expect.poll(columns).toBe(1);
+    const separator = preview.getByRole("separator", { name: "阅读侧栏宽度" });
+    const divider = (await separator.boundingBox())!;
+    const x = divider.x + divider.width / 2;
+    const y = divider.y + 30;
+    const resize = async (from: number, to: number) => {
+      await page.mouse.move(from, y);
+      await page.mouse.down();
+      await page.mouse.move(to, y, { steps: 8 });
+      await page.mouse.up();
+    };
+    await resize(x, x + 100);
+    await expect.poll(columns).toBe(2);
+    await resize(x + 100, x + 230);
+    await expect.poll(columns).toBe(3);
+    const boxes = await Promise.all([tiles.nth(0), tiles.nth(1), tiles.nth(2), tiles.nth(3)].map(tile => tile.boundingBox()));
+    expect(boxes.slice(0, 3).map(box => box!.y)).toEqual([boxes[0]!.y, boxes[0]!.y, boxes[0]!.y]);
+    expect(boxes[3]!.y).toBeGreaterThan(boxes[0]!.y);
+    await tiles.last().click();
+    await expect(pageInput).toHaveValue("8");
+    await expect(panel).toBeVisible();
+    await expect(tiles.last()).toHaveAttribute("aria-current", "page");
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
+test.describe("触屏阅读导航", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("PDF 和 EPUB 通过点击打开底部抽屉，跳转后恢复正文", async ({ page }) => {
+    const { strFromU8, strToU8, unzipSync, zipSync } = await import("fflate");
+    const { createPdfFixture, createEpubFixture } = await import("../helpers/reader-fixtures");
+    const files = unzipSync(createEpubFixture());
+    files["OEBPS/content.opf"] = strToU8(strFromU8(files["OEBPS/content.opf"]).replace(/<item id="nav"[^>]+\/>/, ""));
+    delete files["OEBPS/nav.xhtml"];
+    const folder = await mkdtemp(join(tmpdir(), "nr-reader-touch-drawer-"));
+    try {
+      await writeFile(join(folder, "touch.pdf"), createPdfFixture());
+      await writeFile(join(folder, "touch.epub"), zipSync(files));
+      await page.goto("/file-workbench.html");
+      await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
+      const preview = page.getByRole("region", { name: "快速预览", exact: true });
+      for (const format of ["PDF", "EPUB"]) {
+        const file = page.getByRole("option", { name: new RegExp(`^touch\\.${format.toLowerCase()}`) }).first();
+        await file.dblclick();
+        const button = preview.getByRole("button", { name: `${format} 目录`, exact: true });
+        const drawer = preview.getByRole("dialog", { name: `${format} 目录面板` });
+        await button.hover();
+        await expect(drawer).not.toBeVisible();
+        await button.tap();
+        await expect(drawer).toBeFocused();
+        await expect(drawer).toHaveAttribute("aria-modal", "true");
+        await expect(drawer.getByRole("button", { name: `固定 ${format} 目录` })).toHaveCount(0);
+        const stage = preview.locator(".file-browser-reader-stage");
+        const [drawerBox, stageBox] = await Promise.all([drawer.boundingBox(), stage.boundingBox()]);
+        expect(drawerBox!.width).toBe(stageBox!.width);
+        expect(drawerBox!.y + drawerBox!.height).toBe(stageBox!.y + stageBox!.height);
+        await expect(stage.locator(".file-browser-reader-content")).toHaveAttribute("inert", "");
+        const destination = format === "PDF" ? "跳转到 PDF 第 2 页" : "第 2 章";
+        await drawer.getByRole("button", { name: destination, exact: true }).tap();
+        await expect(drawer).toBeHidden();
+        await expect(button).toBeFocused();
+        await expect(preview.getByRole("spinbutton", { name: format === "PDF" ? "PDF 页码" : "EPUB 章号" })).toHaveValue("2");
+        const bookmark = preview.getByRole("button", { name: `${format} 书签`, exact: true });
+        await bookmark.tap();
+        const bookmarks = preview.getByRole("dialog", { name: `${format} 书签面板` });
+        await bookmarks.getByRole("button", { name: "添加阅读书签" }).tap();
+        await bookmarks.getByRole("button", { name: `关闭 ${format} 书签` }).tap();
+        await expect(bookmark).toBeFocused();
+        await preview.getByRole("button", { name: "返回文件浏览", exact: true }).tap();
+      }
+    } finally { await rm(folder, { recursive: true, force: true }); }
+  });
+});
 
 test("PDF 阅读视图支持缩略图、旋转、整页、连续滚动及书签返回", async ({ page }) => {
   const { createPdfFixture } = await import("../helpers/reader-fixtures");
@@ -6100,6 +6279,7 @@ test("PDF 阅读视图支持缩略图、旋转、整页、连续滚动及书签�
     await page.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", {name: /^book.pdf/}).click();
     await page.getByRole("button", {name:"快速预览",exact:true}).click();
     const preview=page.getByRole("region",{name:"快速预览",exact:true});
+    await selectPdfMode(preview, false);
     await expect(preview.locator(".textLayer")).toContainText("Nine Rings PDF MVP");
     await openPreviewReaderPanel(preview, "PDF", "书签");
     await preview.getByRole("button",{name:"添加阅读书签",exact:true}).click();
@@ -6114,8 +6294,7 @@ test("PDF 阅读视图支持缩略图、旋转、整页、连续滚动及书签�
     await expect.poll(async()=>{const value=await preview.locator(".file-browser-pdf-page").boundingBox();return value!.height>original!.height;}).toBe(true);
     await preview.getByRole("button",{name:"PDF 适应整页",exact:true}).click();
     await expect(preview.getByRole("button",{name:"PDF 适应整页",exact:true})).toHaveAttribute("aria-pressed","true");
-    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
-    await preview.getByRole("button",{name:"PDF 连续滚动",exact:true}).click();
+    await selectPdfMode(preview, true);
     await expect(preview.locator('.reader-pdf-continuous .page[data-page-number="1"] canvas')).toBeVisible();
     await preview.getByRole("button",{name:"PDF 下一页",exact:true}).click();
     await expect(preview.getByRole("spinbutton",{name:"PDF 页码"})).toHaveValue("2");
@@ -6161,8 +6340,9 @@ test("PDF 粗体文字按页面坐标拖选，复制保留文字和排版换行"
     const copiedSelection = () => page.evaluate(() => {
       const clipboard = new DataTransfer();
       const node = window.getSelection()!.anchorNode!;
-      node.dispatchEvent(new ClipboardEvent("copy", { clipboardData: clipboard, bubbles: true, cancelable: true }));
-      return clipboard.getData("text/plain");
+      const event = new ClipboardEvent("copy", { clipboardData: clipboard, bubbles: true, cancelable: true });
+      node.dispatchEvent(event);
+      return event.clipboardData?.getData("text/plain");
     });
     const verify = async (continuous: boolean) => {
       const textLayer = layer(continuous);
@@ -6196,9 +6376,9 @@ test("PDF 粗体文字按页面坐标拖选，复制保留文字和排版换行"
       expect(await copiedSelection()).toBe(`${firstLine}\n${secondLine}`);
       await page.evaluate(() => window.getSelection()?.removeAllRanges());
     };
+    await selectPdfMode(preview, false);
     await verify(false);
-    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
-    await preview.getByRole("button", { name: "PDF 连续滚动", exact: true }).click();
+    await selectPdfMode(preview, true);
     await verify(true);
     await openPreviewReaderPanel(preview, "PDF", "查找");
     await preview.getByRole("textbox", { name: "PDF 查找文本" }).fill("userspace");
@@ -6255,6 +6435,7 @@ test("PDF 目录和内部链接在分页与连续模式定位到页内坐标", a
         return offset >= -4 && offset < 100;
       }, heading)).toBe(true);
     };
+    await selectPdfMode(preview, false);
     await preview.getByRole("link", { name: "跳转到 PDF 内部链接", exact: true }).click();
     await expectHeading("Middle heading");
     await jump("Lower heading");
@@ -6283,8 +6464,7 @@ test("PDF 目录和内部链接在分页与连续模式定位到页内坐标", a
     await views.getByRole("button", { name: "目录", exact: true }).click();
     await expect.poll(pdfWidth).toBeLessThan(originalWidth - 200);
     await expectHeading("Middle heading");
-    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
-    await preview.getByRole("button", { name: "PDF 连续滚动", exact: true }).click();
+    await selectPdfMode(preview, true);
     await expect(preview.locator('.reader-pdf-continuous .page[data-page-number="2"] canvas')).toBeVisible();
     await jump("Lower heading");
     await expectHeading("Lower heading");
@@ -6338,7 +6518,7 @@ test("整页阅读固定侧栏可同时显示目录和书签，切换格式、�
     await expect(outline).toHaveAttribute("data-pinned", "true");
     await expect(bookmarks).toHaveAttribute("data-pinned", "true");
     await expect(bookmarks).toBeVisible();
-    const body = preview.getByLabel("PDF 内容", { exact: true });
+    const body = preview.getByLabel("PDF 连续内容", { exact: true });
     expect((await outline.boundingBox())!.x + (await outline.boundingBox())!.width).toBeLessThan((await body.boundingBox())!.x);
     await expect(outline.getByRole("button", { name: "关闭 PDF 目录", exact: true })).toHaveCount(0);
     await outline.getByRole("button", { name: "隐藏 PDF 目录", exact: true }).click();
@@ -6381,8 +6561,10 @@ test("整页阅读固定侧栏可同时显示目录和书签，切换格式、�
     await expect.poll(async () => (await sizeControl.boundingBox())!.y - (await fileInfo.boundingBox())!.y).toBeGreaterThan(10);
     expect(await pdfBar.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     await openPreviewReaderPanel(preview, "PDF", "目录");
-    await expect(outline).toBeVisible();
-    await expect(outline).not.toHaveAttribute("data-pinned");
+    const drawer = preview.getByRole("dialog", { name: "PDF 目录面板" });
+    await expect(drawer).toBeVisible();
+    await expect(drawer).not.toHaveAttribute("data-pinned");
+    await expect(drawer.getByRole("button", { name: "关闭 PDF 目录" })).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
     await expect(sep).toHaveAttribute("aria-valuenow", "320");
     await preview.getByRole("button", { name: "返回文件浏览" }).click();
@@ -6480,8 +6662,9 @@ for (const palette of ["light", "yugen"]) {
       await expect(left).toHaveCount(0);
       await expect(right).toHaveCount(0);
       await pdfOutline.click();
-      await expect(reader.getByRole("region", { name: "PDF 目录面板" })).toBeVisible();
-      await expect(reader.getByRole("region", { name: "PDF 目录面板" })).not.toHaveAttribute("data-pinned");
+      const drawer = reader.getByRole("dialog", { name: "PDF 目录面板" });
+      await expect(drawer).toBeVisible();
+      await expect(drawer).not.toHaveAttribute("data-pinned");
       await page.setViewportSize({ width: 1280, height: 800 });
       await checkColumns();
       await back();
@@ -6547,6 +6730,7 @@ test("PDF 页码标签、25%–400% 缩放、宽度锁和全屏在两种布局�
     await page.getByRole("button", { name: "快速预览", exact: true }).click();
     const preview = page.getByRole("region", { name: "快速预览", exact: true });
     const input = preview.getByRole("textbox", { name: "PDF 页码" });
+    await selectPdfMode(preview, false);
     await expect(input).toHaveValue("i");
     await input.fill("I"); await input.press("Enter");
     await expect(preview.getByText(/页码标签重复/)).toBeVisible();
@@ -6586,8 +6770,7 @@ test("PDF 页码标签、25%–400% 缩放、宽度锁和全屏在两种布局�
     await openPreviewReaderPanel(preview, "PDF", "阅读设置");
     await expect(lock).toHaveAttribute("aria-pressed", "true");
     // The continuous viewer must also honor the width lock and the same query options.
-    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
-    await preview.getByRole("button", { name: "PDF 连续滚动" }).click();
+    await selectPdfMode(preview, true);
     const continuous = preview.getByLabel("PDF 连续内容");
     await expect(continuous).toBeVisible();
     await expect.poll(() => continuous.locator('.page[data-page-number="2"]').evaluate((el, lockedRatio) =>
@@ -6725,7 +6908,7 @@ test("PDF 与 EPUB 可以实际打开超过原先 32 MiB 上限的文件", async
     await left.getByRole("option", { name: /^large\.pdf/ }).click();
     await page.getByRole("button", { name: "快速预览", exact: true }).click();
     const preview = page.getByRole("region", { name: "快速预览", exact: true });
-    await expect(preview.locator(".textLayer")).toContainText("Nine Rings PDF MVP", { timeout: 12000 });
+    await expect(preview.locator('.page[data-page-number="1"] .textLayer')).toContainText("Nine Rings PDF MVP", { timeout: 12000 });
     await left.getByRole("option", { name: /^large\.epub/ }).click();
     await expect(preview.frameLocator('iframe[title="EPUB 内容"]').getByRole("heading", { name: "第一章" })).toBeVisible({ timeout: 12000 });
   } finally { await rm(folder, { recursive: true, force: true }); }

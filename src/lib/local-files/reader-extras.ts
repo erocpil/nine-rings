@@ -40,6 +40,7 @@ export function readReaderExtras(
   store: BrowserSettingsStore,
   id: string,
   fingerprint: string,
+  defaultContinuous = false,
 ): ReaderExtras {
   const saved = records(store)[id];
   const value = saved?.fingerprint === fingerprint ? saved : undefined;
@@ -82,7 +83,10 @@ export function readReaderExtras(
     rotation: [0, 90, 180, 270].includes(value?.rotation ?? -1)
       ? value!.rotation
       : 0,
-    continuous: value?.continuous === true,
+    continuous:
+      typeof value?.continuous === "boolean"
+        ? value.continuous
+        : defaultContinuous,
     fitPage: value?.fitPage === true,
     lockedWidthRatio: normalizePdfWidth(value?.lockedWidthRatio),
     lineHeight: number(value?.lineHeight, 1.75, 1.2, 2.4),

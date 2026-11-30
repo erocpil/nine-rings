@@ -13,10 +13,14 @@ export function useReaderPreviewNavigation(
   fingerprint: string,
   locate: () => ReaderLocation,
   navigate: (location: ReaderLocation) => void,
+  defaultContinuous = false,
 ) {
-  const [extras, setExtras] = useState(() =>
-    readReaderExtras(settings, identity, fingerprint),
-  );
+  const [storedExtras, setExtras] = useState(() => ({
+    identity, value: readReaderExtras(settings, identity, fingerprint, defaultContinuous),
+  }));
+  const extras = storedExtras.identity === identity && storedExtras.value.fingerprint === fingerprint
+    ? storedExtras.value
+    : readReaderExtras(settings, identity, fingerprint, defaultContinuous);
   const [notice, setNotice] = useState("");
   const [rename, setRename] = useState<{ index: number; label: string }>();
   const live = useRef({
@@ -33,11 +37,11 @@ export function useReaderPreviewNavigation(
   );
   const [, refresh] = useState(0);
   useEffect(() => {
-    setExtras(readReaderExtras(live.current.settings, identity, fingerprint));
+    setExtras({ identity, value: readReaderExtras(live.current.settings, identity, fingerprint, defaultContinuous) });
     setRename(undefined);
     history.current = { back: [], forward: [] };
     refresh((value) => value + 1);
-  }, [identity, fingerprint]);
+  }, [identity, fingerprint, defaultContinuous]);
   const update = (patch: Partial<ReaderExtras>) => {
     const value = live.current,
       next = {
@@ -47,6 +51,7 @@ export function useReaderPreviewNavigation(
               value.settings,
               value.identity,
               value.fingerprint,
+              defaultContinuous,
             )),
         ...patch,
         fingerprint: value.fingerprint,
@@ -56,10 +61,10 @@ export function useReaderPreviewNavigation(
     try {
       if (value.fingerprint)
         saveReaderExtras(value.settings, value.identity, next);
-      setExtras(next);
+      setExtras({ identity: value.identity, value: next });
     } catch {
       setNotice("无法保存阅读设置，本次阅读仍可继续。");
-      setExtras(next);
+      setExtras({ identity: value.identity, value: next });
     }
   };
   const record = () => {
@@ -113,7 +118,7 @@ export function useReaderPreviewNavigation(
       </button>
     </div>
   );
-  const bookmarkControls = (
+  const bookmarkControls = (onNavigate: () => void) => (
     <div className="file-browser-reader-bookmarks">
       <button
         type="button"
@@ -174,7 +179,7 @@ export function useReaderPreviewNavigation(
             </form>
           ) : (
             <div key={index}>
-              <button type="button" onClick={() => jump(item)}>
+              <button type="button" onClick={() => { jump(item); onNavigate(); }}>
                 {item.label || `第 ${item.page} 页／章`}
               </button>
               <button
