@@ -2,13 +2,10 @@ import type { Node } from "@tiptap/pm/model";
 import { copyBlockMarkdown } from "./block-clipboard";
 
 // Blocks with their own toolbar (code, quotes, details and TOC) supply the
-// button there. These top-level structures reserve room in the document body.
+// button there. Lists use the block menu to keep the full text width.
 export function structuredCopySubject(node: Node): string | undefined {
   switch (node.type.name) {
     case "table": return "表格";
-    case "bulletList":
-      return node.firstChild && typeof node.firstChild.attrs.taskChecked === "boolean" ? "任务列表" : "无序列表";
-    case "orderedList": return "有序列表";
     case "mathBlock": return "公式块";
     case "image":
     case "resizableImage": return "图片块";

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createBlankDocument, setRenderedFixture } from "../helpers/document";
 import { closeDocumentSidebar } from "../helpers/workspace";
-import { captureBlockClipboard, expectCopiedStructure, expectInlineListCopy, structuredCopyMarkdown } from "../helpers/structured-block-copy";
+import { captureBlockClipboard, expectCopiedStructure, expectListBlockCopy, fullWidthList, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 
 for (const virtual of [false, true]) test(`块结构复制保留 Markdown 语义且不改正文 virtual=${virtual}`, async ({ page }) => {
   if (virtual) await page.addInitScript(() => localStorage.setItem("nr:experimentalReadonlyRendering", "true"));
@@ -23,14 +23,11 @@ for (const virtual of [false, true]) test(`块结构复制保留 Markdown 语义
   await captureBlockClipboard(page);
   const readModel = () => surface.locator(".tiptap.ProseMirror").evaluate(element => (element as any).editor.getJSON());
   const before = virtual ? null : await readModel();
-  await expectInlineListCopy(surface, "无序列表", "无序一");
-  await expectInlineListCopy(surface, "有序列表", "有序一");
-  await expectInlineListCopy(surface, "任务列表", "已完成任务");
   await expectCopiedStructure(page, surface, "引用块", /> \*\*引用内容\*\*[\s\S]*> 引用第二段/);
   await expectCopiedStructure(page, surface, "表格", /\| 表头\s*\|[\s\S]*第一格/);
-  await expectCopiedStructure(page, surface, "无序列表", /^[-*] 无序一\n[-*] 无序二/);
-  await expectCopiedStructure(page, surface, "有序列表", /^3\. 有序一\n4\. 有序二/);
-  await expectCopiedStructure(page, surface, "任务列表", /\[x\] 已完成任务\n[-*] \[ \] 待办任务/);
+  await expectListBlockCopy(page, surface, "无序一", /^[-*] 无序一\n[-*] 无序二/);
+  await expectListBlockCopy(page, surface, "有序一", /^3\. 有序一\n4\. 有序二/);
+  await expectListBlockCopy(page, surface, "已完成任务", /\[x\] 已完成任务\n[-*] \[ \] 待办任务/);
   await expectCopiedStructure(page, surface, "公式块", /\$\$\s*x\^2\+y\^2\s*\$\$/);
   await expectCopiedStructure(page, surface, "折叠区块", /<summary>折叠标题<\/summary>[\s\S]*折叠正文/);
   await expectCopiedStructure(page, surface, "目录块", /(?:`{3}|~{3})toc\s+levels: 1,2/);
@@ -54,7 +51,6 @@ test("块结构复制沿用代码按钮的图标、位置、主题和提示", as
     ],
   });
   const quote = page.getByRole("button", { name: "复制引用块", exact: true });
-  const list = page.getByRole("button", { name: "复制无序列表", exact: true });
   const code = page.getByRole("button", { name: "复制代码", exact: true });
   const presentation = (button: typeof quote) => button.evaluate(element => {
     const css = getComputedStyle(element), bounds = element.getBoundingClientRect();
@@ -64,8 +60,7 @@ test("块结构复制沿用代码按钮的图标、位置、主题和提示", as
   for (const style of ["classic", "calm", "calm-compact", "paper", "minimal", "nine-rings", "mono-aware", "yugen", "wabi-sabi"]) {
     await page.evaluate(style => { document.documentElement.dataset.interfaceStyle = style; }, style);
     expect(await presentation(quote)).toEqual(await presentation(code));
-    expect(await presentation(list)).toEqual(await presentation(code));
-    await expectInlineListCopy(page.locator(".note-editor:visible"), "无序列表", "列表");
+    await fullWidthList(page.locator(".note-editor:visible"), "列表");
   }
   const open = page.getByRole("button", { name: "放大阅读引用块", exact: true });
   expect((await quote.boundingBox())!.x).toBeLessThan((await open.boundingBox())!.x);

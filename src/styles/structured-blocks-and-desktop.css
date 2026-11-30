@@ -159,16 +159,10 @@
   border-color: var(--accent);
 }
 
-/* Keep the controls out of the ProseMirror content DOM. Lists can share
-   their first line with the button by reserving space at the inline end. */
-.editor-content-shell > .editor-content .ProseMirror > .structured-block-copy-space:not(:is(ul, ol)),
-:is(.vr-note .vr-block, .markdown-preview-block).structured-block-copy-space:not(:has(> :is(ul, ol))) {
+/* Keep the controls out of the ProseMirror content DOM. */
+.editor-content-shell > .editor-content .ProseMirror > .structured-block-copy-space,
+:is(.vr-note .vr-block, .markdown-preview-block).structured-block-copy-space {
   padding-block-start: 26px;
-}
-
-.editor-content-shell > .editor-content .ProseMirror > :is(ul, ol).structured-block-copy-space,
-:is(.vr-note .vr-block, .markdown-preview-block).structured-block-copy-space > :is(ul, ol) {
-  padding-inline-end: 32px;
 }
 
 .editor-content-shell > .editor-content .ProseMirror > hr.structured-block-copy-space {

@@ -1,10 +1,14 @@
 import { BlockCopyButton } from "./BlockCopyButton";
+import { CopyBlockNotice } from "./CopyBlockNotice";
+import { NotesContextMenu, type NotesMenuTarget } from "./NotesContextMenu";
 import { copyBlockMarkdown } from "../lib/block-clipboard";
 import { structuredCopySubject } from "../lib/structured-block-copy";
 import { documentRenderingExtensions } from "../extensions/document-rendering";
 import { mapScrollPosition, type ScrollAnchor } from "../lib/scroll-position-map";
 import { DocumentOutlineContext } from "./TableOfContentsBlock";
 import { useBlockDisplayPreferences } from "../hooks/useBlockDisplayPreferences";
+import { useTransientMessage } from "../hooks/useTransientMessage";
+import { isMacPlatform } from "../lib/shortcuts";
 import { extractDocumentOutline } from "../lib/document-outline";
 import { headingLinkTarget } from "../lib/heading-links";
 import { flowBlockAttributes } from "../lib/flow-presentation";
@@ -71,12 +75,14 @@ export function MarkdownSplitPreview({
   const flowAttributes = useMemo(() => snapshot ? flowBlockAttributes(snapshot.doc, flowLevel) : new Map<number, Record<string, string>>(), [snapshot, flowLevel]);
   const [error, setError] = useState("");
   const [states, setStates] = useState(new Map<number, ReadingBlockState>());
+  const [listMenu, setListMenu] = useState<{ target: NotesMenuTarget; node: PMNode; doc: PMNode }>();
+  const { message, showMessage, clearMessage } = useTransientMessage();
   const preview = useRef<HTMLDivElement>(null),
     source = useRef<HTMLDivElement>(null);
   const active = useRef<"source" | "preview" | null>(null);
   const documentHover = useDocumentHoverPreview(() => snapshot?.doc ?? null);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) { setListMenu(undefined); return; }
     let cancelled = false;
     const prepare = () => {
       void Promise.resolve().then(async () => {
@@ -248,6 +254,11 @@ export function MarkdownSplitPreview({
             <div className="ProseMirror" contentEditable={false}>
               {blocks.map(({ node, pos, offset }, index) => {
                 const copy = structuredCopySubject(node);
+                const list = node.type.name === "bulletList" || node.type.name === "orderedList";
+                const openListMenu = (trigger: HTMLElement, x: number, y: number) => {
+                  if (!snapshot) return;
+                  setListMenu({ target: { id: String(pos), title: "列表块", trigger, x, y }, node, doc: snapshot.doc });
+                };
                 const nextHeading = blocks[index + 1]?.node;
                 const nextHeadingLevel = nextHeading?.type.name === "heading" ? nextHeading.attrs.level : undefined;
                 return (
@@ -257,6 +268,26 @@ export function MarkdownSplitPreview({
                     className={`markdown-preview-block${copy ? " structured-block-copy-space" : ""}`}
                     data-next-heading={nextHeadingLevel !== undefined || undefined}
                     data-next-heading-level={nextHeadingLevel}
+                    tabIndex={list ? 0 : undefined}
+                    onMouseDown={list ? event => {
+                      if ((event.button === 2 || (event.button === 0 && event.ctrlKey && isMacPlatform()))
+                        && !(event.target as Element).closest("a")) event.preventDefault();
+                    } : undefined}
+                    onContextMenu={list ? event => {
+                      const selection = window.getSelection();
+                      if (event.defaultPrevented || (event.target as Element).closest("a")
+                        || (selection && !selection.isCollapsed && preview.current?.contains(selection.anchorNode))) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      openListMenu(event.currentTarget, event.clientX, event.clientY);
+                    } : undefined}
+                    onKeyDown={list ? event => {
+                      if (event.target !== event.currentTarget || (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey))) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      const bounds = event.currentTarget.getBoundingClientRect();
+                      openListMenu(event.currentTarget, bounds.left, bounds.top + 8);
+                    } : undefined}
                   >
                     {decorateFlowBlock(renderReadonlyBlock(
                       node,
@@ -279,6 +310,11 @@ export function MarkdownSplitPreview({
             </div>
             {documentHover.preview}
           </div>
+          {listMenu && snapshot?.doc === listMenu.doc && <NotesContextMenu label="列表块菜单" target={listMenu.target}
+            close={() => setListMenu(undefined)} actions={[{ label: "复制 Markdown", run: () => {
+              void copyBlockMarkdown(listMenu.node).then(() => showMessage("已复制此块"), () => showMessage("复制块失败，请重试"));
+            } }]} />}
+          {message && <CopyBlockNotice message={message} onClose={clearMessage} />}
         </section>
       )}
     </div></DocumentOutlineContext.Provider>

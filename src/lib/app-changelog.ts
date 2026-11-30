@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-11-30",
     title: "File Workbench 阅读导航",
     changes: [
+      "Nine Rings 和 File Workbench Editor 的 Markdown 列表通过块菜单复制，正文使用列表的完整宽度。并排预览和快速预览可右键复制列表。",
       "PDF 默认连续竖向浏览，顶部工具栏可切换逐页浏览，并记住每份文档的选择。",
       "桌面 PDF／EPUB 可悬停查看目录和书签，触屏窄屏通过点击打开底部抽屉。",
       "PDF 缩略图默认竖排，固定侧栏拉宽后可显示两列或三列。",
@@ -11,7 +12,7 @@ export const APP_CHANGELOG = [
       "Editor 的恢复、下载和删除草稿按钮沿用草稿提示文字的字号。",
       "重开 Editor 时自动载入保留标签中与磁盘版本相符的草稿，磁盘已变化时可先比较。",
       "File Workbench 双栏和 Editor 文件树可在名称处直接改名，支持慢速二次点击、F2 和右键菜单。",
-      "Markdown 列表的复制按钮与首项同排，渲染编辑输入待办标记后可按空格或回车建立任务。",
+      "Markdown 渲染编辑输入待办标记后可按空格或回车建立任务。",
       "File Workbench 文件列表和 Editor 文件树通过右键与 Command/Ctrl+C、X、V 共用文件剪贴板，目录标签可直接粘贴。",
       "File Workbench 文件列表可点击列头空白排序，拖动列边缘可调整列宽。",
     ],
