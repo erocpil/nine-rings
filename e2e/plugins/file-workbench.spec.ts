@@ -579,7 +579,50 @@ test("批量重命名预览规则和隐藏项冲突，重开预设后按原队�
   await expect.poll(() => page.evaluate(() => (window as any).__renameWrites)).toEqual(["0007-a-lpha.md", "0008-b-eta.md"]);
 });
 
-test("双栏新建文件可选创建后打开，按队列实际写入的路径启动 Editor", async ({ page }) => {
+async function expectCreateDialogLayout(dialog: Locator, opensInEditor: boolean) {
+  const name = dialog.getByRole("textbox", { name: "名称", exact: true });
+  await expect(name).toBeFocused();
+  const bounds = await name.evaluate((element: HTMLInputElement) => {
+    const label = element.labels![0];
+    const fields = label.parentElement!;
+    const sourceLabel = fields.firstElementChild!;
+    const sourcePath = sourceLabel.nextElementSibling!;
+    const rect = (item: Element) => {
+      const { x, y, right, bottom } = item.getBoundingClientRect();
+      return { x, y, right, bottom };
+    };
+    const font = (item: Element) => {
+      const { fontFamily, fontSize, fontWeight } = getComputedStyle(item);
+      return { fontFamily, fontSize, fontWeight };
+    };
+    const { outlineWidth, outlineOffset } = getComputedStyle(element);
+    return {
+      input: rect(element),
+      label: rect(label),
+      source: rect(sourceLabel),
+      path: rect(sourcePath),
+      fields: rect(fields),
+      fonts: [font(element), font(label), font(sourceLabel)],
+      focusRing: parseFloat(outlineWidth) + parseFloat(outlineOffset),
+    };
+  });
+  expect(bounds.label.x).toBeCloseTo(bounds.source.x, 0);
+  expect(bounds.input.x).toBeCloseTo(bounds.path.x, 0);
+  expect(bounds.input.x - bounds.label.right).toBeGreaterThan(bounds.focusRing);
+  expect(bounds.input.y - bounds.path.bottom).toBeGreaterThanOrEqual(4);
+  expect(bounds.input.right).toBeLessThanOrEqual(bounds.fields.right);
+  expect(bounds.fonts[0]).toEqual(bounds.fonts[1]);
+  expect(bounds.fonts[0]).toEqual(bounds.fonts[2]);
+  const checkbox = dialog.getByRole("checkbox", { name: "创建后在内置编辑器中打开" });
+  if (opensInEditor) {
+    const box = (await checkbox.boundingBox())!;
+    expect(box.x).toBeCloseTo(bounds.input.x, 0);
+    expect(box.y - bounds.input.bottom).toBeGreaterThanOrEqual(4);
+  } else await expect(checkbox).toHaveCount(0);
+  expect(await dialog.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+}
+
+test("双栏新建文件弹层对齐名称和打开选项，按队列实际写入的路径启动 Editor", async ({ page }) => {
   await page.addInitScript(() => {
     const files = new Set(["existing.c"]);
     const opened: string[] = [];
@@ -590,7 +633,7 @@ test("双栏新建文件可选创建后打开，按队列实际写入的路径�
       async invoke(command: string, args: { parent: string; node: string; name: string }) {
         if (command === "workbench_window_role") return "browser";
         if (command === "workbench_editor_presence") return { present: false, revision: 1 };
-        if (command === "local_files_roots") return [{ id: "root", name: "Root" }];
+        if (command === "local_files_roots") return [{ id: "root", name: "Root-with-a-long-folder-name-that-must-wrap-inside-the-dialog" }];
         if (command === "local_files_display_path") return `/fixture/${args.node ?? ""}`;
         if (command === "local_files_list") return { nodes: [...files].map(id => ({ id, name: id, directory: false, size: 0, modifiedMs: 1 })), next: null };
         if (command === "local_files_create") {
@@ -610,16 +653,27 @@ test("双栏新建文件可选创建后打开，按队列实际写入的路径�
   await page.goto("/file-workbench.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览" });
   const dialog = page.getByRole("dialog", { name: "新建文件", exact: true });
+  const openFile = () => browser.getByRole("button", { name: "新建文件", exact: true }).click();
   const queue = page.getByRole("dialog", { name: "文件操作队列" });
   const opened = () => page.evaluate(() => (window as any).__createFixture.opened);
   const create = async (name: string, open: boolean) => {
-    await browser.getByRole("button", { name: "新建文件", exact: true }).click();
+    await openFile();
     const checkbox = dialog.getByRole("checkbox", { name: "创建后在内置编辑器中打开" });
     await expect(checkbox).not.toBeChecked();
     if (open) await checkbox.check();
     await dialog.getByRole("textbox", { name: "名称" }).fill(name);
     await dialog.getByRole("button", { name: "确认" }).click();
   };
+  const inspectFolder = async () => {
+    const folder = page.getByRole("dialog", { name: "新建文件夹", exact: true });
+    await browser.getByRole("button", { name: "新建文件夹", exact: true }).click();
+    await expectCreateDialogLayout(folder, false);
+    await folder.getByRole("button", { name: "取消", exact: true }).click();
+  };
+  await openFile();
+  await expectCreateDialogLayout(dialog, true);
+  await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  await inspectFolder();
   const closeQueue = () => queue.getByRole("button", { name: "收起操作队列" }).click();
   await create("plain.c", false);
   await expect(queue).toContainText("成功 1 项");
@@ -640,6 +694,15 @@ test("双栏新建文件可选创建后打开，按队列实际写入的路径�
   await closeQueue();
   await expect(browser.getByRole("alert")).toContainText("文件已创建，无法在 Editor 中打开");
   expect(await page.evaluate(() => (window as any).__createFixture.files.has("open-fails.c"))).toBe(true);
+  const appearance = await openBrowserAppearance(page);
+  await appearance.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("yugen");
+  await appearance.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
+  await appearance.getByRole("button", { name: "关闭外观设置", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openFile();
+  await expectCreateDialogLayout(dialog, true);
+  await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  await inspectFolder();
 });
 
 test("桌面目录复制、重命名和移动走确认队列，运行中不退出，恢复草稿阻止路径变更", async ({ page }) => {
@@ -8723,6 +8786,7 @@ test("Editor 从文件树新建文件后可以打开新标签", async ({ page })
   await tree.getByRole("button", { name: "docs", exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "新建文件", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "新建文件", exact: true });
+  await expectCreateDialogLayout(dialog, true);
   await dialog.getByRole("textbox", { name: "名称" }).fill("created.txt");
   await dialog.getByRole("checkbox", { name: "创建后在内置编辑器中打开" }).check();
   await dialog.getByRole("button", { name: "确认" }).click();
