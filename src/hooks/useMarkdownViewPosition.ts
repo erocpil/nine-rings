@@ -62,6 +62,7 @@ export function useMarkdownViewPosition<T extends HTMLElement = HTMLDivElement>(
   showingSource: boolean,
   sensitive = false,
   externalHost?: RefObject<T>,
+  renderedNoteId = noteId,
 ) {
   const ownHost = useRef<T>(null);
   const host = externalHost ?? ownHost;
@@ -208,7 +209,7 @@ export function useMarkdownViewPosition<T extends HTMLElement = HTMLDivElement>(
     // Both complete and windowed renderers consume this before their normal
     // persisted-position restore. Windowed rows must mount before refinement.
     if (target)
-      handoffReadingAnchor(noteId, {
+      handoffReadingAnchor(renderedNoteId, {
         position: target.position,
         offset: 0,
         selection,

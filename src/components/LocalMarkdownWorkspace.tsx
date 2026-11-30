@@ -1,5 +1,6 @@
 import type { DocumentInfoCardProps } from "./DocumentInfoCard";
 import type { RenderedWorkspaceHost } from "./RenderedDocumentWorkspace";
+import { MINIMUM_LOCAL_READING_BLOCKS } from "../lib/readonly-rendering";
 import { DocumentActiveBoundary } from "./RetainedDocument";
 import {
   lazy,
@@ -85,6 +86,8 @@ export function LocalMarkdownWorkspace({
   onOpenLink,
   canOpenLink,
   bindHeadingNavigation,
+  bindVirtualReader,
+  allowVirtualReading = false,
   onReadonlyChange,
   titleActions,
   afterTitle,
@@ -123,6 +126,8 @@ export function LocalMarkdownWorkspace({
   readonly: boolean;
   focusMode: boolean;
   fontSize: number;
+  allowVirtualReading?: boolean;
+  bindVirtualReader?: RenderedWorkspaceHost["bindVirtualReader"];
   vimModeEnabled: boolean;
   useCustomContextMenu: boolean;
   showStatusBlockNumber: boolean;
@@ -198,6 +203,7 @@ export function LocalMarkdownWorkspace({
   const live = useRef({ source, active, bookmarks, navigation });
   live.current = { source, active, bookmarks, navigation };
   const instance = useRef<Editor | null>(null);
+  const mountedFullEditor = useRef(false);
   const lastProjection = useRef(initial.source);
   const projectionActive = useRef(false);
   const projectedBookmarks = useRef(bookmarks);
@@ -342,6 +348,7 @@ export function LocalMarkdownWorkspace({
   }, [active]);
   const bindEditor = useCallback((editor: Editor | null) => {
     instance.current = editor;
+    if (editor) mountedFullEditor.current = true;
     if (editor && !initialDoc.current) {
       initialDoc.current = editor.state.doc;
       rawByDocument.current.set(editor.state.doc, initial.source);
@@ -375,7 +382,9 @@ export function LocalMarkdownWorkspace({
               pdfExport,
               exportMarkdown: onExportMarkdown,
               annotations: false,
-              virtualReading: false,
+              virtualReading: allowVirtualReading && !mountedFullEditor.current && source === initial.source &&
+                source.split("\n", MINIMUM_LOCAL_READING_BLOCKS).length >= MINIMUM_LOCAL_READING_BLOCKS ? "large-local-file" : false,
+              bindVirtualReader,
               navigation: false,
               navigationControls,
               toolbarPreference,

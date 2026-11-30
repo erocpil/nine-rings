@@ -159,6 +159,47 @@ for (const style of ["classic", "calm", "paper"]) test(`磁盘 Markdown 状态�
   }
 });
 
+test("九环磁盘长 Markdown 局部只读保留图片、章节跳转和完整渲染回退", async ({ page }, testInfo) => {
+  const raw = ["# Long document", "![figure](figure.svg)", "[Jump to end](#last-section)",
+    ...Array.from({ length: 430 }, (_, index) => `Reading paragraph ${index}`),
+    "## Last section", "Last content"].join("\n\n");
+  await createBlankDocument(page);
+  const { workspace } = await openWritableLocalDirectory(page, {
+    "long.md": raw,
+    "figure.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="20"><rect width="24" height="20"/></svg>',
+  }, "long.md");
+  await workspace.getByRole("button", { name: "设为只读", exact: true }).click();
+  const entered = await page.evaluate(() => performance.now());
+  await workspace.getByRole("button", { name: "渲染", exact: true }).click();
+  const virtual = workspace.locator(".vr-body");
+  await expect(virtual.getByRole("heading", { name: /Long document/ })).toBeVisible();
+  const ready = await page.evaluate(() => performance.now());
+  const mounted = await virtual.locator("[data-reading-row]").count();
+  expect(mounted).toBeLessThan(45);
+  await expect(virtual.getByRole("img", { name: "figure" })).toBeVisible();
+  await expect(virtual.getByText("Reading paragraph 200", { exact: true })).toHaveCount(0);
+  await workspace.locator(".vr-actions").getByRole("button", { name: "搜索", exact: true }).click();
+  await workspace.getByLabel("搜索正文").fill("Reading paragraph 200");
+  await expect(virtual.locator("mark")).toHaveText("Reading paragraph 200");
+  await expect(virtual.locator("mark")).toBeInViewport();
+  await workspace.getByLabel("关闭阅读面板").click();
+  await workspace.locator(".vr-actions").getByRole("button", { name: "顶端", exact: true }).click();
+  await virtual.getByRole("link", { name: "Jump to end" }).click();
+  await expect(virtual.getByRole("heading", { name: /Last section/ })).toBeInViewport();
+  const completeStart = await page.evaluate(() => performance.now());
+  await workspace.getByRole("button", { name: "完整渲染", exact: true }).click();
+  const full = workspace.locator(".ProseMirror");
+  await expect(full.getByRole("heading", { name: /Last section/ })).toBeInViewport();
+  const fullMounted = await full.locator(":scope > *").count();
+  expect(fullMounted).toBeGreaterThan(400);
+  await testInfo.attach("render-measurements", {
+    contentType: "application/json",
+    body: JSON.stringify({ mounted, fullMounted, virtualMs: ready - entered, fullFallbackMs: (await page.evaluate(() => performance.now())) - completeStart }),
+  });
+  await workspace.getByRole("button", { name: "显示源码", exact: true }).click();
+  expect((await sourceInfo(workspace.locator(".cm-content"))).value).toBe(raw);
+});
+
 test("磁盘 Markdown 检测到外部变化后等待确认，载入反馈自动消失", async ({ page }) => {
   await createBlankDocument(page);
   const { workspace } = await openWritableLocalDirectory(page, { "external.md": "# Original\n\nOriginal paragraph\n" }, "external.md");

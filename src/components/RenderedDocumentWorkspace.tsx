@@ -172,7 +172,7 @@ import {
 } from "../extensions/CollapsibleBlockquote";
 import { cacheEditorDocument, getCachedEditorDocument } from "../lib/editor-session-cache";
 import { ReadonlyVirtualNote } from "./ReadonlyVirtualNote";
-import { buildReadonlyDocument, handoffReadingAnchor, takeReadingAnchor, readonlyRenderingEnabled, READONLY_RENDERING_EVENT, READONLY_RENDERING_KEY } from "../lib/readonly-rendering";
+import { buildReadonlyDocument, handoffReadingAnchor, takeReadingAnchor, readonlyRenderingEnabled, READONLY_RENDERING_EVENT, READONLY_RENDERING_KEY, MINIMUM_LOCAL_READING_BLOCKS, type VirtualReadingHandle } from "../lib/readonly-rendering";
 import {
   DocumentBookmarks,
   documentBookmarkPluginKey,
@@ -239,7 +239,8 @@ export interface RenderedWorkspaceHost {
   documentCache?: boolean;
   exportMarkdown?: () => Promise<void>;
   annotations?: boolean;
-  virtualReading?: boolean;
+  virtualReading?: boolean | "large-local-file";
+  bindVirtualReader?: (reader: VirtualReadingHandle | null) => void;
   navigation?: boolean;
   navigationControls?: React.ReactNode;
   toolbarPreference?: { expanded: boolean | null; setExpanded: (value: boolean | null) => void };
@@ -479,13 +480,15 @@ export function RenderedDocumentWorkspace(input: NoteEditorProps) {
   }, [props.content]);
   const computedReadingVersion = useMemo(() => markdownContentFingerprint(bodySource), [bodySource]);
   const readingBlockVersion = props.readingBlockVersion ?? computedReadingVersion;
-  const readingSource = experimental && props.workspaceHost?.virtualReading !== false && props.readonly && !props.pdfExcerptSource && !props.epubExcerptSource ? bodySource : null;
+  const localWindowing = props.workspaceHost?.virtualReading === "large-local-file";
+  const readingSource = !full && (localWindowing || (experimental && props.workspaceHost?.virtualReading !== false))
+    && props.readonly && !props.pdfExcerptSource && !props.epubExcerptSource ? bodySource : null;
   const readingDocument = useMemo(() => {
     if (!readingSource) return null;
     readonlySchema ??= getSchema(documentRenderingExtensions());
     const doc = buildReadonlyDocument(JSON.parse(readingSource), readonlySchema);
-    return doc ? { doc, key: ++readonlyDocumentSequence } : null;
-  }, [readingSource]);
+    return doc && (!localWindowing || doc.childCount >= MINIMUM_LOCAL_READING_BLOCKS) ? { doc, key: ++readonlyDocumentSequence } : null;
+  }, [readingSource, localWindowing]);
   if (readingDocument && !full && !exportRequested) return <ReadonlyVirtualNote {...props} readingBlockVersion={readingBlockVersion} key={`${props.noteId}:${readingDocument.key}`} doc={readingDocument.doc} onFallback={(selectAll = false) => { setSelectAllOnOpen(selectAll); setFull(true); }} />;
   return <FullDocumentWorkspace {...props} readingBlockVersion={readingBlockVersion} initialPdfExportRequest={exportRequested} selectAllOnOpen={selectAllOnOpen} />;
 }
@@ -2648,8 +2651,11 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
     const anchor = takeReadingAnchor(noteId) ?? rendererHandoffRef.current;
     rendererHandoffRef.current = anchor;
     if (anchor) {
-      expandHeadingFoldsAt(editor, anchor.position);
-      const node = editor.view.nodeDOM(anchor.position);
+      const doc = editor.state.doc;
+      const position = Math.max(0, Math.min(doc.content.size, anchor.position));
+      expandHeadingFoldsAt(editor, position);
+      const near = position === doc.content.size ? doc.childBefore(position) : doc.childAfter(position);
+      const node = editor.view.nodeDOM(position) ?? editor.view.nodeDOM(near.offset);
       if (node instanceof HTMLElement) root.scrollTop += node.getBoundingClientRect().top - editorReadingViewport(root).top + anchor.offset;
     }
     return () => {

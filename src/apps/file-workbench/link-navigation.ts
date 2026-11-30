@@ -1,9 +1,12 @@
+import type { ReadingAnchor } from "../../lib/readonly-rendering";
+
 export interface LinkViewPosition {
   rendered: boolean;
   from: number;
   to: number;
   top: number;
   left: number;
+  anchor?: ReadingAnchor;
 }
 
 export interface LinkDestination {

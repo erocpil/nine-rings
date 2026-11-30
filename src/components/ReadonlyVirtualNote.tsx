@@ -42,6 +42,8 @@ import type { NoteEditorProps } from "./NoteEditor";
 import { FocusModeBar, FocusModeIcon } from "./FocusModeBar";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { DocumentTitlePreview } from "./DocumentTitlePreview";
+import { DocumentTitleField } from "./DocumentTitleField";
+import { DocumentAccessToggle } from "./DocumentChrome";
 import { queueBlockWorkspace } from "../lib/block-workspace";
 import { DocumentPanelDrawer } from "./DocumentPanelDrawer";
 import { useDocumentPanelPosition } from "../hooks/useDocumentPanelPosition";
@@ -119,14 +121,18 @@ export function ReadonlyVirtualNote(
     onStickyTitleChange,
     searchTarget,
     onSearchTargetConsumed,
+    workspaceHost,
   } = props;
+  const local = workspaceHost?.origin === "local";
+  const documentNavigation = workspaceHost?.navigation !== false;
+  const annotationsEnabled = READING_ANNOTATIONS_ENABLED && workspaceHost?.annotations !== false;
   const statusBar = useStatusBarDisplay(props.showStatusBar, props.focusMode);
   const resolveExportImage = useDocumentExportImages();
   const active = useDocumentActive();
   const outlineDisplayConfig = usePanelDisplay("document-outline");
   const bookmarkDisplayConfig = usePanelDisplay("bookmarks");
   const [annotations, setAnnotations] = useState<ReadingAnnotation[]>([]);
-  const bookmarkPanelLabel = READING_ANNOTATIONS_ENABLED ? "书签与标注" : "书签";
+  const bookmarkPanelLabel = annotationsEnabled ? "书签与标注" : "书签";
   const [annotationContext, setAnnotationContext] = useState<{ x: number; y: number; range?: { from: number; to: number } | null; linkHref?: string } | null>(null);
   const annotationContextRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -186,7 +192,7 @@ export function ReadonlyVirtualNote(
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    if (!READING_ANNOTATIONS_ENABLED) {
+    if (!annotationsEnabled) {
       setAnnotations([]);
       return () => { cancelled = true; };
     }
@@ -202,9 +208,9 @@ export function ReadonlyVirtualNote(
       if (!cancelled) setNotice(error instanceof Error ? error.message : "阅读标注加载失败");
     });
     return () => { cancelled = true; };
-  }, [noteId, doc]);
+  }, [noteId, doc, annotationsEnabled]);
   useEffect(() => {
-    if (!READING_ANNOTATIONS_ENABLED || !props.readonly) return;
+    if (!annotationsEnabled || !props.readonly) return;
     const captureSelection = () => {
       const root = bodyRef.current;
       const range = root && selectedReadonlyRange(root);
@@ -212,7 +218,7 @@ export function ReadonlyVirtualNote(
     };
     document.addEventListener("selectionchange", captureSelection);
     return () => document.removeEventListener("selectionchange", captureSelection);
-  }, [props.readonly, noteId]);
+  }, [props.readonly, noteId, annotationsEnabled]);
   useEffect(() => {
     const sync = () => setRevision(value => value + 1);
     window.addEventListener(BLOCK_WORKSPACE_DISPLAY_EVENT, sync);
@@ -251,7 +257,7 @@ export function ReadonlyVirtualNote(
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
   const mobileDrawerViewport = useMobileViewport();
-  const desktopPanels = useDesktopDocumentPanels(!mobileDrawerViewport, sections, props.content.metadata?.bookmarks, annotations, undefined, "database", false, sections.length > 0);
+  const desktopPanels = useDesktopDocumentPanels(!mobileDrawerViewport, sections, props.content.metadata?.bookmarks, annotations, undefined, workspaceHost?.origin, false, sections.length > 0);
   const { openPreview, dismiss: dismissPreview, toggle: togglePinnedPanel } = desktopPanels;
   const [panel, setPanel] = useState<"outline" | "bookmarks" | "search" | null>(
     null,
@@ -363,7 +369,7 @@ export function ReadonlyVirtualNote(
   ]);
   const jump = useCallback(
     (position: number, offset = 0, match?: SearchMatch) => {
-      useNavigationStore.getState().record({ noteId, from: position, to: position }, true);
+      if (documentNavigation) useNavigationStore.getState().record({ noteId, from: position, to: position }, true);
       setCurrentNumber(Math.min(doc.childCount, doc.resolve(position).index(0) + 1));
       // Explicit navigation supersedes an earlier scroll-settle timer. Native
       // inertia tracking must not swallow search/bookmark/button requests.
@@ -388,8 +394,27 @@ export function ReadonlyVirtualNote(
       });
       setRevision((value) => value + 1);
     },
-    [sections, doc, states, noteId],
+    [sections, doc, states, noteId, documentNavigation],
   );
+  const bindVirtualReader = workspaceHost?.bindVirtualReader;
+  useLayoutEffect(() => {
+    if (!bindVirtualReader) return;
+    bindVirtualReader({
+      capture: () => rootRef.current?.clientHeight ? capture() : savedAnchor.current,
+      reveal: (position, offset) => jump(Math.max(0, Math.min(position, doc.content.size)), offset),
+    });
+    return () => bindVirtualReader(null);
+  }, [bindVirtualReader, capture, doc, jump]);
+  const bindHeadingNavigation = workspaceHost?.bindHeadingNavigation;
+  useEffect(() => {
+    if (!bindHeadingNavigation || !active) return;
+    bindHeadingNavigation(fragment => {
+      const heading = resolveHeadingFragment(fragment, [], doc);
+      if (heading) jump(heading.pos);
+      return Boolean(heading);
+    });
+    return () => bindHeadingNavigation(null);
+  }, [active, bindHeadingNavigation, doc, jump]);
   const revealAnnotation = useCallback((annotation: ReadingAnnotation, anchor?: HTMLElement | null) => {
     if (annotationLeaveTimer.current !== null) window.clearTimeout(annotationLeaveTimer.current);
     const rect = anchor?.getBoundingClientRect();
@@ -401,12 +426,12 @@ export function ReadonlyVirtualNote(
     });
   }, []);
   const handleAnnotationPointerOver = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (!READING_ANNOTATIONS_ENABLED) return;
+    if (!annotationsEnabled) return;
     const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-reading-annotation]") : null;
     if (!target) return;
     const item = annotations.find(annotation => annotation.id === target.dataset.readingAnnotation);
     if (item) revealAnnotation(item, target);
-  }, [annotations, revealAnnotation]);
+  }, [annotations, revealAnnotation, annotationsEnabled]);
   const handleAnnotationPointerOut = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-reading-annotation]") : null;
     const related = event.relatedTarget instanceof Element ? event.relatedTarget : null;
@@ -416,7 +441,7 @@ export function ReadonlyVirtualNote(
   }, []);
   useEffect(() => () => { if (annotationLeaveTimer.current !== null) window.clearTimeout(annotationLeaveTimer.current); }, []);
   const addAnnotation = useCallback(async (range: { from: number; to: number }) => {
-    if (!READING_ANNOTATIONS_ENABLED) return;
+    if (!annotationsEnabled) return;
     if (!props.readonly || annotations.some(item => range.from < item.to && range.to > item.from)) {
       setNotice("该范围已有阅读标注");
       return;
@@ -427,7 +452,7 @@ export function ReadonlyVirtualNote(
       setAnnotations(current => [...current, annotation].sort((a, b) => a.from - b.from));
       setAnnotationContext(null);
     } catch (error) { setNotice(error instanceof Error ? error.message : "创建阅读标注失败"); }
-  }, [annotations, doc, noteId, props.readonly]);
+  }, [annotations, doc, noteId, props.readonly, annotationsEnabled]);
   const updateAnnotation = useCallback(async (id: string, note: string) => {
     const current = annotations.find(item => item.id === id);
     if (!current) return;
@@ -440,18 +465,18 @@ export function ReadonlyVirtualNote(
     setAnnotations(items => items.filter(item => item.id !== id));
     setAnnotationPopover(current => current?.id === id ? null : current);
   }, []);
-  const navigationTarget = useNavigationStore(state => state.target?.noteId === noteId ? state.target : null);
+  const navigationTarget = useNavigationStore(state => documentNavigation && state.target?.noteId === noteId ? state.target : null);
   const navigateHeading = useCallback((item: { pos: number }) => {
     pendingBlockJump.current = item.pos;
     jump(item.pos);
   }, [jump]);
   useEffect(() => {
-    if (!active) return;
+    if (!active || !documentNavigation) return;
     const history = useNavigationStore.getState();
     history.activate(noteId);
     const position = capture().position;
     history.record({ noteId, from: position, to: position });
-  }, [noteId, capture, active]);
+  }, [noteId, capture, active, documentNavigation]);
   useEffect(() => {
     if (!navigationTarget || !active) return;
     pendingNavigationRequest.current = navigationTarget.requestId;
@@ -984,14 +1009,14 @@ export function ReadonlyVirtualNote(
     const bookmark = bookmarks.find(item => item.position >= pos && item.position < pos + node.nodeSize);
     const actions: BlockMenuAction[] = [
       ...(["formatted", "markdown", "text"] as const).map((mode, index) => ({ label: ["复制内容", "复制 Markdown", "复制纯文本"][index], run: () => { void copyDocumentBlock(doc, pos, mode).then(() => setNotice("已复制此块"), () => setNotice("复制块失败，请重试")); } })),
-      { label: "复制块引用", run: () => {
+      ...(workspaceHost?.references === false ? [] : [{ label: "复制块引用", run: () => {
         const anchor = referenceAnchorAt(doc, "block", pos);
         const existing = props.content.metadata?.referenceAnchors ?? [];
         const reused = existing.find(item => !item.deleted && item.kind === anchor.kind && item.from === anchor.from && item.to === anchor.to);
         const target = reused ?? anchor;
         if (!reused) props.onContentChange(() => ({ ...props.content, metadata: { ...props.content.metadata, referenceAnchors: [...existing, anchor] } }), { metadataOnly: true });
         void copyToClipboard(deltaToMarkdown({ ops: [{ insert: target.preview, attributes: { link: `nr-note://${noteId}#nr-ref-${target.id}` } }, { insert: "\n" }] }), { reportFailure: true, beforeCopy: () => props.onFlush?.() ?? Promise.resolve() }).then(() => setNotice("已复制引用，可粘贴到任意文档"), () => setNotice("复制引用失败，请重试"));
-      } },
+      } }]),
       { label: bookmark ? "取消块书签" : "添加块书签", disabled: !bookmark && node.isLeaf, run: () => {
         const next = bookmark ? bookmarks.filter(item => item.id !== bookmark.id) : [...bookmarks, { id: crypto.randomUUID(), position: pos + (node.isTextblock ? 1 : 0), preview: node.textContent.slice(0, 120), createdAt: new Date().toISOString() }];
         props.onContentChange(() => ({ ...props.content, metadata: { ...props.content.metadata, bookmarks: next } }), { metadataOnly: true });
@@ -1245,6 +1270,7 @@ export function ReadonlyVirtualNote(
     }),
     "document.export-pdf": { run: () => exportDocument("pdf"), enabled: props.workspaceHost?.pdfExport !== false },
     "document.export-html": { run: () => exportDocument("html") },
+    ...(workspaceHost?.exportMarkdown ? { "document.export-md": { run: workspaceHost.exportMarkdown } } : {}),
   }, active);
   const tocContext = useMemo(() => ({ items: extractDocumentOutline(doc), navigate: navigateHeading }), [doc, navigateHeading]);
   return (
@@ -1271,7 +1297,21 @@ export function ReadonlyVirtualNote(
         } as React.CSSProperties
       }
     >
-      {props.focusMode && !props.unifiedTitleBar ? (
+      {local ? (
+        <div className="vr-title document-title-bar">
+          <DocumentAccessToggle readonly aria-label="点击设为可编辑" title="点击设为可编辑"
+            disabled={!props.onReadonlyChange} onClick={() => {
+              handoffReadingAnchor(noteId, capture());
+              void props.onReadonlyChange?.(false);
+            }} />
+          <DocumentTitleField title={props.title || "无标题"} value={props.title || ""} readonly preview
+            properties={workspaceHost?.titleProperties} revealOnClick={workspaceHost?.titleRevealOnClick}
+            info={workspaceHost?.info} onOpenProperties={workspaceHost?.onOpenProperties}
+            onValueChange={() => {}} />
+          {toolbar}
+          {workspaceHost?.titleActions}
+        </div>
+      ) : props.focusMode && !props.unifiedTitleBar ? (
         <FocusModeBar target={props.focusToolbarTarget} onOpenProperties={props.onOpenProperties} title={props.title || "无标题"} leading={
           <button type="button" className="focus-readonly-toggle" data-document-readonly="true" aria-label="点击设为可编辑"
             title="点击设为可编辑" aria-pressed="true" disabled={!props.onReadonlyChange}
@@ -1301,8 +1341,9 @@ export function ReadonlyVirtualNote(
           {toolbar}
         </div>
       )}
-      <div className="vr-actions" aria-label="局部阅读实验工具栏">
-        <span>局部阅读 · 实验</span>
+      {workspaceHost?.afterTitle}
+      <div className="vr-actions" aria-label={local ? "长文档阅读工具栏" : "局部阅读实验工具栏"}>
+        <span>{local ? "长文档 · 只读" : "局部阅读 · 实验"}</span>
         <button type="button" onClick={() => jump(0)}>
           顶端
         </button>
@@ -1364,7 +1405,7 @@ export function ReadonlyVirtualNote(
           bookmark={(desktopPanels.pinned("bookmark") || preview === "bookmarks") ? renderPanel("bookmarks") : null} />
         {panel === "search" && renderPanel("search")}
       </>}
-      <div className="note-editor-scroll vr-scroll" ref={rootRef}>
+      <div className={`note-editor-scroll vr-scroll ${workspaceHost?.bodyClassName ?? ""}`} aria-label={workspaceHost?.bodyLabel} ref={rootRef}>
         <div
           className="editor-content vr-body"
           ref={bodyRef}
@@ -1378,7 +1419,7 @@ export function ReadonlyVirtualNote(
           onContextMenu={event => {
             const root = bodyRef.current;
             const linkHref = props.useCustomContextMenu !== false ? documentLinkAtTarget(event.target, root) : undefined;
-            const range = READING_ANNOTATIONS_ENABLED && props.readonly
+            const range = annotationsEnabled && props.readonly
               ? (root && selectedReadonlyRange(root)) ?? lastAnnotationSelection.current
               : null;
             if (!range && !linkHref) return;
@@ -1404,6 +1445,7 @@ export function ReadonlyVirtualNote(
             const marker = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-reading-annotation]") : null;
             const item = annotations.find(annotation => annotation.id === marker?.dataset.readingAnnotation);
             if (item) revealAnnotation(item, marker);
+            if (event.target instanceof Element && !event.target.closest("button,input,textarea,select")) workspaceHost?.onClick?.(event);
           }}
           onFocusCapture={documentHover.onFocusCapture}
           onBlurCapture={documentHover.onBlurCapture}
@@ -1570,6 +1612,11 @@ export function ReadonlyVirtualNote(
       </div>
       {annotationContext && <div ref={annotationContextRef} className="reading-annotation-context" role="menu" aria-label={annotationContext.range ? "选区标注操作" : "链接操作"} style={{ left: annotationContext.x, top: annotationContext.y }}
         onMouseDown={event => { event.preventDefault(); event.stopPropagation(); }} onClick={event => event.stopPropagation()}>
+        {annotationContext.linkHref && workspaceHost?.canOpenLink?.(annotationContext.linkHref) && <button type="button" role="menuitem" onClick={() => {
+          const href = annotationContext.linkHref;
+          setAnnotationContext(null);
+          if (href) workspaceHost.onOpenLink?.(href);
+        }}>打开链接</button>}
         {annotationContext.linkHref && <button type="button" role="menuitem" onClick={async () => {
           const href = annotationContext.linkHref;
           setAnnotationContext(null);
@@ -1595,7 +1642,7 @@ export function ReadonlyVirtualNote(
           onDelete={() => { void removeAnnotation(annotation.id); }} />;
       })()}
       {documentHover.preview}
-      <EditorStatusBar navigation={props.workspaceHost?.navigationControls} savedLabel={props.workspaceHost?.savedLabel} sourceViewControls={<RenderedGutterSettings visible={props.showLineNumbers} onConfigChange={props.onEditorConfigChange} />} onCreateDocument={props.onCreateDocument} createDocumentLabel={props.createDocumentLabel} enabled={props.showStatusBar} focusMode={props.focusMode} saveStatus={props.saveStatus ?? "clean"} blockPosition={(statusBar.display ? statusBar.items.includes("block") : props.showStatusBlockNumber) ? { current: Math.min(Math.max(1, currentNumber), doc.childCount), total: doc.childCount } : undefined} />
+      <EditorStatusBar statusAlert={workspaceHost?.statusAlert} navigation={props.workspaceHost?.navigationControls} savedLabel={props.workspaceHost?.savedLabel} sourceViewControls={<RenderedGutterSettings visible={props.showLineNumbers} onConfigChange={props.onEditorConfigChange} />} onCreateDocument={props.onCreateDocument} createDocumentLabel={props.createDocumentLabel} enabled={props.showStatusBar} focusMode={props.focusMode} saveStatus={props.saveStatus ?? "clean"} blockPosition={(statusBar.display ? statusBar.items.includes("block") : props.showStatusBlockNumber) ? { current: Math.min(Math.max(1, currentNumber), doc.childCount), total: doc.childCount } : undefined} />
 
     </div></DocumentOutlineContext.Provider>
   );

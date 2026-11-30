@@ -11,6 +11,7 @@ import { checkpointLocalSource } from "../lib/local-files/source-checkpoint";
 import { downloadLocalSource } from "../lib/local-files/source-download";
 import { activeLinePluginKey } from "../extensions/EditorHighlights";
 import { DocumentResourceContext } from "./DocumentResourceContext";
+import { handoffReadingAnchor, type ReadingAnchor, type VirtualReadingHandle } from "../lib/readonly-rendering";
 import { isDirectMarkdownImageSource } from "../lib/local-files/browser-preview";
 import { localMarkdownImageNode } from "../lib/local-files/markdown-images";
 import { DocumentTitleField } from "./DocumentTitleField";
@@ -138,6 +139,11 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
   const mobile = useMobileViewport();
   const viewPosition = useMarkdownViewPosition<HTMLElement>(`local-file:${identity}`, !preview, false, localViewRef);
   const renderedEditor = useRef<Editor | null>(null);
+  const virtualReader = useRef<VirtualReadingHandle | null>(null);
+  const bindVirtualReader = useCallback((reader: VirtualReadingHandle | null) => {
+    virtualReader.current = reader;
+  }, []);
+  const manualReloadAnchor = useRef<ReadingAnchor>();
   const renderedReloadPosition = useRef<{ from: number; to: number; top: number; left: number }>();
   const sourceReloadSelection = useRef<{ anchor: number; head: number }>();
   const bindRendered = (next: Editor | null) => {
@@ -335,6 +341,8 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
     let disposed = false;
     const cached = localFileSessions.get(identity);
     const previous = reload ? undefined : diskChanges.baselines.get(identity)?.snapshot;
+    const anchor = manualReloadAnchor.current;
+    manualReloadAnchor.current = undefined;
     setLoading(true); setError(""); setBaseSnapshot(null); restoredScroll.current = false; latestDraft.current.base = null;
     const read = localFileService.readSnapshot(data.rootId, data.nodeId)
       .then(snapshot => ({ snapshot, issue: "" }))
@@ -352,6 +360,7 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
       const base = draft && draft.source !== snapshot.source && draft.baseRevision !== snapshot.revision
         ? { ...snapshot, source: draft.baseSource, revision: draft.baseRevision, bom: draft.bom, lineEnding: draft.lineEnding }
         : diskBase;
+      if (anchor) handoffReadingAnchor(`local-file:${identity}`, anchor);
       editorSession.current = cached?.source === shown ? cached.state : null;
       sourceRef.current = shown;
       latestDraft.current = { source: shown, base };
@@ -448,6 +457,8 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
           const { from, to } = rendered.state.selection;
           renderedReloadPosition.current = { from, to, top: scroller.scrollTop, left: scroller.scrollLeft };
         }
+        const anchor = virtualReader.current?.capture();
+        if (anchor) handoffReadingAnchor(`local-file:${identity}`, anchor);
         editorSession.current = null;
         setRenderEpoch(value => value + 1);
         changeSource(next.source);
@@ -728,7 +739,7 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
         rendered, readSource: currentSource, position: viewPosition,
         readRenderedSelection: () => {
           const editor = renderedEditor.current;
-          return editor ? activeLinePluginKey.getState(editor.state)?.readingBlockPosition ?? editor.state.selection.from : undefined;
+          return editor ? activeLinePluginKey.getState(editor.state)?.readingBlockPosition ?? editor.state.selection.from : virtualReader.current?.capture().position;
         },
         persist: () => patchReadingState(`local-file:${identity}`, { view: rendered ? "rendered" : "source" }),
       });
@@ -780,6 +791,7 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
   if (preview && isMarkdown && baseSnapshot && !loading) return <section ref={localViewRef} className="local-file-view" data-properties-open={propertiesOpen || undefined} aria-label="本地文件工作区">
     {fileNotices}
     <LocalMarkdownWorkspace separateTitle afterTitle={diskNoticeSlot} key={`${identity}:${renderEpoch}`} identity={identity} source={source} title={data.name} active={active}
+      allowVirtualReading={accessReadOnly && !locallyChanged} bindVirtualReader={bindVirtualReader}
       toolbarPreference={{ expanded: moreToolsPreference, setExpanded: setMoreTools }}
       readonly={readOnly} focusMode={focusMode} fontSize={fontSize} vimModeEnabled={vimModeEnabled} useCustomContextMenu={useCustomContextMenu} showStatusBlockNumber={showStatusBlockNumber} highlightActiveLine={highlightActiveLine}
       showLineNumbers={showLineNumbers} showStatusBar={showStatusBar} defaultCodeBlockWrap={defaultCodeBlockWrap}
@@ -798,7 +810,7 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
       titleActions={<>
         {editing && <button type="button" className="focus-btn" aria-label="保存文件" title="保存到原文件" disabled={!localFileService.canSaveOriginal(data.rootId) || saveState === "saving" || (source === baseSnapshot.source && !renderedFlush.current?.pending())} onClick={() => void save()}><ToolbarIcon name="save" /></button>}
         <button type="button" className="focus-btn" aria-label="另存为副本" title="另存为副本" onClick={saveCopy}><ToolbarIcon name="download" /></button>
-        <button type="button" className="focus-btn" aria-label="重新读取原文件" title="重新读取原文件" onClick={() => { renderedFlush.current?.flush(); editorSession.current = null; setReload(value => value + 1); }}><ToolbarIcon name="refresh" /></button>
+        <button type="button" className="focus-btn" aria-label="重新读取原文件" title="重新读取原文件" onClick={() => { renderedFlush.current?.flush(); manualReloadAnchor.current = virtualReader.current?.capture(); editorSession.current = null; setReload(value => value + 1); }}><ToolbarIcon name="refresh" /></button>
         <button type="button" className="focus-btn" aria-label="返回原视图" title="返回原视图" onClick={onClose}><ToolbarIcon name="chevronLeft" /></button>
       </>}
     />

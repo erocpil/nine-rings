@@ -36,6 +36,7 @@ import { remapLocalFileBookmarks } from "../../lib/local-files/bookmark-position
 import { useMarkdownViewPosition } from "../../hooks/useMarkdownViewPosition";
 import { prepareLocalMarkdownView } from "../../lib/local-files/markdown-view-switch";
 import { DocumentImageLibraryContext, DocumentResourceContext } from "../../components/DocumentResourceContext";
+import { handoffReadingAnchor, type VirtualReadingHandle } from "../../lib/readonly-rendering";
 import type { Editor } from "@tiptap/core";
 import type { LocalRenderedFlush } from "../../components/LocalMarkdownWorkspace";
 import { EditorFoldIconContext } from "../../components/EditorFoldIconContext";
@@ -134,7 +135,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const [readonlyFeedback, setReadonlyFeedback] = useState(false);
   const readonlyFeedbackTimer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(readonlyFeedbackTimer.current), []);
-  const position = useMarkdownViewPosition(`workbench:${identity}`, !renderMarkdown, false, previewRoot);
+  const position = useMarkdownViewPosition(`workbench:${identity}`, !renderMarkdown, false, previewRoot, `local-file:workbench:${identity}`);
   const { area: handle, onSourceReady } = position;
   const positionRef = useRef(position); positionRef.current = position;
   const session = useRef<EditorState | null>(null);
@@ -142,6 +143,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const parkedScroll = useRef<{ rendered?: { top: number; left: number }; source?: { top: number; left: number } }>({});
   const renderedScroller = useCallback(() => previewRoot.current?.querySelector<HTMLElement>(".workbench-rendered-session .note-editor-scroll"), []);
   const renderedEditor = useRef<Editor | null>(null);
+  const virtualReader = useRef<VirtualReadingHandle | null>(null);
   const readonlyCurrent = useRef(true);
   const activeCurrent = useRef(active); activeCurrent.current = active;
   const renderedFlush = useRef<LocalRenderedFlush | null>(null);
@@ -156,6 +158,11 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     if (!saved || !activeCurrent.current || saved.rendered !== renderMode.current) return;
     const rendered = renderedEditor.current;
     const source = handle.current;
+    if (saved.rendered && virtualReader.current) {
+      reloadPosition.current = undefined;
+      virtualReader.current.reveal(saved.anchor?.position ?? saved.from, saved.anchor?.offset);
+      return;
+    }
     if (saved.rendered ? !rendered || rendered.isDestroyed : !source) return;
     reloadPosition.current = undefined;
     if (saved.rendered && rendered) {
@@ -178,6 +185,10 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       });
     }
   }, [handle, renderedScroller]);
+  const bindVirtualReader = useCallback((reader: VirtualReadingHandle | null) => {
+    virtualReader.current = reader;
+    if (reader && reloadPosition.current) requestAnimationFrame(restoreReloadPosition);
+  }, [restoreReloadPosition]);
   useEffect(() => {
     if (!active || !reloadPosition.current) return;
     const frame = requestAnimationFrame(restoreReloadPosition);
@@ -194,9 +205,10 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const capturePosition = useCallback((): LinkViewPosition => {
     if (renderMode.current) {
       const selection = renderedEditor.current?.state.selection;
+      const anchor = virtualReader.current?.capture();
       const scroll = renderedScroller();
       const offset = scroll?.isConnected ? { top: scroll.scrollTop, left: scroll.scrollLeft } : parkedScroll.current.rendered;
-      return { rendered: true, from: selection?.from ?? 0, to: selection?.to ?? 0, top: offset?.top ?? 0, left: offset?.left ?? 0 };
+      return { rendered: true, from: selection?.from ?? anchor?.position ?? 0, to: selection?.to ?? anchor?.position ?? 0, top: offset?.top ?? 0, left: offset?.left ?? 0, anchor };
     }
     const editor = handle.current;
     const selection = editor?.view.state.selection.main;
@@ -232,7 +244,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     try {
       prepareLocalMarkdownView({
         rendered: value, readSource: current, position,
-        readRenderedSelection: () => renderedEditor.current?.state.selection.from,
+        readRenderedSelection: () => renderedEditor.current?.state.selection.from ?? virtualReader.current?.capture().position,
         prepareSource: text => {
           const editor = handle.current;
           if (editor && editor.value !== text) editor.insertIsolated(0, editor.view.state.doc.length, text);
@@ -334,6 +346,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const read = useCallback(async () => {
     if (reading.current || busy.current) return;
     reading.current = true;
+    const anchor = virtualReader.current?.capture();
     setLoading(true); setError("");
     try {
       const snapshot = await host.read(file.rootId, file.node.id);
@@ -341,6 +354,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       try { draft = await host.drafts.read(identity); setDraftAvailable(true); }
       catch (cause) { setDraftAvailable(false); setNotice(`恢复草稿不可用，暂时只读：${String(cause)}`); }
       setCandidate(draft?.source !== snapshot.source ? draft : null);
+      if (anchor) handoffReadingAnchor(`local-file:workbench:${identity}`, anchor);
       sourceRef.current = snapshot.source; sourceProjection.current = snapshot.source; setSource(snapshot.source); baseRef.current = snapshot; setBase(snapshot);
       session.current = null; setRenderEpoch(value => value + 1); setRenderPending(false); changeStore.clear(changeId); setDiskIssue(""); setReadonlyState(readWorkbenchFileView(settings, identity).readonly ?? initialReadonly);
     } catch (cause) { setError(String(cause)); }
@@ -356,6 +370,11 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       if (!saved) return;
       const frame = requestAnimationFrame(() => {
         if (saved.rendered) {
+          const reader = virtualReader.current;
+          if (reader) {
+            reader.reveal(saved.anchor?.position ?? saved.from, saved.anchor?.offset);
+            return;
+          }
           const editor = renderedEditor.current;
           if (editor && !editor.isDestroyed) setNavigationSelection(editor, { from: saved.from, to: saved.to });
           renderedScroller()?.scrollTo({ top: saved.top, left: saved.left });
@@ -441,7 +460,9 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     canDiscard: true,
     apply(next, baseline) {
       if (next.source !== baseline.source) {
-        reloadPosition.current = capturePosition();
+        const position = capturePosition();
+        if (position.anchor) handoffReadingAnchor(`local-file:workbench:${identity}`, position.anchor);
+        else reloadPosition.current = position;
         session.current = null;
         setRenderEpoch(value => value + 1);
       }
@@ -749,7 +770,8 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   }, []);
   const [linkNotice, setLinkNotice] = useState<{ message: string; offerStart?: boolean }>();
   const goToFileStart = () => {
-    if (renderMarkdown) renderedScroller()?.scrollTo({ top: 0, left: 0 });
+    if (renderMarkdown && virtualReader.current) virtualReader.current.reveal(0);
+    else if (renderMarkdown) renderedScroller()?.scrollTo({ top: 0, left: 0 });
     else if (showDiagram) previewRoot.current?.querySelector(".standalone-document-preview")?.scrollTo({ top: 0, left: 0 });
     else handle.current?.revealOffset(0);
   };
@@ -803,9 +825,12 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     consumedLink.current = linkRequest.serial;
     if (saved) {
       if (renderMarkdown) {
-        const editor = renderedEditor.current;
-        if (editor) setNavigationSelection(editor, { from: Math.max(1, Math.min(saved.from, editor.state.doc.content.size)), to: Math.max(1, Math.min(saved.to, editor.state.doc.content.size)) });
-        renderedScroller()?.scrollTo({ top: saved.top, left: saved.left });
+        if (virtualReader.current) virtualReader.current.reveal(saved.anchor?.position ?? saved.from, saved.anchor?.offset);
+        else {
+          const editor = renderedEditor.current;
+          if (editor) setNavigationSelection(editor, { from: Math.max(1, Math.min(saved.from, editor.state.doc.content.size)), to: Math.max(1, Math.min(saved.to, editor.state.doc.content.size)) });
+          renderedScroller()?.scrollTo({ top: saved.top, left: saved.left });
+        }
       } else {
         const editor = handle.current!;
         editor.setSelectionRange(Math.min(saved.from, editor.value.length), Math.min(saved.to, editor.value.length));
@@ -950,7 +975,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     </WorkspaceDialog>}
     {!loading && base && markdown && renderMounted && <div className="workbench-rendered-session" hidden={!renderMarkdown}>
       <DocumentImageLibraryContext.Provider value={false}>
-        <Suspense fallback={<p role="status">正在加载 Markdown 编辑器…</p>}><MarkdownWorkspace key={renderEpoch} toolbarPreference={{ expanded: toolsPreference, setExpanded: setMoreTools }} identity={`workbench:${identity}`} editorSessionId={renderedSession.current} onCreateDocument={onCreateDocument} createDocumentLabel="新建文件" onError={setError} modified={dirty} source={source} title={file.node.name} active={active && renderMarkdown} readonly={readonly || !editable || !renderMarkdown || !active} focusMode={false} fontSize={typography.note_font_size} vimModeEnabled={false} useCustomContextMenu={editorSettings.use_custom_context_menu} showStatusBlockNumber={editorSettings.editor_show_status_block_number} highlightActiveLine={editorSettings.highlight_active_line} showLineNumbers={editorSettings.editor_show_line_numbers} onEditorConfigChange={updateEditorSettings} showStatusBar={editorSettings.editor_show_status_bar} defaultCodeBlockWrap cjkLatinSpacing={typography.editor_cjk_spacing} readonlyHeadingFoldInFocusMode={false}
+        <Suspense fallback={<p role="status">正在加载 Markdown 编辑器…</p>}><MarkdownWorkspace key={renderEpoch} allowVirtualReading={preferredReadonly && !dirty && !untitled && !candidate && draftAvailable} bindVirtualReader={bindVirtualReader} toolbarPreference={{ expanded: toolsPreference, setExpanded: setMoreTools }} identity={`workbench:${identity}`} editorSessionId={renderedSession.current} onCreateDocument={onCreateDocument} createDocumentLabel="新建文件" onError={setError} modified={dirty} source={source} title={file.node.name} active={active && renderMarkdown} readonly={readonly || !editable || !renderMarkdown || !active} focusMode={false} fontSize={typography.note_font_size} vimModeEnabled={false} useCustomContextMenu={editorSettings.use_custom_context_menu} showStatusBlockNumber={editorSettings.editor_show_status_block_number} highlightActiveLine={editorSettings.highlight_active_line} showLineNumbers={editorSettings.editor_show_line_numbers} onEditorConfigChange={updateEditorSettings} showStatusBar={editorSettings.editor_show_status_bar} defaultCodeBlockWrap cjkLatinSpacing={typography.editor_cjk_spacing} readonlyHeadingFoldInFocusMode={false}
           bookmarks={lineBookmarks.map(item => ({ id: item.id, offset: item.position, line: source.slice(0, item.position).split("\n").length, label: item.label || item.preview }))} onBookmarksChange={items => setLineBookmarks(items.map(item => ({ id: item.id, position: item.offset, label: item.label, preview: item.label })))} onSourceChange={renderedChange} onPending={() => setRenderPending(true)} onRegisterFlush={registerRenderedFlush} onEditorReady={bindRendered} separateTitle afterTitle={renderMarkdown ? diskNoticeSlot : null} statusAlert={renderMarkdown ? statusAlert : undefined} titleRevealOnClick={false} onExportMarkdown={copy} onClick={() => {}} onOpenLink={href => void followLink(href)} canOpenLink={canFollowMarkdownLink} bindHeadingNavigation={bindHeadingNavigation} onReadonlyChange={editable && !accessLocked && !diskChangePending && !replacementPending ? setReadonly : undefined} resolveResource={resolveResource} saveStatus={saving ? "saving" : dirty ? "dirty" : "clean"}
           info={titleProperties ? undefined : titleInfo} titleProperties={titleProperties} titleActions={titleActions} panelSideToggle={false} viewToggle={<FileBrowserMarkdownMode rendered onChange={changePreviewMode} />} />
         </Suspense>

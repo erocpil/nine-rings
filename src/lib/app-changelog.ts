@@ -5,6 +5,7 @@ export const APP_CHANGELOG = [
     title: "编辑器预览与可靠性",
     changes: [
       "查找、替换和跳转命令只作用于当前编辑视图；九环局部只读可从应用菜单跳转到指定块。",
+      "九环和 File Workbench Editor 的长篇只读磁盘 Markdown 可分段渲染，保留全文查找、章节跳转和相对图片，也可切换到完整渲染。",
       "File Workbench Editor 支持独立 Mermaid 和 Flow 文件的整页渲染及并排预览，返回源码保留编辑与撤销。",
       "Nine Rings 磁盘文件的书签或源码符号折叠状态写入失败时显示提示，正文可继续编辑。",
       "修复 Firefox 中编辑区较窄时目录和书签悬停可能无法打开的问题。",

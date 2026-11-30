@@ -5832,6 +5832,40 @@ test("Markdown 相对图片在独立编辑器的只读和可编辑视图中共�
   expect((await sourceInfo(page.locator(".cm-content:visible"))).value).toBe(source);
 });
 
+test("Workbench 磁盘长 Markdown 局部只读保留链接历史和磁盘变更处理", async ({ page }) => {
+  const raw = ["# Long document", "![figure](figure.svg)", "[Jump to end](#last-section)",
+    ...Array.from({ length: 430 }, (_, index) => `Reading paragraph ${index}`),
+    "## Last section", "Old last content"].join("\n\n");
+  await setupIndependentEditor(page, { "long.md": raw }, "long.md", { "figure.svg": markdownTestImage(37) }, false, 100, true);
+  const virtual = page.locator(".vr-body:visible");
+  await expect(virtual.getByRole("heading", { name: /Long document/ })).toBeVisible();
+  expect(await virtual.locator("[data-reading-row]").count()).toBeLessThan(45);
+  await expect(virtual.getByRole("img", { name: "figure" })).toBeVisible();
+  await virtual.getByRole("link", { name: "Jump to end" }).click();
+  await expect(virtual.getByRole("heading", { name: /Last section/ })).toBeInViewport();
+  await page.getByRole("button", { name: "链接后退", exact: true }).click();
+  await expect(virtual.getByRole("heading", { name: /Long document/ })).toBeInViewport();
+  await page.getByRole("button", { name: "链接前进", exact: true }).click();
+  await expect(virtual.getByRole("heading", { name: /Last section/ })).toBeInViewport();
+  await expect.poll(() => page.evaluate(() => [...(window as any).__editorFixture.watches.values()])).toContainEqual({ node: "long.md", file: true });
+  await page.evaluate(() => {
+    const fixture = (window as any).__editorFixture;
+    fixture.sources["long.md"] = fixture.sources["long.md"].replace("Old last content", "New last content");
+    const notices = [...fixture.watches].filter(([, watch]: [string, { node: string }]) => watch.node === "long.md").map(([id]) => ({ id, reset: false }));
+    (window as any).__editorEmit("nr:local-files-changed", notices);
+  });
+  const prompt = page.getByRole("dialog", { name: "磁盘文件变更", exact: true });
+  await expect(prompt).toBeVisible();
+  await expect(virtual.getByText("Old last content", { exact: true })).toBeVisible();
+  await prompt.getByRole("button", { name: "载入磁盘版本", exact: true }).click();
+  await expect(virtual.getByText("New last content", { exact: true })).toBeInViewport();
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expect(page.locator(".ProseMirror:visible")).toBeEditable();
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  expect((await sourceInfo(page.locator(".cm-content:visible"))).value).toBe(raw.replace("Old last content", "New last content"));
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+});
+
 test("Markdown 相对图片在快速预览中随来源目录切换", async ({ page }, testInfo) => {
   const root = testInfo.outputPath("relative-images");
   for (const [folder, width] of [["alpha", 31], ["beta", 52]] as const) {

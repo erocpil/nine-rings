@@ -19,6 +19,13 @@
 | `db1f5830` | Workbench 更多工具展开状态持久化，源码／渲染及窗口同步。 |
 | `20473822` | 状态栏折叠菜单加入渲染正文折叠图标可见性，与源码复用操作、分别记忆；完整／局部只读及 Workbench 均接入。 |
 
+## 共享编辑器边界与长文档（2026-12-01）
+
+- `1d297829` 将图片读取交给宿主，通过共享组件管理图片对象 URL。`2bfabdd0` 将固定面板偏好交给宿主的存储适配器。`9ee1ae80` 增加独立编辑器生产构建及 `npm run test:editor-host`。使用实际生产产物核验 Worker、KaTeX 字体、Mermaid、正文编辑和停靠面板，Chromium、Firefox、WebKit 各通过一项。
+- 九环和 Workbench Editor 为达到 400 个受支持顶层块的干净、只读磁盘 Markdown 启用局部渲染。入口在 `LocalMarkdownWorkspace`，能力门在 `RenderedDocumentWorkspace`。两个磁盘宿主通过阅读锚点衔接重载、章节导航和模式切换。既有完整编辑会话保留撤销历史。
+- 435 块的磁盘测试在 Chromium 中测得首屏挂载 38 块，切换完整渲染后挂载 435 块。定向测试检查离屏搜索、相对图片、章节定位、Workbench 链接前进后退、载入磁盘版本、完整渲染回退和源码保真。Workbench 测试使用模拟 Tauri 桥接，安装版交互独立验收。启用条件见[统一文档工作区](../architecture/unified-document-workspace.md#磁盘-markdown-长文档阅读)。
+- 本批 `npm run check` 通过，Vitest 278 个文件、2799 项。两套前端生产构建通过。Chromium、Firefox、WebKit 的定向回归在九环各通过 13 项，在 Workbench 各通过 6 项。
+
 ## 当前应保留的约束
 
 - 两款应用复用 `RenderedDocumentWorkspace`、`DocumentSourceSurface`、`DocumentNavigationWorkspace` 及公共菜单／标题／状态栏，差异由宿主能力与文件服务注入。不要再次维护一套 Workbench 专用 Markdown 渲染器。

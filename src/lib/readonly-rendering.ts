@@ -31,7 +31,7 @@ const supportedNodes = new Set([
   "blockquote",
   "codeBlock",
   "mathInline", "mathBlock", "htmlDetails", "footnotes", "footnoteDefinition",
-  "rawHtml", "rawHtmlInline", "htmlAnchor", "markdownImage", "table", "tableRow", "tableCell", "tableHeader",
+  "rawHtml", "rawHtmlInline", "htmlAnchor", "markdownImage", "resizableImage", "table", "tableRow", "tableCell", "tableHeader",
 ]);
 const supportedMarks = new Set([
   "bold",
@@ -90,6 +90,12 @@ export interface ReadingAnchor {
   selection?: number;
   position: number;
   offset: number;
+}
+export const MINIMUM_LOCAL_READING_BLOCKS = 400;
+
+export interface VirtualReadingHandle {
+  capture(): ReadingAnchor;
+  reveal(position: number, offset?: number): void;
 }
 export function readingBlocks(
   doc: PMNode,

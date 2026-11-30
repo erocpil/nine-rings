@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { createBlankDocument } from "../helpers/document";
+import { createBlankDocument, waitForSavedText } from "../helpers/document";
 test.use({ actionTimeout: 10000 });
 
 test("空文档不显示开始记录占位提示", async ({ page }) => {
@@ -20,23 +20,16 @@ async function createLongNote(page: Page, count = 1500, codeDescription?: string
           ? `## 章节 ${index / 30 + 1}`
           : `段落 ${index + 1}：${"用于验证局部阅读、窗口滚动和文字锚点。".repeat(5)}`,
   ).join("\n\n");
-  await page.locator(".ProseMirror").evaluate((element, content) => {
-    const data = new DataTransfer();
-    data.setData("text/plain", content);
-    element.dispatchEvent(
-      new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData: data,
-      }),
-    );
+  await page.locator(".ProseMirror").evaluate(async (element, content) => {
+    const { mdToDelta } = await import("/src/lib/md-parser.ts");
+    const { deltaToProseMirror } = await import("/src/lib/delta-converter.ts");
+    const editor = (element as HTMLElement & { editor: import("@tiptap/core").Editor }).editor;
+    editor.commands.setContent(deltaToProseMirror(mdToDelta(content)), true);
   }, text);
+  await waitForSavedText(page, "const second = 2;");
   if (codeDescription !== undefined) {
     await page.getByLabel("代码简介").fill(codeDescription);
   }
-  await expect(page.locator(".save-status-saved")).toBeVisible({
-    timeout: 15000,
-  });
   await page.getByRole("button", { name: "点击设为只读", exact: true }).click();
   await expect(page.locator(".ProseMirror")).toHaveAttribute(
     "contenteditable",
