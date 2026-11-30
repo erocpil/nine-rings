@@ -19,6 +19,15 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BufferPosition {
+    rendered: bool,
+    from: usize,
+    to: usize,
+    top: f64,
+    left: f64,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BufferRecord {
     pub id: String,
     pub name: String,
@@ -30,6 +39,8 @@ pub struct BufferRecord {
     pub created_at: u128,
     pub bom: bool,
     pub line_ending: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<BufferPosition>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -234,6 +245,7 @@ impl BufferDocuments {
             created_at,
             bom: false,
             line_ending: "lf".into(),
+            position: None,
         };
         self.persist(&value)?;
         records.insert(id, value.clone());
@@ -245,6 +257,7 @@ impl BufferDocuments {
         expected: u64,
         source: String,
         base: Option<BufferBase>,
+        position: Option<BufferPosition>,
     ) -> Result<BufferRecord, String> {
         if source.len() > MAX_BYTES {
             return Err("文件超过4 MiB，尚未保存到本机".into());
@@ -260,6 +273,7 @@ impl BufferDocuments {
         }
         let mut value = old.clone();
         value.source = source;
+        value.position = position;
         if let Some(base) = base {
             if value.path.is_none() || base.source.len() > MAX_BYTES {
                 return Err("磁盘基准无效，未覆盖本机草稿".into());
@@ -288,6 +302,7 @@ impl BufferDocuments {
         value.line_ending = snapshot["lineEnding"].as_str().unwrap_or("lf").into();
         value.base_source = value.source.clone();
         value.base_revision = snapshot["revision"].as_str().ok_or("保存结果无效")?.into();
+        value.position = None;
         value.version += 1;
         self.persist(&value)?;
         records.insert(id.into(), value.clone());
@@ -381,11 +396,12 @@ pub fn workbench_buffer_checkpoint(
     version: u64,
     source: String,
     base: Option<BufferBase>,
+    position: Option<BufferPosition>,
 ) -> Result<BufferRecord, String> {
     super::editor_window::editor(&window)?;
     window
         .state::<BufferDocuments>()
-        .checkpoint(&id, version, source, base)
+        .checkpoint(&id, version, source, base, position)
 }
 #[tauri::command]
 pub fn workbench_buffer_snapshot(
@@ -541,7 +557,13 @@ mod tests {
         assert_eq!(first.name, "未命名");
         assert_eq!(second.name, "未命名 2");
         store
-            .checkpoint(&first.id, first.version, "临时想法\nhello".into(), None)
+            .checkpoint(
+                &first.id,
+                first.version,
+                "临时想法\nhello".into(),
+                None,
+                None,
+            )
             .unwrap();
         store.close(&first.id).unwrap();
         drop(store);
@@ -557,14 +579,24 @@ mod tests {
         let fixture = Fixture::new();
         let store = fixture.store();
         let first = store.create().unwrap();
-        let next = store.checkpoint(&first.id, 1, "new".into(), None).unwrap();
-        assert!(store.checkpoint(&first.id, 1, "old".into(), None).is_err());
+        let next = store
+            .checkpoint(&first.id, 1, "new".into(), None, None)
+            .unwrap();
         assert!(store
-            .checkpoint(&first.id, next.version, "x".repeat(MAX_BYTES + 1), None)
+            .checkpoint(&first.id, 1, "old".into(), None, None)
+            .is_err());
+        assert!(store
+            .checkpoint(
+                &first.id,
+                next.version,
+                "x".repeat(MAX_BYTES + 1),
+                None,
+                None
+            )
             .is_err());
         let saving = store.begin_save(&first.id).unwrap();
         assert!(store
-            .checkpoint(&first.id, next.version, "lost".into(), None)
+            .checkpoint(&first.id, next.version, "lost".into(), None, None)
             .is_err());
         assert!(store.discard(&first.id).is_err());
         assert!(store.discard_untitled(&first.id).is_err());
@@ -573,7 +605,7 @@ mod tests {
         drop(saving);
         assert_eq!(store.get(&first.id).unwrap().source, "new");
         store
-            .checkpoint(&first.id, next.version, "".into(), None)
+            .checkpoint(&first.id, next.version, "".into(), None, None)
             .unwrap();
         assert_eq!(fixture.store().get(&first.id).unwrap().source, "");
     }
@@ -594,13 +626,13 @@ mod tests {
         assert!(saved.bom);
         assert_eq!(saved.line_ending, "crlf");
         let edited = store
-            .checkpoint(&first.id, saved.version, "edited".into(), None)
+            .checkpoint(&first.id, saved.version, "edited".into(), None, None)
             .unwrap();
         assert!(store.discard_untitled(&first.id).is_err());
         store.close(&first.id).unwrap();
         assert_eq!(fixture.store().get(&first.id).unwrap().source, "edited");
         store
-            .checkpoint(&first.id, edited.version, "saved".into(), None)
+            .checkpoint(&first.id, edited.version, "saved".into(), None, None)
             .unwrap();
         store.retain_for_reopen(&first.id).unwrap();
         assert_eq!(
@@ -612,7 +644,13 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "saved");
         let another = store.create().unwrap();
         store
-            .checkpoint(&another.id, another.version, "discarded draft".into(), None)
+            .checkpoint(
+                &another.id,
+                another.version,
+                "discarded draft".into(),
+                None,
+                None,
+            )
             .unwrap();
         store.discard_untitled(&another.id).unwrap();
         assert!(store.get(&another.id).is_err());
@@ -682,12 +720,20 @@ mod tests {
                     bom: true,
                     line_ending: "crlf".into(),
                 }),
+                Some(BufferPosition {
+                    rendered: false,
+                    from: 3,
+                    to: 5,
+                    top: 150.0,
+                    left: 20.0,
+                }),
             )
             .unwrap();
         let reopened = fixture.store().get(&first.id).unwrap();
         assert_eq!(reopened.source, "local edit");
         assert_eq!(reopened.base_source, "external");
         assert_eq!(reopened.base_revision, "second");
+        assert_eq!(reopened.position.unwrap().to, 5);
         assert_eq!(reopened.line_ending, "crlf");
         assert!(reopened.bom);
         assert_eq!(fs::read_to_string(path).unwrap(), "external");

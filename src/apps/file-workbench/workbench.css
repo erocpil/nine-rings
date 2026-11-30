@@ -7,6 +7,8 @@
 .workbench-source-view > .local-file-editor-shell { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .workbench-source-notice { flex: none; padding: 4px 10px; color: var(--text-secondary); font-size: 12px; }
 .workbench-source-notice button { margin-left: 8px; }
+.workbench-draft-notice { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 10px; }
+.workbench-draft-notice > button { font: inherit; }
 .workbench-disk-status-fallback { margin-block-start: auto; }
 .file-workbench-app .workbench-source-view > [role='alert'] { color: var(--warning, #a66b20); padding: 4px 10px; }
 .workbench-menu-bar { display: flex; flex: none; min-height: 27px; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--border); }

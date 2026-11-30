@@ -1,5 +1,5 @@
 import type { LocalFileSnapshot } from "./file-model";
-import type { LocalDraftStore } from "./recovery";
+import type { LocalDraftPosition, LocalDraftStore } from "./recovery";
 
 interface LocalSourceCheckpoint {
   identity: string;
@@ -7,10 +7,11 @@ interface LocalSourceCheckpoint {
   read(): { source: string; base: LocalFileSnapshot | null };
   isSaving(): boolean;
   retainClean?: boolean;
+  capturePosition?: () => LocalDraftPosition | undefined;
 }
 
 export async function checkpointLocalSource({
-  identity, drafts, read, isSaving, retainClean = false,
+  identity, drafts, read, isSaving, retainClean = false, capturePosition,
 }: LocalSourceCheckpoint): Promise<void> {
   const readIdle = () => {
     if (isSaving()) throw new Error("文件正在保存，请等待完成后重试。");
@@ -22,9 +23,10 @@ export async function checkpointLocalSource({
     if (!retainClean && source === base.source) {
       await drafts.remove(identity);
     } else {
+      const position = capturePosition?.();
       await drafts.write({
         identity, source, baseSource: base.source, baseRevision: base.revision,
-        bom: base.bom, lineEnding: base.lineEnding, savedAt: Date.now(),
+        bom: base.bom, lineEnding: base.lineEnding, savedAt: Date.now(), ...(position ? { position } : {}),
       });
     }
     const current = readIdle();

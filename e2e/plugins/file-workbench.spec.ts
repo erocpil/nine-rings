@@ -966,6 +966,17 @@ test("独立入口复用目录正文搜索与比较，搜索结果可打开并�
 });
 
 
+async function expectDraftNoticeTypography(view: Page | Locator) {
+  const notice = view.getByRole("status").filter({ hasText: "发现此会话未保存草稿" });
+  const message = notice.getByText("发现此会话未保存草稿。", { exact: true });
+  await expect(message).toBeVisible();
+  const fontSize = await message.evaluate(element => getComputedStyle(element).fontSize);
+  for (const name of ["恢复草稿", "下载草稿", "删除草稿"]) {
+    await expect(notice.getByRole("button", { name, exact: true })).toHaveCSS("font-size", fontSize);
+  }
+  expect(await notice.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+}
+
 test("共享源码编辑器保留原文、撤销和持久草稿，快照只能导出副本", async ({ page }) => {
   await page.goto("/file-workbench.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
@@ -993,6 +1004,7 @@ test("共享源码编辑器保留原文、撤销和持久草稿，快照只能�
   await leave.getByRole("button", { name: "保留草稿后继续", exact: true }).click();
   await expect(browser).toBeVisible();
   await left.getByRole("option", { name: /alpha.c/ }).dblclick();
+  await expectDraftNoticeTypography(view);
   await view.getByRole("button", { name: "恢复草稿", exact: true }).click();
   await expect(view.locator(".cm-content")).toContainText("edited");
   await view.getByRole("button", { name: "返回文件浏览", exact: true }).click();
@@ -3581,6 +3593,7 @@ test("目录大小仅手动扫描，包含隐藏项和子目录，复用缓存�
 async function setupIndependentEditor(page: Page, sources: Record<string, string> = { "alpha.c": "int alpha(void) { return 1; }\n", "beta.c": "int beta(void) { return 2; }\n" }, initial = "alpha.c", images: Record<string, string> = {}, macMenu = false, treePageSize = 1, nativeWatches = false) {
   await page.addInitScript(({ sources, initial, images, macMenu, treePageSize, nativeWatches }) => {
     if (macMenu) Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+    Object.assign(sources, JSON.parse(localStorage.getItem("fixture-editor-disk-on-reload") ?? "{}"));
     let next = 1;
     const callbacks = new Map<number, (event: unknown) => void>();
     const handlers = new Map<string, number>();
@@ -3592,6 +3605,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
     const savedSession = localStorage.getItem("fixture-editor-session");
     const recent: { item: typeof state.files[number]; position: number }[] = [];
     if (savedSession) { const saved = JSON.parse(savedSession); state.files = saved.files; state.current = saved.current; recent.push(...(saved.recent ?? [])); }
+    let restoredFiles = savedSession ? state.files.map(file => file.id) : [];
     let activationOrder = state.files.map(file => file.id).filter(id => id !== state.current);
     const activate = (id: string) => {
       activationOrder = [...activationOrder.filter(previous => previous !== id), id];
@@ -3599,6 +3613,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
     };
     activate(state.current);
     const closeFiles = (ids: string[]) => {
+      restoredFiles = restoredFiles.filter(id => !ids.includes(id));
       activationOrder = activationOrder.filter(id => !ids.includes(id));
       state.files = state.files.filter(file => !ids.includes(file.id));
       if (ids.includes(state.current)) state.current = activationOrder.at(-1) ?? "";
@@ -3659,7 +3674,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
         }
         if (command === "workbench_buffer_checkpoint") {
           if (fixture.rejectCheckpoint === args.id) throw new Error("本机草稿无法写入");
-          const record = records[args.id]; if (record.version !== args.version) throw new Error("stale buffer"); record.source = args.source; if (args.base) Object.assign(record, { baseSource: args.base.source, baseRevision: args.base.revision, bom: args.base.bom, lineEnding: args.base.lineEnding }); record.version++; persist(); return structuredClone(record); }
+          const record = records[args.id]; if (record.version !== args.version) throw new Error("stale buffer"); record.source = args.source; record.position = args.position; if (args.base) Object.assign(record, { baseSource: args.base.source, baseRevision: args.base.revision, bom: args.base.bom, lineEnding: args.base.lineEnding }); record.version++; persist(); return structuredClone(record); }
         if (command === "workbench_buffer_snapshot") { const record = records[args.id]; const disk = fixture.bufferFiles[record.path]; return disk !== undefined ? textSnapshot(disk) : { ...textSnapshot(record.path ? record.baseSource : record.source), revision: record.path ? record.baseRevision : `buffer:${record.version}`, modifiedMs: 0 }; }
         if (command === "workbench_buffer_save") {
           if (fixture.cancelSave) return null;
@@ -3671,7 +3686,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
         if (command === "plugin:window|is_focused") return true;
         if (command === "workbench_set_editor_menu") { (window as any).__editorMenuStates = args.states; return; }
         if (command === "plugin:event|listen") { handlers.set(args.event, args.handler); return next++; }
-        if (command === "workbench_editor_state") return structuredClone(state);
+        if (command === "workbench_editor_state") return structuredClone({ ...state, restoredFiles });
         if (command === "workbench_editor_relocation_reply") {
           const pending = state.relocation;
           if (!pending || args.token !== pending.token) return;
@@ -7829,6 +7844,7 @@ test("编辑器未命名文件在取消保存和重启后保留，首次保存�
   await expect.poll(() => page.evaluate(() => Object.values((window as any).__editorFixture.records).map((item: any) => item.source))).toEqual(["draft survives restart"]);
   await page.keyboard.press("ControlOrMeta+s");
   await expect(tabs.getByRole("tab").last()).toContainText("未命名");
+  await selectSource(editor, 4, 9);
   // Simulate a normal native close, which checkpoints before closing the WebView.
   await page.evaluate(() => (window as any).__editorClose());
   const leave = page.getByRole("dialog", { name: "未保存的文件编辑" });
@@ -7836,6 +7852,7 @@ test("编辑器未命名文件在取消保存和重启后保留，首次保存�
   await leave.getByRole("button", { name: "保留草稿后继续", exact: true }).click();
   await page.reload();
   await expect(editor).toContainText("draft survives restart");
+  await expect.poll(async () => (await sourceInfo(editor)).selectionStart).toBe(4);
   await page.evaluate(() => { (window as any).__editorFixture.cancelSave = false; });
   await editor.click(); await page.keyboard.press("ControlOrMeta+s");
   await expect(tabs.getByRole("tab").last()).toHaveAccessibleName("saved.txt");
@@ -9060,6 +9077,48 @@ test("批量关闭应用确认所有草稿后才允许退出", async ({ page }) 
   expect(await page.evaluate(() => Object.values((window as any).__editorFixture.records).map((record: any) => record.source))).toEqual(["first at quit", "second at quit"]);
 });
 
+test("重开 Editor 自动恢复仍打开文件的草稿、渲染模式与源码位置", async ({ page }) => {
+  const original = Array.from({ length: 160 }, (_, index) => `// line ${index}`).join("\n");
+  await setupIndependentEditor(page, { "alpha.c": original, "note.md": "# Note\n\nOriginal paragraph.\n" });
+  const tabs = page.getByRole("tablist", { name: "编辑文件标签" });
+  const source = page.locator(".cm-content:visible");
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  const edited = "// Unsaved session edit\n" + original;
+  await replaceSource(source, edited);
+  const offset = edited.indexOf("// line 100");
+  await selectSource(source, offset, offset + 7);
+  const scroller = () => source.locator("xpath=ancestor::*[contains(@class, 'cm-scroller')]");
+  await scroller().evaluate(element => { element.scrollTop = 1100; });
+  await expect.poll(() => scroller().evaluate(element => element.scrollTop)).toBeGreaterThan(1000);
+  // The background source editor must retain its position when the window closes.
+  await tabs.getByRole("tab", { name: "note.md", exact: true }).click();
+  const rendered = page.locator(".ProseMirror:visible");
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await rendered.getByText("Original paragraph.", { exact: true }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" Recovered in rendered mode.");
+  await expect(rendered).toContainText("Recovered in rendered mode.");
+  await page.evaluate(() => (window as any).__editorClose(true));
+  await page.getByRole("button", { name: "全部保留草稿并继续", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished.length)).toBe(1);
+  await page.reload();
+  await expect(tabs.getByRole("tab", { name: "未保存 note.md", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(rendered).toContainText("Recovered in rendered mode.");
+  await expect(page.getByRole("button", { name: "恢复草稿", exact: true })).toHaveCount(0);
+  await tabs.getByRole("tab", { name: "未保存 alpha.c", exact: true }).click();
+  await expect.poll(async () => (await sourceInfo(source)).value).toBe(edited);
+  await expect.poll(async () => (await sourceInfo(source)).selectionStart).toBe(offset);
+  await expect.poll(() => scroller().evaluate(element => element.scrollTop)).toBeGreaterThan(1000);
+  expect(await page.evaluate(() => (window as any).__editorFixture.sources["alpha.c"])).toBe(original);
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+  await page.getByRole("button", { name: "关闭当前文件", exact: true }).click();
+  await page.getByRole("button", { name: "保留草稿后继续", exact: true }).click();
+  await expect(tabs.getByRole("tab", { name: /alpha\.c$/ })).toHaveCount(0);
+  await page.evaluate(() => (window as any).__editorEmit("workbench:reopen-closed-tab"));
+  await expect(page.getByRole("button", { name: "恢复草稿", exact: true })).toBeVisible();
+  await expect(source).not.toContainText("Unsaved session edit");
+});
+
 test("批量关闭保存期间发现磁盘版本竞争时留在清单并允许保留本机草稿", async ({ page }) => {
   await setupIndependentEditor(page, { "alpha.c": "int alpha;", "beta.c": "int beta;" });
   const editor = page.locator(".cm-content:visible");
@@ -9076,6 +9135,7 @@ test("批量关闭保存期间发现磁盘版本竞争时留在清单并允许�
     const fixture = (window as any).__editorFixture;
     fixture.staleWrite = "beta.c";
     fixture.sources["beta.c"] = "int external_beta;";
+    localStorage.setItem("fixture-editor-disk-on-reload", JSON.stringify({ "beta.c": "int external_beta;" }));
   });
   await save.click();
   await expect(summary.getByRole("listitem").filter({ hasText: "alpha.c" })).toContainText("已保存");
@@ -9089,6 +9149,15 @@ test("批量关闭保存期间发现磁盘版本竞争时留在清单并允许�
   });
   await page.reload();
   await page.getByRole("tab", { name: "beta.c", exact: true }).click();
+  await displayWorkbenchPalette(page, "calm");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectDraftNoticeTypography(page);
+  await expect(editor).toHaveText("int external_beta;");
+  await page.getByRole("button", { name: "比较草稿与磁盘版本", exact: true }).click();
+  const comparison = page.getByRole("dialog", { name: "草稿与磁盘版本比较", exact: true });
+  await expect(comparison).toContainText("int local_beta;");
+  await expect(comparison).toContainText("int external_beta;");
+  await comparison.getByRole("button", { name: "关闭草稿与磁盘版本比较" }).click();
   await page.getByRole("button", { name: "恢复草稿", exact: true }).click();
   await expect(editor).toHaveText("int local_beta;");
 });

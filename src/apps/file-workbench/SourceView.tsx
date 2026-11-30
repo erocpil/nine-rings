@@ -54,6 +54,7 @@ import { DocumentTitleBar, DocumentAccessToggle } from "../../components/Documen
 import { DocumentActiveBoundary } from "../../components/RetainedDocument";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
+import { TextDiffView } from "../../components/TextDiffView";
 import { AUTO_DOCUMENT_LANGUAGE, DOCUMENT_LANGUAGE_OPTIONS, documentLanguageViewOptions, documentLanguageFromFilename } from "../../lib/document-language";
 import type { SourceEditorHandle } from "../../lib/source-editor-handle";
 import type { BrowserFileOpen } from "../../lib/local-files/browser-contract";
@@ -62,14 +63,21 @@ import type { LocalSourceHost } from "../../lib/local-files/source-host";
 import { saveLocalSource } from "../../lib/local-files/source-save";
 import { checkpointLocalSource } from "../../lib/local-files/source-checkpoint";
 import { exportLocalSource } from "../../lib/local-files/source-download";
-import type { LocalFileDraft } from "../../lib/local-files/recovery";
+import type { LocalDraftPosition, LocalFileDraft } from "../../lib/local-files/recovery";
 import "../../styles/local-files.css";
 
 const MarkdownWorkspace = lazy(() => import("../../components/LocalMarkdownWorkspace").then(module => ({ default: module.LocalMarkdownWorkspace })));
 
-export function WorkbenchSourceView({ file, host, provider, settings, preferences = settings, onClose, closeRequest, onNavigate, headerActions, previous = false, next = false, active = true, closeLabel = "返回文件浏览", onCloseCancelled, onDirtyChange, navigationRequest, beforeCloseActions, onCreateDocument, untitled = false, initialReadonly = true, documentPath, persistDocument = false, onFollowFile, linkRequest, onLinkHistory, linkHistory, linkOrigin, relocation, relocationReply, diskChanges, diskChangeId, diskChangePending = false, replacementPending = false, titleProperties, onInspectProperties }: {
+function matchesDraftBase(draft: LocalFileDraft, identity: string, disk: LocalFileSnapshot) {
+  return draft.identity === identity && draft.baseRevision === disk.revision
+    && draft.baseSource === disk.source && draft.bom === disk.bom && draft.lineEnding === disk.lineEnding;
+}
+
+export function WorkbenchSourceView({ file, host, provider, settings, preferences = settings, onClose, closeRequest, onNavigate, headerActions, previous = false, next = false, active = true, closeLabel = "返回文件浏览", onCloseCancelled, onDirtyChange, navigationRequest, beforeCloseActions, onCreateDocument, untitled = false, initialReadonly = true, documentPath, persistDocument = false, onFollowFile, linkRequest, onLinkHistory, linkHistory, linkOrigin, relocation, relocationReply, diskChanges, diskChangeId, diskChangePending = false, replacementPending = false, restoreDraftOnOpen = false, initialDraftPosition, titleProperties, onInspectProperties }: {
   diskChangePending?: boolean;
   replacementPending?: boolean;
+  restoreDraftOnOpen?: boolean;
+  initialDraftPosition?: LocalDraftPosition;
   titleProperties?: import("../../components/DocumentTitlePreview").DocumentTitleProperties;
   onInspectProperties?: (id: string, info: import("../../components/DocumentInfoCard").DocumentInfoCardProps) => void;
   diskChanges?: DiskChanges;
@@ -284,6 +292,9 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const [leave, setLeave] = useState<"close" | "reload" | null>(null);
   const [draftAvailable, setDraftAvailable] = useState(true);
   const [candidate, setCandidate] = useState<LocalFileDraft | null>(null);
+  const [draftComparison, setDraftComparison] = useState<{ draft: LocalFileDraft; disk: LocalFileSnapshot }>();
+  const comparingDraft = draftComparison?.draft === candidate ? draftComparison : undefined;
+  const draftConflicts = Boolean(candidate && base && !matchesDraftBase(candidate, identity, base));
   const dirty = Boolean(base && (untitled || source !== base.source || renderPending));
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   const change = useCallback((text: string, range?: SourceEditRange) => {
@@ -301,7 +312,8 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     identity, drafts: host.drafts, retainClean: persistDocument,
     read: () => ({ source: current(), base: baseRef.current }),
     isSaving: () => busy.current,
-  }), [current, host, identity, persistDocument]);
+    capturePosition: () => reloadPosition.current ?? capturePosition(),
+  }), [capturePosition, current, host, identity, persistDocument]);
   const [previewDiskChanges] = useState(() => new DiskChanges());
   const changeStore = diskChanges ?? previewDiskChanges;
   const hasDiskChanges = useSyncExternalStore(changeStore.subscribe, () => Boolean(diskChanges && changeStore.snapshot().length));
@@ -344,14 +356,23 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     void host.read(file.rootId, file.node.id).then(async snapshot => {
       const recovery = await host.drafts.read(identity).then(draft => ({ draft, issue: "" })).catch(cause => ({ draft: null, issue: String(cause) }));
       if (!live) return;
-      const draft = recovery.draft;
+      const draft = recovery.draft?.source !== snapshot.source ? recovery.draft : null;
+      const resume = restoreDraftOnOpen && draft && typeof draft.source === "string" && matchesDraftBase(draft, identity, snapshot);
+      const text = resume ? draft.source : snapshot.source;
+      const savedPosition = resume ? draft.position : restoreDraftOnOpen ? initialDraftPosition : undefined;
+      if (savedPosition?.rendered === renderMode.current
+        && [savedPosition.from, savedPosition.to, savedPosition.top, savedPosition.left].every(value => Number.isFinite(value) && value >= 0)
+        && Number.isInteger(savedPosition.from) && Number.isInteger(savedPosition.to)) {
+        reloadPosition.current = savedPosition;
+      }
       loadedFile.current = { identity, host };
       setDraftAvailable(!recovery.issue);
       if (recovery.issue) setNotice(`恢复草稿不可用，暂时只读：${recovery.issue}`);
-      sourceRef.current = snapshot.source; sourceProjection.current = snapshot.source; setSource(snapshot.source); baseRef.current = snapshot; setBase(snapshot); setCandidate(draft?.source !== snapshot.source ? draft : null); setLoading(false);
+      sourceRef.current = text; sourceProjection.current = text; setSource(text);
+      baseRef.current = snapshot; setBase(snapshot); setCandidate(resume ? null : draft); setLoading(false);
     }).catch(cause => { if (live) { setError(String(cause)); setLoading(false); } });
     return () => { live = false; };
-  }, [host, identity, file.rootId, file.node.id, file.relocatedFrom, handle, renderedScroller]);
+  }, [host, identity, file.rootId, file.node.id, file.relocatedFrom, handle, renderedScroller, restoreDraftOnOpen, initialDraftPosition]);
   useEffect(() => {
     if (!relocation || !relocationReply || acknowledgedRelocation.current === relocation.token) return;
     let live = true;
@@ -532,7 +553,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
         write: (text, snapshot) => host.write(file.rootId, file.node.id, text, snapshot),
         committed: saved => { baseRef.current = saved; setBase(saved); changeStore.clear(changeId); changeStore.dismissSaveConflict(changeId); setDiskIssue(""); },
         clearDraft: () => host.drafts.remove(identity),
-        keepDraft: (text, saved) => host.drafts.write({ identity, source: text, baseSource: saved.source, baseRevision: saved.revision, bom: saved.bom, lineEnding: saved.lineEnding, savedAt: Date.now() }),
+        keepDraft: (text, saved) => host.drafts.write({ identity, source: text, baseSource: saved.source, baseRevision: saved.revision, bom: saved.bom, lineEnding: saved.lineEnding, savedAt: Date.now(), position: capturePosition() }),
       });
       if (result.recoveryIssue) (batchFailure ?? setError)(result.recoveryIssue);
       else setNotice("");
@@ -544,7 +565,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       } else (batchFailure ?? setError)(String(cause));
       return false;
     } finally { busy.current = false; setSaving(false); }
-  }, [accessRoot, accessNode, current, host, file.rootId, file.node.id, identity, candidate, untitled, relocation, changeStore, diskChanges, changeId, file.node.name, documentPath, diskChangeId, leave, onCloseCancelled]);
+  }, [accessRoot, accessNode, capturePosition, current, host, file.rootId, file.node.id, identity, candidate, untitled, relocation, changeStore, diskChanges, changeId, file.node.name, documentPath, diskChangeId, leave, onCloseCancelled]);
   useEffect(() => {
     const inspect = (): WorkbenchCloseStatus | null => {
       if (!baseRef.current) return null;
@@ -838,7 +859,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     </DocumentTitleBar>}
     {!renderMarkdown && diskNoticeSlot}
     {loading && <p role="status">正在读取文件…</p>}
-    {active && <DiskChangeNotice store={changeStore} active={!diskChanges || !(leave || (error && !unsupported) || notice || settingsOpen || linkNotice || linkCheck !== null || relocation)}
+    {active && <DiskChangeNotice store={changeStore} active={!diskChanges || !(leave || (error && !unsupported) || notice || settingsOpen || linkNotice || linkCheck !== null || relocation || comparingDraft)}
       activeId={changeId} target={diskNoticeTarget} statusTarget={diskStatusTarget} activeFileOnly={Boolean(diskChanges)} reopenRequest={diskResolutionRequest} />}
     {diskIssue && <div className="workbench-source-notice" role="status">{diskIssue}<button type="button" aria-label="关闭磁盘读取提示" onClick={() => setDiskIssue("")}>×</button></div>}
     {error && !base && <>{unsupported && <p>此文件暂时无法内置预览，可使用其它应用打开。</p>}<FileBrowserFileDetails rootId={file.rootId} node={file.node.id} provider={provider} /></>}
@@ -860,7 +881,20 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       {linkNotice.offerStart && <button type="button" onClick={() => { setLinkNotice(undefined); goToFileStart(); }}>打开文件开头</button>}
     </WorkspaceDialog>}
     {notice && active && <WorkspaceDialog title="文件提示" onClose={() => setNotice("")}><p role="status">{notice}</p></WorkspaceDialog>}
-    {candidate && <div role="status">发现此会话未保存草稿。<button type="button" onClick={() => { change(candidate.source); applyBase({ ...base!, source: candidate.baseSource, revision: candidate.baseRevision, bom: candidate.bom, lineEnding: candidate.lineEnding }); setCandidate(null); setReadonly(false); setSourceMounted(true); renderMode.current = false; setRenderMarkdown(false); }}>恢复草稿</button><button type="button" onClick={() => { void exportLocalSource(file.node.name, candidate.source, candidate, host.saveCopy).catch(cause => setError(String(cause))); }}>下载草稿</button><button type="button" onClick={() => { void host.drafts.remove(identity).then(() => setCandidate(null)).catch(cause => setError(String(cause))); }}>删除草稿</button></div>}
+    {candidate && <div role="status" className="workbench-draft-notice">
+      <span><span>发现此会话未保存草稿。</span>{draftConflicts && "磁盘版本已变化。"}</span>
+      {draftConflicts && <button type="button" onClick={() => {
+        void host.read(file.rootId, file.node.id).then(disk => {
+          if (mounted.current) setDraftComparison({ draft: candidate, disk });
+        }).catch(cause => { if (mounted.current) setError(String(cause)); });
+      }}>比较草稿与磁盘版本</button>}
+      <button type="button" onClick={() => { change(candidate.source); applyBase({ ...base!, source: candidate.baseSource, revision: candidate.baseRevision, bom: candidate.bom, lineEnding: candidate.lineEnding }); setCandidate(null); setReadonly(false); setSourceMounted(true); renderMode.current = false; setRenderMarkdown(false); }}>恢复草稿</button>
+      <button type="button" onClick={() => { void exportLocalSource(file.node.name, candidate.source, candidate, host.saveCopy).catch(cause => setError(String(cause))); }}>下载草稿</button>
+      <button type="button" onClick={() => { void host.drafts.remove(identity).then(() => setCandidate(null)).catch(cause => setError(String(cause))); }}>删除草稿</button>
+    </div>}
+    {active && candidate && comparingDraft && <WorkspaceDialog title="草稿与磁盘版本比较" className="disk-change-comparison" onClose={() => setDraftComparison(undefined)}>
+      <TextDiffView left={candidate.source} right={comparingDraft.disk.source} leftLabel="未保存草稿" rightLabel="磁盘版本" />
+    </WorkspaceDialog>}
     {!loading && base && markdown && renderMounted && <div className="workbench-rendered-session" hidden={!renderMarkdown}>
       <DocumentImageLibraryContext.Provider value={false}>
         <Suspense fallback={<p role="status">正在加载 Markdown 编辑器…</p>}><MarkdownWorkspace key={renderEpoch} identity={`workbench:${identity}`} editorSessionId={renderedSession.current} onCreateDocument={onCreateDocument} createDocumentLabel="新建文件" onError={setError} modified={dirty} source={source} title={file.node.name} active={active && renderMarkdown} readonly={readonly || !editable || !renderMarkdown || !active} focusMode={false} fontSize={typography.note_font_size} vimModeEnabled={false} useCustomContextMenu={editorSettings.use_custom_context_menu} showStatusBlockNumber={editorSettings.editor_show_status_block_number} highlightActiveLine={editorSettings.highlight_active_line} showLineNumbers={editorSettings.editor_show_line_numbers} onEditorConfigChange={updateEditorSettings} showStatusBar={editorSettings.editor_show_status_bar} defaultCodeBlockWrap cjkLatinSpacing={typography.editor_cjk_spacing} readonlyHeadingFoldInFocusMode={false}

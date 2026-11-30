@@ -3,6 +3,13 @@ const STORE = "drafts";
 const DRAFT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_RECOVERY_DRAFTS = 5;
 const lanes = new Map<string, Map<string, Promise<void>>>();
+export interface LocalDraftPosition {
+  rendered: boolean;
+  from: number;
+  to: number;
+  top: number;
+  left: number;
+}
 export interface LocalFileDraft {
   identity: string;
   source: string;
@@ -11,6 +18,7 @@ export interface LocalFileDraft {
   bom: boolean;
   lineEnding: "lf" | "crlf" | "cr" | "mixed";
   savedAt: number;
+  position?: LocalDraftPosition;
 }
 /** Same transactional draft protocol, separate databases per application. */
 export function createLocalDraftStore(databaseName: string, notify: () => void, options: { retainUntilResolved?: boolean } = {}): {

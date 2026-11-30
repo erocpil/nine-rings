@@ -52,6 +52,7 @@ pub struct Close {
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     files: Vec<EditorFile>,
+    restored_files: Vec<String>,
     current: Option<String>,
     revision: u64,
     closing: Option<Close>,
@@ -228,6 +229,7 @@ impl Session {
             .position(|file| file.id == id)
             .ok_or("文件会话已关闭")?;
         self.files.remove(index);
+        self.restored_files.retain(|entry| entry != id);
         self.activation_order.retain(|entry| entry != id);
         if self.current.as_deref() == Some(id) {
             self.current = self.activation_order.last().cloned().or_else(|| {
@@ -697,6 +699,7 @@ pub async fn workbench_editor_reopen_closed_tab(
 
 enum EditorOpenOrigin<'a> {
     External,
+    Restore,
     Link(&'a str),
     Tree(&'a str, Option<&'a TreeTabReplacement>),
     Reopen(&'a ClosedTab),
@@ -836,6 +839,10 @@ fn publish_restored_file(
         } else {
             next.open(file)?;
         }
+        if matches!(origin, EditorOpenOrigin::Restore) && !next.restored_files.contains(&opened_id)
+        {
+            next.restored_files.push(opened_id.clone());
+        }
         next.persist(app)?;
         *state = next;
         Ok::<_, String>(())
@@ -882,7 +889,12 @@ fn publish_restored_file(
     grant.0 = None;
     publish_presence(app);
     changed(app);
-    if reopening || matches!(origin, EditorOpenOrigin::External) {
+    if reopening
+        || matches!(
+            origin,
+            EditorOpenOrigin::External | EditorOpenOrigin::Restore
+        )
+    {
         target.unminimize().map_err(|e| e.to_string())?;
         target.show().map_err(|e| e.to_string())?;
         target.set_focus().map_err(|e| e.to_string())?;
@@ -1298,7 +1310,7 @@ fn restore_locked(app: &tauri::AppHandle) -> Result<(), String> {
                 file = record.session();
             }
             let protect = file.file["bufferId"].is_null() || file.file["bufferPath"].is_string();
-            publish_restored_file(app, file, protect, EditorOpenOrigin::External)?;
+            publish_restored_file(app, file, protect, EditorOpenOrigin::Restore)?;
         }
         let owner = app.state::<EditorWindows>();
         let mut state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;

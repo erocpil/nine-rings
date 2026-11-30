@@ -192,7 +192,11 @@ fn relocate_open_file(
         }
         let mut next = state.clone();
         journal.apply(&mut next.files, &mut next.current);
-        for id in &mut next.activation_order {
+        for id in next
+            .activation_order
+            .iter_mut()
+            .chain(&mut next.restored_files)
+        {
             if *id == journal.source {
                 *id = journal.target.id.clone();
             }

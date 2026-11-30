@@ -574,6 +574,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           onLinkHistory={(direction, position) => { void traverseLinks(direction, position).catch(report); }}
           relocation={state.relocation?.id === item.id ? state.relocation : undefined}
           relocationReply={port.relocationReply}
+          restoreDraftOnOpen={state.restoredFiles?.includes(item.id)}
           navigationRequest={item.openRevision} active={current === item.id && !state.closing && !closeBatch} replacementPending={replacingTab === item.id} closeLabel="关闭当前文件" closeRequest={closeRequest} onClose={decision => { void port.remove(item.id, decision === "discard").catch(report); }} onCloseCancelled={() => { if (tabClosing.current?.id === item.id) tabClosing.current.cancel(); cancelClosing(); }} onDirtyChange={value => setDirty(previous => previous[item.id] === value ? previous : { ...previous, [item.id]: value })} host={host.source} provider={host.workspace.provider} settings={settings} preferences={preferences} /></Suspense>
       </ParkedDocument>;
     })}</DocumentDockFileTreeContext.Provider>

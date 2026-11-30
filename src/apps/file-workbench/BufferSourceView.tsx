@@ -40,5 +40,5 @@ function LoadedBuffer({ initial, ...props }: Props & { initial: BufferRecord }) 
   const linkOrigin = useMemo(() => origin ? { ...origin, read: props.host.read } : undefined, [origin, props.host.read]);
   const file = { ...props.file, node: { ...props.file.node, name: metadata.name } };
   return <WorkbenchSourceView {...props} file={file} host={binding.host} provider={binding.provider} linkOrigin={linkOrigin} initialReadonly={false} persistDocument
-    untitled={!metadata.path} documentPath={metadata.path ?? "尚未选择保存位置"} />;
+    untitled={!metadata.path} initialDraftPosition={initial.path ? undefined : initial.position} documentPath={metadata.path ?? "尚未选择保存位置"} />;
 }
