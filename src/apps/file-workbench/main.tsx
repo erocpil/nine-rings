@@ -15,6 +15,8 @@ import { parseWorkbenchTools, TOOLS_KEY } from "./custom-tools";
 import type { BrowserToolContext } from "../../lib/local-files/browser-tool-context";
 import { isWorkbenchMedia, nextWorkbenchPreview } from "./preview-navigation";
 import { APPEARANCE_STORAGE_KEYS, WorkbenchAppearanceButton, useWorkbenchAppearance } from "./Palette";
+import { useBrowserGit } from "./git/BrowserGit";
+import { GitSettingsField } from "./git/settings";
 import { SelectionHoverToolbar } from "../../components/SelectionHoverToolbar";
 import { QuickTooltips } from "../../components/QuickTooltips";
 import { WorkbenchMenuBar } from "./WorkbenchMenuBar";
@@ -156,6 +158,7 @@ function Workbench() {
   const [quitHint, setQuitHint] = useState("");
   nativeHint = setQuitHint;
   const [nativeNotice, setNativeNotice] = useState("");
+  const git = useBrowserGit(host.workspace.settings, setNativeNotice);
   const reopenClosedTab = useReopenClosedTab(() => false, cause => setNativeNotice(String(cause)));
   nativeError = cause => setNativeNotice(`桌面窗口操作失败：${String(cause)}`);
   nativeClose = confirm => {
@@ -241,7 +244,8 @@ function Workbench() {
     <button type="button" aria-label={`恢复草稿（${drafts.length}）`} title={`恢复草稿（${drafts.length}）`} onClick={() => setDraftsOpen(true)}><ToolbarIcon name="draftRecovery" /></button>
     {nativeRole === "browser" && <button type="button" aria-label="显示编辑器窗口" title="显示独立编辑器窗口" onClick={showEditor}><ToolbarIcon name="editorWindow" /></button>}
     {markdownMoves && <button type="button" aria-label="更新 Markdown 引用" title="预览最近改名或移动涉及的 Markdown 引用" onClick={reviewMarkdownLinks}><ToolbarIcon name="link" /></button>}
-    <WorkbenchAppearanceButton settings={host.workspace.settings} menuActive={menuRole === "browser"} />
+    <WorkbenchAppearanceButton settings={host.workspace.settings} menuActive={menuRole === "browser"}
+      extraFields={onError => <GitSettingsField settings={host.workspace.settings} onError={onError} />} />
     <button type="button" aria-label="用户手册" title="File Workbench 用户手册" onClick={showManual}><ToolbarIcon name="book" /></button>
   </>;
   const externalEditor = file && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用此文件类型的系统默认应用打开磁盘原文件" onClick={() => {
@@ -267,7 +271,7 @@ function Workbench() {
     </div>}
     {execution.element}
     {shell.dialog}
-    <div className="file-workbench-content"><FileBrowserWorkspace applicationMenu onOpenCreatedFile={nativeRole === "browser" ? openWorkbenchEditor : undefined} onShell={isTauriRuntime() ? shell.show : undefined} workspace={host.workspace} active={!file} revealFile={reveal} toolbarExtras={tools} commands={[{ id: "workbench-manual", label: "用户手册", detail: "帮助", run: showManual }, ...customTools.filter(tool => tool.kind !== "separator").map(tool => ({
+    <div className="file-workbench-content"><FileBrowserWorkspace paneExtension={git} applicationMenu onOpenCreatedFile={nativeRole === "browser" ? openWorkbenchEditor : undefined} onShell={isTauriRuntime() ? shell.show : undefined} workspace={host.workspace} active={!file} revealFile={reveal} toolbarExtras={tools} commands={[{ id: "workbench-manual", label: "用户手册", detail: "帮助", run: showManual }, ...customTools.filter(tool => tool.kind !== "separator").map(tool => ({
       id: `tool-${tool.id}`, label: tool.name, detail: `自定义工具${tool.hint ? ` · ${tool.hint}` : ""}`,
       unavailable: !isTauriRuntime() ? "命令仅桌面版可执行" : undefined,
       run: () => void execution.request(tool, toolContext),

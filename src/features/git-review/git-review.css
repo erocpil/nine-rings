@@ -1,0 +1,144 @@
+.git-browser-summary {
+  flex: none;
+  padding: 0 8px 3px;
+  min-width: 0;
+}
+.git-browser-summary button {
+  max-width: 100%;
+}
+.git-browser-summary button span, .git-review-worktree {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-browser-mark, .git-review-code {
+  display: inline-block;
+  flex: none;
+  color: var(--text-secondary);
+  font-family: ui-monospace, monospace;
+  font-size: .82em;
+}
+.git-browser-mark {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding-inline: 3px;
+}
+.git-review-editor-slot {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: var(--bg);
+  overflow: auto;
+}
+.git-review {
+  min-height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--bg);
+  color: var(--text-primary);
+}
+.git-review-heading, .git-review-reviewbar, .git-review-nav, .git-review-history-pages,
+.git-review-diff header, .git-review-commit-files {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.git-review-heading {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+}
+.git-review-worktree {
+  flex: 1 1 6rem;
+  min-width: 0;
+}
+.git-review-nav button[aria-pressed=true], .git-review button[aria-pressed=true] {
+  color: var(--accent);
+  background: var(--bg-hover, var(--bg-secondary));
+}
+.git-review p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.git-review-buffer-note {
+  color: var(--text-secondary);
+}
+.git-review-columns {
+  display: grid;
+  grid-template-columns: minmax(150px, 29%) minmax(0, 1fr);
+  min-height: 0;
+  gap: 12px;
+}
+.git-review-list {
+  min-width: 0;
+  overflow: auto;
+  max-height: 72vh;
+  padding-inline-end: 6px;
+  border-inline-end: 1px solid var(--border);
+}
+.git-review-list h3 {
+  font-size: .92em;
+  margin: 8px 3px 4px;
+}
+.git-review-list > button, .git-review-list section > button {
+  display: flex;
+  align-items: start;
+  gap: 6px;
+  width: 100%;
+  justify-content: start;
+  text-align: left;
+  overflow-wrap: anywhere;
+  margin-bottom: 3px;
+}
+.git-review-list .git-review-history-row {
+  flex-direction: column;
+}
+.git-review-list small {
+  color: var(--text-secondary);
+}
+.git-review-code {
+  min-width: 1em;
+}
+.git-review-diff, .git-review-commit {
+  min-width: 0;
+  max-height: 75vh;
+  overflow: auto;
+}
+.git-review-commit h3, .git-review-commit p {
+  margin-block: 4px;
+}
+.git-review-diff strong {
+  overflow-wrap: anywhere;
+}
+.git-review-diff header > span {
+  color: var(--text-secondary);
+}
+.git-review-patch {
+  margin: 8px 0 0;
+  padding: 8px;
+  overflow: auto;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  min-width: 0;
+  font-family: ui-monospace, monospace;
+  line-height: 1.5;
+  tab-size: 4;
+}
+.git-review-patch [data-patch-kind="added"] {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+}
+.git-review-patch [data-patch-kind="removed"] {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+}
+.git-review-patch [data-patch-kind="range"] {
+  color: var(--accent);
+}
+@media (max-width: 700px) {
+  .git-review-columns { grid-template-columns: minmax(0, 1fr); }
+  .git-review-list { max-height: 28vh; border-inline-end: 0; border-bottom: 1px solid var(--border); }
+}

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
 import { Field } from "../../components/SettingsFields";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
@@ -111,7 +111,9 @@ export function WorkbenchAppearanceFields({ settings, onError, editor = false }:
   )}</>;
 }
 
-export function WorkbenchAppearanceButton({ settings, menuActive = false }: { settings: BrowserSettingsStore; menuActive?: boolean }) {
+export function WorkbenchAppearanceButton({ settings, menuActive = false, extraFields }: {
+  settings: BrowserSettingsStore; menuActive?: boolean; extraFields?: (onError: (message: string) => void) => ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const showSettings = () => { setError(""); setOpen(true); };
@@ -124,6 +126,7 @@ export function WorkbenchAppearanceButton({ settings, menuActive = false }: { se
       <div className="workbench-editor-settings">
         {error && <p role="alert">{error}</p>}
         <WorkbenchAppearanceFields settings={settings} onError={setError} />
+        {extraFields?.(setError)}
       </div>
     </WorkspaceDialog>}
   </>;

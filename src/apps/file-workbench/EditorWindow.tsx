@@ -1,3 +1,4 @@
+import { useEditorGit } from "./git/EditorGit";
 import { useDiskChanges } from "../../hooks/useDiskChange";
 import { DiskChanges } from "../../lib/local-files/disk-changes";
 import { LinkHistory, type LinkDestination, type LinkRequest, type LinkViewPosition } from "./link-navigation";
@@ -156,7 +157,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     }, setQuitHint).then(stop => { if (live) dispose = stop; else stop(); }).catch(cause => setError(String(cause)));
     return () => { live = false; dispose?.(); };
   }, [host.operations, port]);
-  const report = (cause: unknown) => setError(String(cause));
+  const report = useCallback((cause: unknown) => setError(String(cause)), []);
   const reopenClosedTab = useReopenClosedTab(() => Boolean(closing.current || tabClosing.current || replacingTab || state.relocation), report);
   const createDocument = useCallback(() => {
     if (!closing.current && !tabClosing.current && !hasWorkbenchModal()) {
@@ -208,7 +209,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       for (const id of closeRefs.current.keys()) if (!ids.has(id)) closeRefs.current.delete(id);
     }, report).then(stop => { if (live) dispose = stop; else stop(); }).catch(report);
     return () => { live = false; dispose?.(); };
-  }, [port]);
+  }, [port, report]);
   useEffect(() => {
     for (const [id, from] of migratedPreferences.current) {
       migratedPreferences.current.delete(id);
@@ -518,6 +519,19 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     if (activeFile && !activeFile.file.bufferId)
       return host.workspace.externalOpen?.open(activeFile.file.rootId, activeFile.file.node.id, false).catch(report);
   };
+  const git = useEditorGit({
+    settings,
+    activeFile: activeFile && !activeFile.file.bufferId ? { rootId: activeFile.file.rootId, node: activeFile.file.node.id } : undefined,
+    hasUnsavedFile: Object.values(dirty).some(Boolean),
+    openFile: async location => {
+      if (!port.openTreeFile) throw new Error("当前编辑器无法打开磁盘文件。");
+      await port.openTreeFile(location.rootId, location.node);
+    },
+    returnToBrowser: () => { void port.showBrowser().catch(report); },
+    report,
+  });
+  const reviewingGit = Boolean(git.panel);
+  useLayoutEffect(() => { container.current?.toggleAttribute("inert", reviewingGit); }, [reviewingGit]);
   useNativeMenuActions({
     "workbench.manual": { run: () => showWorkbenchManual().catch(report) },
     "workbench.new-file": { run: createDocument },
@@ -536,13 +550,14 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   }, !state.closing && !closeBatch && !replacingTab);
   return <main className="file-workbench-app workbench-editor-window">
     {!nativeApplicationMenu && <WorkbenchMenuBar role="editor" onError={report} />}
-    {settingsOpen && <WorkbenchEditorSettingsDialog typography={typography} config={preferencesConfig} store={preferences} standalone onClose={() => setSettingsOpen(false)} />}
+    {settingsOpen && <WorkbenchEditorSettingsDialog typography={typography} config={preferencesConfig} store={preferences} workspaceSettings={settings} standalone onClose={() => setSettingsOpen(false)} />}
     {quitHint && <div className="workbench-quit-overlay"><div className="workbench-quit-card" role="status"><kbd>⌘Q</kbd><strong>{quitHint}</strong><span>继续使用则无需操作</span></div></div>}
     {error && <WorkspaceDialog title="编辑器操作异常" onClose={() => setError("")}><p role="alert">{error}</p></WorkspaceDialog>}
     <div className="workbench-editor-tabbar">
       <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title="显示或隐藏文件树" data-tooltip-always="true" aria-expanded={treeVisible} aria-controls="workbench-editor-tree" onClick={toggleTree}><ToolbarIcon name="folder" /></button>
       <EditorFileTabs files={state.files} current={current} previous={state.files.find(file => editorSessionKey(file) === tabAccess.current.previous)?.id} dirty={dirty} changed={pendingDiskChanges} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report}
         onHoverProperties={properties.hover} onLeaveProperties={properties.leave} onDismissProperties={properties.dismissHover} onOpenProperties={properties.toggle} />
+      {git.button}
       <div className="workbench-tab-history" role="group" aria-label="最近访问的文件">
         <button type="button" className="btn-icon" aria-label="上一个访问的文件" title={tabVisit(-1)?.file.node.name || "上一个访问的文件"}
           disabled={!tabVisit(-1) || visitPending || Boolean(state.closing)} onClick={() => navigateTabVisit(-1)}><ToolbarIcon name="chevronLeft" /></button>
@@ -595,6 +610,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           resizeTree(event.key === "Home" ? 240 : treeLayout.width + (event.key === "ArrowLeft" ? -16 : 16) * treeResizeDirection);
         }} />}
       <div ref={container} className="file-workbench-content workbench-editor-sessions" />
+      {git.panel}
     </div>
     <DocumentDockFileTreeContext.Provider value={fileTreeDock}>{state.files.map(item => {
       let closeRequest = closeRefs.current.get(item.id);
@@ -629,7 +645,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       setDiscarding(true); void bufferDocumentPort.discard(id).then(() => setDiscard(null), report).finally(() => setDiscarding(false));
     }}>确认删除</button></WorkspaceDialog>}
     {fileMenu && <NotesContextMenu label="切换编辑文件" ignoreTrigger target={fileMenu} close={() => setFileMenu(null)} actions={state.files.map(item => ({ label: `${dirty[item.id] ? "● " : ""}${item.file.node.name}`, checked: current === item.id, run: () => select(item.id) }))} />}
-    {!state.files.length && <div className="workbench-editor-empty">
+    {!state.files.length && !git.panel && <div className="workbench-editor-empty">
       <span role="status">从文件浏览窗口打开现有文件。</span>
       <button type="button" onClick={createDocument}>新建文件</button>
     </div>}

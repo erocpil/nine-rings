@@ -483,6 +483,13 @@ pub async fn local_files_resolve_link(
 }
 
 impl LocalFiles {
+    /// Resolve an existing node for another host capability using the same grant checks.
+    pub fn authorized_scope(&self, id: &str, node: &str) -> Result<(PathBuf, PathBuf), String> {
+        let root = self.root(id)?;
+        let path = checked_path(&root, node)?;
+        Ok((root, path))
+    }
+
     pub fn load(dir: &Path) -> Self {
         let grants: Vec<Grant> = fs::read(dir.join("local-file-roots.json"))
             .ok()

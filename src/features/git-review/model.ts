@@ -1,0 +1,70 @@
+export interface GitLocation {
+  rootId: string;
+  node: string;
+}
+
+export interface GitRepository {
+  key: string;
+  name: string;
+  repoNode: string;
+  scopePath: string;
+  directory: boolean;
+}
+
+export interface GitChange {
+  path: string;
+  oldPath: string | null;
+  index: string;
+  working: string;
+  conflict: boolean;
+  addressable: boolean;
+}
+
+export interface GitStatus {
+  branch: string | null;
+  head: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  changes: GitChange[];
+}
+
+export interface GitCommit {
+  oid: string;
+  short: string;
+  author: string;
+  date: string;
+  subject: string;
+}
+
+export interface GitHistory {
+  commits: GitCommit[];
+  references: { oid: string; name: string }[];
+  nextOffset: number | null;
+  anchor: string | null;
+}
+
+export interface GitDiff {
+  patch: string;
+  text: string | null;
+}
+
+export type GitReviewView = "changes" | "diff" | "history";
+export type GitDiffKind = "staged" | "working" | "untracked" | "commit";
+
+export interface GitReviewPort {
+  repository(location: GitLocation): Promise<GitRepository | null>;
+  status(location: GitLocation, repository: GitRepository, full: boolean, refresh?: boolean): Promise<GitStatus>;
+  history(location: GitLocation, repository: GitRepository, reference: string | null, offset: number, fileOnly: boolean): Promise<GitHistory>;
+  commit(location: GitLocation, repository: GitRepository, oid: string): Promise<GitChange[]>;
+  diff(location: GitLocation, repository: GitRepository, mode: GitDiffKind, change: GitChange, oid?: string): Promise<GitDiff>;
+}
+
+export function gitBranch(status: GitStatus) {
+  if (!status.head) return status.branch ? `${status.branch}（尚无提交）` : "尚无提交";
+  return status.branch ?? `分离 HEAD · ${status.head.slice(0, 8)}`;
+}
+
+export function worktreeNode(repository: GitRepository, path: string) {
+  return repository.repoNode ? `${repository.repoNode}/${path}` : path;
+}

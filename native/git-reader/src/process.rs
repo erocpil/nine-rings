@@ -1,0 +1,120 @@
+use std::{
+    env,
+    ffi::{OsStr, OsString},
+    io::Read,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+pub fn executable(worktree: &Path) -> Result<PathBuf, String> {
+    let from_path = env::var_os("PATH").unwrap_or_default();
+    let mut directories: Vec<_> = env::split_paths(&from_path).collect();
+    #[cfg(unix)]
+    directories.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+    #[cfg(windows)]
+    for key in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+        if let Some(path) = env::var_os(key) {
+            let path = PathBuf::from(path);
+            directories.push(path.join("Git/cmd"));
+            directories.push(path.join("Programs/Git/cmd"));
+        }
+    }
+    let name = if cfg!(windows) { "git.exe" } else { "git" };
+    for directory in directories.into_iter().filter(|path| path.is_absolute()) {
+        if let Ok(path) = directory.join(name).canonicalize() {
+            if path.is_file() && !path.starts_with(worktree) {
+                #[cfg(target_os = "macos")]
+                if path == Path::new("/usr/bin/git")
+                    && !Command::new("/usr/bin/xcode-select")
+                        .arg("-p")
+                        .output()
+                        .is_ok_and(|result| result.status.success())
+                {
+                    continue;
+                }
+                return Ok(path);
+            }
+        }
+    }
+    Err("找不到本机 Git，请安装 Git 后重试。".into())
+}
+
+pub fn command(git: &Path, cwd: &Path, args: &[OsString], limit: usize) -> Result<Vec<u8>, String> {
+    let mut command = Command::new(git);
+    command.current_dir(cwd).env_clear();
+    for key in ["SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR"] {
+        if let Some(value) = env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", null)
+        .env("GIT_CONFIG_SYSTEM", null)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_PROTOCOL_FROM_USER", "0")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("LC_ALL", "C")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let stderr = child.stderr.take().expect("stderr is piped");
+    let read = thread::spawn(move || capture(stdout, limit));
+    let errors = thread::spawn(move || capture(stderr, 16 * 1024));
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if start.elapsed() < Duration::from_secs(8) => {
+                thread::sleep(Duration::from_millis(8));
+            }
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(match result {
+                    Err(error) => error.to_string(),
+                    _ => "Git 查询超时。可缩小范围后重试。".into(),
+                });
+            }
+        }
+    };
+    let output = read.join().map_err(|_| "无法读取 Git 输出")??;
+    let errors = errors.join().map_err(|_| "无法读取 Git 错误")??;
+    let status = status?;
+    if output.len() > limit {
+        return Err("Git 输出超过查看上限。可缩小范围或使用外部 Git 工具。".into());
+    }
+    if !status.success() {
+        let reason = String::from_utf8_lossy(&errors);
+        return Err(format!("Git 查询失败（{}）\n{}", status, reason.trim()));
+    }
+    Ok(output)
+}
+
+fn capture(pipe: impl Read, limit: usize) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    pipe.take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
+pub fn option(name: &str, value: &OsStr) -> OsString {
+    let mut arg = OsString::from(name);
+    arg.push(value);
+    arg
+}

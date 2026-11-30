@@ -1659,6 +1659,7 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
     Object.assign(window, { __roadmapFiles: tree, __roadmapTransfers: transferred });
     let sequence = 1;
     (window as any).__TAURI_INTERNALS__ = { transformCallback() { return sequence++; }, unregisterCallback() {}, async invoke(command: string, args: any = {}) {
+      if (command.startsWith("workbench_git_") && (window as any).__workbenchGitFixture) return (window as any).__workbenchGitFixture(command, args);
       if (command === "plugin:event|listen") return sequence++;
       if (["plugin:event|unlisten", "workbench_ready", "workbench_set_view_menu"].includes(command)) return;
       if (command === "workbench_window_role") return "browser";
@@ -3978,6 +3979,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
       transformCallback(callback: (event: unknown) => void) { const id = next++; callbacks.set(id, callback); return id; },
       unregisterCallback(id: number) { callbacks.delete(id); },
       async invoke(command: string, args: any) {
+        if (command.startsWith("workbench_git_") && (window as any).__workbenchGitFixture) return (window as any).__workbenchGitFixture(command, args);
         if (command === "local_files_watch" || command === "workbench_buffer_watch") {
           if (!nativeWatches) throw new Error("原生通知不可用");
           if (command === "workbench_buffer_watch") {
@@ -9901,4 +9903,81 @@ test("Workbench Editor 可直接输入待办标记并保存为 Markdown", async 
   await page.keyboard.insertText("已完成事项");
   await page.getByRole("button", { name: "保存文件", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.sources["tasks.md"])).toMatch(/^- \[x\] 已完成事项\s*$/);
+});
+
+test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看磁盘差异和历史", async ({ page, context }) => {
+  let request: { sequence: number; location: { rootId: string; node: string }; view: string } | null = null;
+  const calls: string[] = [];
+  const before = "1".repeat(40), after = "2".repeat(40);
+  const item = { path: "same.c", oldPath: null, index: "M", working: "M", conflict: false, addressable: true };
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    calls.push(command);
+    if (command === "workbench_git_request") return request;
+    const { location } = args;
+    const [repository, scopePath = ""] = location.node.split("/");
+    if (!["from", "to"].includes(repository)) return null;
+    if (command === "workbench_git_repository") return {
+      key: `/root/${repository}`, name: repository, repoNode: repository,
+      scopePath, directory: !scopePath,
+    };
+    if (command === "workbench_git_open") { request = { sequence: (request?.sequence ?? 0) + 1, location, view: args.view }; return; }
+    const { query } = args;
+    if (args.repositoryKey !== `/root/${repository}`) throw new Error("Wrong worktree");
+    if (query.kind === "status") return { kind: "status", value: {
+      branch: repository === "from" ? "main" : "feature", head: after, upstream: null, ahead: 0, behind: 0, changes: [item],
+    } };
+    if (query.kind === "diff") return { kind: "diff", value: { patch: `@@ -1 +1 @@\n-old\n+${repository} ${query.kindOfDiff}\n`, text: null } };
+    if (query.kind === "history") return { kind: "history", value: {
+      commits: [{ oid: before, short: "1111111", author: "Test Author", date: "2026-12-16", subject: `Commit in ${repository}` }],
+      references: [{ oid: after, name: "feature" }], nextOffset: null, anchor: after,
+    } };
+    if (query.kind === "commit") return { kind: "commit", value: [item] };
+    throw new Error(`Unexpected Git query: ${query.kind}`);
+  });
+  await setupRoadmapFileBrowser(page, { "from/same.c": "left", "to/same.c": "right" }, "Linux x86_64");
+  const editor = await context.newPage();
+  await setupIndependentEditor(editor, { "alpha.c": "int alpha;\n", "to/same.c": "right", "from/same.c": "left" });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  await expect(right.getByRole("option", { name: /same\.c/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "在 Editor 中查看 Git" })).toHaveCount(0);
+  expect(calls).toEqual([]);
+  const settings = async () => {
+    await page.getByRole("button", { name: "外观设置", exact: true }).click();
+    return page.getByRole("dialog", { name: "外观设置", exact: true });
+  };
+  const appearance = await settings();
+  await appearance.getByRole("checkbox", { name: "启用 Git 可视化" }).check();
+  await appearance.getByRole("button", { name: "关闭外观设置" }).click();
+  await expect(left.getByRole("button", { name: "在 Editor 中查看 Git" })).toHaveText(/main/);
+  await expect(right.getByRole("button", { name: "在 Editor 中查看 Git" })).toHaveText(/feature/);
+  await expect(right.locator(".git-browser-mark")).toHaveText("MM");
+  await expect(editor.getByRole("button", { name: "Git 查看", exact: true })).toBeVisible();
+  await displayWorkbenchPalette(editor, "calm");
+  await editor.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await replaceSource(editor.locator(".cm-content:visible"), "int unsaved;\n");
+  await right.getByRole("option", { name: /same\.c/ }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "查看 Git 差异", exact: true }).click();
+  await expect.poll(() => request).toMatchObject({ location: { rootId: "root", node: "to/same.c" }, view: "diff" });
+  await editor.evaluate(() => (window as any).__editorEmit("workbench:git-open"));
+  const git = editor.getByRole("region", { name: "Git 查看", exact: true });
+  await expect(git.getByText("Editor 有未保存的编辑。Git 差异基于磁盘和暂存区。")).toBeVisible();
+  const patch = git.getByLabel("Git 补丁", { exact: true });
+  await expect(patch).toContainText("+to working");
+  await git.getByRole("region", { name: "Git 差异" }).getByText("暂存区 ↔ 磁盘").waitFor();
+  await git.getByRole("heading", { name: /已暂存/ }).locator("..").getByRole("button", { name: /same\.c/ }).click();
+  await expect(patch).toContainText("+to staged");
+  await git.getByRole("button", { name: "历史", exact: true }).click();
+  await expect(git.getByRole("checkbox", { name: /文件历史/ })).toBeChecked();
+  await git.getByRole("button", { name: /Commit in to/ }).click();
+  await expect(git.getByRole("region", { name: "提交详情" })).toBeVisible();
+  await expect(patch).toContainText("+to commit");
+  await git.getByRole("button", { name: "关闭 Git 查看" }).click();
+  await expect(editor.locator(".cm-content:visible")).toContainText("int unsaved;");
+  expect(await editor.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+  await page.reload();
+  await expect(right.getByRole("button", { name: "在 Editor 中查看 Git" })).toBeVisible();
+  await (await settings()).getByRole("checkbox", { name: "启用 Git 可视化" }).uncheck();
+  await expect(page.getByRole("button", { name: "在 Editor 中查看 Git" })).toHaveCount(0);
+  await expect(editor.getByRole("button", { name: "Git 查看", exact: true })).toHaveCount(0);
 });

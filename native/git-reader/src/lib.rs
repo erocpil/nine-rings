@@ -1,0 +1,689 @@
+//! Bounded, read-only Git queries. Window grants and presentation belong to the host.
+mod process;
+mod repository;
+
+pub use repository::Repository;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+const STATUS_LIMIT: usize = 2 * 1024 * 1024;
+const PATCH_LIMIT: usize = 256 * 1024;
+const HISTORY_PAGE: usize = 40;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Query {
+    Status {
+        full: bool,
+        #[serde(default)]
+        refresh: bool,
+    },
+    History {
+        reference: Option<String>,
+        offset: usize,
+        file_only: bool,
+    },
+    Commit {
+        oid: String,
+    },
+    Diff {
+        kind_of_diff: DiffKind,
+        path: String,
+        old_path: Option<String>,
+        oid: Option<String>,
+    },
+}
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DiffKind {
+    Staged,
+    Working,
+    Untracked,
+    Commit,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum ResultData {
+    Status(Status),
+    History(History),
+    Commit(Vec<Change>),
+    Diff(Diff),
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    branch: Option<String>,
+    head: Option<String>,
+    upstream: Option<String>,
+    ahead: u32,
+    behind: u32,
+    changes: Vec<Change>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Change {
+    path: String,
+    old_path: Option<String>,
+    index: char,
+    working: char,
+    conflict: bool,
+    addressable: bool,
+}
+impl Change {
+    fn new(path: &[u8], old: Option<&[u8]>, index: char, working: char, conflict: bool) -> Self {
+        let valid =
+            |path: &[u8]| std::str::from_utf8(path).is_ok_and(|path| !path.contains(['\\', ':']));
+        Self {
+            path: String::from_utf8_lossy(path).into_owned(),
+            old_path: old.map(|path| String::from_utf8_lossy(path).into_owned()),
+            index,
+            working,
+            conflict,
+            addressable: valid(path) && old.is_none_or(valid),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct History {
+    commits: Vec<Commit>,
+    references: Vec<Reference>,
+    next_offset: Option<usize>,
+    anchor: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct Commit {
+    oid: String,
+    short: String,
+    author: String,
+    date: String,
+    subject: String,
+}
+
+#[derive(Debug, Serialize)]
+struct Reference {
+    oid: String,
+    name: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Diff {
+    patch: String,
+    text: Option<String>,
+}
+
+type CachedStatus = Arc<Mutex<Option<(Instant, Status)>>>;
+#[derive(Default)]
+pub struct Reader {
+    status: Mutex<HashMap<(Repository, bool), CachedStatus>>,
+}
+
+impl Reader {
+    pub fn read(
+        &self,
+        repo: &Repository,
+        scope: &Path,
+        query: Query,
+    ) -> Result<ResultData, String> {
+        let git = process::executable(&repo.worktree)?;
+        if let Query::Status { full, refresh } = query {
+            return self
+                .status(repo, &git, full, refresh)
+                .map(ResultData::Status);
+        }
+        repo.check_configuration(&git)?;
+        match query {
+            Query::History {
+                reference,
+                offset,
+                file_only,
+            } => {
+                let head = self.status(repo, &git, false, false)?.head;
+                let file = if file_only && scope.is_file() {
+                    Some(repo.path_id(&repo.worktree, scope)?)
+                } else {
+                    None
+                };
+                history(repo, &git, reference.or(head), offset, file.as_deref())
+                    .map(ResultData::History)
+            }
+            Query::Commit { oid } => commit_files(repo, &git, &oid).map(ResultData::Commit),
+            Query::Diff {
+                kind_of_diff,
+                path,
+                old_path,
+                oid,
+            } => diff(
+                repo,
+                &git,
+                kind_of_diff,
+                &path,
+                old_path.as_deref(),
+                oid.as_deref(),
+            )
+            .map(ResultData::Diff),
+            Query::Status { .. } => unreachable!(),
+        }
+    }
+
+    fn status(
+        &self,
+        repo: &Repository,
+        git: &Path,
+        full: bool,
+        refresh: bool,
+    ) -> Result<Status, String> {
+        let entry = {
+            let mut cache = self.status.lock().map_err(|_| "Git 状态暂不可用")?;
+            let key = (repo.clone(), full);
+            if cache.len() >= 24 && !cache.contains_key(&key) {
+                if let Some(key) = cache
+                    .keys()
+                    .find(|key| Arc::strong_count(&cache[*key]) == 1)
+                    .cloned()
+                {
+                    cache.remove(&key);
+                } else {
+                    return Err("Git 查询过多，请稍后重试。".into());
+                }
+            }
+            cache.entry(key).or_default().clone()
+        };
+        let mut slot = entry.lock().map_err(|_| "Git 状态暂不可用")?;
+        if let Some((at, value)) = &*slot {
+            if !refresh && at.elapsed() < Duration::from_millis(900) {
+                return Ok(value.clone());
+            }
+        }
+        repo.check_configuration(git)?;
+        let bytes = repo.run(
+            git,
+            &args([
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "-z",
+                "--ignore-submodules=all",
+                if full {
+                    "--untracked-files=all"
+                } else {
+                    "--untracked-files=normal"
+                },
+                "-M",
+            ]),
+            STATUS_LIMIT,
+        )?;
+        let status = parse_status(&bytes)?;
+        *slot = Some((Instant::now(), status.clone()));
+        Ok(status)
+    }
+}
+
+fn args<const N: usize>(values: [&str; N]) -> Vec<OsString> {
+    values.into_iter().map(Into::into).collect()
+}
+
+fn oid(value: &str) -> Result<&str, String> {
+    if matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(value)
+    } else {
+        Err("无效的 Git 提交标识。".into())
+    }
+}
+
+fn parse_status(bytes: &[u8]) -> Result<Status, String> {
+    let mut status = Status {
+        branch: None,
+        head: None,
+        upstream: None,
+        ahead: 0,
+        behind: 0,
+        changes: Vec::new(),
+    };
+    let mut records = bytes
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty());
+    while let Some(record) = records.next() {
+        if let Some(value) = record.strip_prefix(b"# ") {
+            let value = String::from_utf8_lossy(value);
+            if let Some(branch) = value.strip_prefix("branch.head ") {
+                if branch != "(detached)" {
+                    status.branch = Some(branch.to_owned());
+                }
+            } else if let Some(head) = value.strip_prefix("branch.oid ") {
+                status.head = oid(head).ok().map(str::to_owned);
+            } else if let Some(upstream) = value.strip_prefix("branch.upstream ") {
+                status.upstream = Some(upstream.to_owned());
+            } else if let Some((ahead, behind)) = value
+                .strip_prefix("branch.ab ")
+                .and_then(|value| value.split_once(' '))
+            {
+                status.ahead = ahead.trim_start_matches('+').parse().unwrap_or(0);
+                status.behind = behind.trim_start_matches('-').parse().unwrap_or(0);
+            }
+            continue;
+        }
+        if let Some(path) = record.strip_prefix(b"? ") {
+            status
+                .changes
+                .push(Change::new(path, None, '.', '?', false));
+            continue;
+        }
+        let fields = match record[0] {
+            b'1' => 9,
+            b'2' => 10,
+            b'u' => 11,
+            _ => return Err("无法解析 Git 状态记录。".into()),
+        };
+        let fields: Vec<_> = record.splitn(fields, |byte| *byte == b' ').collect();
+        let xy = fields
+            .get(1)
+            .filter(|xy| xy.len() == 2)
+            .ok_or("无法解析 Git 状态。")?;
+        let path = *fields.last().ok_or("无法解析 Git 文件。")?;
+        let old = if record[0] == b'2' {
+            Some(records.next().ok_or("Git 改名记录不完整。")?)
+        } else {
+            None
+        };
+        status.changes.push(Change::new(
+            path,
+            old,
+            xy[0] as char,
+            xy[1] as char,
+            record[0] == b'u',
+        ));
+    }
+    Ok(status)
+}
+
+fn nul_fields(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes
+        .strip_suffix(&[0])
+        .unwrap_or(bytes)
+        .split(|byte| *byte == 0)
+}
+
+fn history(
+    repo: &Repository,
+    git: &Path,
+    anchor: Option<String>,
+    offset: usize,
+    path: Option<&str>,
+) -> Result<History, String> {
+    if offset > 100_000 {
+        return Err("Git 历史超过查看上限。".into());
+    }
+    let refs = repo.run(
+        git,
+        &args([
+            "for-each-ref",
+            "--count=300",
+            "--format=%(objectname)%00%(refname)",
+            "refs/heads",
+            "refs/remotes",
+        ]),
+        128 * 1024,
+    )?;
+    let references = refs
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| {
+            let (id, name) = std::str::from_utf8(line).ok()?.split_once('\0')?;
+            let name = name
+                .strip_prefix("refs/heads/")
+                .or_else(|| name.strip_prefix("refs/remotes/"))?;
+            Some(Reference {
+                oid: oid(id).ok()?.into(),
+                name: name.into(),
+            })
+        })
+        .collect();
+    let mut history = History {
+        commits: Vec::new(),
+        references,
+        next_offset: None,
+        anchor,
+    };
+    if let Some(anchor) = &history.anchor {
+        let mut argv = args([
+            "log",
+            "-z",
+            "--no-notes",
+            "--no-show-signature",
+            "--format=%H%x00%h%x00%an%x00%aI%x00%s",
+        ]);
+        argv.push(format!("--max-count={}", HISTORY_PAGE + 1).into());
+        argv.push(format!("--skip={offset}").into());
+        if path.is_some() {
+            argv.push("--follow".into());
+        }
+        argv.push(oid(anchor)?.into());
+        argv.push("--".into());
+        if let Some(path) = path {
+            argv.push(path.into());
+        }
+        let bytes = repo.run(git, &argv, 512 * 1024)?;
+        if !bytes.is_empty() {
+            let fields: Vec<_> = nul_fields(&bytes).collect();
+            let (rows, remainder) = fields.as_chunks::<5>();
+            if !remainder.is_empty() {
+                return Err("无法读取 Git 提交历史。".into());
+            }
+            for row in rows.iter().take(HISTORY_PAGE) {
+                let field = |index: usize| String::from_utf8_lossy(row[index]).into_owned();
+                let id = field(0);
+                oid(&id)?;
+                history.commits.push(Commit {
+                    oid: id,
+                    short: field(1),
+                    author: field(2),
+                    date: field(3),
+                    subject: field(4),
+                });
+            }
+            history.next_offset = (rows.len() > HISTORY_PAGE).then_some(offset + HISTORY_PAGE);
+        }
+    }
+    Ok(history)
+}
+
+fn commit_files(repo: &Repository, git: &Path, id: &str) -> Result<Vec<Change>, String> {
+    let bytes = repo.run(
+        git,
+        &args([
+            "show",
+            "--format=",
+            "--no-notes",
+            "--no-show-signature",
+            "--root",
+            "--diff-merges=first-parent",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--name-status",
+            "-z",
+            "-M",
+            oid(id)?,
+            "--",
+        ]),
+        STATUS_LIMIT,
+    )?;
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut records = nul_fields(&bytes);
+    let mut changes = Vec::new();
+    while let Some(action) = records.next() {
+        let status = *action.first().ok_or("无法读取提交文件状态。")? as char;
+        let path = records.next().ok_or("提交文件状态不完整。")?;
+        let (path, old) = if matches!(status, 'R' | 'C') {
+            (records.next().ok_or("Git 改名记录不完整。")?, Some(path))
+        } else {
+            (path, None)
+        };
+        changes.push(Change::new(path, old, status, '.', false));
+    }
+    Ok(changes)
+}
+
+fn diff(
+    repo: &Repository,
+    git: &Path,
+    mode: DiffKind,
+    path: &str,
+    old: Option<&str>,
+    commit: Option<&str>,
+) -> Result<Diff, String> {
+    let work_path = repo.validate_path(path)?;
+    if let Some(old) = old {
+        repo.validate_path(old)?;
+    }
+    let mut argv = match mode {
+        DiffKind::Untracked => {
+            let bytes = repository::read_file(&work_path, PATCH_LIMIT as u64)?;
+            let text = String::from_utf8(bytes)
+                .ok()
+                .filter(|text| !text.contains('\0'));
+            return Ok(Diff {
+                patch: String::new(),
+                text,
+            });
+        }
+        DiffKind::Commit => args([
+            "show",
+            "--format=",
+            "--no-notes",
+            "--no-show-signature",
+            "--root",
+            "--diff-merges=first-parent",
+            oid(commit.ok_or("缺少 Git 提交标识。")?)?,
+        ]),
+        DiffKind::Staged => args(["diff", "--cached"]),
+        DiffKind::Working => args(["diff"]),
+    };
+    argv.extend(args([
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=all",
+        "-M",
+        "--",
+        path,
+    ]));
+    if let Some(old) = old {
+        argv.push(old.into());
+    }
+    let patch = String::from_utf8_lossy(&repo.run(git, &argv, PATCH_LIMIT)?).into_owned();
+    Ok(Diff { patch, text: None })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    struct Fixture {
+        root: PathBuf,
+        git: PathBuf,
+    }
+    impl Fixture {
+        fn new() -> Self {
+            let temp = std::env::temp_dir().canonicalize().unwrap();
+            let root = temp.join(format!(
+                "workbench-git-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&root).unwrap();
+            let git = process::executable(&root)
+                .expect("Git must be available for real repository tests");
+            let fixture = Self { root, git };
+            fixture.run(&["init", "-q", "-b", "main"]);
+            fixture.run(&["config", "user.name", "Git Reader Fixture"]);
+            fixture.run(&["config", "user.email", "fixture@example.invalid"]);
+            fixture.run(&["config", "commit.gpgsign", "false"]);
+            fixture
+        }
+        fn run(&self, command: &[&str]) -> Vec<u8> {
+            let args: Vec<_> = command.iter().map(Into::into).collect();
+            process::command(&self.git, &self.root, &args, STATUS_LIMIT).unwrap()
+        }
+        fn write(&self, path: &str, text: &str) {
+            fs::write(self.root.join(path), text).unwrap();
+        }
+        fn repo(&self) -> Repository {
+            Repository::discover(&self.root, &self.root)
+                .unwrap()
+                .unwrap()
+        }
+        fn change(&self, path: &str, text: &str) {
+            self.write(path, text);
+            self.run(&["--literal-pathspecs", "add", "--", path]);
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn unborn_and_partially_staged_changes_are_read_without_writing_index() {
+        let fixture = Fixture::new();
+        let repo = fixture.repo();
+        let reader = Reader::default();
+        assert!(reader
+            .status(&repo, &fixture.git, false, false)
+            .unwrap()
+            .head
+            .is_none());
+        fixture.change("tracked.txt", "base\n");
+        fixture.run(&["commit", "-qm", "base"]);
+        fixture.change("tracked.txt", "index\n");
+        fixture.write("tracked.txt", "disk\n");
+        fixture.write("未跟踪 [x].txt", "new\n");
+        let before = fs::read(fixture.root.join(".git/index")).unwrap();
+        let status = reader.status(&repo, &fixture.git, true, false).unwrap();
+        assert_eq!(status.branch.as_deref(), Some("main"));
+        assert!(status
+            .changes
+            .iter()
+            .any(|change| change.path == "tracked.txt"
+                && change.index == 'M'
+                && change.working == 'M'));
+        assert!(status
+            .changes
+            .iter()
+            .any(|change| change.path == "未跟踪 [x].txt" && change.working == '?'));
+        for (kind, expected) in [(DiffKind::Staged, "+index"), (DiffKind::Working, "+disk")] {
+            let diff = diff(&repo, &fixture.git, kind, "tracked.txt", None, None).unwrap();
+            assert!(diff.patch.contains(expected));
+        }
+        assert_eq!(fs::read(fixture.root.join(".git/index")).unwrap(), before);
+        assert_eq!(
+            fs::read_to_string(fixture.root.join("tracked.txt")).unwrap(),
+            "disk\n"
+        );
+        assert!(diff(
+            &repo,
+            &fixture.git,
+            DiffKind::Working,
+            "../outside",
+            None,
+            None
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn git_history_crosses_a_rename_and_reads_the_selected_commit() {
+        let fixture = Fixture::new();
+        fixture.change("old.md", "base\n");
+        fixture.run(&["commit", "-qm", "base"]);
+        fixture.run(&["mv", "--", "old.md", "新.md"]);
+        let repo = fixture.repo();
+        let reader = Reader::default();
+        let changes = reader
+            .status(&repo, &fixture.git, true, false)
+            .unwrap()
+            .changes;
+        assert_eq!(changes[0].path, "新.md");
+        assert_eq!(changes[0].old_path.as_deref(), Some("old.md"));
+        fixture.run(&["commit", "-qm", "rename"]);
+        let head = String::from_utf8(fixture.run(&["rev-parse", "HEAD"]))
+            .unwrap()
+            .trim()
+            .to_owned();
+        let history = history(&repo, &fixture.git, Some(head.clone()), 0, Some("新.md")).unwrap();
+        assert_eq!(
+            history
+                .commits
+                .iter()
+                .map(|commit| commit.subject.as_str())
+                .collect::<Vec<_>>(),
+            ["rename", "base"]
+        );
+        let files = commit_files(&repo, &fixture.git, &head).unwrap();
+        assert_eq!(files[0].old_path.as_deref(), Some("old.md"));
+        let patch = diff(
+            &repo,
+            &fixture.git,
+            DiffKind::Commit,
+            "新.md",
+            Some("old.md"),
+            Some(&head),
+        )
+        .unwrap();
+        assert!(patch.patch.contains("rename from old.md"));
+    }
+
+    #[test]
+    fn linked_worktrees_require_grants_covering_both_locations() {
+        let fixture = Fixture::new();
+        fixture.change("main.txt", "main\n");
+        fixture.run(&["commit", "-qm", "base"]);
+        let linked = fixture.root.join("linked");
+        fixture.run(&[
+            "worktree",
+            "add",
+            "-qb",
+            "feature",
+            linked.to_str().unwrap(),
+        ]);
+        let main = fixture.repo();
+        let worktree = Repository::discover(&fixture.root, &linked)
+            .unwrap()
+            .unwrap();
+        assert_eq!(worktree.common, main.common);
+        assert_ne!(worktree.metadata, main.metadata);
+        assert_eq!(
+            Reader::default()
+                .status(&worktree, &fixture.git, false, false)
+                .unwrap()
+                .branch
+                .as_deref(),
+            Some("feature")
+        );
+        assert!(Repository::discover(&linked, &linked).is_err());
+        let deeper = fixture.root.join("deeper");
+        fs::create_dir(&deeper).unwrap();
+        assert!(Repository::discover(&deeper, &deeper).unwrap().is_none());
+    }
+
+    #[test]
+    fn prevents_shell_filters_and_alternates_from_entering_read_commands() {
+        let fixture = Fixture::new();
+        let repo = fixture.repo();
+        fixture.run(&["config", "filter.example.clean", "example-command"]);
+        assert!(Reader::default()
+            .status(&repo, &fixture.git, false, false)
+            .unwrap_err()
+            .contains("暂未支持"));
+        fixture.run(&["config", "--unset", "filter.example.clean"]);
+        fixture.write(".git/objects/info/alternates", "outside\n");
+        assert!(Reader::default()
+            .status(&repo, &fixture.git, false, false)
+            .unwrap_err()
+            .contains("外部对象库"));
+    }
+}

@@ -12,14 +12,16 @@ import { DEFAULT_CONFIG } from "../../lib/storage/types";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
 import type { AppConfig } from "../../types/models";
 import { WorkbenchAppearanceFields } from "./Palette";
+import { GitSettingsField } from "./git/settings";
 import { DEFAULT_TYPOGRAPHY, saveWorkbenchTypography, type WorkbenchTypography } from "./typography";
 import { readWorkbenchEditorSettings, saveWorkbenchEditorSettings, WORKBENCH_TAB_WIDTH, type WorkbenchEditorSettings } from "./editor-settings";
 
-export function WorkbenchEditorSettingsDialog({ typography, config, store, onClose, standalone }: {
+export function WorkbenchEditorSettingsDialog({ typography, config, store, workspaceSettings, onClose, standalone }: {
   typography: WorkbenchTypography;
   standalone: boolean;
   config: WorkbenchEditorSettings;
   store: BrowserSettingsStore;
+  workspaceSettings?: BrowserSettingsStore;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState<Partial<WorkbenchTypography> | null>(null);
@@ -86,6 +88,7 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, onClo
         </div>
       </Field>
       <WorkbenchAppearanceFields editor={standalone} settings={store} onError={setError} />
+      {workspaceSettings && <GitSettingsField settings={workspaceSettings} onError={setError} />}
       <EditorSettingsContent config={editorConfig} openAppearance={() => setDraft({})}
         update={patch => update(() => { saveWorkbenchEditorSettings(store, readWorkbenchEditorSettings(store), patch); })} />
     </div>

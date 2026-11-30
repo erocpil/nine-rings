@@ -990,7 +990,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       </MarkdownSplitPreview>
     </DocumentResourceContext.Provider></DocumentImageLibraryContext.Provider>} /></DocumentActiveBoundary></>}</DocumentNavigationWorkspace></div>}
     {statusAlert && (loading || !base) && <EditorStatusBar enabled={false} className="workbench-disk-status-fallback" statusAlert={statusAlert} />}
-    {settingsOpen && active && <WorkbenchEditorSettingsDialog typography={typography} config={editorSettings} standalone={preferences !== settings} store={preferences} onClose={() => setSettingsOpen(false)} />}
+    {settingsOpen && active && <WorkbenchEditorSettingsDialog typography={typography} config={editorSettings} standalone={preferences !== settings} store={preferences} workspaceSettings={settings} onClose={() => setSettingsOpen(false)} />}
     {leave && <WorkspaceDialog title="未保存的文件编辑" onClose={cancelLeave}>
       {discardUntitled && <p><strong>{file.node.name}</strong> 尚未保存。丢弃后，本机草稿也会删除。</p>}
       {error && <p role="alert">{error}</p>}

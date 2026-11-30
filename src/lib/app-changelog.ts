@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-16",
+    title: "File Workbench Git 查看",
+    changes: [
+      "桌面版可在设置中启用 Git 可视化。浏览窗口显示工作树状态，Editor 支持查看已暂存与未暂存差异、文件历史和提交详情。",
+    ],
+  },
+  {
     date: "2026-12-01",
     title: "编辑器预览与可靠性",
     changes: [

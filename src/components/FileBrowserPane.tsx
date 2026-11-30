@@ -35,10 +35,12 @@ import { isLocalFileTreeReadOnly } from "../lib/local-files/access";
 import { useInlineFileRename } from "../hooks/useInlineFileRename";
 import { useBrowserFileClipboard } from "../hooks/useBrowserFileClipboard";
 import { InlineFileRename } from "./InlineFileRename";
+import type { FileBrowserPaneExtension } from "./FileBrowserPaneExtension";
 
 const sizeText = (size: number) => size < 1024 ? `${size} B` : size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
 type Provider = BrowserDirectoryProvider;
 interface Props {
+  extension?: FileBrowserPaneExtension;
   applicationMenu?: boolean;
   onShell?: (rootId: string, node: string) => void;
   revealNode?: string;
@@ -73,7 +75,7 @@ interface Props {
   canDrop: (parent: string, moving: boolean) => boolean;
   onDrop: (event: DragEvent, parent: string) => void;
 }
-export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCurrentChange, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, onClipboardPasteQueued, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell, applicationMenu = false }: Props) {
+export function FileBrowserPane({ extension, row = 0, rowControl, target, side, tabId, onCurrentChange, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, onClipboardPasteQueued, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell, applicationMenu = false }: Props) {
   const workspace = useFileBrowserHost();
   const { display, inherited, change: changeDisplay } = useBrowserDisplay(workspace.settings, side);
   const ROW = display.rowHeight;
@@ -450,6 +452,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
     { label: "复制名称", separator: true, run: () => copy(menu.selection.map(id => id.split("/").pop()).join("\n"), "名称") },
     { label: "复制路径", disabled: menu.path === null, run: () => menu.path !== null && copy(menu.path, "路径") },
     { label: "复制完整路径", disabled: menu.path === null, run: () => menu.path !== null && copy(menu.selection.map(id => browserFullPath(menu.path!, id.split("/").pop()!)).join("\n"), "完整路径") },
+    ...(menu.selection.length === 1 ? extension?.fileActions?.({ rootId, node }, menu.item) ?? [] : []),
     ...(onShelf ? [{ label: "加入文件暂存架", disabled: !shelfNodes.length || shelfNodes.length !== menu.selection.length, run: stageFiles }] : []),
     ...(["copy", "move", "rename", "batch-rename", "trash"] as const).filter(kind => !compact || (workspace.canWrite(rootId) && (!(kind === "copy" || kind === "move") || workspace.canTransfer()) && (kind !== "trash" || workspace.canTrash()) && (kind !== "rename" || menu.selection.length === 1))).map(kind => ({ label: { copy: "复制到另一栏", move: "移动到另一栏", rename: "重命名", "batch-rename": "批量重命名", trash: "移入系统回收站" }[kind], separator: kind === "copy" || kind === "trash", danger: kind === "trash", disabled: hasLink(menu.selection) || operationDisabled(kind, menu.selection.length) || (compact && kind === "rename" && !canRename(menu.item)), run: () => compact && kind === "rename" ? beginRename(menu.item) : onOperation(kind, menu.selection) })),
   ] : [];
@@ -523,6 +526,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
       onSettings: settings => { setFilterSettings(settings); resetListPosition(); },
       onClear: () => { clearFilter(); resetListPosition(); },
     } : undefined} pane={pane} roots={roots} visible={visible} applicationMenu={applicationMenu && active && !refreshPaused} provider={provider} onError={setError} onNavigate={(id, path) => { navigateChange(current => navigateBrowserPane(current, id, path)); }} onHistory={index => { navigateChange(current => ({ ...current, index })); }} />
+    {visible && root && extension?.directory({ rootId, node }, `${revision}:${refresh}`)}
     {!compact && <div className="file-browser-options">
       {!compact && <input type="search" aria-label="过滤文件名称" placeholder="过滤名称" value={query} onKeyDown={event => { if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); setQuery(""); } }} onChange={event => { setQuery(event.target.value); setScroll(0); onChange(current => updateBrowserLocation(current, { scrollTop: 0, selected: [] })); }} />}
       <select aria-label="文件排序" title="大小/时间在完整目录中排序，会读取文件属性" value={pane.sort} onChange={event => { const sort = event.target.value as BrowserPaneState["sort"]; onChange(current => ({ ...updateBrowserLocation(current, { scrollTop: 0 }), sort })); }}><option value="name">名称 ↑</option><option value="name-desc">名称 ↓</option><option value="type">类型</option><option value="size">大小 ↑</option><option value="size-desc">大小 ↓</option><option value="modified">修改时间 ↑</option><option value="modified-desc">修改时间 ↓</option></select>
@@ -601,7 +605,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
         rename.cancel();
         chooseItem(item, event.ctrlKey || event.metaKey, event.shiftKey); scrollRef.current?.focus({ preventScroll: true });
       }} onDoubleClick={event => { if (!loading && loadedKey.current === key) openItem(item, !isPrimaryShortcutModifier(event)); }}>
-        <span className={`file-browser-name${item.directory || item.link === "directory" ? " is-directory" : ""}`}><FileEntryIcon item={item} />{rename.entry?.item.id === item.id ? <InlineFileRename rename={rename} /> : <span className="file-browser-name-text" data-file-rename-name>{item.name}</span>}</span>
+        <span className={`file-browser-name${item.directory || item.link === "directory" ? " is-directory" : ""}`}><FileEntryIcon item={item} />{rename.entry?.item.id === item.id ? <InlineFileRename rename={rename} /> : <span className="file-browser-name-text" data-file-rename-name>{item.name}</span>}{extension?.fileBadge?.({ rootId, node }, item)}</span>
         {compact && display.type && <span className="file-browser-type">{localFileTypeLabel(item)}</span>}
         {display.size && <span aria-label={item.directory ? "目录内部大小尚未统计" : undefined}>{item.directory ? "—" : metadata[item.id] ? sizeText(metadata[item.id].size) : item.size ? sizeText(item.size) : "…"}</span>}
         {display.modified && <span data-browser-column="modified">{browserDateText(metadata[item.id]?.modifiedMs ?? item.modifiedMs, display.dateFormat)}</span>}

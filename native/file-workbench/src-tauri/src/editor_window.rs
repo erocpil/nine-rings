@@ -254,6 +254,53 @@ pub fn window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
     let label = state.2.lock().ok()?.clone()?;
     app.get_webview_window(&label)
 }
+
+fn build_editor_window(app: &tauri::AppHandle, label: &str) -> tauri::Result<tauri::WebviewWindow> {
+    tauri::WebviewWindowBuilder::new(
+        app,
+        label,
+        tauri::WebviewUrl::App("file-workbench.html".into()),
+    )
+    .title("File Workbench — Editor")
+    .visible(false)
+    .inner_size(1100., 800.)
+    .min_inner_size(600., 400.)
+    .disable_drag_drop_handler()
+    .build()
+}
+
+/// Open an editor-hosted tool without creating or persisting a document.
+pub(crate) fn tool_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
+    if window(app).is_none() {
+        restore(app)?;
+    }
+    let owner = app.state::<EditorWindows>();
+    let _creation = owner.1.lock().map_err(|_| "编辑器创建状态不可用")?;
+    if let Some(existing) = window(app) {
+        return Ok(existing);
+    }
+    let label = format!(
+        "workbench-editor-{}",
+        owner.3.fetch_add(1, Ordering::SeqCst) + 1
+    );
+    let access = app.state::<FileWindowAccess>();
+    owner.0.lock().map_err(|_| "编辑器状态不可用")?.clear();
+    let mut label_slot = owner.2.lock().map_err(|_| "编辑器窗口状态不可用")?;
+    access.grant_editor(&label)?;
+    *label_slot = Some(label.clone());
+    drop(label_slot);
+    match build_editor_window(app, &label) {
+        Ok(window) => {
+            publish_presence(app);
+            Ok(window)
+        }
+        Err(error) => {
+            access.revoke_editor(&label);
+            *owner.2.lock().map_err(|_| "编辑器窗口状态不可用")? = None;
+            Err(error.to_string())
+        }
+    }
+}
 fn publish_presence(app: &tauri::AppHandle) {
     let owner = app.state::<EditorWindows>();
     if let Ok(state) = owner.0.lock() {
@@ -859,18 +906,7 @@ fn publish_restored_file(
     let target = if let Some(existing) = existing {
         existing
     } else {
-        match tauri::WebviewWindowBuilder::new(
-            app,
-            &label,
-            tauri::WebviewUrl::App("file-workbench.html".into()),
-        )
-        .title("File Workbench — Editor")
-        .visible(false)
-        .inner_size(1100., 800.)
-        .min_inner_size(600., 400.)
-        .disable_drag_drop_handler()
-        .build()
-        {
+        match build_editor_window(app, &label) {
             Ok(window) => window,
             Err(error) => {
                 access.revoke_editor(&label);

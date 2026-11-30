@@ -5,6 +5,7 @@ mod editor_session;
 mod editor_window;
 mod external_open;
 mod file_clipboard;
+mod git_review;
 #[cfg(target_os = "macos")]
 mod macos_zoom;
 mod tools;
@@ -205,6 +206,7 @@ fn main() {
         .manage(editor_window::EditorWindows::default())
         .manage(external_open::Requests(open_requests))
         .manage(file_clipboard::FileClipboard::default())
+        .manage(git_review::GitReview::default())
         .manage(nine_rings_file_host::window_access::FileWindowAccess::default())
         .manage(tools::ToolJobs::default())
         .setup(move |app| {
@@ -352,6 +354,10 @@ fn main() {
             editor_window::workbench_editor_request_quit,
             editor_window::workbench_show_browser,
             editor_window::workbench_show_editor,
+            git_review::workbench_git_repository,
+            git_review::workbench_git_read,
+            git_review::workbench_git_open,
+            git_review::workbench_git_request,
             workbench_show_manual,
             workbench_ready,
             workbench_toggle_maximize,
