@@ -16,7 +16,7 @@
 .markdown-source-input { flex: 1; min-height: 0; position: relative; }
 
 .markdown-cm-source { display: flex; flex-direction: column; overflow: hidden; }
-.markdown-source-tools { position: relative; display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; height: 36px; min-height: 36px; max-height: 36px; box-sizing: border-box; padding: 1px 8px; flex: 0 0 auto; border-bottom: 1px solid var(--border); font-size: 12px; }
+.markdown-source-tools { position: relative; display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; height: 36px; min-height: 36px; max-height: 36px; box-sizing: border-box; padding: 1px 8px; flex: 0 0 auto; border-bottom: 1px solid var(--border); font-size: 12px; }
 .markdown-source-tools button { padding: 4px 7px; border: 1px solid transparent; border-radius: 4px; background: var(--bg-secondary); color: var(--text); }
 .markdown-source-tools > button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 28px; width: 28px; height: 28px; padding: 4px; }
 .markdown-source-tools > .editor-status-select { flex: 0 0 auto; width: auto; min-width: 0; max-width: none; padding: 4px 7px; gap: 4px; white-space: nowrap; }
@@ -367,9 +367,6 @@ blockquote[data-alert] { border-left-color: var(--accent); }
 .markdown-cm-host .cm-panels-top:has(.source-tool-panel) { position: absolute; top: 6px; left: 6px; right: auto; z-index: 70; width: min(420px, calc(100% - 12px)); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 2px 8px var(--shadow-color, rgba(0, 0, 0, .15)); }
 .markdown-cm-host .cm-goto-line { border-bottom: 0; }
 
-.markdown-source-tools::-webkit-scrollbar { display: none; height: 0; width: 0; }
-.markdown-source-tools::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text-secondary) 35%, transparent); border-radius: 3px; }
-.markdown-source-tools::-webkit-scrollbar-track { background: transparent; }
 .source-fold-tool { display: inline-flex; align-items: center; flex: 0 0 auto; height: 28px; }
 .markdown-source-tools .source-fold-tool > button { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-height: 28px; flex: 0 0 28px; box-sizing: border-box; padding: 0; }
 .markdown-source-tools .source-fold-tool .toolbar-icon { width: 16px; height: 16px; }

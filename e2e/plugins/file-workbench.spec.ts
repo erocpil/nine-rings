@@ -8416,6 +8416,48 @@ test("Markdown 渲染在只读与编辑间保持正文上边缘", async ({ page 
   }
 });
 
+test("窄窗口的渲染和源码工具栏支持横向滚动和末端工具", async ({ page, browserName }) => {
+  await page.setViewportSize({ width: 620, height: 800 });
+  await setupIndependentEditor(page, { "tools.md": "# 工具栏\n\n正文\n" }, "tools.md");
+  const rendered = page.locator(".document-editing-tools:visible");
+  const source = page.getByRole("toolbar", { name: "源码编辑工具" });
+  const checkScroll = async (toolbar: Locator) => {
+    await expect(toolbar).toHaveCSS("overflow-x", "auto");
+    await expect.poll(() => toolbar.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(50);
+    const box = (await toolbar.boundingBox())!;
+    await page.mouse.move(box.x + 25, box.y + box.height - 3);
+    await expect(toolbar).toHaveCSS("--document-toolbar-thumb", /^(?!transparent).+/);
+    if (browserName === "chromium") {
+      await page.mouse.down();
+      await page.mouse.move(box.x + 85, box.y + box.height - 3, { steps: 5 });
+      await page.mouse.up();
+    } else {
+      await page.mouse.wheel(260, 0);
+    }
+    await expect.poll(() => toolbar.evaluate(el => el.scrollLeft)).toBeGreaterThan(20);
+  };
+  for (const palette of ["light", "calm"]) {
+    await displayWorkbenchPalette(page, palette);
+    await expect(page.locator(".document-reading-tools:visible")).toHaveCSS("overflow-x", "auto");
+    await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+    await checkScroll(rendered);
+    const size = rendered.getByRole("button", { name: "字号", exact: true });
+    await size.scrollIntoViewIfNeeded();
+    await size.click();
+    await expect(rendered.locator(".menu-dropdown-list:visible")).toBeVisible();
+    await rendered.getByRole("button", { name: "20px", exact: true }).click();
+    await expect(size).toContainText("20");
+    await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+    await source.evaluate(el => { el.scrollLeft = 0; });
+    await checkScroll(source);
+    const last = source.getByRole("button", { name: "自动缩进全文", exact: true });
+    await last.focus();
+    await expect(last).toBeInViewport();
+    await page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true }).click();
+    await page.getByRole("button", { name: "点击设为只读", exact: true }).click();
+  }
+});
+
 test("磁盘 Markdown 的渲染与源码工具按相同顺序呈现代码块、引用和列表", async ({ page }) => {
   await setupIndependentEditor(page, { "guide.md": "# Heading\n\nFirst paragraph\n" });
   await page.getByRole("tab", { name: "guide.md", exact: true }).click();

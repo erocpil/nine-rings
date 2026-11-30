@@ -5,23 +5,38 @@
 .note-editor .tag-bar + .editor-menu.toolbar-scrollable {
   margin-top: var(--editor-toolbar-scrollbar-size);
 }
-/* Rendered and source controls share one compact, scrollable row. */
-.app .note-editor .editor-menu.toolbar-scrollable {
+/* Both hosts keep document commands in a single scrollable row. */
+.document-toolbar.toolbar-scrollable {
+  --document-toolbar-thumb: transparent;
   overflow-x: auto;
   overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--document-toolbar-thumb) transparent;
+}
+.document-toolbar.toolbar-scrollable:is(:hover, :focus-within, [data-scrollbar-visible]) {
+  --document-toolbar-thumb: var(--text-secondary);
+}
+.document-toolbar.toolbar-scrollable::-webkit-scrollbar {
+  display: block;
+  height: 5px;
+  background: transparent;
+}
+.document-toolbar.toolbar-scrollable::-webkit-scrollbar-thumb {
+  background: var(--document-toolbar-thumb);
+  border-radius: 4px;
+}
+.app .note-editor .editor-menu.toolbar-scrollable {
   height: 36px;
   min-height: 36px;
   box-sizing: border-box;
   padding: 0 8px;
   gap: 4px;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
 }
-.editor-menu.toolbar-full::-webkit-scrollbar,
+.editor-menu.toolbar-full:not(.document-toolbar)::-webkit-scrollbar,
 .editor-menu.toolbar-compact::-webkit-scrollbar { display: block; height: var(--editor-toolbar-scrollbar-size, 6px); }
-.editor-menu::-webkit-scrollbar-thumb { background: transparent; border: 0; background-clip: border-box; border-radius: 4px; }
-.editor-menu:hover { scrollbar-color: var(--border) transparent; }
-.editor-menu:hover::-webkit-scrollbar-thumb { background-color: var(--border); }
+.editor-menu:not(.document-toolbar)::-webkit-scrollbar-thumb { background: transparent; border: 0; background-clip: border-box; border-radius: 4px; }
+.editor-menu:not(.document-toolbar):hover { scrollbar-color: var(--border) transparent; }
+.editor-menu:not(.document-toolbar):hover::-webkit-scrollbar-thumb { background-color: var(--border); }
 .editor-menu .menu-btn {
   display: inline-flex;
   align-items: center;
@@ -47,7 +62,7 @@
 
 /* Do not mix the OS "thin" scrollbar with a separately sized WebKit track. */
 @supports selector(::-webkit-scrollbar) {
-  .app .note-editor .editor-menu.toolbar-scrollable,
+  .document-toolbar.toolbar-scrollable,
   .selection-hover-toolbar.editor-menu {
     scrollbar-width: auto;
     scrollbar-color: auto;

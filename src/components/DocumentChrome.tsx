@@ -17,7 +17,7 @@ export const DocumentToolbar = forwardRef<
   HTMLDivElement,
   HTMLAttributes<HTMLDivElement> & { kind?: "source" | "document" }
 >(function DocumentToolbar(
-  { className = "", kind = "document", ...props },
+  { className = "", kind = "document", onFocus, ...props },
   ref,
 ) {
   return (
@@ -26,6 +26,18 @@ export const DocumentToolbar = forwardRef<
       {...props}
       ref={ref}
       className={`document-toolbar ${kind === "source" ? "" : "editor-menu"} toolbar-full toolbar-scrollable ${className}`}
+      onFocus={(event) => {
+        onFocus?.(event);
+        const toolbar = event.currentTarget;
+        const target = event.target;
+        if (event.defaultPrevented || target === toolbar || !toolbar.contains(target)
+          || target.closest(".menu-dropdown-list") || toolbar.scrollWidth <= toolbar.clientWidth) return;
+        const control = target.getBoundingClientRect();
+        const left = toolbar.getBoundingClientRect().left + toolbar.clientLeft;
+        const right = left + toolbar.clientWidth;
+        if (control.left < left) toolbar.scrollLeft += control.left - left;
+        else if (control.right > right) toolbar.scrollLeft += control.right - right;
+      }}
     />
   );
 });
