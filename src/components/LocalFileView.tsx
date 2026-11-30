@@ -158,6 +158,8 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
   const [saveState, setSaveState] = useState<"clean" | "dirty" | "saving" | "saved" | "error">("clean");
   const [recoveryNotice, setRecoveryNotice] = useState("");
   const [viewSwitchError, setViewSwitchError] = useState("");
+  const [bookmarkSaveFailed, setBookmarkSaveFailed] = useState(false);
+  const [symbolFoldsSaveFailed, setSymbolFoldsSaveFailed] = useState(false);
   const latestDraft = useRef<{ source: string; base: LocalFileSnapshot | null }>({ source: "", base: null });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -311,8 +313,22 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
     restoringHistory.current = false;
     refreshHistory(value => value + 1);
   }, [identity, languageOverrideIdentity]);
-  useEffect(() => { localStorage.setItem(bookmarkStorageKey(identity), JSON.stringify(bookmarks)); }, [bookmarks, identity]);
-  useEffect(() => { localStorage.setItem(symbolFoldsStorageKey(identity), JSON.stringify([...foldedSymbols])); }, [foldedSymbols, identity]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(bookmarkStorageKey(identity), JSON.stringify(bookmarks));
+      setBookmarkSaveFailed(false);
+    } catch {
+      setBookmarkSaveFailed(true);
+    }
+  }, [bookmarks, identity]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(symbolFoldsStorageKey(identity), JSON.stringify([...foldedSymbols]));
+      setSymbolFoldsSaveFailed(false);
+    } catch {
+      setSymbolFoldsSaveFailed(true);
+    }
+  }, [foldedSymbols, identity]);
   useEffect(() => {
     let disposed = false;
     const cached = localFileSessions.get(identity);
@@ -751,6 +767,8 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
   const fileNotices = <>
     {linkError && <p role="alert" className="local-files-message">{linkError}</p>}
     {viewSwitchError && <p role="alert" className="local-files-message">{viewSwitchError}</p>}
+    {bookmarkSaveFailed && <p role="status" className="local-files-message">书签未能保存到本机，请检查存储空间或权限。</p>}
+    {symbolFoldsSaveFailed && <p role="status" className="local-files-message">源码符号折叠状态未能保存到本机，请检查存储空间或权限。</p>}
     {recoveryNotice && <p role="status" className="local-files-message">{recoveryNotice}<button type="button" onClick={() => setRecoveryNotice("")} aria-label="关闭提示">×</button></p>}
     {loading && <p role="status" className="local-files-message">正在读取文件…</p>}
     {error && <p role="alert" className="local-files-message">{error}</p>}

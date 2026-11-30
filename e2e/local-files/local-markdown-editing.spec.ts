@@ -1,7 +1,7 @@
 import { captureBlockClipboard, expectCopiedStructure, expectListBlockCopy, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 import { readFile } from "node:fs/promises";
 import { test, expect, type Locator } from "@playwright/test";
-import { createBlankDocument, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
+import { createBlankDocument, documentRailScrollbar, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
 import { openWritableLocalDirectory } from "../helpers/local-files";
 import { replaceSource, selectSource, sourceInfo } from "../helpers/source-editor";
 
@@ -60,6 +60,39 @@ test("磁盘书签多处源码修改后跳转到原内容并保存新位置", as
   await expect(area).toContainText("rendered insertion");
   if (!(await bookmark.isVisible())) await viewer.getByRole("button", { name: "书签", exact: true }).click();
   await checkJump(renderedSource);
+});
+
+test("磁盘书签写入失败时保留编辑区，存储恢复后保存现有书签", async ({ page }) => {
+  await createBlankDocument(page);
+  const raw = "First bookmark\n\nSecond bookmark\n";
+  const { workspace } = await openWritableLocalDirectory(page, { "anchors.md": raw }, "anchors.md");
+  const area = workspace.locator(".cm-content");
+  await selectSource(area, 0);
+  await workspace.getByRole("button", { name: "书签", exact: true }).click();
+  const restoreStorage = await page.evaluateHandle(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key.startsWith("nr:local-file-bookmarks:")) throw new DOMException("storage full", "QuotaExceededError");
+      return setItem.call(this, key, value);
+    };
+    return () => { Storage.prototype.setItem = setItem; };
+  });
+  const add = workspace.getByRole("button", { name: "添加或移除当前行书签", exact: true });
+  const warning = workspace.getByText("书签未能保存到本机，请检查存储空间或权限。", { exact: true });
+  await add.click();
+  await expect(warning).toBeVisible();
+  await expect(area).toBeEditable();
+  await expect(workspace.locator(".document-bookmark-jump")).toHaveText(/First bookmark/);
+  await restoreStorage.evaluate(restore => restore());
+  await restoreStorage.dispose();
+  await selectSource(area, raw.indexOf("Second bookmark"));
+  await add.click();
+  await expect(warning).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => {
+    const key = Object.keys(localStorage).find(key => key.startsWith("nr:local-file-bookmarks:") && key.endsWith(":anchors.md"));
+    return JSON.parse(key ? localStorage.getItem(key) ?? "[]" : "[]").map((item: { label: string }) => item.label);
+  })).toEqual(["First bookmark", "Second bookmark"]);
+  await expect.poll(async () => (await sourceInfo(area)).value).toBe(raw);
 });
 
 const original = "#   原始标题\n\n正文 *斜体* 与 [链接](other.md)\n\n![本地图片](pic.svg)\n";
@@ -251,18 +284,22 @@ test("桌面磁盘 Markdown 正文和三条横线共用阅读宽度", async ({ p
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.addInitScript(() => localStorage.setItem("nine_rings_config", JSON.stringify({ interface_style: "nine-rings", workspace_layout: "exhibition", interface_content_width: 740 })));
   await createBlankDocument(page);
-  await page.addStyleTag({ content: ":is(.note-editor-scroll, .cm-scroller)::-webkit-scrollbar { width: 12px; }" });
+  const scrollbars = await documentRailScrollbar(page);
+  await scrollbars.set(true);
   const { workspace } = await openWritableLocalDirectory(page, { "rail.md": "# Heading\n\nParagraph\n" }, "rail.md");
   await workspace.getByRole("button", { name: "渲染", exact: true }).click();
   const editor = workspace.locator(".note-editor");
   const alignment = async (source: boolean, label: string) => {
     await expect.poll(async () => {
       const { maxDifference, title, toolbar, status, scrollbar } = await measureDocumentRail(workspace, source);
-      return title && toolbar && status && scrollbar === 12 ? maxDifference : Infinity;
+      return title && toolbar && status && (!scrollbars.customWidth || scrollbar === 12) ? maxDifference : Infinity;
     }, { message: label }).toBeLessThan(1);
   };
   await expect(page.locator(".app")).toHaveClass(/app-desktop-workspace/);
-  await expect.poll(() => editor.evaluate(element => getComputedStyle(element).getPropertyValue("--editor-scrollbar-width"))).toBe("12px");
+  await expect.poll(async () => {
+    const applied = await editor.evaluate(element => getComputedStyle(element).getPropertyValue("--editor-scrollbar-width"));
+    return applied === `${(await measureDocumentRail(workspace, false)).scrollbar}px`;
+  }).toBe(true);
   for (const style of ["nine-rings", "classic", "calm", "calm-compact", "paper", "minimal", "mono-aware", "yugen", "wabi-sabi"]) {
     await page.evaluate(value => { document.documentElement.dataset.interfaceStyle = value; }, style);
     await alignment(false, style);

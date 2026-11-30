@@ -3,7 +3,7 @@ import { outlineLabel } from "../lib/heading-links";
 import { useDocumentWorkspace } from "./useDocumentWorkspace";
 import { saveCompactPanel, saveDocumentDock, type DocumentWorkspaceOrigin } from "../lib/document-workspace-layout";
 import { useDocumentActive } from "../components/RetainedDocument";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { DocumentDockFileTreeContext } from "../components/DocumentDockFileTree";
 import { useWorkspaceLayout } from "./useWorkspaceLayout";
 import {
@@ -170,7 +170,12 @@ export function useDesktopDocumentPanels(
     cancel();
     timer.current = setTimeout(() => openPreview(kind), 140);
   };
-  const leave = useCallback(() => {
+  const leave = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    const target = event.currentTarget;
+    // Firefox can emit a leave with no destination while the pointer still hits the trigger.
+    if (event.pointerType === "mouse" && event.nativeEvent.relatedTarget === null &&
+      target.hasAttribute("data-document-panel-trigger") &&
+      target.contains(target.ownerDocument.elementFromPoint(event.clientX, event.clientY))) return;
     cancel();
     timer.current = setTimeout(() => {
       const active = document.activeElement;

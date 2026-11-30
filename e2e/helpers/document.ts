@@ -63,6 +63,21 @@ export function measureDocumentRail(scope: Locator, source: boolean) {
   }, source);
 }
 
+export async function documentRailScrollbar(page: Page) {
+  const customWidth = await page.evaluate(() => CSS.supports("selector(::-webkit-scrollbar)"));
+  const style = await page.addStyleTag({ content: "/* document rail scrollbar fixture */" });
+  return {
+    customWidth,
+    set: (occupied: boolean) => style.evaluate((element, { customWidth, occupied }) => {
+      const scroll = ":is(.note-editor-scroll, .cm-scroller)";
+      // Gecko uses native metrics, which can be zero on an overlay-scrollbar platform.
+      element.textContent = customWidth
+        ? `${scroll}::-webkit-scrollbar { width: ${occupied ? 12 : 0}px !important; }`
+        : `${scroll} { overflow-y: scroll !important; scrollbar-width: ${occupied ? "auto" : "none"} !important; }`;
+    }, { customWidth, occupied }),
+  };
+}
+
 export async function createBlankDocument(page: Page, title = "折叠回归") {
   await page.goto("/");
   await createDocumentInWorkspace(page, title);

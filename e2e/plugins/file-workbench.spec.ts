@@ -1,7 +1,7 @@
 import { captureBlockClipboard, expectCopiedStructure, expectListBlockCopy, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 import { expectHeadingOutlineContrast, headingOutlineMarkdown } from "../helpers/outline-colors";
 import { clickOutlineRowWithoutCentering, dragDockPanel, dragDockPanelToSide, expectNarrowDocumentDock } from "../helpers/document-dock";
-import { expectCodeCopyBeforeLineNumbers, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
+import { documentRailScrollbar, expectCodeCopyBeforeLineNumbers, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
 import { expectFoldContextSubmenu } from "../helpers/context-submenu";
 import { settingsBackdropFilter } from "../helpers/settings";
 import { replaceSource, sourceInfo, selectDocumentLanguage, selectSource } from "../helpers/source-editor";
@@ -8829,25 +8829,66 @@ test("Editor工具栏开关与更多工具在源码、渲染、文件切换和�
   await expect(more).toHaveAttribute("aria-pressed", "true");
 });
 
+for (const [format, filename, raw] of [
+  ["Flow", "diagram.flow", "### First stage\n\nCheck input.\n\n### Second stage\n\nRun task."],
+  ["Mermaid", "diagram.mmd", "flowchart LR\n  A[Start] --> B[Finish]"],
+] as const) {
+  test(`独立 Editor 的 ${format} 支持并排和整页预览，返回源码保留编辑会话`, async ({ page }) => {
+    await setupIndependentEditor(page, { [filename]: raw }, filename);
+    const workspace = page.getByRole("region", { name: "文件源码工作区" });
+    const area = workspace.locator(".cm-content");
+    await expect(area).toHaveAttribute("contenteditable", "false");
+    await expect.poll(async () => (await sourceInfo(area)).value).toBe(raw);
+    await workspace.getByRole("button", { name: "并排预览", exact: true }).click();
+    const split = workspace.locator(".markdown-preview-pane");
+    const diagram = (scope: Locator) => format === "Flow"
+      ? scope.locator(".flow-block-content").getByText("Second stage", { exact: true })
+      : scope.locator("svg[aria-roledescription]");
+    await expect(diagram(split)).toBeVisible();
+
+    const open = workspace.getByRole("button", { name: `切换到 ${format} 渲染`, exact: true });
+    const back = workspace.getByRole("button", { name: `切换到 ${format} 源码`, exact: true });
+    const preview = workspace.getByLabel(`${format} 渲染`, { exact: true });
+    await open.click();
+    await expect(diagram(preview)).toBeVisible();
+    await expect(area).toBeHidden();
+    await page.reload();
+    await expect(diagram(preview)).toBeVisible();
+    await back.click();
+    await workspace.getByRole("button", { name: "允许编辑", exact: true }).click();
+    await expect(area).toBeEditable();
+    const changed = raw.replace(/Second stage|Finish/, "Updated");
+    await replaceSource(area, changed);
+    await open.click();
+    await expect(preview).toContainText("Updated");
+    await back.click();
+    await expect.poll(async () => (await sourceInfo(area)).value).toBe(changed);
+    await area.focus();
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(async () => (await sourceInfo(area)).value).toBe(raw);
+    expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+  });
+}
+
 test("Markdown 源码和渲染在只读与编辑下共用分隔线并使用滚动条实际占宽", async ({ page }) => {
   await setupIndependentEditor(page, { "guide.md": "# Heading\n\nFirst paragraph\n" });
   await page.getByRole("tab", { name: "guide.md", exact: true }).click();
   const scope = page.getByRole("region", { name: "文件源码工作区" });
-  const scrollbarStyle = await page.addStyleTag({ content: "/* scrollbar fixture */" });
+  const scrollbars = await documentRailScrollbar(page);
   const check = async (source: boolean) => {
-    const widths: number[] = [];
-    for (const scrollbar of [0, 12, 0]) {
-      await scrollbarStyle.evaluate((element, width) => {
-        element.textContent = `:is(.note-editor-scroll, .cm-scroller)::-webkit-scrollbar { width: ${width}px !important; }`;
-      }, scrollbar);
+    const widths: { body: number; scrollbar: number }[] = [];
+    for (const occupied of [false, true, false]) {
+      await scrollbars.set(occupied);
       await expect.poll(async () => {
         const rail = await measureDocumentRail(scope, source);
-        return rail.title && rail.toolbar && rail.status && rail.scrollbar === scrollbar ? rail.maxDifference : Infinity;
+        const matchesScrollbar = occupied ? !scrollbars.customWidth || rail.scrollbar === 12 : rail.scrollbar === 0;
+        return rail.title && rail.toolbar && rail.status && matchesScrollbar ? rail.maxDifference : Infinity;
       }).toBeLessThan(1);
-      widths.push((await measureDocumentRail(scope, source)).width);
+      const { width, scrollbar } = await measureDocumentRail(scope, source);
+      widths.push({ body: width, scrollbar });
     }
-    expect(widths[0] - widths[1]).toBeCloseTo(12, 0);
-    expect(widths[2]).toBeCloseTo(widths[0], 0);
+    expect(widths[0].body - widths[1].body).toBeCloseTo(widths[1].scrollbar, 0);
+    expect(widths[2].body).toBeCloseTo(widths[0].body, 0);
   };
   await check(false);
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();

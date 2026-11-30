@@ -55,7 +55,7 @@ import { DocumentActiveBoundary } from "../../components/RetainedDocument";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { TextDiffView } from "../../components/TextDiffView";
-import { AUTO_DOCUMENT_LANGUAGE, DOCUMENT_LANGUAGE_OPTIONS, documentLanguageCommand, documentLanguageViewOptions, documentLanguageFromFilename } from "../../lib/document-language";
+import { AUTO_DOCUMENT_LANGUAGE, DOCUMENT_LANGUAGE_OPTIONS, documentHasPreview, documentLanguageCommand, documentLanguageViewOptions, documentLanguageFromFilename } from "../../lib/document-language";
 import type { SourceEditorHandle } from "../../lib/source-editor-handle";
 import type { BrowserFileOpen } from "../../lib/local-files/browser-contract";
 import type { LocalFileSnapshot } from "../../lib/local-files/file-model";
@@ -67,6 +67,7 @@ import type { LocalDraftPosition, LocalFileDraft } from "../../lib/local-files/r
 import "../../styles/local-files.css";
 
 const MarkdownWorkspace = lazy(() => import("../../components/LocalMarkdownWorkspace").then(module => ({ default: module.LocalMarkdownWorkspace })));
+const SourceDocumentPreview = lazy(() => import("../../components/SourceDocumentPreview").then(module => ({ default: module.SourceDocumentPreview })));
 
 function matchesDraftBase(draft: LocalFileDraft, identity: string, disk: LocalFileSnapshot) {
   return draft.identity === identity && draft.baseRevision === disk.revision
@@ -116,11 +117,17 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const detectedLanguage = documentLanguageFromFilename(persistDocument ? file.node.name : sessionName.current, source);
   const language = languageOverride ?? detectedLanguage;
   const markdown = language === "markdown";
+  const previewAvailable = documentHasPreview(language);
+  const diagramFormat = language === "flow" ? "Flow" : "Mermaid";
   const startsRendered = markdown && !file.location && initialView.rendered !== false;
   const [renderMarkdown, setRenderMarkdown] = useState(startsRendered);
+  const [diagramPreview, setDiagramPreview] = useState(!markdown && previewAvailable && !file.location && initialView.rendered === true);
+  const showDiagram = !markdown && previewAvailable && diagramPreview;
+  const showSource = !renderMarkdown && !showDiagram;
   const split = useDocumentPreview();
   const mobile = useMobileViewport();
-  const splitVisible = active && markdown && !mobile && !renderMarkdown && split.preview;
+  const splitAvailable = previewAvailable && !mobile && showSource;
+  const splitVisible = active && splitAvailable && split.preview;
   const [renderMounted, setRenderMounted] = useState(startsRendered);
   const [sourceMounted, setSourceMounted] = useState(!startsRendered);
   const previewRoot = useRef<HTMLElement>(null);
@@ -141,7 +148,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const [renderPending, setRenderPending] = useState(false);
   const [renderEpoch, setRenderEpoch] = useState(0);
   const resourceNode = linkOrigin?.node ?? (persistDocument ? undefined : file.node.id);
-  const resolveResource = useLocalMarkdownImages(provider, linkOrigin?.rootId ?? file.rootId, active && (renderMarkdown || splitVisible) ? resourceNode : undefined, renderEpoch);
+  const resolveResource = useLocalMarkdownImages(provider, linkOrigin?.rootId ?? file.rootId, active && markdown && (renderMarkdown || splitVisible) ? resourceNode : undefined, renderEpoch);
   const renderMode = useRef(renderMarkdown); renderMode.current = renderMarkdown;
   const registerRenderedFlush = useCallback((value: LocalRenderedFlush | null) => { renderedFlush.current = value; }, []);
   const restoreReloadPosition = useCallback(() => {
@@ -194,7 +201,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     const editor = handle.current;
     const selection = editor?.view.state.selection.main;
     const scroll = editor?.view.scrollDOM;
-    const offset = scroll?.isConnected ? { top: scroll.scrollTop, left: scroll.scrollLeft } : parkedScroll.current.source;
+    const offset = scroll?.getClientRects().length ? { top: scroll.scrollTop, left: scroll.scrollLeft } : parkedScroll.current.source;
     return { rendered: false, from: selection?.anchor ?? 0, to: selection?.head ?? 0, top: offset?.top ?? 0, left: offset?.left ?? 0 };
   }, [handle, renderedScroller]);
   useEffect(() => {
@@ -237,6 +244,12 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       setRenderMarkdown(value);
     } catch (cause) { setError(String(cause)); }
   };
+  const changeDiagramPreview = (value: boolean) => {
+    try {
+      saveWorkbenchFileView(settings, identity, { rendered: value });
+      setDiagramPreview(value);
+    } catch (cause) { setError(String(cause)); }
+  };
   const [lineBookmarks, setLineBookmarks] = useState<{ id: string; position: number; label: string; preview: string }[]>(() => {
     try { const value: unknown = JSON.parse(settings.getItem(`bookmarks:${identity}`) ?? "[]"); return Array.isArray(value) ? value.filter(item => item && typeof item.id === "string" && Number.isSafeInteger(item.position) && item.position >= 0 && typeof item.label === "string" && typeof item.preview === "string") : []; } catch { return []; }
   });
@@ -265,7 +278,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       if (renderMode.current) {
         const editor = renderedEditor.current;
         if (editor && !editor.isDestroyed && editor.isEditable) editor.view.focus();
-      } else handle.current?.focus();
+      } else if (handle.current?.view.dom.getClientRects().length) handle.current.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [readonly, active, handle]);
@@ -638,6 +651,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     if (!baseRef.current) return; // Initial load is handled by bindHandle.
     if (baseRef.current.revision !== location.revision || current() !== baseRef.current.source) return;
     if (renderMode.current) changePreviewMode(false);
+    if (showDiagram) setDiagramPreview(false);
     const frame = requestAnimationFrame(() => {
       const editor = handle.current;
       if (!editor) return;
@@ -656,7 +670,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     if (editor && reloadPosition.current) requestAnimationFrame(restoreReloadPosition);
     if (editor && activeCurrent.current && !renderMode.current && !readonlyCurrent.current) {
       requestAnimationFrame(() => {
-        if (handle.current === editor && activeCurrent.current && !renderMode.current && !readonlyCurrent.current && !document.querySelector("dialog[open], [role=dialog]")) editor.focus();
+        if (handle.current === editor && activeCurrent.current && !renderMode.current && !readonlyCurrent.current && editor.view.dom.getClientRects().length && !document.querySelector("dialog[open], [role=dialog]")) editor.focus();
       });
     }
     if (!editor || appliedSearch.current || !location || !snapshot) return;
@@ -688,7 +702,6 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const showSettings = () => setSettingsOpen(true);
   const canReload = !diskChangePending && !untitled && !loading && !saving;
   const reload = () => { if (dirty) setLeave("reload"); else void read(); };
-  const splitAvailable = markdown && !mobile && !renderMarkdown;
   const changeFileLanguage = (value: string) => {
     try { saveWorkbenchFileLanguage(settings, identity, value); setLanguageOverride(value === AUTO_DOCUMENT_LANGUAGE ? null : value); }
     catch (cause) { setError(String(cause)); }
@@ -696,12 +709,12 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   useNativeMenuActions({
     ...Object.fromEntries(documentLanguageViewOptions(detectedLanguage).map(option => [
       option.value === AUTO_DOCUMENT_LANGUAGE ? "format.language.auto" : documentLanguageCommand(option.value),
-      { run: () => changeFileLanguage(option.value), enabled: !renderMarkdown, checked: (languageOverride ?? AUTO_DOCUMENT_LANGUAGE) === option.value },
+      { run: () => changeFileLanguage(option.value), enabled: showSource, checked: (languageOverride ?? AUTO_DOCUMENT_LANGUAGE) === option.value },
     ])),
     "document.save": { run: () => save(), enabled: canSave },
     "workbench.export-copy": { run: copy },
-    "document.source": { run: () => changePreviewMode(!renderMarkdown), enabled: markdown, checked: !renderMarkdown },
-    "view.tools": { run: () => setMoreTools(!moreTools), checked: moreTools },
+    "document.source": { run: () => markdown ? changePreviewMode(!renderMarkdown) : changeDiagramPreview(!showDiagram), enabled: previewAvailable, checked: showSource },
+    "view.tools": { run: () => setMoreTools(!moreTools), enabled: !showDiagram, checked: moreTools },
     "document.readonly": { run: toggleReadonly, enabled: canToggleReadonly, checked: readonly },
     "document.properties": { run: () => {
       const anchor = previewRoot.current?.querySelector<HTMLElement>(renderMarkdown ? ".workbench-rendered-session .note-title" : ".local-file-titlebar .note-title");
@@ -737,6 +750,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const [linkNotice, setLinkNotice] = useState<{ message: string; offerStart?: boolean }>();
   const goToFileStart = () => {
     if (renderMarkdown) renderedScroller()?.scrollTo({ top: 0, left: 0 });
+    else if (showDiagram) previewRoot.current?.querySelector(".standalone-document-preview")?.scrollTo({ top: 0, left: 0 });
     else handle.current?.revealOffset(0);
   };
   const followingLink = useRef(false);
@@ -885,8 +899,9 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     <span className="workbench-readonly-announcement" role="status">{active && editorLocked && readonlyFeedback ? "文件处于只读状态" : ""}</span>
     {!renderMarkdown && <DocumentTitleBar className="local-files-toolbar local-file-titlebar">{accessToggle}<DocumentTitleField title={file.node.name} modified={dirty} preview revealOnClick={false} readonly={readonly} properties={titleProperties} info={titleProperties ? undefined : titleInfo} />
       {markdown && <FileBrowserMarkdownMode rendered={renderMarkdown} disabled={!base} onChange={changePreviewMode} />}
-      {markdown && base && !mobile && <DocumentPreviewControls state={split} iconButtons />}
-      <span ref={setNavigationTarget} className="workbench-navigation-actions" /><MoreToolsButton className="btn-icon" expanded={moreTools} onToggle={() => setMoreTools(!moreTools)} />
+      {!markdown && previewAvailable && <FileBrowserMarkdownMode format={diagramFormat} rendered={showDiagram} disabled={!base} onChange={changeDiagramPreview} />}
+      {base && splitAvailable && <DocumentPreviewControls state={split} iconButtons />}
+      <span ref={setNavigationTarget} className="workbench-navigation-actions" />{showSource && <MoreToolsButton className="btn-icon" expanded={moreTools} onToggle={() => setMoreTools(!moreTools)} />}
       {titleActions}
     </DocumentTitleBar>}
     {!renderMarkdown && diskNoticeSlot}
@@ -924,6 +939,12 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       <button type="button" onClick={() => { void exportLocalSource(file.node.name, candidate.source, candidate, host.saveCopy).catch(cause => setError(String(cause))); }}>下载草稿</button>
       <button type="button" onClick={() => { void host.drafts.remove(identity).then(() => setCandidate(null)).catch(cause => setError(String(cause))); }}>删除草稿</button>
     </div>}
+    {!loading && base && showDiagram && <>
+      <Suspense fallback={<p role="status">正在加载预览…</p>}>
+        <SourceDocumentPreview language={language} source={source} fontSize={typography.note_font_size} className="local-file-preview" />
+      </Suspense>
+      <EditorStatusBar enabled={editorSettings.editor_show_status_bar} saveStatus={saving ? "saving" : dirty ? "dirty" : "clean"} statusAlert={statusAlert} savedLabel="保存到原文件；不参与数据库备份" />
+    </>}
     {active && candidate && comparingDraft && <WorkspaceDialog title="草稿与磁盘版本比较" className="disk-change-comparison" onClose={() => setDraftComparison(undefined)}>
       <TextDiffView left={candidate.source} right={comparingDraft.disk.source} leftLabel="未保存草稿" rightLabel="磁盘版本" />
     </WorkspaceDialog>}
@@ -935,7 +956,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
         </Suspense>
       </DocumentImageLibraryContext.Provider>
     </div>}
-    {!loading && base && sourceMounted && <div className="local-file-editor-shell workbench-source-session" style={{ "--editor-font-family": blockFontFamily(typography.source_font_family), "--editor-source-font-family": blockFontFamily(typography.source_font_family) } as React.CSSProperties} hidden={renderMarkdown}><DocumentNavigationWorkspace origin="local" active={active && !renderMarkdown} revision={sourceNavigation} bookmarkItems={lineBookmarks.map(item => ({ ...item, offset: item.position, blockNumber: source.slice(0, item.position).split("\n").length }))} sourceHandle={position.sourceHandle} onJump={offset => { handle.current?.setSelectionRange(offset, offset); handle.current?.scrollToOffset(offset, true); }} onToggleBookmark={offset => setLineBookmarks(items => items.some(item => item.position === offset) ? items.filter(item => item.position !== offset) : [...items, { id: crypto.randomUUID(), position: offset, label: "", preview: source.slice(offset, offset + 80) }])} onRemoveBookmark={id => setLineBookmarks(items => items.filter(item => item.id !== id))} onRenameBookmark={(id, label) => setLineBookmarks(items => items.map(item => item.id === id ? { ...item, label } : item))}>{controls => <>{navigationTarget && createPortal(controls, navigationTarget)}<DocumentActiveBoundary active={active && !renderMarkdown}><DocumentSourceSurface key={renderEpoch} editor={{ value: sourceProjection.current, readonly: readonly || Boolean(relocation) || renderMarkdown || !active, areaRef: handle, session, onChange: change, fontSize: typography.note_font_size, highlightActiveLine: editorSettings.highlight_active_line, showLineNumbers: editorSettings.editor_show_line_numbers, onEditorConfigChange: updateEditorSettings, showStatusBar: editorSettings.editor_show_status_bar, contextMenuEnabled: editorSettings.use_custom_context_menu, onCreateDocument, createDocumentLabel: "新建文件", documentLanguage: language, documentLanguageValue: languageOverride ?? AUTO_DOCUMENT_LANGUAGE, documentLanguageOptions: documentLanguageViewOptions(detectedLanguage), onDocumentLanguageChange: changeFileLanguage, saveStatus: saving ? "saving" : dirty ? "dirty" : "clean", savedLabel: "保存到原文件；不参与数据库备份", navigation: null, statusAlert: renderMarkdown ? undefined : statusAlert,
+    {!loading && base && sourceMounted && <div className="local-file-editor-shell workbench-source-session" style={{ "--editor-font-family": blockFontFamily(typography.source_font_family), "--editor-source-font-family": blockFontFamily(typography.source_font_family) } as React.CSSProperties} hidden={!showSource}><DocumentNavigationWorkspace origin="local" active={active && showSource} revision={sourceNavigation} bookmarkItems={lineBookmarks.map(item => ({ ...item, offset: item.position, blockNumber: source.slice(0, item.position).split("\n").length }))} sourceHandle={position.sourceHandle} onJump={offset => { handle.current?.setSelectionRange(offset, offset); handle.current?.scrollToOffset(offset, true); }} onToggleBookmark={offset => setLineBookmarks(items => items.some(item => item.position === offset) ? items.filter(item => item.position !== offset) : [...items, { id: crypto.randomUUID(), position: offset, label: "", preview: source.slice(offset, offset + 80) }])} onRemoveBookmark={id => setLineBookmarks(items => items.filter(item => item.id !== id))} onRenameBookmark={(id, label) => setLineBookmarks(items => items.map(item => item.id === id ? { ...item, label } : item))}>{controls => <>{showSource && navigationTarget && createPortal(controls, navigationTarget)}<DocumentActiveBoundary active={active && showSource}><DocumentSourceSurface key={renderEpoch} editor={{ value: sourceProjection.current, readonly: readonly || Boolean(relocation) || !showSource || !active, areaRef: handle, session, onChange: change, fontSize: typography.note_font_size, highlightActiveLine: editorSettings.highlight_active_line, showLineNumbers: editorSettings.editor_show_line_numbers, onEditorConfigChange: updateEditorSettings, showStatusBar: editorSettings.editor_show_status_bar, contextMenuEnabled: editorSettings.use_custom_context_menu, onCreateDocument, createDocumentLabel: "新建文件", documentLanguage: language, documentLanguageValue: languageOverride ?? AUTO_DOCUMENT_LANGUAGE, documentLanguageOptions: documentLanguageViewOptions(detectedLanguage), onDocumentLanguageChange: changeFileLanguage, saveStatus: saving ? "saving" : dirty ? "dirty" : "clean", savedLabel: "保存到原文件；不参与数据库备份", navigation: null, statusAlert: showSource ? statusAlert : undefined,
       onReady: bindHandle, onOpenLink: href => void followLink(href), canOpenLink: canFollowMarkdownLink,
     }} renderContent={editor => <DocumentImageLibraryContext.Provider value={false}><DocumentResourceContext.Provider value={resolveResource}>
       <MarkdownSplitPreview enabled={splitVisible} sync={split.sync} revision={sourceNavigation} sourceEditor={position.sourceHandle}
