@@ -8032,6 +8032,49 @@ test("Editor 快捷键区分源码、渲染和设置弹层", async ({ page }) =>
   await expect(page.getByRole("search", { name: "文档查找", exact: true })).toBeVisible();
 });
 
+test("Editor 菜单和备用快捷键只操作活动标签的可见视图", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "int alpha;\nint beta;\n", "guide.md": "# Guide\n\nTarget paragraph.\n" }, "alpha.c", {}, true);
+  const guide = page.getByRole("tab", { name: "guide.md", exact: true });
+  const alpha = page.getByRole("tab", { name: "alpha.c", exact: true });
+  const menuJump = async () => {
+    await expect.poll(() => page.evaluate(() => (window as any).__editorMenuStates?.find((entry: { id: string }) => entry.id === "document.jump")?.enabled)).toBe(true);
+    await page.evaluate(() => (window as any).__editorEmit("workbench:editor-menu", "document.jump"));
+  };
+  await guide.click();
+  const rendered = page.locator(".ProseMirror:visible");
+  await expect(rendered).toContainText("Target paragraph.");
+  await menuJump();
+  const blockJump = page.getByRole("dialog", { name: "跳转块", exact: true });
+  await expect(blockJump).toBeVisible();
+  await page.keyboard.press("Alt+g");
+  await expect(blockJump).toHaveCount(0);
+
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  const source = page.locator(".cm-content:visible");
+  await expect(source).toContainText("Target paragraph.");
+  await source.press("Alt+f");
+  const sourceFind = page.getByRole("search", { name: "源码查找与替换", exact: true });
+  await expect(sourceFind).toBeVisible();
+  await expect(page.locator(".workbench-rendered-session [role=search]")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "跳转行", exact: true }).click();
+  const lineJump = page.locator(".cm-goto-line:visible");
+  await expect(lineJump).toBeVisible();
+  await lineJump.getByRole("textbox").fill("3");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await sourceInfo(source)).selectionStart).toBe("# Guide\n\n".length);
+
+  await alpha.click();
+  await expect(source).toContainText("int alpha;");
+  await menuJump();
+  await expect(lineJump).toBeVisible();
+  await lineJump.getByRole("textbox").fill("2");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await sourceInfo(source)).selectionStart).toBe("int alpha;\n".length);
+  await guide.click();
+  await expect.poll(async () => (await sourceInfo(source)).selectionStart).toBe("# Guide\n\n".length);
+});
+
 test("编辑器可覆盖文件格式，保留原始文本、文件名及重新打开设置", async ({ page }) => {
   await setupIndependentEditor(page, { "alpha.c": "# Heading\n\nA paragraph.\n", "beta.c": "int beta;" });
   const editor = page.getByRole("region", { name: "文件源码工作区", exact: true });

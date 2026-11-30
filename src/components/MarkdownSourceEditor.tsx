@@ -1,6 +1,7 @@
 import { isPrimaryShortcutModifier } from "../lib/shortcuts";
 import { markdownSourceLinkAt, semanticMarkdownSourceHref } from "../lib/markdown-source-link";
-import { withEditorCommandTrigger } from "../lib/editor-command-surface";
+import { DocumentToolButton } from "./DocumentToolButton";
+import { documentToolMenuActions } from "../lib/document-tool-commands";
 import { SOURCE_SHORTCUT_EVENT, sourceNavigationKeybindings } from "../lib/source-navigation-shortcuts";
 import { SourceNavigationControls } from "./SourceNavigationControls";
 import { sourceNavigationExtension } from "../lib/source-navigation-actions";
@@ -1329,32 +1330,16 @@ export function MarkdownSourceEditor({
     </span>
   );
   const findLabel = editingReadonly ? "查找" : "查找替换";
+  const findCommand = { run: () => run((v) => toggleSourcePanel(v, "search")), expanded: tools.search };
+  const jumpCommand = { run: () => run((v) => toggleSourcePanel(v, "goto")), expanded: tools.goto };
   const toolbar = (
     <DocumentToolbar kind="source"
       className="markdown-source-tools"
       role="toolbar"
       aria-label="源码编辑工具"
     >
-      <button
-        type="button"
-        title={shortcutTitle("document.find", findLabel)}
-        aria-label={findLabel}
-        aria-expanded={tools.search}
-        aria-pressed={tools.search}
-        onClick={event => withEditorCommandTrigger(event.currentTarget, () => run((v) => toggleSourcePanel(v, "search")))}
-      >
-        <ToolbarIcon name="search" />
-      </button>
-      <button
-        type="button"
-        title={shortcutTitle("document.jump", "跳转行")}
-        aria-label="跳转行"
-        aria-expanded={tools.goto}
-        aria-pressed={tools.goto}
-        onClick={event => withEditorCommandTrigger(event.currentTarget, () => run((v) => toggleSourcePanel(v, "goto")))}
-      >
-        <ToolbarIcon name="jumpLine" />
-      </button>
+      <DocumentToolButton id="document.find" label={findLabel} command={findCommand} announceExpanded />
+      <DocumentToolButton id="document.jump" label="跳转行" command={jumpCommand} announceExpanded />
       {markupMode ? (
         [true, false].map((collapse) => (
           <span className="source-fold-tool" key={String(collapse)}>
@@ -1645,14 +1630,11 @@ export function MarkdownSourceEditor({
   const formatShortcutEnabled = !sourceVim || sourceVimMode === "INSERT";
   useNativeMenuActions(
     {
-      "document.find": {
-        run: () => run((v) => toggleSourcePanel(v, "search")),
-      },
-      "document.replace": {
-        run: () => run((v) => toggleSourcePanel(v, "search")),
-        enabled: !readonly,
-      },
-      "document.jump": { run: () => run((v) => toggleSourcePanel(v, "goto")) },
+      ...documentToolMenuActions({
+        "document.find": findCommand,
+        "document.replace": { run: findCommand.run, enabled: !readonly },
+        "document.jump": jumpCommand,
+      }),
       "edit.undo": {
         run: () => run(undo),
         enabled: !editingReadonly && tools.undo,

@@ -4,6 +4,7 @@ import { RenderedGutterSettings } from "./RenderedGutterSettings";
 import { DocumentBlockJumpPanel } from "./DocumentToolPanels";
 import { renderReadonlyBlock, decorateFlowBlock } from "./DocumentBlockContent";
 import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
+import { documentToolMenuActions } from "../lib/document-tool-commands";
 import { EditorStatusBar } from "./EditorStatusBar";
 import { useStatusBarDisplay } from "../hooks/useStatusBarDisplay";
 import { PanelDisplayTools, revealPanelItem } from "./PanelDisplayTools";
@@ -879,10 +880,26 @@ export function ReadonlyVirtualNote(
       blockJumpInput.current?.select();
     }
   }, [blockJumpOpen]);
-  const closeBlockJump = () => {
+  const closeBlockJump = useCallback(() => {
     setBlockJumpValue(null);
     bodyRef.current?.focus({ preventScroll: true });
-  };
+  }, []);
+  const toggleBlockJump = useCallback(() => {
+    if (blockJumpValue !== null) {
+      closeBlockJump();
+      return;
+    }
+    const position = capture().position;
+    let number = 1;
+    doc.forEach((_node, pos, index) => { if (pos <= position) number = index + 1; });
+    setPanel(null);
+    setBlockJumpError("");
+    setBlockJumpValue(String(number));
+  }, [blockJumpValue, capture, closeBlockJump, doc]);
+  const openFind = useCallback(() => {
+    setBlockJumpValue(null);
+    openPanel("search");
+  }, [openPanel]);
   const submitBlockJump = () => {
     const number = Number(blockJumpValue);
     if (!/^\d+$/.test(blockJumpValue?.trim() ?? "") || number < 1 || number > doc.childCount) {
@@ -902,24 +919,13 @@ export function ReadonlyVirtualNote(
       if (isEditorLineJumpKeyEvent(event)) {
         event.preventDefault();
         event.stopPropagation();
-        if (blockJumpValue !== null) {
-          setBlockJumpValue(null);
-          bodyRef.current?.focus({ preventScroll: true });
-        } else {
-          const position = capture().position;
-          let number = 1;
-          doc.forEach((_node, pos, index) => { if (pos <= position) number = index + 1; });
-          setPanel(null);
-          setBlockJumpError("");
-          setBlockJumpValue(String(number));
-        }
+        toggleBlockJump();
         return;
       }
       if (isDocumentFindKeyEvent(event)) {
-        setBlockJumpValue(null);
         event.preventDefault();
         event.stopPropagation();
-        openPanel("search");
+        openFind();
       }
       if (event.key === "Escape") {
         if ([...document.querySelectorAll('[role="dialog"], [role="menu"], dialog[open], .builtin-plugin-notice')]
@@ -933,8 +939,7 @@ export function ReadonlyVirtualNote(
         setPanel(null);
         if (blockJumpValue !== null) {
           event.preventDefault();
-          setBlockJumpValue(null);
-          bodyRef.current?.focus({ preventScroll: true });
+          closeBlockJump();
         }
       }
       if (
@@ -955,7 +960,7 @@ export function ReadonlyVirtualNote(
     };
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
-  }, [active, query, openPanel, capture, noteId, onFallback, blockJumpValue, doc]);
+  }, [active, query, openFind, toggleBlockJump, closeBlockJump, capture, noteId, onFallback, blockJumpValue]);
   const lastDoubleFold = useRef<{ time: number; number: number } | null>(null);
   const tap = useRef<{
     pos: number;
@@ -1226,7 +1231,10 @@ export function ReadonlyVirtualNote(
   useNativeMenuActions({
     "document.outline": { run: () => desktopPanels.toggle("outline"), checked: desktopPanels.pinned("outline") || preview === "outline", enabled: sections.length > 0 },
     "document.bookmarks": { run: () => desktopPanels.toggle("bookmark"), checked: desktopPanels.pinned("bookmark") || preview === "bookmarks" },
-    "document.find": { run: () => openPanel("search") },
+    ...documentToolMenuActions({
+      "document.find": { run: openFind, expanded: panel === "search" },
+      "document.jump": { run: toggleBlockJump, expanded: blockJumpValue !== null },
+    }),
     "document.export-pdf": { run: () => exportDocument("pdf"), enabled: props.workspaceHost?.pdfExport !== false },
     "document.export-html": { run: () => exportDocument("html") },
   }, active);
@@ -1296,7 +1304,7 @@ export function ReadonlyVirtualNote(
         >
           末尾
         </button>
-        <button type="button" onClick={() => openPanel("search")}>
+        <button type="button" onClick={openFind}>
           搜索
         </button>
         <button

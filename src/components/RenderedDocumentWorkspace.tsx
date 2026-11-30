@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { readingHeadingAtPoint, toggleReadingHeading } from "../lib/reading-heading-navigation";
 import { DocumentFindPanel, DocumentBlockJumpPanel } from "./DocumentToolPanels";
 import { useDocumentFindControls, useDocumentToolPanel } from "../hooks/useDocumentTools";
+import { documentToolMenuActions } from "../lib/document-tool-commands";
 import { documentBlockOrdinal, resolveDocumentBlockJump, evaluateDocumentFind } from "../lib/document-tools";
 import { DocumentReadingToolbar } from "./DocumentReadingToolbar";
 import { DocumentTitleBar, DocumentToolbar, DocumentAccessToggle } from "./DocumentChrome";
@@ -1911,6 +1912,12 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
     setEditorReplaceOpen(true);
     setEditorReplaceMessage("");
   }, [editor, readonly, openEditorFind]);
+  const findCommand = {
+    run: openEditorFind,
+    toggle: editorFindOpen ? closeEditorFind : openEditorFind,
+    expanded: editorFindOpen,
+  };
+  const jumpCommand = { run: openLineJump, expanded: lineJumpOpen };
 
   const replaceEditorText = (all: boolean) => {
     if (readonly || !editor?.isEditable || editor.isDestroyed || !editorFindQuery) return;
@@ -2003,9 +2010,10 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
   // 原生查找框由
   // WebView 管理且主窗口 hide 后可能残留；应用内查找框与编辑器共用生命周期。
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || !documentActive) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (!blockEditContextRef.current.active || !editor.view.dom.getClientRects().length || editor.view.dom.closest("[inert]")) return;
       // The find panel is a floating surface inside the editor, but pointer
       // clicks on its padding/header may leave focus on the page body. Handle
       // Escape before editor inertness and focus-target checks so dismissal
@@ -2014,10 +2022,9 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
         event.preventDefault();
         event.stopImmediatePropagation();
         closeEditorFind();
-        if (editor.view.dom.getClientRects().length && !editor.view.dom.closest("[inert]")) editor.commands.focus();
+        editor.commands.focus();
         return;
       }
-      if (editor.view.dom.closest("[inert]")) return;
       if (event.target instanceof Element && event.target.closest(".settings-overlay, .block-workspace")) return;
       // The visible reading library owns Cmd/Ctrl+F even when focus remains
       // on the editor or its workspace trigger beneath a hover sidebar.
@@ -2040,10 +2047,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       if (isEditorLineJumpKeyEvent(event)) {
         event.preventDefault();
         event.stopPropagation();
-        if (lineJumpOpen) {
-          flushSync(() => closeLineJump());
-          editor.view.focus();
-        } else openLineJump();
+        openLineJump();
         return;
       }
       if (event.key === "Escape" && lineJumpOpen) {
@@ -2077,7 +2081,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       window.removeEventListener("nine-rings:main-window-hide", onWindowHidden);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [closeEditorFind, closeLineJump, editor, editorFindOpen, lineJumpOpen, openEditorFind, openLineJump, wikiOpen]);
+  }, [closeEditorFind, closeLineJump, documentActive, editor, editorFindOpen, lineJumpOpen, openEditorFind, openLineJump, wikiOpen]);
 
   useEffect(() => {
     if (!editor || !editorFindOpen) return;
@@ -3271,9 +3275,11 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
     "edit.redo": { run: () => editor?.chain().focus().redo().run(), enabled: !readonly && editor?.can().redo() },
     "document.collapse": { run: () => setAllHeadingFoldsKeepingViewport(true), enabled: documentOutline.length > 0 },
     "document.expand": { run: () => setAllHeadingFoldsKeepingViewport(false), enabled: documentOutline.length > 0 },
-    "document.find": { run: openEditorFind },
-    "document.replace": { run: openEditorReplace, enabled: !readonly },
-    "document.jump": { run: openLineJump },
+    ...documentToolMenuActions({
+      "document.find": findCommand,
+      "document.replace": { run: openEditorReplace, enabled: !readonly, expanded: editorReplaceOpen },
+      "document.jump": jumpCommand,
+    }),
     "document.export-md": { run: () => handleExportMarkdown() },
     "document.export-text": { run: () => { void handleExportText(); } },
     "document.export-pdf": { run: handleExportPdf, enabled: workspaceHost?.pdfExport !== false },
@@ -4647,7 +4653,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
         {renderDocumentTags()}
         {/* ── 工具栏 ── */}
         {readonly && focusToolbarExpanded && <DocumentReadingToolbar active={documentActive} toolbarRef={toolbarRef} headingLevels={headingSections.map(section => section.level)} folded={getCollapsedHeadingKeys(editor).size > 0}
-          findOpen={editorFindOpen} jumpOpen={lineJumpOpen} onFind={() => editorFindOpen ? closeEditorFind() : openEditorFind()} onJump={openLineJump}
+          findCommand={findCommand} jumpCommand={jumpCommand}
           onCollapse={() => setAllHeadingFoldsKeepingViewport(true)} onExpand={() => setAllHeadingFoldsKeepingViewport(false)}
           onFoldLevel={level => {
             cancelReadonlyHeadingAnchor(); allHeadingFoldRoundTripRef.current = null;

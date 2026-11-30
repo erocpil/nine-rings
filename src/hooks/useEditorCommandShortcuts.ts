@@ -57,9 +57,13 @@ export function useEditorCommandShortcuts(onError: (error: unknown) => void, add
         return;
       event.preventDefault();
       event.stopPropagation();
-      void Promise.resolve()
-        .then(() => runNativeMenuAction(id))
-        .catch((reason) => error.current(reason));
+      // Dispatch against the view that owns this key event. A queued dispatch
+      // could resolve the same command ID against a newly activated editor.
+      try {
+        void Promise.resolve(runNativeMenuAction(id)).catch(reason => error.current(reason));
+      } catch (reason) {
+        error.current(reason);
+      }
     };
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);

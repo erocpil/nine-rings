@@ -2,7 +2,9 @@ import { useEffect, useState, type RefObject } from "react";
 import { DocumentToolbar } from "./DocumentChrome";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { BlockActionMenu } from "./BlockActionMenu";
-import { editorCommandTrigger, withEditorCommandTrigger } from "../lib/editor-command-surface";
+import { editorCommandTrigger } from "../lib/editor-command-surface";
+import type { DocumentToolCommand } from "../lib/document-tool-commands";
+import { DocumentToolButton } from "./DocumentToolButton";
 
 /** Read commands have no persistence or file identity. Each host supplies the
  * same capabilities against its current renderer and authoritative selection. */
@@ -11,10 +13,8 @@ export function DocumentReadingToolbar({
   active = true,
   headingLevels,
   folded,
-  findOpen,
-  jumpOpen,
-  onFind,
-  onJump,
+  findCommand,
+  jumpCommand,
   onCollapse,
   onExpand,
   onFoldLevel,
@@ -27,10 +27,8 @@ export function DocumentReadingToolbar({
   active?: boolean;
   headingLevels: readonly number[];
   folded: boolean;
-  findOpen: boolean;
-  jumpOpen: boolean;
-  onFind: () => void;
-  onJump: () => void;
+  findCommand: DocumentToolCommand;
+  jumpCommand: DocumentToolCommand;
   onCollapse: () => void;
   onExpand: () => void;
   onFoldLevel: (level: number) => void;
@@ -40,6 +38,8 @@ export function DocumentReadingToolbar({
   canCopy?: boolean;
 }) {
   const [foldMenu, setFoldMenu] = useState<HTMLElement | null>(null);
+  const { expanded: findOpen } = findCommand;
+  const { expanded: jumpOpen } = jumpCommand;
   useEffect(() => {
     if (!active || findOpen || jumpOpen) setFoldMenu(null);
   }, [active, findOpen, jumpOpen]);
@@ -51,26 +51,8 @@ export function DocumentReadingToolbar({
         className="document-reading-tools"
         aria-label="文档阅读工具"
       >
-        <button
-          type="button"
-          className="menu-btn"
-          aria-label="文档查找"
-          title="文档查找（⌘F / Ctrl+F）"
-          aria-pressed={findOpen}
-          onClick={event => withEditorCommandTrigger(event.currentTarget, onFind)}
-        >
-          <ToolbarIcon name="search" />
-        </button>
-        <button
-          type="button"
-          className="menu-btn"
-          aria-label="跳转块"
-          title="跳转块（⌘G / Ctrl+G）"
-          aria-pressed={jumpOpen}
-          onClick={event => withEditorCommandTrigger(event.currentTarget, onJump)}
-        >
-          <ToolbarIcon name="jumpLine" />
-        </button>
+        <DocumentToolButton id="document.find" label="文档查找" className="menu-btn" command={findCommand} />
+        <DocumentToolButton id="document.jump" label="跳转块" className="menu-btn" command={jumpCommand} />
         <button
           type="button"
           className="menu-btn"

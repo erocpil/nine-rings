@@ -2,7 +2,15 @@ import { toolbarAction } from "../helpers/editor-toolbar";
 import { pressLineBoundary } from "../helpers/keyboard";
 import { test, expect, type Page } from "@playwright/test";
 import { createBlankNote } from "../helpers/editor-fixtures";
+import { setRenderedFixture } from "../helpers/document";
 import type { Editor } from "@tiptap/core";
+
+function seedParagraphs(page: Page, lines: string[]) {
+  return setRenderedFixture(page, {
+    type: "doc",
+    content: lines.map(text => ({ type: "paragraph", content: [{ type: "text", text }] })),
+  });
+}
 
 async function createListFixture(page: Page) {
   await page.goto("/");
@@ -56,7 +64,7 @@ test.describe("编辑器块级 gutter", () => {
 
   test("Alt-G 可按稳定块编号跳转且不挤压正文", async ({ page }) => {
     const editor = await createBlankNote(page);
-    await editor.fill(Array.from({ length: 36 }, (_, index) => `第 ${index + 1} 块`).join("\n"));
+    await seedParagraphs(page, Array.from({ length: 36 }, (_, index) => `第 ${index + 1} 块`));
     const editorTopBefore = await editor.evaluate((element) => element.getBoundingClientRect().top);
     await editor.press("Meta+g");
     const dialog = page.getByRole("dialog", { name: "跳转块" });
@@ -94,7 +102,7 @@ test.describe("编辑器块级 gutter", () => {
   for (const readonly of [false, true]) {
     test(`块号输入后立即确认会同步 DOM 光标和模型选区（${readonly ? "只读" : "编辑"}）`, async ({ page }) => {
       const editor = await createBlankNote(page);
-      await editor.fill(Array.from({ length: 36 }, (_, index) => `第 ${index + 1} 块`).join("\n"));
+      await seedParagraphs(page, Array.from({ length: 36 }, (_, index) => `第 ${index + 1} 块`));
       if (readonly) {
         await page.getByRole("button", { name: "点击设为只读", exact: true }).click();
         await expect(editor).toHaveAttribute("contenteditable", "false");
@@ -508,7 +516,7 @@ test.describe("编辑器块级 gutter", () => {
 
   test("状态栏块号跟随光标并可独立关闭", async ({ page }) => {
     const editor = await createBlankNote(page);
-    await editor.fill("第一块\n第二块\n第三块");
+    await seedParagraphs(page, ["第一块", "第二块", "第三块"]);
     await editor.locator(":scope > p").nth(1).click();
     await expect(page.locator(".editor-status-block")).toHaveText("Block 2/3");
     await expect(page.locator(".editor-status-position")).toBeVisible();
@@ -530,13 +538,13 @@ test.describe("编辑器块级 gutter", () => {
 test("局部只读块号跳转保留虚拟渲染，快捷键可收回浮层", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("nr:experimentalReadonlyRendering", "true"));
   const editor = await createBlankNote(page);
-  await editor.fill(Array.from({ length: 100 }, (_, i) => `跳转测试 ${i + 1}`).join("\n"));
+  await seedParagraphs(page, Array.from({ length: 100 }, (_, i) => `跳转测试 ${i + 1}`));
   await page.getByRole("button", { name: "点击设为只读", exact: true }).click();
   const body = page.locator(".vr-body");
   await expect(body).toBeVisible();
   const root = page.locator(".note-editor-scroll");
   const before = await root.boundingBox();
-  await page.keyboard.press("Meta+g");
+  await page.evaluate(async () => (await import("/src/lib/native-menu-registry.ts")).runNativeMenuAction("document.jump"));
   const dialog = page.getByRole("dialog", { name: "跳转块" });
   const input = dialog.getByLabel("跳转到块号");
   await expect(input).toBeFocused();
