@@ -627,6 +627,9 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       setDiscarding(true); void bufferDocumentPort.discard(id).then(() => setDiscard(null), report).finally(() => setDiscarding(false));
     }}>确认删除</button></WorkspaceDialog>}
     {fileMenu && <NotesContextMenu label="切换编辑文件" ignoreTrigger target={fileMenu} close={() => setFileMenu(null)} actions={state.files.map(item => ({ label: `${dirty[item.id] ? "● " : ""}${item.file.node.name}`, checked: current === item.id, run: () => select(item.id) }))} />}
-    {!state.files.length && <p role="status">从文件浏览窗口打开文件，或<button type="button" onClick={createDocument}>新建文件</button>。</p>}
+    {!state.files.length && <div className="workbench-editor-empty">
+      <span role="status">从文件浏览窗口打开现有文件。</span>
+      <button type="button" onClick={createDocument}>新建文件</button>
+    </div>}
   </main>;
 }

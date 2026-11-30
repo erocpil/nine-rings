@@ -19,7 +19,7 @@ export function BufferSourceView(props: Props) {
     };
     return () => { closeRequest.current = null; };
   }, [error, closeRequest, onClose, onCloseCancelled]);
-  if (error) return <div className="workbench-source-view"><p role="alert">本机编辑文档读取失败：{error}</p><button type="button" onClick={() => { setError(""); setAttempt(value => value + 1); }}>重试</button></div>;
+  if (error) return <div className="workbench-source-view"><p role="alert">本机编辑文档读取失败：{error}</p><button className="workbench-source-action" type="button" onClick={() => { setError(""); setAttempt(value => value + 1); }}>重试</button></div>;
   if (!record) return <p role="status">正在恢复本机编辑文档…</p>;
   return <LoadedBuffer {...props} initial={record} />;
 }

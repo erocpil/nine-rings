@@ -171,7 +171,10 @@ test("工具栏配置分组图标与 Unicode 持久化，目录区可叠放并�
   await expect.poll(() => settingsBackdropFilter(page.locator(".settings-preview-backdrop"))).toBe("blur(2px)");
   await tools.getByRole("button", { name: "自定义编辑器", exact: true }).click();
   await tools.getByRole("combobox", { name: "图标来源", exact: true }).selectOption("image");
-  await tools.getByLabel("导入工具图标", { exact: true }).setInputFiles({ name: "icon.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5ioAAAAASUVORK5CYII=", "base64") });
+  const upload = tools.getByLabel("导入工具图标", { exact: true });
+  const save = tools.getByRole("button", { name: "保存工具", exact: true });
+  await expect.poll(() => upload.evaluate(element => getComputedStyle(element, "::file-selector-button").backgroundColor)).toBe(await save.evaluate(element => getComputedStyle(element).backgroundColor));
+  await upload.setInputFiles({ name: "icon.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5ioAAAAASUVORK5CYII=", "base64") });
   await expect(tools.locator(".workbench-tool-icon-preview img")).toHaveCount(1);
   await tools.getByRole("button", { name: "保存工具", exact: true }).click();
   await tools.getByRole("button", { name: "关闭", exact: true }).click();
@@ -987,7 +990,9 @@ async function expectDraftNoticeTypography(view: Page | Locator) {
   await expect(message).toBeVisible();
   const fontSize = await message.evaluate(element => getComputedStyle(element).fontSize);
   for (const name of ["恢复草稿", "下载草稿", "删除草稿"]) {
-    await expect(notice.getByRole("button", { name, exact: true })).toHaveCSS("font-size", fontSize);
+    const action = notice.getByRole("button", { name, exact: true });
+    await expect(action).toHaveCSS("font-size", fontSize);
+    await expect(action).toHaveCSS("appearance", "none");
   }
   expect(await notice.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
 }
@@ -4086,7 +4091,11 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           state.files.splice(anchor + Number(args.after) - Number(source < anchor), 0, file);
           persistSession(); state.revision++; emit("workbench:editor-changed"); return;
         }
-        if (command === "workbench_show_browser") { if (args.id) fixture.revealed.push(args.id); return; }
+        if (command === "workbench_show_browser") {
+          if (args.id) fixture.revealed.push(args.id);
+          if (localStorage.getItem("fixture-editor-no-roots")) localStorage.setItem("fixture-editor-shown-browser", "true");
+          return;
+        }
         if (command === "workbench_editor_reopen_closed_tab") {
           if (fixture.rejectSelection) throw new Error("标签清单写入失败");
           const entry = recent.pop();
@@ -4133,7 +4142,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           fixture.targetFiles["deep/nested/remote.txt"] = "remote";
           return { id: "destination", name: "Destination" };
         }
-        if (command === "local_files_roots") return [{ id: "root", name: "Root" }, ...(fixture.additionalGrant ? [{ id: "destination", name: "Destination" }] : [])];
+        if (command === "local_files_roots") return localStorage.getItem("fixture-editor-no-roots") ? [] : [{ id: "root", name: "Root" }, ...(fixture.additionalGrant ? [{ id: "destination", name: "Destination" }] : [])];
         if (["local_files_create", "local_files_move", "local_files_transfer", "local_files_trash"].includes(command)) {
           if (args.node && state.files.some(file => file.file.node.id === args.node || file.file.node.id.startsWith(`${args.node}/`))) {
             throw new Error("PATH_IN_USE: 此文件或目录仍在编辑器中打开；请先保存并关闭相关文件");
@@ -4236,6 +4245,47 @@ test("文件剪贴板在浏览窗口和 Editor 文件树间共享，正文快捷
   await editorPage.evaluate(() => (window as any).__editorEmit("workbench:file-clipboard-changed"));
   await expect(b).not.toHaveAttribute("data-file-cut");
 });
+
+for (const { width, palette, dark } of [{ width: 1280, palette: "light", dark: false }, { width: 390, palette: "mono-aware", dark: true }]) {
+  test(`Editor 文件树空状态按钮继承主题，保持文本尺寸和键盘焦点 ${palette}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 760 });
+    await page.addInitScript(() => localStorage.setItem("fixture-editor-no-roots", "true"));
+    await setupIndependentEditor(page, {});
+    const create = page.locator(".workbench-editor-empty").getByRole("button", { name: "新建文件", exact: true });
+    await expect(create).toBeVisible();
+    await displayWorkbenchPalette(page, palette);
+    if (dark) await page.evaluate(() => document.documentElement.classList.replace("theme-light", "theme-dark"));
+    await page.getByRole("button", { name: "文件树", exact: true }).click();
+    const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+    const open = tree.getByRole("button", { name: "打开文件浏览", exact: true });
+    const note = tree.getByText("在文件浏览中授权目录后即可查看。", { exact: true });
+    await expect(open).toBeVisible();
+    const styles = (button: Locator) => button.evaluate(element => {
+      const value = getComputedStyle(element);
+      return {
+        appearance: value.appearance, color: value.color, background: value.backgroundColor,
+        border: value.border, radius: value.borderRadius, font: value.fontFamily, size: value.fontSize,
+      };
+    });
+    const openingStyle = await styles(open);
+    expect(openingStyle.appearance).toBe("none");
+    expect(openingStyle).toEqual(await styles(create));
+    const fonts = await note.evaluate(element => ({ font: getComputedStyle(element).fontFamily, size: getComputedStyle(element).fontSize }));
+    expect(openingStyle).toMatchObject(fonts);
+    expect(openingStyle.radius).toBe(await open.evaluate(element => getComputedStyle(element).getPropertyValue("--ui-radius-medium").trim()));
+    const noteBox = (await note.boundingBox())!, actionBox = (await open.boundingBox())!, treeBox = (await tree.boundingBox())!;
+    expect(actionBox.y).toBeGreaterThanOrEqual(noteBox.y + noteBox.height + 4);
+    expect(actionBox.x + actionBox.width).toBeLessThanOrEqual(treeBox.x + treeBox.width);
+    await page.keyboard.press("Tab");
+    await open.focus();
+    await expect(open).toHaveCSS("outline-style", "solid");
+    await tree.screenshot({ path: testInfo.outputPath("file-tree-empty.png"), animations: "disabled" });
+    await open.press("Enter");
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("fixture-editor-shown-browser"))).toBe("true");
+    await create.click();
+    await expect(page.getByRole("tab", { name: "未保存 未命名", exact: true })).toBeVisible();
+  });
+}
 
 test("Editor 文件树打开符号链接时复用目标标签，目标失效时保留当前文件", async ({ page }) => {
   await setupIndependentEditor(page, { "start.txt": "start", "target.txt": "actual content" }, "start.txt", {}, false, 50);

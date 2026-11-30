@@ -212,9 +212,9 @@ export function CustomTools({ settings, context, onRun, onShowResult, hasResult,
     {hasResult && <button type="button" aria-label="查看上次工具执行" title="查看正在运行或上次执行的工具" onClick={showResult}><ToolbarIcon name="toolOutput" /></button>}
     {movingTool && createPortal(<div className="workbench-tool-notice">
       <span role="status">拖动「{tools.find(tool => tool.id === movingTool)?.name}」调整位置。</span>
-      <button type="button" aria-label="取消移动工具" title="取消移动工具（Esc）" onClick={cancelMove}>×</button>
+      <button className="btn-icon workbench-compact-dismiss" type="button" aria-label="取消移动工具" title="取消移动工具（Esc）" onClick={cancelMove}><ToolbarIcon name="close" /></button>
     </div>, document.body)}
-    {notice && createPortal(<div className="workbench-tool-notice" role="status">{notice}<button type="button" aria-label="关闭工具结果" onPointerDown={event => event.preventDefault()} onClick={() => setNotice("")}>×</button></div>, document.body)}
+    {notice && createPortal(<div className="workbench-tool-notice"><span role="status">{notice}</span><button className="btn-icon workbench-compact-dismiss" type="button" aria-label="关闭工具结果" onPointerDown={event => event.preventDefault()} onClick={() => setNotice("")}><ToolbarIcon name="close" /></button></div>, document.body)}
     {menu && selectedTool && <FileBrowserContextMenu target={menu} actions={menuActions(selectedTool)} close={() => setMenu(null)} />}
     {open && <WorkspaceDialog title="工具栏工具" onClose={closeConfig} className="workbench-tools-dialog" previewBackdrop><div className="workbench-tool-config">
       <aside aria-label="已配置工具">

@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-11-30",
     title: "File Workbench 阅读导航",
     changes: [
+      "File Workbench 和 Editor 的空状态、草稿提示、预览和弹层统一使用主题按钮样式。文件树中的「打开文件浏览」独立成行。",
       "File Workbench 和 Editor 扩展应用菜单，按文件、编辑、格式、显示、导航和工具分组。Command/Ctrl+Shift+J 切换窗口，Command/Ctrl+Shift+O 开关 Editor 文件树。",
       "File Workbench 可在「工具栏工具」弹层内拖动命令和分隔符排序。切换项目时弹层保持同一尺寸。",
       "Nine Rings 和 File Workbench Editor 的 Markdown 列表通过块菜单复制，正文使用列表的完整宽度。并排预览和快速预览可右键复制列表。",

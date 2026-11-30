@@ -893,7 +893,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     {loading && <p role="status">正在读取文件…</p>}
     {active && <DiskChangeNotice store={changeStore} active={!diskChanges || !(leave || (error && !unsupported) || notice || settingsOpen || linkNotice || linkCheck !== null || relocation || comparingDraft)}
       activeId={changeId} target={diskNoticeTarget} statusTarget={diskStatusTarget} activeFileOnly={Boolean(diskChanges)} reopenRequest={diskResolutionRequest} />}
-    {diskIssue && <div className="workbench-source-notice" role="status">{diskIssue}<button type="button" aria-label="关闭磁盘读取提示" onClick={() => setDiskIssue("")}>×</button></div>}
+    {diskIssue && <div className="workbench-source-notice"><span role="status">{diskIssue}</span><button className="btn-icon workbench-compact-dismiss" type="button" aria-label="关闭磁盘读取提示" onClick={() => setDiskIssue("")}><ToolbarIcon name="close" /></button></div>}
     {error && !base && <>{unsupported && <p>此文件暂时无法内置预览，可使用其它应用打开。</p>}<FileBrowserFileDetails rootId={file.rootId} node={file.node.id} provider={provider} /></>}
     {error && !unsupported && !leave && active && <WorkspaceDialog title="文件操作异常" onClose={() => setError("")}><p role="alert">{error}</p></WorkspaceDialog>}
     {linkCheck !== null && active && <MarkdownLinkCheckDialog key={renderMarkdown ? "rendered" : "source"} node={linkOrigin?.node ?? file.node.id} rootId={linkOrigin?.rootId ?? file.rootId}

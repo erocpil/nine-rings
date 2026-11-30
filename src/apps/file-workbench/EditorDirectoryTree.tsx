@@ -701,7 +701,10 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
         roots={roots} navigate={navigateDirectoryPath} />
     </div>}
     {error && <p className="workbench-tree-note" role="status">{error}</p>}
-    {ready && !roots.length && <p className="workbench-tree-note">在文件浏览中授权目录后即可查看。 <button type="button" onClick={onShowBrowser}>打开文件浏览</button></p>}
+    {ready && !roots.length && <div className="workbench-tree-note workbench-tree-empty">
+      <p>在文件浏览中授权目录后即可查看。</p>
+      <button type="button" onClick={onShowBrowser}>打开文件浏览</button>
+    </div>}
     {directoryMode ? <ul key={browsedKey} id={listId} ref={rows} className="workbench-tree-list" aria-label="此目录内容" tabIndex={clipboard.enabled ? 0 : undefined}>
       {browsed ? renderEntries(browsed.rootId, browsed.node, true) : <li className="workbench-tree-note">当前没有可浏览的授权目录。</li>}
     </ul> : <ul key="tree" id={listId} ref={rows} className="workbench-tree-list" aria-label="已授权目录" tabIndex={clipboard.enabled ? 0 : undefined} onScroll={event => {
