@@ -7,9 +7,11 @@ import {
 
 /** One command mapping for browser/Tauri and both editors. The native menu
  * consumes its own accelerators; remaining DOM events execute exactly once. */
-export function useEditorCommandShortcuts(onError: (error: unknown) => void) {
+export function useEditorCommandShortcuts(onError: (error: unknown) => void, additional?: ReadonlyArray<{ id?: string; accelerator?: string }>) {
   const error = useRef(onError);
   error.current = onError;
+  const shortcutSpecs = useRef(additional);
+  shortcutSpecs.current = additional;
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (
@@ -20,11 +22,14 @@ export function useEditorCommandShortcuts(onError: (error: unknown) => void) {
       )
         return;
       const snapshot = nativeMenuSnapshot();
-      const id = snapshot.find(item => /^workspace\.(recent|favorites|today)$/.test(item.id) && item.accelerator && matchesCommandShortcut(event, item.accelerator))?.id ?? editorShortcutAction(event);
+      const id = snapshot.find(item => /^workspace\.(recent|favorites|today)$/.test(item.id) && item.accelerator && matchesCommandShortcut(event, item.accelerator))?.id
+        ?? shortcutSpecs.current?.find(item => item.accelerator && matchesCommandShortcut(event, item.accelerator))?.id
+        ?? editorShortcutAction(event);
       if (!id || (event.repeat && /^(?:workspace\.(?:recent|favorites|today)|document\.source|view\.tools)$/.test(id))) return;
       const action = snapshot.find((item) => item.id === id);
       if (!action?.enabled || action.shortcut === false) return;
       const target = event.target instanceof Element ? event.target : null;
+      if (shortcutSpecs.current && (target?.closest('[role="menu"]') || (event.repeat && /^(workbench|browser)\./.test(id)))) return;
       // Reading surfaces own their editing/search keys, even while a retained
       // Markdown session still contributes enabled native-menu commands.
       if (

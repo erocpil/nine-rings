@@ -358,9 +358,22 @@ export function DocumentNavigationWorkspace({
     controller.dismiss();
     setMobilePanel(null);
   };
+  const toggleNavigationPanel = (kind: "outline" | "bookmark") => {
+    if (mobile) { setMobilePanel(panel => panel === kind ? null : kind); return; }
+    if (!controller.dock && controller.mode === "compact") setMatchesOpen(false);
+    setOffset(sourceHandle?.selectionStart ?? offset);
+    controller.toggle(kind);
+  };
+  const toggleMatchesPanel = () => {
+    cancelMatchesPreview(); setMatchesPreview(false); dismissPanelPreview();
+    if (controller.dock) controller.showDockPanel("matches", controller.dockActive?.some(group => group.active === "matches"));
+    else setMatchesOpen(open => !open);
+  };
   useNativeMenuActions({
-    "document.outline": { run: () => controller.toggle("outline"), checked: controller.pinned("outline") || controller.preview === "outline", enabled: outlineEnabled },
-    "document.bookmarks": { run: () => controller.toggle("bookmark"), checked: controller.pinned("bookmark") || controller.preview === "bookmark" },
+    "document.outline": { run: () => toggleNavigationPanel("outline"), checked: mobile ? mobilePanel === "outline" : controller.selected("outline") || controller.preview === "outline", enabled: outlineEnabled },
+    "document.bookmarks": { run: () => toggleNavigationPanel("bookmark"), checked: mobile ? mobilePanel === "bookmark" : controller.selected("bookmark") || controller.preview === "bookmark" },
+    "document.toggle-bookmark": { run: () => onToggleBookmark(sourceHandle?.selectionStart ?? offset), enabled: Boolean(sourceHandle) },
+    "source.matches": { run: toggleMatchesPanel, checked: matchesOpen, enabled: sourceWordEnabled && !mobile },
   }, documentActive);
   const controls = mobile ? null : (
     <>
@@ -379,7 +392,7 @@ export function DocumentNavigationWorkspace({
           data-pinned={controller.pinned(kind)}
           onPointerEnter={(event) => { cancelMatchesPreview(); setMatchesPreview(false); controller.enter(kind, event.pointerType); }}
           onPointerLeave={controller.leave}
-          onClick={() => { if (!controller.dock && controller.mode === "compact") setMatchesOpen(false); setOffset(sourceHandle?.selectionStart ?? offset); controller.toggle(kind); }}
+          onClick={() => toggleNavigationPanel(kind)}
         >
           <FocusModeIcon name={kind} />
         </button>
@@ -397,7 +410,7 @@ export function DocumentNavigationWorkspace({
         onPointerDown={event => { cancelMatchesPreview(); setMatchesPreview(false); controller.startDockDrag("matches", event.nativeEvent); }}
         onPointerEnter={event => { if (controller.mode === "compact" || event.pointerType !== "mouse" || matchesOpen) return; cancelMatchesPreview(); matchesTimer.current = setTimeout(() => { dismissPanelPreview(); setMatchesPreview(true); }, 140); }}
         onPointerLeave={leaveMatchesPreview}
-        onClick={() => { cancelMatchesPreview(); setMatchesPreview(false); dismissPanelPreview(); if (controller.dock) controller.showDockPanel("matches", controller.dockActive?.some(group => group.active === "matches")); else setMatchesOpen(open => !open); }}
+        onClick={toggleMatchesPanel}
       ><ToolbarIcon name="search" /></button>}
     </>
   );

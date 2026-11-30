@@ -11,14 +11,18 @@
 .workbench-draft-notice > button { font: inherit; }
 .workbench-disk-status-fallback { margin-block-start: auto; }
 .file-workbench-app .workbench-source-view > [role='alert'] { color: var(--warning, #a66b20); padding: 4px 10px; }
-.workbench-menu-bar { display: flex; flex: none; min-height: 27px; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--border); }
+.workbench-menu-bar { display: flex; flex: none; min-height: 27px; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+.workbench-menu-bar > button { flex: none; }
 .workbench-menu-bar .workbench-view-menu-trigger { color: var(--text); background: transparent; border: 0; border-radius: 4px; padding: 4px 10px; font-family: inherit; font-size: calc(var(--workbench-ui-font-size, 14px) - 1px); line-height: 1.5; }
 .workbench-menu-bar .workbench-view-menu-trigger:hover, .workbench-menu-bar .workbench-view-menu-trigger[aria-expanded='true'] { background: var(--hover); }
-.workbench-view-menu { min-width: 220px; }
+.workbench-view-menu { box-sizing: border-box; width: max-content; min-width: min(220px, calc(100vw - 16px)); max-width: calc(100vw - 16px); overflow: auto; overscroll-behavior: contain; }
 .workbench-view-menu button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; color: var(--text); background: transparent; border: 0; border-radius: 4px; padding: 6px; font-size: 13px; }
 .workbench-view-menu button > span { min-width: 14px; color: var(--accent); }
 .workbench-view-menu button:hover, .workbench-view-menu button:focus-visible { background: var(--hover); outline: none; }
 .workbench-view-menu button:disabled { opacity: .45; }
+.workbench-view-menu kbd { margin-inline-start: auto; padding-inline-start: 12px; color: var(--text-secondary); white-space: nowrap; }
+.workbench-menu-section { padding: 6px 8px 2px; color: var(--text-secondary); font-size: 12px; }
+.workbench-view-menu hr { height: 1px; margin: 3px 4px; border: 0; background: var(--border); }
 .file-workbench-app .file-browser-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html[data-workbench-palette] .workspace-dialog-backdrop:not(.settings-preview-backdrop),
 html[data-workbench-palette] dialog::backdrop { background: rgb(0 0 0 / 6%); backdrop-filter: blur(1px); -webkit-backdrop-filter: blur(1px); }

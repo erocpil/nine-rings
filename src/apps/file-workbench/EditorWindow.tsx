@@ -15,11 +15,12 @@ import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { ParkedDocument } from "../../components/RetainedDocument";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
 import { useEditorCommandShortcuts } from "../../hooks/useEditorCommandShortcuts";
+import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
 import { useReopenClosedTab } from "./useReopenClosedTab";
 import { useWorkbenchAppearance } from "./Palette";
 import type { createWorkbenchHost } from "./host";
 import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision, type WorkbenchCloseProof } from "./native-lifecycle";
-import { editorSessionKey, editorWindowPort, readWorkbenchLinkOrigin, watchWorkbenchEditor, type WorkbenchEditorPort, type WorkbenchEditorState } from "./editor-window";
+import { editorSessionKey, editorWindowPort, readWorkbenchLinkOrigin, showWorkbenchManual, watchWorkbenchEditor, type WorkbenchEditorPort, type WorkbenchEditorState } from "./editor-window";
 import { containingDirectory, moveWorkbenchFilePreferences } from "./file-path-state";
 import { useWorkbenchEditorSettings } from "./editor-settings";
 import { EditorDirectoryTree, type TreeLocation } from "./EditorDirectoryTree";
@@ -30,6 +31,10 @@ import { useDocumentWorkspace } from "../../hooks/useDocumentWorkspace";
 import { saveDocumentDock } from "../../lib/document-workspace-layout";
 import { openDockPanel, type DockDrop, type DockSide } from "../../lib/document-dock-layout";
 import { useWorkbenchFileProperties, WorkbenchFileProperties } from "./WorkbenchFileProperties";
+import { WorkbenchMenuBar } from "./WorkbenchMenuBar";
+import { workbenchMenuShortcuts } from "./menu-catalog";
+import { WorkbenchEditorSettingsDialog } from "./EditorSettings";
+import { useWorkbenchTypography } from "./typography";
 const BufferView = lazy(() => import("./BufferSourceView").then(module => ({ default: module.BufferSourceView })));
 const SourceView = lazy(() => import("./SourceView").then(module => ({ default: module.WorkbenchSourceView })));
 type CloseBatch = {
@@ -40,7 +45,7 @@ type CloseBatch = {
 const treeLayoutKey = "editor-tree-layout";
 const treeWidth = (width: number) => Math.max(168, Math.min(520, Math.round(width)));
 
-export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPort }: { host: ReturnType<typeof createWorkbenchHost>; preferences: BrowserSettingsStore; port?: WorkbenchEditorPort }) {
+export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPort, nativeApplicationMenu = false }: { host: ReturnType<typeof createWorkbenchHost>; preferences: BrowserSettingsStore; port?: WorkbenchEditorPort; nativeApplicationMenu?: boolean }) {
   useEdgeScrollbars();
   const mobile = useMobileViewport();
   const [diskChanges] = useState(() => new DiskChanges());
@@ -134,9 +139,12 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     returnTreeFocus.current = false;
     treeToggle.current?.focus({ preventScroll: true });
   }, [treeLayout.visible]);
-  const { tab_width_chars: tabWidth, shrink_short_tabs: shrinkShortTabs } = useWorkbenchEditorSettings(preferences);
+  const preferencesConfig = useWorkbenchEditorSettings(preferences);
+  const { tab_width_chars: tabWidth, shrink_short_tabs: shrinkShortTabs } = preferencesConfig;
+  const typography = useWorkbenchTypography(preferences);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   useWorkbenchAppearance(preferences);
-  useEditorCommandShortcuts(cause => setError(String(cause)));
+  useEditorCommandShortcuts(cause => setError(String(cause)), workbenchMenuShortcuts("editor"));
   const [quitHint, setQuitHint] = useState("");
   useEffect(() => {
     if (!port.listenQuit || !port.quit) return;
@@ -147,7 +155,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     return () => { live = false; dispose?.(); };
   }, [host.operations, port]);
   const report = (cause: unknown) => setError(String(cause));
-  useReopenClosedTab(() => Boolean(closing.current || tabClosing.current || replacingTab || state.relocation), report);
+  const reopenClosedTab = useReopenClosedTab(() => Boolean(closing.current || tabClosing.current || replacingTab || state.relocation), report);
   const createDocument = useCallback(() => {
     if (!closing.current && !tabClosing.current && !hasWorkbenchModal()) {
       void bufferDocumentPort.create().catch(cause => setError(String(cause)));
@@ -495,11 +503,42 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     returnTreeFocus.current = true;
     showTree(false);
   };
+  const treeVisible = treeLayout.visible && !treeBehindTab;
+  const toggleTree = () => showTree(!treeVisible);
+  const toggleFileMenu = (trigger: HTMLElement | null) => {
+    if (fileMenu) { setFileMenu(null); return; }
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    setFileMenu({ id: "workbench-editor-files", title: "切换编辑文件", x: rect.left, y: rect.bottom, trigger });
+  };
+  const showBrowser = () => port.showBrowser(activeFile?.file.bufferId ? undefined : activeFile?.id).catch(report);
+  const openExternal = () => {
+    if (activeFile && !activeFile.file.bufferId)
+      return host.workspace.externalOpen?.open(activeFile.file.rootId, activeFile.file.node.id, false).catch(report);
+  };
+  useNativeMenuActions({
+    "workbench.manual": { run: () => showWorkbenchManual().catch(report) },
+    "workbench.new-file": { run: createDocument },
+    "workbench.close-file": { run: () => current && closeTabs([current]), enabled: Boolean(current) },
+    "workbench.close-other-tabs": { run: () => closeTabs(state.files.filter(item => item.id !== current).map(item => item.id)), enabled: Boolean(current) && state.files.length > 1 },
+    "workbench.close-all-tabs": { run: () => closeTabs(state.files.map(item => item.id)), enabled: Boolean(state.files.length) },
+    "workbench.reopen-closed-tab": { run: reopenClosedTab },
+    "workbench.show-browser": { run: showBrowser },
+    "workbench.switch-window": { run: () => port.showBrowser().catch(report) },
+    "workbench.external-open": { run: openExternal, enabled: Boolean(activeFile && !activeFile.file.bufferId && host.workspace.externalOpen) },
+    "workbench.file-tree": { run: toggleTree, checked: treeVisible },
+    "workbench.tab-back": { run: () => navigateTabVisit(-1), enabled: Boolean(tabVisit(-1)) && !visitPending },
+    "workbench.tab-forward": { run: () => navigateTabVisit(1), enabled: Boolean(tabVisit(1)) && !visitPending },
+    "workbench.switch-tab": { run: () => toggleFileMenu(treeToggle.current), enabled: state.files.length > 1 },
+    ...(!activeFile ? { "workbench.settings": { run: () => setSettingsOpen(true) } } : {}),
+  }, !state.closing && !closeBatch && !replacingTab);
   return <main className="file-workbench-app workbench-editor-window">
+    {!nativeApplicationMenu && <WorkbenchMenuBar role="editor" onError={report} />}
+    {settingsOpen && <WorkbenchEditorSettingsDialog typography={typography} config={preferencesConfig} store={preferences} standalone onClose={() => setSettingsOpen(false)} />}
     {quitHint && <div className="workbench-quit-overlay"><div className="workbench-quit-card" role="status"><kbd>⌘Q</kbd><strong>{quitHint}</strong><span>继续使用则无需操作</span></div></div>}
     {error && <WorkspaceDialog title="编辑器操作异常" onClose={() => setError("")}><p role="alert">{error}</p></WorkspaceDialog>}
     <div className="workbench-editor-tabbar">
-      <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title="显示或隐藏文件树" data-tooltip-always="true" aria-expanded={treeLayout.visible && !treeBehindTab} aria-controls="workbench-editor-tree" onClick={() => showTree(!treeLayout.visible || treeBehindTab)}><ToolbarIcon name="folder" /></button>
+      <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title="显示或隐藏文件树" data-tooltip-always="true" aria-expanded={treeVisible} aria-controls="workbench-editor-tree" onClick={toggleTree}><ToolbarIcon name="folder" /></button>
       <EditorFileTabs files={state.files} current={current} previous={state.files.find(file => editorSessionKey(file) === tabAccess.current.previous)?.id} dirty={dirty} changed={pendingDiskChanges} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report}
         onHoverProperties={properties.hover} onLeaveProperties={properties.leave} onDismissProperties={properties.dismissHover} onOpenProperties={properties.toggle} />
       <div className="workbench-tab-history" role="group" aria-label="最近访问的文件">
@@ -560,11 +599,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       if (!closeRequest) { closeRequest = { current: null }; closeRefs.current.set(item.id, closeRequest); }
       const View = item.file.bufferId ? BufferView : SourceView;
       return <ParkedDocument key={editorSessionKey(item)} active={current === item.id} host={container}>
-        <Suspense fallback={<p role="status">正在加载编辑工作区…</p>}><View diskChanges={diskChanges} diskChangePending={pendingDiskChanges.some(change => change.id === item.id)} diskChangeId={item.id} bufferId={item.file.bufferId!} onCreateDocument={createDocument} beforeCloseActions={<><button type="button" className="btn-icon" aria-label="在文件浏览中显示" title="显示文件浏览窗口；保留当前编辑" onClick={() => { void port.showBrowser(item.file.bufferId ? undefined : current ?? undefined).catch(report); }}><ToolbarIcon name="folder" /></button></>} headerActions={<><button type="button" className="btn-icon" aria-label="切换编辑文件" title={`切换编辑文件（${state.files.length}）`} aria-haspopup="menu" aria-expanded={Boolean(fileMenu)} onClick={event => {
-          if (fileMenu) { setFileMenu(null); return; }
-          const trigger = event.currentTarget, rect = trigger.getBoundingClientRect();
-          setFileMenu({ id: "workbench-editor-files", title: "切换编辑文件", x: rect.left, y: rect.bottom, trigger });
-        }}><ToolbarIcon name="fileStack" /></button>{!item.file.bufferId && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用系统默认应用打开磁盘原文件" onClick={() => { void host.workspace.externalOpen!.open(item.file.rootId, item.file.node.id, false).catch(report); }}><ToolbarIcon name="externalOpen" /></button>}</>} file={item.file}
+        <Suspense fallback={<p role="status">正在加载编辑工作区…</p>}><View diskChanges={diskChanges} diskChangePending={pendingDiskChanges.some(change => change.id === item.id)} diskChangeId={item.id} bufferId={item.file.bufferId!} onCreateDocument={createDocument} beforeCloseActions={<><button type="button" className="btn-icon" aria-label="在文件浏览中显示" title="显示文件浏览窗口；保留当前编辑" onClick={showBrowser}><ToolbarIcon name="folder" /></button></>} headerActions={<><button type="button" className="btn-icon" aria-label="切换编辑文件" title={`切换编辑文件（${state.files.length}）`} aria-haspopup="menu" aria-expanded={Boolean(fileMenu)} onClick={event => toggleFileMenu(event.currentTarget)}><ToolbarIcon name="fileStack" /></button>{!item.file.bufferId && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用系统默认应用打开磁盘原文件" onClick={openExternal}><ToolbarIcon name="externalOpen" /></button>}</>} file={item.file}
           documentPath={item.file.bufferId ? item.file.bufferPath : item.id}
           titleProperties={{ open: propertyTarget?.id === item.id && propertyTarget.mode === "click" && propertyTarget.anchor.matches(".note-title"), toggle: anchor => properties.toggle(item.id, anchor) }}
           onInspectProperties={propertyTarget?.id === item.id ? properties.publish : undefined}

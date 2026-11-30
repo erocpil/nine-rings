@@ -1,4 +1,5 @@
 import { useBrowserDisplay } from "../hooks/useBrowserDisplay";
+import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
 import { flushSync } from "react-dom";
 import { BROWSER_LIST_FONTS, browserDateText, browserDisplayColumns } from "../lib/local-files/browser-display";
 import { FileBrowserDisplaySettings } from "./FileBrowserDisplaySettings";
@@ -38,6 +39,7 @@ import { InlineFileRename } from "./InlineFileRename";
 const sizeText = (size: number) => size < 1024 ? `${size} B` : size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
 type Provider = BrowserDirectoryProvider;
 interface Props {
+  applicationMenu?: boolean;
   onShell?: (rootId: string, node: string) => void;
   revealNode?: string;
   row?: number;
@@ -71,7 +73,7 @@ interface Props {
   canDrop: (parent: string, moving: boolean) => boolean;
   onDrop: (event: DragEvent, parent: string) => void;
 }
-export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCurrentChange, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, onClipboardPasteQueued, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell }: Props) {
+export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCurrentChange, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, onClipboardPasteQueued, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell, applicationMenu = false }: Props) {
   const workspace = useFileBrowserHost();
   const { display, inherited, change: changeDisplay } = useBrowserDisplay(workspace.settings, side);
   const ROW = display.rowHeight;
@@ -459,15 +461,29 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
   const fixedDirectory = browserTabAnchor(pane as BrowserWorkspaceTab);
   const away = fixedDirectory && (fixedDirectory.missing || rootId !== fixedDirectory.rootId || node !== fixedDirectory.node);
   const chooseRoot = (id: string) => navigateChange(current => navigateBrowserPane(current, id, ""));
+  const stepHistory = (direction: -1 | 1) => { clearFilter(); onChange(current => moveBrowserHistory(current, direction)); };
+  const goUp = () => navigate(parent);
+  const refreshDirectory = () => { onRefreshRoots(); setRefresh(value => value + 1); };
+  const showDisplaySettings = () => setDisplaySettings(true);
+  const clipboardCommands = clipboard.actions(clipboardSource(selected), clipboardTarget(), "粘贴", scrollRef.current ?? undefined);
+  useNativeMenuActions({
+    "browser.back": { run: () => stepHistory(-1), enabled: pane.index > 0 },
+    "browser.forward": { run: () => stepHistory(1), enabled: pane.index < pane.history.length - 1 },
+    "browser.parent": { run: goUp, enabled: canGoUp },
+    "browser.refresh": { run: refreshDirectory, enabled: Boolean(root) },
+    "browser.list-settings": { run: showDisplaySettings, enabled: Boolean(root) },
+    ...Object.fromEntries(clipboardCommands.map((action, index) => [
+      `browser.clipboard-${["copy", "cut", "paste"][index]}`, { run: action.run, enabled: !loading && loadedKey.current === key && !action.disabled },
+    ])),
+  }, applicationMenu && active && visible && !refreshPaused && !displaySettings);
   const paneTools = <>
-    <button type="button" className="btn-icon" aria-label="后退目录" title="后退目录" disabled={pane.index <= 0} onClick={() => { clearFilter(); onChange(current => moveBrowserHistory(current, -1)); }}><ToolbarIcon name="chevronLeft" /></button>
-    <button type="button" className="btn-icon" aria-label="前进目录" title="前进目录" disabled={pane.index >= pane.history.length - 1} onClick={() => { clearFilter(); onChange(current => moveBrowserHistory(current, 1)); }}><ToolbarIcon name="chevronRight" /></button>
-    <button type="button" className="btn-icon" aria-label="上级目录" title="上级目录" disabled={!node} onClick={() => navigate(parent)}><span aria-hidden="true">↑</span></button>
+    <button type="button" className="btn-icon" aria-label="后退目录" title="后退目录" disabled={pane.index <= 0} onClick={() => stepHistory(-1)}><ToolbarIcon name="chevronLeft" /></button>
+    <button type="button" className="btn-icon" aria-label="前进目录" title="前进目录" disabled={pane.index >= pane.history.length - 1} onClick={() => stepHistory(1)}><ToolbarIcon name="chevronRight" /></button>
+    <button type="button" className="btn-icon" aria-label="上级目录" title="上级目录" disabled={!canGoUp} onClick={goUp}><span aria-hidden="true">↑</span></button>
     {compact && away && <button type="button" className="btn-icon" aria-label="返回固定目录" title={fixedDirectory.missing ? "固定目录已失效" : "返回固定目录（Alt+Home）"} disabled={fixedDirectory.missing} onClick={() => navigateChange(current => navigateBrowserPane(current, fixedDirectory.rootId, fixedDirectory.node))}><ToolbarIcon name="pageTop" /></button>}
   </>;
-  const refreshDirectory = () => { onRefreshRoots(); setRefresh(value => value + 1); };
   const listingTools = <>
-    <button type="button" className="btn-icon" aria-label="文件列表展示" title="文件列表展示" onClick={() => setDisplaySettings(true)}><ToolbarIcon name="sliders" /></button>
+    <button type="button" className="btn-icon" aria-label="文件列表展示" title="文件列表展示" onClick={showDisplaySettings}><ToolbarIcon name="sliders" /></button>
     <button type="button" className="btn-icon" aria-label="刷新目录" title="刷新目录" onClick={refreshDirectory}><ToolbarIcon name="refresh" /></button>
   </>;
   const directoryTools: FileBrowserMenuAction[] = [
@@ -476,7 +492,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
       ...roots.map(item => ({ label: item.name + (item.transient ? "（本次授权）" : ""), checked: item.id === rootId, separator: item === roots[0], run: () => chooseRoot(item.id) })),
     ] },
     { label: "刷新目录", run: refreshDirectory },
-    { label: "文件列表展示", run: () => setDisplaySettings(true) },
+    { label: "文件列表展示", run: showDisplaySettings },
     ...(rowControl ? [{ label: "纵向目录数", children: [1, 2, 3, 4].map(value => ({
       label: `${value} 个目录`, checked: value === rowControl.count, run: () => rowControl.change(value),
     })) }] : []),
@@ -506,7 +522,7 @@ export function FileBrowserPane({ row = 0, rowControl, target, side, tabId, onCu
       onChange: value => { setQuery(value); resetListPosition(); },
       onSettings: settings => { setFilterSettings(settings); resetListPosition(); },
       onClear: () => { clearFilter(); resetListPosition(); },
-    } : undefined} pane={pane} roots={roots} visible={visible} provider={provider} onError={setError} onNavigate={(id, path) => { navigateChange(current => navigateBrowserPane(current, id, path)); }} onHistory={index => { navigateChange(current => ({ ...current, index })); }} />
+    } : undefined} pane={pane} roots={roots} visible={visible} applicationMenu={applicationMenu && active && !refreshPaused} provider={provider} onError={setError} onNavigate={(id, path) => { navigateChange(current => navigateBrowserPane(current, id, path)); }} onHistory={index => { navigateChange(current => ({ ...current, index })); }} />
     {!compact && <div className="file-browser-options">
       {!compact && <input type="search" aria-label="过滤文件名称" placeholder="过滤名称" value={query} onKeyDown={event => { if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); setQuery(""); } }} onChange={event => { setQuery(event.target.value); setScroll(0); onChange(current => updateBrowserLocation(current, { scrollTop: 0, selected: [] })); }} />}
       <select aria-label="文件排序" title="大小/时间在完整目录中排序，会读取文件属性" value={pane.sort} onChange={event => { const sort = event.target.value as BrowserPaneState["sort"]; onChange(current => ({ ...updateBrowserLocation(current, { scrollTop: 0 }), sort })); }}><option value="name">名称 ↑</option><option value="name-desc">名称 ↓</option><option value="type">类型</option><option value="size">大小 ↑</option><option value="size-desc">大小 ↓</option><option value="modified">修改时间 ↑</option><option value="modified-desc">修改时间 ↓</option></select>

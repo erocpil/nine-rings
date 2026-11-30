@@ -49,7 +49,7 @@ export function useBrowserFileClipboard(workspace: BrowserWorkspaceHost, onQueue
     label, hint: displayBrowserShortcut("Mod+V", isMacPlatform()),
     disabled: !target || !clipboard?.canPaste(workspace, target), run: () => { restore(trigger); paste(target); },
   }] : [];
-  const actions = (source: BrowserDragSource | null, target: FileClipboardTarget | null, pasteLabel: string, trigger: HTMLElement) => enabled ? [
+  const actions = (source: BrowserDragSource | null, target: FileClipboardTarget | null, pasteLabel: string, trigger?: HTMLElement) => enabled ? [
     { label: "复制", separator: true, hint: displayBrowserShortcut("Mod+C", isMacPlatform()), disabled: !canStage(source, "copy"), run: () => { restore(trigger); stage(source, "copy"); } },
     { label: "剪切", hint: displayBrowserShortcut("Mod+X", isMacPlatform()), disabled: !canStage(source, "cut"), run: () => { restore(trigger); stage(source, "cut"); } },
     ...pasteAction(target, pasteLabel, trigger),

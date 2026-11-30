@@ -2,6 +2,18 @@ import type { Editor } from "@tiptap/core";
 import type { MutableRefObject } from "react";
 import { CellSelection } from "@tiptap/pm/tables";
 import { setToolbarSelectionHighlight } from "../extensions/EditorHighlights";
+import { FLOW_BLOCK_TEMPLATE } from "./flow-block";
+
+export function insertEditorTable(editor: Editor) {
+  return editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+}
+
+export function insertEditorFlowBlock(editor: Editor) {
+  return editor.chain().focus().insertContent([
+    { type: "codeBlock", attrs: { language: "flow" }, content: [{ type: "text", text: FLOW_BLOCK_TEMPLATE }] },
+    { type: "paragraph" },
+  ]).run();
+}
 export interface ToolbarTextSelection {
   from: number;
   to: number;

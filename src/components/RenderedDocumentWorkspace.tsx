@@ -11,7 +11,9 @@ import { documentBlockOrdinal, resolveDocumentBlockJump, evaluateDocumentFind } 
 import { DocumentReadingToolbar } from "./DocumentReadingToolbar";
 import { DocumentTitleBar, DocumentToolbar, DocumentAccessToggle } from "./DocumentChrome";
 import { OutlineJumpControls } from "./DocumentNavigationTools";
-import { readonlyTableTextSelection } from "../extensions/ContentSizedTable";
+import { readonlyTableTextSelection, resetTableColumnWidths } from "../extensions/ContentSizedTable";
+import { insertTableAxis } from "../lib/table-insertion";
+import { exitCurrentStructuredBlock } from "../extensions/StructuredBlockExit";
 import { documentRenderingExtensions, readonlyDocumentGuard } from "../extensions/document-rendering";
 import { DocumentImageLibraryContext } from "./DocumentResourceContext";
 import { shortcutTitle } from "../lib/editor-shortcuts";
@@ -58,7 +60,7 @@ import { deltaToMarkdown } from "../lib/markdown-serializer";
 import { exportDocumentPlainText } from "../lib/markdown-export";
 import { useDocumentHoverPreview } from "./FootnoteHoverPreview";
 import { footnoteLinkTarget, scrollToFootnote } from "../lib/footnote-navigation";
-import { createToolbarSelectionCommands } from "../lib/editor-toolbar-commands";
+import { createToolbarSelectionCommands, insertEditorFlowBlock, insertEditorTable } from "../lib/editor-toolbar-commands";
 import Placeholder from "@tiptap/extension-placeholder";
 import { MarkdownLinkInput } from "../extensions/MarkdownLinkInput";
 import {
@@ -3261,6 +3263,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
 
   const vimState = editor && vimModePluginKey.getState(editor.state);
   const nativeFormatShortcut = !vimState?.enabled || vimState.mode === "insert";
+  const editingTable = !readonly && Boolean(editor?.isActive("table"));
   useNativeMenuActions({
     "document.outline": { run: toggleDocumentOutline, checked: outlineOpen, enabled: documentOutline.length > 0 },
     "document.bookmarks": { run: toggleDocumentBookmarks, checked: bookmarkOpen },
@@ -3285,6 +3288,30 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
     "format.codeblock": { checked: editor?.isActive("codeBlock"), run: () => handleToggleCodeBlock(), shortcut: nativeFormatShortcut, enabled: !readonly },
     "format.link": { run: () => { setLinkDialogUrl(editor?.getAttributes("link").href || ""); setLinkDialog(true); }, enabled: !readonly, shortcut: nativeFormatShortcut },
     "format.clear": { run: () => editor?.chain().focus().unsetAllMarks().run(), shortcut: nativeFormatShortcut, enabled: !readonly },
+    "edit.copy-block": { run: () => handleCopyBlock() },
+    "document.toggle-bookmark": { run: toggleCurrentBookmark },
+    "format.insert-table": { run: () => editor && insertEditorTable(editor), enabled: !readonly && !editingTable },
+    "format.insert-image": { run: () => setImageDialog(true), enabled: !readonly },
+    "format.insert-flow": { run: () => editor && insertEditorFlowBlock(editor), enabled: !readonly },
+    "format.insert-rule": { run: () => editor?.chain().focus().setHorizontalRule().run(), enabled: !readonly },
+    "format.convert-markdown": { run: () => convertSelectionFromMarkdown(), enabled: !readonly && Boolean(editor && !editor.state.selection.empty) },
+    "format.indent": { run: () => changeSelectedBlockIndent(1), enabled: !readonly },
+    "format.outdent": { run: () => changeSelectedBlockIndent(-1), enabled: !readonly },
+    "format.hard-break": { run: () => editor?.chain().focus().setHardBreak().run(), enabled: !readonly && !editor?.isActive("codeBlock") && editor?.can().setHardBreak() },
+    "format.exit-block": { run: () => editor && exitCurrentStructuredBlock(editor), enabled: !readonly && Boolean(editor?.isActive("codeBlock") || editor?.isActive("blockquote")) },
+    "format.insert-blank-block": { run: () => insertBlankBlockAfterCurrent(), enabled: !readonly },
+    ...Object.fromEntries((["row", "column", "table"] as const).map(kind => [
+      `format.table.select-${kind}`, { run: () => setTableSelection(kind), enabled: editingTable },
+    ])),
+    ...Object.fromEntries((["row", "column"] as const).flatMap(axis => (["before", "after"] as const).map(placement => [
+      `format.table.${axis}-${placement}`, { run: () => editor && insertTableAxis(editor, axis, placement), enabled: editingTable },
+    ]))),
+    "format.table.merge": { run: () => editor?.chain().focus().mergeCells().run(), enabled: editingTable && editor?.can().mergeCells() },
+    "format.table.split": { run: () => editor?.chain().focus().splitCell().run(), enabled: editingTable && editor?.can().splitCell() },
+    "format.table.width": { run: () => editor && resetTableColumnWidths(editor), enabled: editingTable },
+    "format.table.delete-row": { run: () => editor?.chain().focus().deleteRow().run(), enabled: editingTable },
+    "format.table.delete-column": { run: () => editor?.chain().focus().deleteColumn().run(), enabled: editingTable },
+    "format.table.delete": { run: () => editor?.chain().focus().deleteTable().run(), enabled: editingTable },
   }, documentActive && Boolean(editor));
   useEffect(() => {
     if (!readonly) setAnnotationPopover(null);

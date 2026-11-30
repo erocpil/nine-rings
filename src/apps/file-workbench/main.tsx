@@ -5,7 +5,7 @@ import type { LocalMarkdownLink } from "../../lib/local-files/markdown-links";
 import { installWorkbenchToolbarPreferences, TOOLBAR_PREFERENCES_ERROR, TOOLBAR_PREFERENCES_KEY } from "./toolbar-preferences";
 import { bufferDocumentPort, reopenBufferDocuments } from "./buffer-documents";
 import { useEdgeScrollbars } from "../../hooks/useEdgeScrollbars";
-import { openWorkbenchEditor, showWorkbenchEditor, workbenchWindowRole, notifyEditorSaved, readEditorPresence, type WorkbenchEditorPresence } from "./editor-window";
+import { openWorkbenchEditor, showWorkbenchEditor, showWorkbenchManual, workbenchWindowRole, notifyEditorSaved, readEditorPresence, type WorkbenchEditorPresence } from "./editor-window";
 import { useDirectoryShell } from "./DirectoryShell";
 import { useToolExecution } from "./ToolExecution";
 import { CustomTools } from "./CustomTools";
@@ -15,8 +15,9 @@ import { isWorkbenchMedia, nextWorkbenchPreview } from "./preview-navigation";
 import { APPEARANCE_STORAGE_KEYS, WorkbenchAppearanceButton, useWorkbenchAppearance } from "./Palette";
 import { SelectionHoverToolbar } from "../../components/SelectionHoverToolbar";
 import { QuickTooltips } from "../../components/QuickTooltips";
-import { WorkbenchViewMenu } from "./ViewMenu";
-import { installWorkbenchEditorMenu, installWorkbenchViewMenu } from "./native-view-menu";
+import { WorkbenchMenuBar } from "./WorkbenchMenuBar";
+import { installWorkbenchApplicationMenu, installWorkbenchViewMenu } from "./native-view-menu";
+import { workbenchMenuShortcuts } from "./menu-catalog";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { FileBrowserWorkspace } from "../../components/FileBrowserWorkspace";
@@ -27,11 +28,12 @@ import type { BrowserFileOpen } from "../../lib/local-files/browser-contract";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import type { LocalFileDraft } from "../../lib/local-files/recovery";
 import { exportLocalSource } from "../../lib/local-files/source-download";
-import { isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../../lib/shortcuts";
+import { isMacPlatform, isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../../lib/shortcuts";
 import { isTauriRuntime } from "../../lib/runtime";
 import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest } from "./native-lifecycle";
 import { createWorkbenchHost } from "./host";
 import { useEditorCommandShortcuts } from "../../hooks/useEditorCommandShortcuts";
+import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
 import { useReopenClosedTab } from "./useReopenClosedTab";
 import { scopeEditorDisplayStorage } from "../../lib/local-files/editor-display-storage";
 import { BLOCK_DISPLAY_STORAGE_KEYS } from "../../lib/block-display-settings";
@@ -52,6 +54,7 @@ let nativeError: ((cause: unknown) => void) | null = null;
 let revealFile: ((file: { rootId: string; node: string }) => void) | undefined;
 let nativeViewMenuAvailable = false;
 let removeNativeViewMenu: (() => void) | undefined;
+let removeNativeApplicationMenu: (() => void) | undefined;
 let removeNativeClose: (() => void) | undefined;
 const removeNativeFileEvents: Array<() => void> = [];
 let editorPresent = false, editorPresenceRevision = -1;
@@ -60,17 +63,11 @@ let nativeRole: "browser" | "editor" | undefined;
 let showFile: (file: BrowserFileOpen) => void | Promise<void>;
 const host = createWorkbenchHost(file => showFile(file), async (rootId, node) => { if (nativeRole === "editor") await notifyEditorSaved(rootId, node); }, () => nativeRole !== "browser" || !editorPresent, () => nativeRole !== "editor");
 let removeToolbarPreferences: (() => void) | undefined;
-window.addEventListener("pagehide", event => { if (!event.persisted) { removeToolbarPreferences?.(); removeNativeViewMenu?.(); removeNativeClose?.(); removeNativeFileEvents.forEach(stop => stop()); host.dispose(); } });
+window.addEventListener("pagehide", event => { if (!event.persisted) { removeToolbarPreferences?.(); removeNativeViewMenu?.(); removeNativeApplicationMenu?.(); removeNativeClose?.(); removeNativeFileEvents.forEach(stop => stop()); host.dispose(); } });
 const MarkdownLinkUpdateDialog = lazy(() => import("./MarkdownLinkUpdateDialog").then(module => ({ default: module.MarkdownLinkUpdateDialog })));
 function Workbench() {
   useEdgeScrollbars();
-  const showManual = () => {
-    if (isTauriRuntime()) {
-      void import("@tauri-apps/api/core").then(({ invoke }) => invoke("workbench_show_manual")).catch(cause => setNativeNotice(`无法打开用户手册：${String(cause)}`));
-    } else {
-      window.open(new URL("./file-workbench-manual.html", window.location.href), "_blank", "noopener");
-    }
-  };
+  const showManual = () => showWorkbenchManual().catch(cause => setNativeNotice(`无法打开用户手册：${String(cause)}`));
   const [editorOpen, setEditorOpen] = useState(editorPresent);
   updateEditorPresence = setEditorOpen;
   useWorkbenchAppearance(host.workspace.settings);
@@ -157,8 +154,7 @@ function Workbench() {
   const [quitHint, setQuitHint] = useState("");
   nativeHint = setQuitHint;
   const [nativeNotice, setNativeNotice] = useState("");
-  useEditorCommandShortcuts(cause => setNativeNotice(String(cause)));
-  useReopenClosedTab(() => false, cause => setNativeNotice(String(cause)));
+  const reopenClosedTab = useReopenClosedTab(() => false, cause => setNativeNotice(String(cause)));
   nativeError = cause => setNativeNotice(`桌面窗口操作失败：${String(cause)}`);
   nativeClose = confirm => {
     try { host.operations.assertIdle(); } catch (cause) { setNativeNotice(String(cause)); return; }
@@ -177,6 +173,8 @@ function Workbench() {
   };
   const previous = Boolean(file?.siblings && nextWorkbenchPreview(file.siblings, file.node.id, -1)), next = Boolean(file?.siblings && nextWorkbenchPreview(file.siblings, file.node.id, 1));
   const mediaPreview = Boolean(file && isWorkbenchMedia(file.node.name));
+  const menuRole = file && !mediaPreview ? "editor" : "browser";
+  useEditorCommandShortcuts(cause => setNativeNotice(String(cause)), workbenchMenuShortcuts(menuRole));
   useEffect(() => {
     if (!mediaPreview) return;
     const closePreview = () => { if (!hasWorkbenchModal()) closeFile(); };
@@ -222,14 +220,26 @@ function Workbench() {
     await host.operations.assertPathClean(rootId, node);
     await host.source.write(rootId, node, source, base);
   }, []);
+  const showEditor = () => showWorkbenchEditor().catch(cause => setNativeNotice(String(cause)));
+  const reviewMarkdownLinks = () => {
+    try { host.operations.assertIdle(); setReviewMoves(markdownMoves); } catch (cause) { nativeError?.(cause); }
+  };
+  const closeActiveFile = () => { if (mediaPreview) closeFile(); else closeSource.current?.(); };
+  useNativeMenuActions({
+    "workbench.manual": { run: showManual },
+    "workbench.close-file": { run: closeActiveFile, enabled: Boolean(file) },
+    "workbench.reopen-closed-tab": { run: reopenClosedTab, enabled: isTauriRuntime() },
+    ...(nativeRole === "browser" ? { "workbench.new-file": { run: () => bufferDocumentPort.create() } } : {}),
+    "workbench.switch-window": { run: showEditor, enabled: nativeRole === "browser" && editorOpen },
+    "browser.drafts": { run: () => setDraftsOpen(true) },
+    "browser.update-links": { run: reviewMarkdownLinks, enabled: Boolean(markdownMoves && !file) },
+  });
   const tools = <>
-    <CustomTools settings={host.workspace.settings} tools={customTools} onToolsChange={setCustomTools} context={file ? { ...toolContext, rootId: file.rootId, node: file.node.id.split("/").slice(0, -1).join("/"), selected: [file.node.id] } : toolContext} onRun={(tool, context, direct) => void execution.request(tool, context, direct)} onShowResult={execution.showLast} hasResult={execution.hasResult} />
+    <CustomTools settings={host.workspace.settings} menuActive={!file} tools={customTools} onToolsChange={setCustomTools} context={file ? { ...toolContext, rootId: file.rootId, node: file.node.id.split("/").slice(0, -1).join("/"), selected: [file.node.id] } : toolContext} onRun={(tool, context, direct) => void execution.request(tool, context, direct)} onShowResult={execution.showLast} hasResult={execution.hasResult} />
     <button type="button" aria-label={`恢复草稿（${drafts.length}）`} title={`恢复草稿（${drafts.length}）`} onClick={() => setDraftsOpen(true)}><ToolbarIcon name="draftRecovery" /></button>
-    {nativeRole === "browser" && <button type="button" aria-label="显示编辑器窗口" title="显示独立编辑器窗口" onClick={() => { void showWorkbenchEditor().catch(cause => setNativeNotice(String(cause))); }}><ToolbarIcon name="editorWindow" /></button>}
-    {markdownMoves && <button type="button" aria-label="更新 Markdown 引用" title="预览最近改名或移动涉及的 Markdown 引用" onClick={() => {
-      try { host.operations.assertIdle(); setReviewMoves(markdownMoves); } catch (cause) { nativeError?.(cause); }
-    }}><ToolbarIcon name="link" /></button>}
-    <WorkbenchAppearanceButton settings={host.workspace.settings} />
+    {nativeRole === "browser" && <button type="button" aria-label="显示编辑器窗口" title="显示独立编辑器窗口" onClick={showEditor}><ToolbarIcon name="editorWindow" /></button>}
+    {markdownMoves && <button type="button" aria-label="更新 Markdown 引用" title="预览最近改名或移动涉及的 Markdown 引用" onClick={reviewMarkdownLinks}><ToolbarIcon name="link" /></button>}
+    <WorkbenchAppearanceButton settings={host.workspace.settings} menuActive={menuRole === "browser"} />
     <button type="button" aria-label="用户手册" title="File Workbench 用户手册" onClick={showManual}><ToolbarIcon name="book" /></button>
   </>;
   const externalEditor = file && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用此文件类型的系统默认应用打开磁盘原文件" onClick={() => {
@@ -245,7 +255,7 @@ function Workbench() {
     if (!mediaPreview || !file?.siblings || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !["ArrowLeft", "ArrowRight"].includes(event.key) || (event.target as Element).closest("input, textarea, select, dialog, [role=dialog], [role=separator], [data-dock-panel]")) return;
     event.preventDefault(); event.stopPropagation(); stepPreview(event.key === "ArrowLeft" ? -1 : 1);
   }}>
-    {!nativeViewMenuAvailable && <nav className="workbench-menu-bar" aria-label="应用菜单"><WorkbenchViewMenu menu={host.viewMenu} /></nav>}
+    {!nativeViewMenuAvailable && <WorkbenchMenuBar role={menuRole} onError={cause => setNativeNotice(String(cause))} />}
     {quitHint && <div className="workbench-quit-overlay">
       <div className="workbench-quit-card" role="status" aria-live="polite" aria-atomic="true">
         <kbd aria-hidden="true">⌘Q</kbd>
@@ -255,7 +265,7 @@ function Workbench() {
     </div>}
     {execution.element}
     {shell.dialog}
-    <div className="file-workbench-content"><FileBrowserWorkspace onOpenCreatedFile={nativeRole === "browser" ? openWorkbenchEditor : undefined} onShell={isTauriRuntime() ? shell.show : undefined} workspace={host.workspace} active={!file} revealFile={reveal} toolbarExtras={tools} commands={[{ id: "workbench-manual", label: "用户手册", detail: "帮助", run: showManual }, ...customTools.filter(tool => tool.kind !== "separator").map(tool => ({
+    <div className="file-workbench-content"><FileBrowserWorkspace applicationMenu onOpenCreatedFile={nativeRole === "browser" ? openWorkbenchEditor : undefined} onShell={isTauriRuntime() ? shell.show : undefined} workspace={host.workspace} active={!file} revealFile={reveal} toolbarExtras={tools} commands={[{ id: "workbench-manual", label: "用户手册", detail: "帮助", run: showManual }, ...customTools.filter(tool => tool.kind !== "separator").map(tool => ({
       id: `tool-${tool.id}`, label: tool.name, detail: `自定义工具${tool.hint ? ` · ${tool.hint}` : ""}`,
       unavailable: !isTauriRuntime() ? "命令仅桌面版可执行" : undefined,
       run: () => void execution.request(tool, toolContext),
@@ -317,11 +327,11 @@ async function bootstrap() {
     }
     if (nativeRole === "editor") {
       const { WorkbenchEditorWindow } = await import("./EditorWindow");
-      createRoot(document.getElementById("root")!).render(<ErrorBoundary><QuickTooltips /><SelectionHoverToolbar /><WorkbenchEditorWindow host={host} preferences={preferences} /></ErrorBoundary>);
-      if (/Mac/.test(navigator.platform)) {
-        try { removeNativeViewMenu = await installWorkbenchEditorMenu(); }
+      if (isMacPlatform()) {
+        try { removeNativeApplicationMenu = await installWorkbenchApplicationMenu("editor"); }
         catch (cause) { console.error("Editor menu unavailable", cause); }
       }
+      createRoot(document.getElementById("root")!).render(<ErrorBoundary><QuickTooltips /><SelectionHoverToolbar /><WorkbenchEditorWindow host={host} preferences={preferences} nativeApplicationMenu={Boolean(removeNativeApplicationMenu)} /></ErrorBoundary>);
       return;
     }
     if (nativeRole === "browser") {
@@ -348,8 +358,12 @@ async function bootstrap() {
     }
   }
   if (isTauriRuntime()) {
-    try { removeNativeViewMenu = await installWorkbenchViewMenu(host.viewMenu, cause => nativeError ? nativeError(cause) : console.error(cause)); nativeViewMenuAvailable = true; }
+    try { removeNativeViewMenu = await installWorkbenchViewMenu(host.viewMenu, cause => nativeError ? nativeError(cause) : console.error(cause)); }
     catch (cause) { console.error("View menu unavailable", cause); }
+    if (isMacPlatform()) {
+      try { removeNativeApplicationMenu = await installWorkbenchApplicationMenu("browser"); nativeViewMenuAvailable = true; }
+      catch (cause) { console.error("Workbench menu unavailable", cause); }
+    }
   }
   createRoot(document.getElementById("root")!).render(<ErrorBoundary><QuickTooltips pathHoverDelay={350} /><SelectionHoverToolbar /><Workbench /></ErrorBoundary>);
 }

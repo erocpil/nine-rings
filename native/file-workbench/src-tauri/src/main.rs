@@ -27,7 +27,9 @@ fn main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
 }
 #[tauri::command]
 async fn workbench_show_manual(window: tauri::WebviewWindow) -> Result<(), String> {
-    main_window(&window)?;
+    if main_window(&window).is_err() {
+        editor_window::editor(&window)?;
+    }
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         static CREATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -108,11 +110,7 @@ fn workbench_set_view_menu(
     show_hidden: bool,
 ) -> Result<(), String> {
     main_window(&window)?;
-    menu.hidden
-        .set_enabled(enabled)
-        .map_err(|e| e.to_string())?;
-    menu.hidden
-        .set_checked(show_hidden)
+    menu.set_hidden(&window, enabled, show_hidden)
         .map_err(|e| e.to_string())
 }
 #[tauri::command]
@@ -288,6 +286,8 @@ fn main() {
                 window
                     .state::<window_activation::WindowActivation>()
                     .record(window.label());
+                #[cfg(target_os = "macos")]
+                view_menu::focus_application_menu(window.app_handle(), window.label());
             }
             if window.label() == "main"
                 && matches!(event, tauri::WindowEvent::Resized(_))
@@ -360,6 +360,7 @@ fn main() {
             tools::workbench_tool_status,
             tools::workbench_stop_tool,
             workbench_set_view_menu,
+            view_menu::workbench_set_browser_menu,
             view_menu::workbench_set_editor_menu,
             workbench_confirm_close,
             local_files::local_files_choose,

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
 import { Field } from "../../components/SettingsFields";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
@@ -110,11 +111,13 @@ export function WorkbenchAppearanceFields({ settings, onError, editor = false }:
   )}</>;
 }
 
-export function WorkbenchAppearanceButton({ settings }: { settings: BrowserSettingsStore }) {
+export function WorkbenchAppearanceButton({ settings, menuActive = false }: { settings: BrowserSettingsStore; menuActive?: boolean }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
+  const showSettings = () => { setError(""); setOpen(true); };
+  useNativeMenuActions({ "workbench.settings": { run: showSettings } }, menuActive && !open);
   return <>
-    <button type="button" className="btn-icon" aria-label="外观设置" title="外观设置" aria-haspopup="dialog" aria-expanded={open} onClick={() => { setError(""); setOpen(true); }}>
+    <button type="button" className="btn-icon" aria-label="外观设置" title="外观设置" aria-haspopup="dialog" aria-expanded={open} onClick={showSettings}>
       <ToolbarIcon name="palette" />
     </button>
     {open && <WorkspaceDialog title="外观设置" onClose={() => setOpen(false)} previewBackdrop>

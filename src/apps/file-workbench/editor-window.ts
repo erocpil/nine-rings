@@ -1,10 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { isTauriRuntime } from "../../lib/runtime";
 import type { BrowserFileOpen } from "../../lib/local-files/browser-contract";
 export interface WorkbenchEditorSession { id: string; file: BrowserFileOpen & { bufferId?: string; bufferPath?: string; untitled?: boolean; sessionKey?: string; relocatedFrom?: string }; openRevision?: number }
 export interface WorkbenchRelocationRequest { id: string; token: number; targetNode: string }
 export interface WorkbenchEditorState { files: WorkbenchEditorSession[]; current: string | null; revision: number; closing: { token: number; quit: boolean } | null; relocation?: WorkbenchRelocationRequest | null; restoredFiles?: readonly string[] }
 export const editorSessionKey = (item: WorkbenchEditorSession) => item.file.sessionKey ?? item.id;
+export async function showWorkbenchManual() {
+  if (isTauriRuntime()) await invoke("workbench_show_manual");
+  else window.open(new URL("./file-workbench-manual.html", window.location.href), "_blank", "noopener");
+}
 export interface WorkbenchEditorPort {
   read(): Promise<WorkbenchEditorState>;
   listen(changed: () => void): Promise<() => void>;

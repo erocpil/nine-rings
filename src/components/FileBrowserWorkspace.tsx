@@ -3,6 +3,7 @@ import { FileBrowserDirectorySize } from "./FileBrowserDirectorySize";
 import { BrowserDirectorySizeCache } from "../lib/local-files/browser-directory-size";
 import { FileBrowserShortcuts } from "./FileBrowserShortcuts";
 import { useBrowserShortcuts } from "../hooks/useBrowserShortcuts";
+import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
 import { browserShortcutAction, browserShortcutCommands, displayBrowserShortcut, saveBrowserShortcuts } from "../lib/local-files/browser-shortcuts";
 import { FileBrowserNamedWorkspaces } from "./FileBrowserNamedWorkspaces";
 import { restoreNamedBrowserWorkspace } from "../lib/local-files/browser-named-workspaces";
@@ -38,11 +39,11 @@ import { BROWSER_DRAG_TYPE, planBrowserDrop, type BrowserDragSource } from "../l
 
 const FileBrowserArchive = lazy(() => import("./FileBrowserArchive").then(module => ({ default: module.FileBrowserArchive })));
 
-interface Props { onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void; onOpenCreatedFile?: (file: BrowserFileOpen) => Promise<void> }
+interface Props { onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void; onOpenCreatedFile?: (file: BrowserFileOpen) => Promise<void>; applicationMenu?: boolean }
 export function FileBrowserWorkspace(props: Props) {
   return <FileBrowserHostContext.Provider value={props.workspace}><FileBrowserWorkspaceBody {...props} /></FileBrowserHostContext.Provider>;
 }
-function FileBrowserWorkspaceBody({ workspace, active, initialRootId, revealFile, onClose, toolbarExtras, commands = [], onToolContext, onShell, onOpenCreatedFile }: Props) {
+function FileBrowserWorkspaceBody({ workspace, active, initialRootId, revealFile, onClose, toolbarExtras, commands = [], onToolContext, onShell, onOpenCreatedFile, applicationMenu = false }: Props) {
   const compact = workspace.presentation === "compact";
   const { shortcuts, mac } = useBrowserShortcuts(workspace.settings);
   const [archive, setArchive] = useState<{ rootId: string; node: string }>();
@@ -301,6 +302,40 @@ function FileBrowserWorkspaceBody({ workspace, active, initialRootId, revealFile
       default: startOperation(action);
     }
   };
+  const activeAnchor = browserTabAnchor(activeGroup.tabs[activeGroup.active]);
+  const showDirectorySize = () => currentLocation && setSizeScope({ rootId: currentLocation.rootId, node: currentLocation.node, name: roots.find(root => root.id === currentLocation.rootId)?.name ?? currentLocation.rootId });
+  const showRoots = () => setRootsOpen(true);
+  const showShortcuts = () => setShortcutsOpen(true);
+  const showLayouts = () => setLayoutsOpen(true);
+  const showShelf = () => setShelfOpen(true);
+  const showPalette = () => setPaletteOpen(true);
+  const manageRoots = Boolean(workspace.revokeRoot) && !queueBusy && !opening && !operation;
+  const commandsBusy = Boolean(operation || tool || opening || queueOpen || rootsOpen || shortcutsOpen || layoutsOpen || shelfOpen || paletteOpen || sizeScope || archive);
+  useNativeMenuActions({
+    ...Object.fromEntries((["copy", "move", "rename", "batch-rename", "file", "directory", "trash"] as const).map(kind => [
+      `browser.${kind}`, { enabled: !operationDisabled(kind), run: () => runListCommand(kind) },
+    ])),
+    "browser.authorize": { run: () => choose(state.active) },
+    "browser.roots": { enabled: manageRoots, run: showRoots },
+    "browser.hidden-files": {
+      enabled: Boolean(currentLocation && roots.some(root => root.id === currentLocation.rootId)),
+      checked: panes[state.active].showHidden,
+      run: () => changePane(state.active, pane => ({ ...updateBrowserLocation(pane, { selected: [], scrollTop: 0 }), showHidden: !pane.showHidden })),
+    },
+    "browser.preview": { run: () => runListCommand("preview"), checked: quickPreview },
+    "browser.home": { enabled: Boolean(activeAnchor && !activeAnchor.missing), run: () => runListCommand("home") },
+    "browser.search": { enabled: Boolean(currentLocation), run: () => runListCommand("search") },
+    "browser.compare": { enabled: Boolean(currentLocation && targetLocation), run: () => runListCommand("compare") },
+    "browser.exchange": { run: () => runListCommand("exchange") },
+    "browser.mirror": { enabled: Boolean(currentLocation), run: () => runListCommand("mirror") },
+    "browser.size": { enabled: Boolean(currentLocation) && !queueBusy, run: showDirectorySize },
+    "browser.shell": { enabled: Boolean(onShell && shellAuthorized && !quickPreview), run: () => { if (shellRootId && shellNode !== undefined) onShell?.(shellRootId, shellNode); } },
+    "browser.queue": { run: () => runListCommand("queue") },
+    "browser.shortcuts": { run: showShortcuts },
+    "browser.layouts": { run: showLayouts },
+    "browser.shelf": { run: showShelf },
+    "browser.palette": { run: showPalette },
+  }, applicationMenu && active && !commandsBusy);
   const paletteCommands = (): FileBrowserCommand[] => {
     const side = state.active;
     const activeTab = state.groups[side].tabs[state.groups[side].active];
@@ -385,7 +420,7 @@ function FileBrowserWorkspaceBody({ workspace, active, initialRootId, revealFile
     <div className="file-browser-mobile-tabs" role="group" aria-label="切换目录栏">{([0, 1] as const).map(side => <button key={side} type="button" aria-pressed={state.active === side} onClick={() => { setQuickPreview(false); setState(current => ({ ...current, active: side })); }}>{side === 0 ? "左栏" : "右栏"}</button>)}</div>
     <div className="file-browser-actions" role={compact ? "toolbar" : "group"} aria-label="双栏文件操作">
       <span className="file-browser-direction" aria-label="操作方向">{state.active === 0 ? "左" : "右"} → {state.active === 0 ? "右" : "左"}</span>
-      {workspace.revokeRoot && <button type="button" className="btn-icon" aria-label="管理授权目录" title="管理授权目录" disabled={queueBusy || opening || Boolean(operation)} onClick={() => setRootsOpen(true)}><ToolbarIcon name="shield" /></button>}
+      {workspace.revokeRoot && <button type="button" className="btn-icon" aria-label="管理授权目录" title="管理授权目录" disabled={!manageRoots} onClick={showRoots}><ToolbarIcon name="shield" /></button>}
       <div className="file-browser-action-group" role="group" aria-label="文件操作">
       {(["copy", "move", "rename", "batch-rename", "file", "directory", "trash"] as const).map(kind => {
         const label = { copy: "复制到另一栏", move: "移动到另一栏", rename: "重命名", "batch-rename": "批量重命名", file: "新建文件", directory: "新建文件夹", trash: "移入系统回收站" }[kind];
@@ -397,22 +432,22 @@ function FileBrowserWorkspaceBody({ workspace, active, initialRootId, revealFile
       </div><div className="file-browser-action-group" role="group" aria-label="浏览工具">
       <button type="button" aria-label="操作队列" title="查看操作队列与逐项结果" onClick={() => setQueueOpen(true)}><ToolbarIcon name="operationQueue" />{!compact && <span>队列{jobs.length ? ` ${jobs.filter(job => !browserJobSettled(job)).length}/${jobs.length}` : ""}{jobs.some(job => job.status === "waiting") ? " · 等待决定" : ""}</span>}</button>
       <button type="button" aria-label="快速预览" title={`快速预览${shortcuts.preview.length ? `（${shortcuts.preview.map(key => displayBrowserShortcut(key, mac)).join(" / ")}，列表焦点内）` : ""}`} aria-pressed={quickPreview} onClick={() => setQuickPreview(value => !value)}><ToolbarIcon name="eye" />{!compact && <span>预览</span>}</button>
-      <button type="button" aria-label="比较目录" title="比较两栏当前目录" disabled={!currentLocation} onClick={openComparison}><ToolbarIcon name="compare" />{!compact && <span>比较</span>}</button>
-      <button type="button" aria-label="搜索正文" title="搜索活动目录的正文" disabled={!currentLocation} onClick={() => currentLocation && setTool({ kind: "search", scope: { rootId: currentLocation.rootId, node: currentLocation.node } })}><ToolbarIcon name="search" />{!compact && <span>搜索</span>}</button>
-      <button type="button" aria-label="交换两栏" title="交换两栏及其目录标签" onClick={() => { setQuickPreview(false); setState(exchangeBrowserPanes); focusList(state.active === 0 ? 1 : 0); }}><ToolbarIcon name="switchViews" /></button>
-      <button type="button" aria-label="两栏同路径" title="将另一栏切换到活动栏的目录" disabled={!currentLocation} onClick={() => { setQuickPreview(false); setState(mirrorBrowserPath); focusList(state.active); }}><ToolbarIcon name="samePath" /></button>
+      <button type="button" aria-label="比较目录" title="比较两栏当前目录" disabled={!currentLocation || !targetLocation} onClick={() => runListCommand("compare")}><ToolbarIcon name="compare" />{!compact && <span>比较</span>}</button>
+      <button type="button" aria-label="搜索正文" title="搜索活动目录的正文" disabled={!currentLocation} onClick={() => runListCommand("search")}><ToolbarIcon name="search" />{!compact && <span>搜索</span>}</button>
+      <button type="button" aria-label="交换两栏" title="交换两栏及其目录标签" onClick={() => runListCommand("exchange")}><ToolbarIcon name="switchViews" /></button>
+      <button type="button" aria-label="两栏同路径" title="将另一栏切换到活动栏的目录" disabled={!currentLocation} onClick={() => runListCommand("mirror")}><ToolbarIcon name="samePath" /></button>
       </div>
-      <button type="button" aria-label="统计当前目录大小" title="统计当前目录大小（手动递归，包含隐藏项）" disabled={!currentLocation || queueBusy} onClick={() => currentLocation && setSizeScope({ rootId: currentLocation.rootId, node: currentLocation.node, name: roots.find(root => root.id === currentLocation.rootId)?.name ?? currentLocation.rootId })}><ToolbarIcon name="folderSize" /></button>
-      <button ref={shortcutsButton} type="button" aria-label="文件浏览快捷键" title="文件浏览快捷键" onClick={() => setShortcutsOpen(true)}><ToolbarIcon name="keyboard" /></button>
-      {compact && <button type="button" aria-label="命名工作区" title="命名工作区" onClick={() => setLayoutsOpen(true)}><ToolbarIcon name="workspaceLayout" /></button>}
-      {compact && <button type="button" aria-label="文件暂存架" title={`文件暂存架（${shelf.length} 项）`} onClick={() => setShelfOpen(true)}><ToolbarIcon name="inbox" /></button>}
-      {compact && <button type="button" aria-label="命令面板" title={`命令面板（${displayBrowserShortcut("Mod+Shift+P", mac)}）`} onClick={() => setPaletteOpen(true)}><ToolbarIcon name="commandPrompt" /></button>}
+      <button type="button" aria-label="统计当前目录大小" title="统计当前目录大小（手动递归，包含隐藏项）" disabled={!currentLocation || queueBusy} onClick={showDirectorySize}><ToolbarIcon name="folderSize" /></button>
+      <button ref={shortcutsButton} type="button" aria-label="文件浏览快捷键" title="文件浏览快捷键" onClick={showShortcuts}><ToolbarIcon name="keyboard" /></button>
+      {compact && <button type="button" aria-label="命名工作区" title="命名工作区" onClick={showLayouts}><ToolbarIcon name="workspaceLayout" /></button>}
+      {compact && <button type="button" aria-label="文件暂存架" title={`文件暂存架（${shelf.length} 项）`} onClick={showShelf}><ToolbarIcon name="inbox" /></button>}
+      {compact && <button type="button" aria-label="命令面板" title={`命令面板（${displayBrowserShortcut("Mod+Shift+P", mac)}）`} onClick={showPalette}><ToolbarIcon name="commandPrompt" /></button>}
       {toolbarExtras && <div className="file-browser-action-group file-browser-host-tools" role="group" aria-label="工作台工具">{toolbarExtras}</div>}
     </div>
     {error && <div className="file-browser-error" role="alert">{error}<button type="button" aria-label="关闭浏览错误" onClick={() => setError("")}>×</button></div>}
     {opening && <p role="status" className="file-browser-opening">正在打开文件…</p>}
     <div className="file-browser-panes" style={{ gridTemplateColumns: previewWide ? "minmax(0, 1fr)" : `minmax(0, ${state.ratio}fr) 5px minmax(0, ${1 - state.ratio}fr)` }}>
-      {([0, 1] as const).map(side => <div key={side} id={`${paneId}-${side}`} hidden={previewWide && state.active === side} className="file-browser-pane-slot" data-mobile-active={quickPreview ? state.active !== side : state.active === side} style={{ gridColumn: previewWide || side === 0 ? 1 : 3 }}><div className="file-browser-directory-host file-browser-stack" hidden={quickPreview && state.active !== side}>{browserSideRows(state, side).slice(0, compact ? state.visibleRows?.[side] ?? 1 : 1).map((group, row) => { const rowPane = group.tabs[group.active], location = browserLocation(rowPane), rowActive = row === (state.activeRows?.[side] ?? 0); const activate = (current: typeof state) => activateBrowserRow(current, side, row); return <FileBrowserPane onShell={onShell} revealNode={revealFile && state.active === side && rowActive && location?.selected.includes(revealFile.node) && revealFile.rootId === location.rootId && revealFile.node.split("/").slice(0, -1).join("/") === location.node ? revealFile.node : undefined} target={rowActive && state.active !== side} row={row} rowControl={compact ? { count: state.visibleRows?.[side] ?? 1, change: count => setState(current => setBrowserRowCount(current, side, count)) } : undefined} previewRef={value => { if (rowActive) previewNavigation.current[side] = value; }} key={group.tabs[group.active].tabId} tabId={group.tabs[group.active].tabId} onCurrentChange={onCurrentChange} side={side} active={state.active === side && rowActive} visible={active && (!quickPreview || state.active === side)} refreshPaused={Boolean(operation || tool || opening || queueOpen || queueBusy)} onExternalChange={() => { sizeCache.current.invalidate(); setSizeScope(null); if (!compact && side === state.active) setPreviewRevision(value => value + 1); }} revision={listingRevision} pane={rowPane} roots={roots} provider={provider} onChange={next => setState(current => { const currentGroup = browserSideRows(current, side)[row]; return currentGroup?.tabs[currentGroup.active]?.tabId === group.tabs[group.active].tabId ? updateBrowserRow(current, side, row, pane => typeof next === "function" ? next(pane) : next) : current; })} onActivate={() => setState(current => current.active === side && (current.activeRows?.[side] ?? 0) === row ? current : activate(current))} onChoose={() => void choose(side, row)} onRefreshRoots={() => { sizeCache.current.invalidate(); setSizeScope(null); setRootsRevision(value => value + 1); }} onOpen={(rootId, rootName, node, siblings) => void open(rootId, rootName, node, undefined, siblings)} onShelf={compact ? addToShelf : undefined} onOperation={(kind, selection) => startOperation(kind, side, selection)} operationDisabled={(kind, count) => operationDisabled(kind, side, count)} onPreview={() => { setState(current => ({ ...current, active: side })); setQuickPreview(true); }} onClipboardPasteQueued={() => setQueueOpen(true)}
+      {([0, 1] as const).map(side => <div key={side} id={`${paneId}-${side}`} hidden={previewWide && state.active === side} className="file-browser-pane-slot" data-mobile-active={quickPreview ? state.active !== side : state.active === side} style={{ gridColumn: previewWide || side === 0 ? 1 : 3 }}><div className="file-browser-directory-host file-browser-stack" hidden={quickPreview && state.active !== side}>{browserSideRows(state, side).slice(0, compact ? state.visibleRows?.[side] ?? 1 : 1).map((group, row) => { const rowPane = group.tabs[group.active], location = browserLocation(rowPane), rowActive = row === (state.activeRows?.[side] ?? 0); const activate = (current: typeof state) => activateBrowserRow(current, side, row); return <FileBrowserPane applicationMenu={applicationMenu} onShell={onShell} revealNode={revealFile && state.active === side && rowActive && location?.selected.includes(revealFile.node) && revealFile.rootId === location.rootId && revealFile.node.split("/").slice(0, -1).join("/") === location.node ? revealFile.node : undefined} target={rowActive && state.active !== side} row={row} rowControl={compact ? { count: state.visibleRows?.[side] ?? 1, change: count => setState(current => setBrowserRowCount(current, side, count)) } : undefined} previewRef={value => { if (rowActive) previewNavigation.current[side] = value; }} key={group.tabs[group.active].tabId} tabId={group.tabs[group.active].tabId} onCurrentChange={onCurrentChange} side={side} active={state.active === side && rowActive} visible={active && (!quickPreview || state.active === side)} refreshPaused={Boolean(operation || tool || opening || queueOpen || queueBusy)} onExternalChange={() => { sizeCache.current.invalidate(); setSizeScope(null); if (!compact && side === state.active) setPreviewRevision(value => value + 1); }} revision={listingRevision} pane={rowPane} roots={roots} provider={provider} onChange={next => setState(current => { const currentGroup = browserSideRows(current, side)[row]; return currentGroup?.tabs[currentGroup.active]?.tabId === group.tabs[group.active].tabId ? updateBrowserRow(current, side, row, pane => typeof next === "function" ? next(pane) : next) : current; })} onActivate={() => setState(current => current.active === side && (current.activeRows?.[side] ?? 0) === row ? current : activate(current))} onChoose={() => void choose(side, row)} onRefreshRoots={() => { sizeCache.current.invalidate(); setSizeScope(null); setRootsRevision(value => value + 1); }} onOpen={(rootId, rootName, node, siblings) => void open(rootId, rootName, node, undefined, siblings)} onShelf={compact ? addToShelf : undefined} onOperation={(kind, selection) => startOperation(kind, side, selection)} operationDisabled={(kind, count) => operationDisabled(kind, side, count)} onPreview={() => { setState(current => ({ ...current, active: side })); setQuickPreview(true); }} onClipboardPasteQueued={() => setQueueOpen(true)}
       onDragStart={(event, nodes) => {
         if (!location || operation || tool || !workspace.canTransfer()) { event.preventDefault(); return; }
         const token = crypto.randomUUID();

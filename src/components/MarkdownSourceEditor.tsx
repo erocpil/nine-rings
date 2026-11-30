@@ -1029,16 +1029,25 @@ export function MarkdownSourceEditor({
     }).catch(() => { setSourceVim(false); setSourceMessage("Vim 模式加载失败，请重试。"); });
     return () => { disposed = true; cleanup(); };
   }, [sourceVim]);
+  const toggleSourceVim = () => {
+    const next = !sourceVim;
+    setSourceVim(next);
+    try { localStorage.setItem("nr:source-vim", String(next)); } catch { /* Session toggle remains usable. */ }
+    window.dispatchEvent(new Event("nine-rings:source-vim"));
+    view.current?.focus();
+  };
   const vimControl = <button type="button" className={`editor-status-create source-vim-toggle${sourceVim ? " active" : ""}`}
     aria-label="源码 Vim 模式" aria-pressed={sourceVim}
     title={sourceVim ? `Vim ${sourceVimMode}；点击关闭` : "开启源码 Vim 模式"}
-    onMouseDown={event => event.preventDefault()} onClick={() => {
-      const next = !sourceVim;
-      setSourceVim(next);
-      try { localStorage.setItem("nr:source-vim", String(next)); } catch { /* Session toggle remains usable. */ }
-      window.dispatchEvent(new Event("nine-rings:source-vim"));
-      view.current?.focus();
-    }}>V</button>;
+    onMouseDown={event => event.preventDefault()} onClick={toggleSourceVim}>V</button>;
+  const insertBlock = (kind: "code" | "table" | "rule") => run(v => {
+    if (v.composing) return false;
+    const spec = insertSourceBlock(v.state, kind);
+    if (!spec) return false;
+    v.dispatch(spec);
+    v.focus();
+    return true;
+  });
   const autoIndent = (scope: SourceAutoIndentScope) =>
     run((editor) => {
       if (editor.composing || editor.state.readOnly) return false;
@@ -1548,9 +1557,9 @@ export function MarkdownSourceEditor({
                   className={formats[format] ? "active" : undefined}
                   disabled={editingReadonly || (!insert && formats.codeblock)}
                   onClick={() =>
-                    run((v) => {
+                    insert ? insertBlock(kind) : run((v) => {
                       if (v.composing) return false;
-                      const spec = insert ? insertSourceBlock(v.state, kind) : formatSourceLines(v.state, kind);
+                      const spec = formatSourceLines(v.state, kind);
                       if (!spec) return false;
                       v.dispatch(spec);
                       v.focus();
@@ -1633,6 +1642,7 @@ export function MarkdownSourceEditor({
       )}
     </DocumentToolbar>
   );
+  const formatShortcutEnabled = !sourceVim || sourceVimMode === "INSERT";
   useNativeMenuActions(
     {
       "document.find": {
@@ -1682,6 +1692,14 @@ export function MarkdownSourceEditor({
         checked: markupMode && preferences.sourceMicroRendering === true,
         enabled: markupMode,
       },
+      "source.vim": { run: toggleSourceVim, checked: sourceVim },
+      "source.expand-selection": { run: () => run(expandSourceSelection) },
+      "source.shrink-selection": { run: () => run(shrinkSourceSelection) },
+      "source.jump-bracket": { run: () => run(jumpSourceBracket) },
+      "source.previous-word": { run: () => run(v => jumpSourceWord(v, -1)) },
+      "source.next-word": { run: () => run(v => jumpSourceWord(v, 1)) },
+      "format.insert-table": { run: () => insertBlock("table"), enabled: markupMode && !editingReadonly },
+      "format.insert-rule": { run: () => insertBlock("rule"), enabled: markupMode && !editingReadonly },
       ...Object.fromEntries(
         [
           ["bold", "**"],
@@ -1697,6 +1715,7 @@ export function MarkdownSourceEditor({
               !editingReadonly &&
               !formats.codeblock &&
               (kind === "code" || !formats.code),
+            shortcut: formatShortcutEnabled,
             checked: formats[kind as SourceInlineFormat],
           },
         ]),
@@ -1715,6 +1734,7 @@ export function MarkdownSourceEditor({
                 return true;
               }),
             enabled: markupMode && !editingReadonly && !formats.codeblock,
+            shortcut: formatShortcutEnabled,
             checked: formats[kind === "task" ? "todo" : kind],
           },
         ]),
@@ -1733,6 +1753,7 @@ export function MarkdownSourceEditor({
                 return true;
               }),
             enabled: markupMode && !editingReadonly && !formats.codeblock,
+            shortcut: formatShortcutEnabled,
             checked:
               formats[
                 level ? (`h${level}` as keyof typeof formats) : "paragraph"
@@ -1742,19 +1763,13 @@ export function MarkdownSourceEditor({
       ),
       "format.link": {
         run: () => run((v) => wrapSelection(v, "[", "](https://)")),
+        shortcut: formatShortcutEnabled,
         enabled:
           markupMode && !editingReadonly && !formats.codeblock && !formats.code,
       },
       "format.codeblock": {
-        run: () =>
-          run((v) => {
-            if (v.composing) return false;
-            const spec = insertSourceBlock(v.state, "code");
-            if (!spec) return false;
-            v.dispatch(spec);
-            v.focus();
-            return true;
-          }),
+        run: () => insertBlock("code"),
+        shortcut: formatShortcutEnabled,
         enabled: markupMode && !editingReadonly,
         checked: formats.codeblock,
       },

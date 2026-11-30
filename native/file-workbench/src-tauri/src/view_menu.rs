@@ -1,5 +1,11 @@
 #[cfg(target_os = "macos")]
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+};
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItemKind, Submenu},
     Emitter, Manager,
@@ -11,10 +17,12 @@ const REOPEN_CLOSED_TAB: &str = "workbench.reopen-closed-tab";
 const SELECT_ALL: &str = "workbench.select-all";
 pub const TOGGLE_HIDDEN: &str = "workbench.hidden-files";
 pub struct ViewMenu {
-    pub hidden: CheckMenuItem<tauri::Wry>,
+    hidden: CheckMenuItem<tauri::Wry>,
+    #[cfg(target_os = "macos")]
+    hidden_available: AtomicBool,
     reopen: tauri::menu::MenuItem<tauri::Wry>,
     #[cfg(target_os = "macos")]
-    editor_commands: HashMap<String, MenuItemKind<tauri::Wry>>,
+    application: ApplicationCommands,
 }
 
 pub fn refresh_reopen(app: &tauri::AppHandle) {
@@ -34,13 +42,15 @@ pub fn refresh_reopen(app: &tauri::AppHandle) {
 }
 
 #[cfg(target_os = "macos")]
-const EDITOR_PREFIX: &str = "workbench-editor-menu:";
+const APPLICATION_PREFIX: &str = "workbench-menu:";
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 pub struct EditorMenuState {
     id: String,
     enabled: bool,
     checked: bool,
+    #[serde(default)]
+    shortcut: Option<bool>,
 }
 
 #[tauri::command]
@@ -50,83 +60,332 @@ pub fn workbench_set_editor_menu(
     states: Vec<EditorMenuState>,
 ) -> Result<(), String> {
     super::editor_window::editor(&window)?;
+    update_application_menu(&window, &menu, states)
+}
+
+#[tauri::command]
+pub fn workbench_set_browser_menu(
+    window: tauri::WebviewWindow,
+    menu: tauri::State<'_, ViewMenu>,
+    states: Vec<EditorMenuState>,
+) -> Result<(), String> {
+    super::main_window(&window)?;
+    update_application_menu(&window, &menu, states)
+}
+
+fn update_application_menu(
+    window: &tauri::WebviewWindow,
+    menu: &ViewMenu,
+    states: Vec<EditorMenuState>,
+) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        for (id, item) in &menu.editor_commands {
-            let state = states.iter().find(|state| state.id == *id);
-            let enabled = state.is_some_and(|state| state.enabled);
-            match item {
-                MenuItemKind::MenuItem(item) => item.set_enabled(enabled),
-                MenuItemKind::Check(item) => {
-                    item.set_checked(state.is_some_and(|state| state.checked))
-                        .map_err(|error| error.to_string())?;
-                    item.set_enabled(enabled)
-                }
-                _ => continue,
-            }
-            .map_err(|error| error.to_string())?;
+        let role = role_for_window(window.label()).ok_or("Unknown menu owner")?;
+        menu.application.publish(role, states)?;
+        if window.is_focused().unwrap_or(false) {
+            menu.application
+                .apply(Some(role))
+                .map_err(|error| error.to_string())?;
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = menu;
+        let _ = (window, menu);
         for state in states {
-            let _ = (state.id, state.enabled, state.checked);
+            let _ = (state.id, state.enabled, state.checked, state.shortcut);
         }
     }
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn install_editor_commands(
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MenuRole {
+    Browser,
+    Editor,
+}
+
+#[cfg(target_os = "macos")]
+fn role_for_window(label: &str) -> Option<MenuRole> {
+    if label == "main" {
+        Some(MenuRole::Browser)
+    } else if label.starts_with("workbench-editor-") {
+        Some(MenuRole::Editor)
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[derive(serde::Deserialize)]
+struct Entry {
+    id: Option<String>,
+    text: Option<String>,
+    scope: Option<MenuRole>,
+    accelerator: Option<String>,
+    merge: Option<String>,
+    before: Option<String>,
+    #[serde(default)]
+    checkable: bool,
+    #[serde(default)]
+    separator: bool,
+    #[serde(default)]
+    items: Vec<Entry>,
+}
+
+#[cfg(target_os = "macos")]
+fn application_catalog() -> Vec<Entry> {
+    serde_json::from_str(include_str!(
+        "../../../../src/apps/file-workbench/menu-catalog.json"
+    ))
+    .expect("valid Workbench menu catalog")
+}
+
+#[cfg(target_os = "macos")]
+struct ApplicationCommand {
+    scope: Option<MenuRole>,
+    accelerator: Option<String>,
+    shortcut_disabled: AtomicBool,
+    item: MenuItemKind<tauri::Wry>,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct ApplicationCommands {
+    items: HashMap<String, ApplicationCommand>,
+    groups: Vec<(Submenu<tauri::Wry>, Vec<String>)>,
+    snapshots: Mutex<[HashMap<String, EditorMenuState>; 2]>,
+}
+
+#[cfg(target_os = "macos")]
+impl ApplicationCommands {
+    fn publish(&self, role: MenuRole, states: Vec<EditorMenuState>) -> Result<(), String> {
+        let mut slots = self.snapshots.lock().map_err(|error| error.to_string())?;
+        slots[role as usize] = states
+            .into_iter()
+            .filter(|state| {
+                self.items
+                    .get(&state.id)
+                    .is_some_and(|command| command.scope.is_none_or(|scope| scope == role))
+            })
+            .map(|state| (state.id.clone(), state))
+            .collect();
+        Ok(())
+    }
+
+    fn apply(&self, role: Option<MenuRole>) -> tauri::Result<()> {
+        let states = self
+            .snapshots
+            .lock()
+            .ok()
+            .and_then(|slots| role.map(|role| slots[role as usize].clone()))
+            .unwrap_or_default();
+        for (id, command) in &self.items {
+            let state = states.get(id);
+            let enabled = state.is_some_and(|state| state.enabled);
+            let checked = state.is_some_and(|state| state.checked);
+            let shortcut_disabled = state.is_some_and(|state| state.shortcut == Some(false));
+            let change_key = command.accelerator.is_some()
+                && command.shortcut_disabled.load(Ordering::Relaxed) != shortcut_disabled;
+            let key = if shortcut_disabled {
+                None
+            } else {
+                command.accelerator.as_deref()
+            };
+            match &command.item {
+                MenuItemKind::MenuItem(item) => {
+                    if change_key {
+                        item.set_accelerator(key)?;
+                    }
+                    if item.is_enabled()? != enabled {
+                        item.set_enabled(enabled)?;
+                    }
+                }
+                MenuItemKind::Check(item) => {
+                    if change_key {
+                        item.set_accelerator(key)?;
+                    }
+                    if item.is_checked()? != checked {
+                        item.set_checked(checked)?;
+                    }
+                    if item.is_enabled()? != enabled {
+                        item.set_enabled(enabled)?;
+                    }
+                }
+                _ => unreachable!(),
+            }
+            if change_key {
+                command
+                    .shortcut_disabled
+                    .store(shortcut_disabled, Ordering::Relaxed);
+            }
+        }
+        for (group, ids) in &self.groups {
+            let enabled = ids
+                .iter()
+                .any(|id| states.get(id).is_some_and(|state| state.enabled));
+            if group.is_enabled()? != enabled {
+                group.set_enabled(enabled)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn install_application_commands(
     app: &tauri::App,
-    file: &Submenu<tauri::Wry>,
-    edit: &Submenu<tauri::Wry>,
-    view: &Submenu<tauri::Wry>,
-) -> tauri::Result<HashMap<String, MenuItemKind<tauri::Wry>>> {
+    menu: &Menu<tauri::Wry>,
+    special: &HashMap<String, MenuItemKind<tauri::Wry>>,
+) -> tauri::Result<ApplicationCommands> {
     use tauri::menu::{MenuItem, PredefinedMenuItem};
-    let mut commands = HashMap::new();
-    let mut standard =
-        |id: &str, title: &str, key: Option<&str>| -> tauri::Result<MenuItem<tauri::Wry>> {
-            let item = MenuItem::with_id(app, format!("{EDITOR_PREFIX}{id}"), title, false, key)?;
-            commands.insert(id.to_owned(), MenuItemKind::MenuItem(item.clone()));
+
+    fn command_ids(entries: &[Entry], ids: &mut Vec<String>) {
+        for entry in entries {
+            if let Some(id) = &entry.id {
+                ids.push(id.clone());
+            }
+            command_ids(&entry.items, ids);
+        }
+    }
+
+    fn build_item(
+        app: &tauri::App,
+        entry: Entry,
+        special: &HashMap<String, MenuItemKind<tauri::Wry>>,
+        commands: &mut ApplicationCommands,
+    ) -> tauri::Result<MenuItemKind<tauri::Wry>> {
+        if entry.separator {
+            return Ok(MenuItemKind::Predefined(PredefinedMenuItem::separator(
+                app,
+            )?));
+        }
+        let title = entry.text.unwrap_or_default();
+        if let Some(id) = entry.id {
+            let menu_id = format!("{APPLICATION_PREFIX}{id}");
+            let key = entry.accelerator.as_deref();
+            let item = if let Some(item) = special.get(&id) {
+                if !matches!(id.as_str(), NEW_FILE | CLOSE_FILE) {
+                    return Ok(item.clone());
+                }
+                item.clone()
+            } else if entry.checkable {
+                MenuItemKind::Check(CheckMenuItem::with_id(
+                    app, menu_id, title, false, false, key,
+                )?)
+            } else {
+                MenuItemKind::MenuItem(MenuItem::with_id(app, menu_id, title, false, key)?)
+            };
+            commands.items.insert(
+                id,
+                ApplicationCommand {
+                    scope: entry.scope,
+                    accelerator: entry.accelerator,
+                    shortcut_disabled: false.into(),
+                    item: item.clone(),
+                },
+            );
             Ok(item)
+        } else {
+            let group = Submenu::new(app, title, false)?;
+            let mut ids = Vec::new();
+            command_ids(&entry.items, &mut ids);
+            for child in entry.items {
+                group.append(&build_item(app, child, special, commands)?)?;
+            }
+            commands.groups.push((group.clone(), ids));
+            Ok(MenuItemKind::Submenu(group))
+        }
+    }
+
+    let mut commands = ApplicationCommands::default();
+    for entry in application_catalog() {
+        let menu_items = menu.items()?;
+        let lookup = |name: &str| {
+            if name == "app" {
+                return menu_items
+                    .iter()
+                    .position(|item| matches!(item, MenuItemKind::Submenu(_)));
+            }
+            menu_items.iter().position(|item| {
+                matches!(item, MenuItemKind::Submenu(submenu) if submenu.text().is_ok_and(|text| text == name))
+            })
         };
-    file.insert(&standard("document.save", "Save", Some("Command+S"))?, 1)?;
-    file.append(&PredefinedMenuItem::separator(app)?)?;
-    let export = Submenu::with_items(
-        app,
-        "Export",
-        true,
-        &[
-            &standard("workbench.export-copy", "Source Copy…", None)?,
-            &standard("document.export-html", "HTML…", None)?,
-        ],
-    )?;
-    file.append(&export)?;
-    file.append(&standard(
-        "document.export-pdf",
-        "Print or Save as PDF…",
-        None,
-    )?)?;
-    edit.append(&PredefinedMenuItem::separator(app)?)?;
-    edit.append(&standard("document.find", "Find…", Some("Command+F"))?)?;
-    edit.append(&standard(
-        "document.replace",
-        "Find and Replace…",
-        Some("Command+Alt+F"),
-    )?)?;
-    let source = CheckMenuItem::with_id(
-        app,
-        format!("{EDITOR_PREFIX}document.source"),
-        "Source Mode",
-        false,
-        false,
-        None::<&str>,
-    )?;
-    view.insert(&source, 0)?;
-    commands.insert("document.source".into(), MenuItemKind::Check(source));
+        if let Some(position) = entry.merge.as_deref().and_then(lookup) {
+            if let MenuItemKind::Submenu(existing) = &menu_items[position] {
+                // File/View start with the application's commands. Edit retains
+                // Cocoa's standard edit items before the document actions.
+                let count = existing.items()?.len();
+                let start = match entry.merge.as_deref() {
+                    Some("app") => {
+                        let position = count.min(2);
+                        existing.insert(&PredefinedMenuItem::separator(app)?, position)?;
+                        position
+                    }
+                    Some("File" | "View") => {
+                        if count > 0 {
+                            existing.insert(&PredefinedMenuItem::separator(app)?, 0)?;
+                        }
+                        0
+                    }
+                    _ => {
+                        if count > 0 {
+                            existing.append(&PredefinedMenuItem::separator(app)?)?;
+                        }
+                        existing.items()?.len()
+                    }
+                };
+                for (index, child) in entry.items.into_iter().enumerate() {
+                    existing.insert(
+                        &build_item(app, child, special, &mut commands)?,
+                        start + index,
+                    )?;
+                }
+                continue;
+            }
+        }
+        let position = entry
+            .before
+            .as_deref()
+            .and_then(lookup)
+            .unwrap_or(menu_items.len());
+        menu.insert(&build_item(app, entry, special, &mut commands)?, position)?;
+    }
     Ok(commands)
+}
+
+#[cfg(target_os = "macos")]
+pub fn focus_application_menu(app: &tauri::AppHandle, label: &str) {
+    if let Some(menu) = app.try_state::<ViewMenu>() {
+        let _ = menu.hidden.set_enabled(
+            label == "main"
+                && menu
+                    .hidden_available
+                    .load(std::sync::atomic::Ordering::Relaxed),
+        );
+        let _ = menu.application.apply(role_for_window(label));
+    }
+}
+
+impl ViewMenu {
+    pub fn set_hidden(
+        &self,
+        window: &tauri::WebviewWindow,
+        enabled: bool,
+        checked: bool,
+    ) -> tauri::Result<()> {
+        #[cfg(target_os = "macos")]
+        let enabled = {
+            self.hidden_available
+                .store(enabled, std::sync::atomic::Ordering::Relaxed);
+            enabled && window.is_focused().unwrap_or(false)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let _ = window;
+        self.hidden.set_enabled(enabled)?;
+        self.hidden.set_checked(checked)
+    }
 }
 
 fn about_metadata() -> tauri::menu::AboutMetadata<'static> {
@@ -172,6 +431,7 @@ pub fn install(app: &mut tauri::App) -> tauri::Result<()> {
         .accelerator("CmdOrCtrl+Shift+T")
         .enabled(false)
         .build(app)?;
+    #[cfg(not(target_os = "macos"))]
     let mut installed = false;
     for item in menu.items()? {
         if let MenuItemKind::Submenu(submenu) = item {
@@ -184,14 +444,18 @@ pub fn install(app: &mut tauri::App) -> tauri::Result<()> {
                         }
                     }
                 }
-                submenu.insert(&new_file, 0)?;
-                submenu.append(&close_file)?;
-                submenu.append(&reopen)?;
-                installed = true;
+                #[cfg(not(target_os = "macos"))]
+                {
+                    submenu.insert(&new_file, 0)?;
+                    submenu.append(&close_file)?;
+                    submenu.append(&reopen)?;
+                    installed = true;
+                }
                 break;
             }
         }
     }
+    #[cfg(not(target_os = "macos"))]
     if !installed {
         menu.append(&Submenu::with_items(
             app,
@@ -236,25 +500,38 @@ pub fn install(app: &mut tauri::App) -> tauri::Result<()> {
             }
         }
     }
-    let view = if let Some(view) = existing_submenu("View") {
+    #[cfg(not(target_os = "macos"))]
+    if let Some(view) = existing_submenu("View") {
         view.insert(&tauri::menu::PredefinedMenuItem::separator(app)?, 0)?;
         view.insert(&hidden, 0)?;
-        view
     } else {
         let view = Submenu::with_items(app, "View", true, &[&hidden])?;
         let position = items.iter().position(|item| matches!(item, MenuItemKind::Submenu(submenu) if submenu.text().is_ok_and(|label| label == "Window" || label == "Help"))).unwrap_or(items.len());
         menu.insert(&view, position)?;
-        view
     };
     #[cfg(target_os = "macos")]
-    let editor_commands =
-        if let (Some(file), Some(edit)) = (existing_submenu("File"), existing_submenu("Edit")) {
-            install_editor_commands(app, &file, &edit, &view)?
-        } else {
-            HashMap::new()
-        };
-    #[cfg(not(target_os = "macos"))]
-    let _ = view;
+    let application = install_application_commands(
+        app,
+        &menu,
+        &HashMap::from([
+            (
+                "workbench.new-file".to_owned(),
+                MenuItemKind::MenuItem(new_file),
+            ),
+            (
+                "workbench.close-file".to_owned(),
+                MenuItemKind::MenuItem(close_file),
+            ),
+            (
+                "workbench.reopen-closed-tab".to_owned(),
+                MenuItemKind::MenuItem(reopen.clone()),
+            ),
+            (
+                "browser.hidden-files".to_owned(),
+                MenuItemKind::Check(hidden.clone()),
+            ),
+        ]),
+    )?;
     #[cfg(target_os = "macos")]
     if let Some(window) = existing_submenu("Window") {
         // The focused editor owns Command+W. Keep native Minimize and Zoom.
@@ -280,9 +557,11 @@ pub fn install(app: &mut tauri::App) -> tauri::Result<()> {
     app.set_menu(menu)?;
     app.manage(ViewMenu {
         hidden,
+        #[cfg(target_os = "macos")]
+        hidden_available: false.into(),
         reopen,
         #[cfg(target_os = "macos")]
-        editor_commands,
+        application,
     });
     app.on_menu_event(|app, event| {
         if event.id().as_ref() == REOPEN_CLOSED_TAB {
@@ -297,11 +576,26 @@ pub fn install(app: &mut tauri::App) -> tauri::Result<()> {
             return;
         }
         #[cfg(target_os = "macos")]
-        if let Some(id) = event.id().as_ref().strip_prefix(EDITOR_PREFIX) {
-            if let Some(window) = super::editor_window::window(app)
-                .filter(|window| window.is_focused().unwrap_or(false))
-            {
-                let _ = app.emit_to(window.label(), "workbench:editor-menu", id);
+        if let Some(id) = event.id().as_ref().strip_prefix(APPLICATION_PREFIX) {
+            let editor = super::editor_window::window(app)
+                .filter(|window| window.is_focused().unwrap_or(false));
+            let browser = app
+                .get_webview_window("main")
+                .filter(|window| window.is_focused().unwrap_or(false));
+            if let Some(window) = editor.or(browser) {
+                let menu = app.state::<ViewMenu>();
+                if let (Some(role), Some(command)) = (
+                    role_for_window(window.label()),
+                    menu.application.items.get(id),
+                ) {
+                    if command.scope.is_none_or(|scope| scope == role) {
+                        let event = match role {
+                            MenuRole::Browser => "workbench:browser-menu",
+                            MenuRole::Editor => "workbench:editor-menu",
+                        };
+                        let _ = app.emit_to(window.label(), event, id);
+                    }
+                }
             }
             return;
         }
@@ -343,7 +637,11 @@ pub fn install(app: &mut tauri::App) -> tauri::Result<()> {
                 .unwrap_or("main");
             let _ = app.emit_to(target, "workbench:confirm-quit", ());
         }
-        if event.id().as_ref() == TOGGLE_HIDDEN {
+        if event.id().as_ref() == TOGGLE_HIDDEN
+            && app
+                .get_webview_window("main")
+                .is_some_and(|window| window.is_focused().unwrap_or(false))
+        {
             let _ = app.emit_to("main", "workbench:toggle-hidden", ());
         }
     });

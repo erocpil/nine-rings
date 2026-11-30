@@ -1134,19 +1134,28 @@ test("全文源码查看不再截断快速预览范围，只读也能定位到�
 // and native dialogs still require the separate packaged-app acceptance check.
 test("桌面关闭桥接等待保存决定，取消或草稿失败不退出，保存后才确认原生退出", async ({ page }) => {
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { value: "MacIntel" });
     const callbacks = new Map<number, (event: unknown) => void>();
+    const menuHandlers = new Map<string, number>();
     let next = 1, closeHandler = 0, viewHandler = 0;
-    const state = { source: "int original;\n", revision: "r1", confirmed: 0, ready: false, copies: 0, tools: [] as any[], external: [] as Array<{ rootId: string; node: string; chooseApplication: boolean }> };
+    const state = { source: "int original;\n", revision: "r1", confirmed: 0, ready: false, copies: 0, tools: [] as any[], external: [] as Array<{ rootId: string; node: string; chooseApplication: boolean }>, menu: [] };
     const w = window as any;
     w.__workbenchNative = state;
     w.__workbenchNativeToggleHidden = () => callbacks.get(viewHandler)?.({ event: "workbench:toggle-hidden", id: viewHandler, payload: null });
     w.__workbenchNativeClose = () => callbacks.get(closeHandler)?.({ event: "workbench:request-close", id: closeHandler, payload: null });
+    w.__workbenchNativeMenu = (event: string, payload?: string) => {
+      const id = menuHandlers.get(event);
+      if (id) callbacks.get(id)?.({ event, id, payload });
+    };
     w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     w.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
       transformCallback(callback: (event: unknown) => void) { const id = next++; callbacks.set(id, callback); return id; },
       async invoke(command: string, args: any = {}) {
-        if (command === "plugin:event|listen") { if (args.event === "workbench:request-close") closeHandler = args.handler; if (args.event === "workbench:toggle-hidden") viewHandler = args.handler; return args.handler; }
+        if (command === "plugin:event|listen") { menuHandlers.set(args.event, args.handler); if (args.event === "workbench:request-close") closeHandler = args.handler; if (args.event === "workbench:toggle-hidden") viewHandler = args.handler; return args.handler; }
         if (command === "plugin:event|unlisten") return;
+        if (command === "plugin:window|is_focused") return true;
+        if (command === "workbench_set_browser_menu") { state.menu = args.states; return; }
         if (command === "workbench_set_view_menu") { (state as any).viewMenu = args; return; }
         if (command === "workbench_ready") { state.ready = true; return; }
         if (command === "workbench_confirm_close") { state.confirmed++; return; }
@@ -1171,6 +1180,18 @@ test("桌面关闭桥接等待保存决定，取消或草稿失败不退出，�
   await expect.poll(() => page.evaluate(() => (window as any).__workbenchNative.viewMenu?.showHidden)).toBe(true);
   await page.evaluate(() => (window as any).__workbenchNativeToggleHidden());
   await expect.poll(() => page.evaluate(() => (window as any).__workbenchNative.viewMenu?.showHidden)).toBe(false);
+  const menuState = (id: string) => page.evaluate(id => (window as any).__workbenchNative.menu.find((state: { id: string }) => state.id === id), id);
+  await expect.poll(() => menuState("browser.preview")).toMatchObject({ enabled: true, checked: false });
+  await page.evaluate(() => (window as any).__workbenchNativeMenu("tauri://blur"));
+  await expect.poll(() => menuState("browser.preview")).toMatchObject({ enabled: false });
+  await page.evaluate(() => (window as any).__workbenchNativeMenu("workbench:browser-menu", "browser.preview"));
+  await expect(browser.getByRole("button", { name: "快速预览", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await page.evaluate(() => (window as any).__workbenchNativeMenu("tauri://focus"));
+  await expect.poll(() => menuState("browser.preview")).toMatchObject({ enabled: true });
+  await page.evaluate(() => (window as any).__workbenchNativeMenu("workbench:browser-menu", "browser.preview"));
+  await expect.poll(() => menuState("browser.preview")).toMatchObject({ enabled: true, checked: true });
+  await page.evaluate(() => (window as any).__workbenchNativeMenu("workbench:browser-menu", "browser.preview"));
+  await expect.poll(() => menuState("browser.preview")).toMatchObject({ enabled: true, checked: false });
   const item = browser.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /sample.c/ });
   await item.click();
   await page.getByRole("button", { name: "添加工具", exact: true }).click();
@@ -1398,9 +1419,49 @@ test("View 切换当前栏隐藏项，类型表头双向排序，工具栏首次
   await left.getByRole("option", { name: /alpha.c/ }).dblclick();
   const editor = page.getByRole("region", { name: "文件源码工作区", exact: true });
   await expect(editor).toBeVisible();
-  await viewMenu.click(); await expect(hidden).toBeDisabled(); await page.keyboard.press("Escape");
+  await viewMenu.click(); await expect(hidden).toHaveCount(0); await page.keyboard.press("Escape");
   await expect(page.getByRole("menu", { name: "View", exact: true })).toHaveCount(0);
   await expect(editor).toBeVisible();
+});
+
+test("Workbench 应用菜单按任务提供浏览命令，键盘和菜单都作用于当前栏", async ({ page }) => {
+  await page.goto("/file-workbench.html");
+  const bar = page.getByRole("navigation", { name: "应用菜单" });
+  const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
+  const menu = async (group: string) => {
+    await bar.getByRole("button", { name: group, exact: true }).click();
+    return page.getByRole("menu", { name: group, exact: true });
+  };
+  const item = (popup: Locator, name: string) => popup.getByRole("menuitem", { name, exact: true });
+  await expect(item(await menu("Go"), "Parent Folder")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  const left = browser.getByRole("region", { name: "左侧目录", exact: true });
+  const right = browser.getByRole("region", { name: "右侧目录", exact: true });
+  await expect(left.getByRole("option", { name: /^alpha.c/ })).toBeVisible();
+  await chooseGrantedRoot(right);
+  await right.getByRole("option", { name: /^sub/ }).dblclick();
+  await expect(browser).toHaveAttribute("data-active-pane", "1");
+  await item(await menu("Go"), "Parent Folder").click();
+  await expect(right.getByRole("option", { name: /^alpha.c/ })).toBeVisible();
+  await item(await menu("Go"), "Back").click();
+  await expect(right.getByRole("option", { name: /^sub/ })).toHaveCount(0);
+  await expect(left.getByRole("option", { name: /^alpha.c/ })).toBeVisible();
+  await item(await menu("Go"), "Enter Folder Path…").click();
+  await expect(right.getByRole("textbox", { name: "根内相对路径" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await item(await menu("Edit"), "Filter File Names…").click();
+  await expect(right.getByRole("searchbox", { name: "过滤文件名称" })).toBeFocused();
+  await page.keyboard.press("Escape");
+
+  await item(await menu("Tools"), "Configure Toolbar Tools…").click();
+  const tools = page.getByRole("dialog", { name: "工具栏工具", exact: true });
+  await expect(tools).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Shift+P");
+  await expect(page.getByRole("dialog", { name: "命令面板", exact: true })).toHaveCount(0);
+  await tools.getByRole("button", { name: "关闭", exact: true }).click();
+  await page.keyboard.press("ControlOrMeta+Shift+P");
+  await expect(page.getByRole("dialog", { name: "命令面板", exact: true })).toBeVisible();
 });
 
 test("命令执行先预览，实时输出和结果可重新打开；竖线可编辑并排序", async ({ page }, testInfo) => {
@@ -5066,6 +5127,12 @@ test("macOS Workbench 编辑器菜单跟随前台视图和焦点，并执行现�
   await expect.poll(() => menuState("document.source")).toMatchObject({ enabled: true, checked: false });
   await expect.poll(() => menuState("document.export-pdf")).toMatchObject({ enabled: true });
   await expect.poll(() => menuState("document.save")).toMatchObject({ enabled: false });
+  await expect.poll(() => menuState("format.insert-table")).toMatchObject({ enabled: false });
+  await page.evaluate(() => (window as any).__editorEmit("workbench:editor-menu", "format.insert-table"));
+  await expect(page.locator(".ProseMirror table")).toHaveCount(0);
+  await page.evaluate(() => (window as any).__editorEmit("workbench:editor-menu", "workbench.file-tree"));
+  await expect(page.getByRole("button", { name: "文件树", exact: true })).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => menuState("workbench.file-tree")).toMatchObject({ enabled: true, checked: true });
   await page.evaluate(() => (window as any).__editorEmit("workbench:editor-menu", "document.source"));
   const source = page.getByRole("textbox", { name: "Markdown 源码", exact: true });
   await expect(source).toBeVisible();
@@ -5099,6 +5166,52 @@ test("macOS Workbench 编辑器菜单跟随前台视图和焦点，并执行现�
   await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
   await page.evaluate(() => (window as any).__editorEmit("workbench:new-file"));
   await expect(page.getByRole("tab", { name: "未保存 未命名", exact: true })).toBeVisible();
+});
+
+test("Editor 应用菜单随活动标签和模式更新，格式命令沿用撤销与只读门禁", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { configurable: true, value: "Linux x86_64" }));
+  await setupIndependentEditor(page, { "alpha.c": "int alpha;\n", "guide.md": "# Guide\n\nEditable paragraph.\n" });
+  const bar = page.getByRole("navigation", { name: "应用菜单" });
+  const group = async (name: string) => {
+    await bar.getByRole("button", { name, exact: true }).click();
+    return page.getByRole("menu", { name, exact: true });
+  };
+  const table = (menu: Locator) => menu.getByRole("group", { name: "Insert", exact: true }).getByRole("menuitem", { name: "Table", exact: true });
+  const source = page.locator(".cm-content:visible");
+  await expect(source).toHaveText("int alpha;");
+  await expect(table(await group("Format"))).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("tab", { name: "guide.md", exact: true }).click();
+  const body = page.locator(".ProseMirror:visible");
+  await expect(body).toHaveAttribute("contenteditable", "false");
+  await expect(table(await group("Format"))).toBeDisabled();
+  await page.keyboard.press("Escape");
+  const readonly = (await group("File")).getByRole("menuitemcheckbox", { name: "Read Only", exact: true });
+  await expect(readonly).toBeChecked();
+  await readonly.click();
+  await expect(body).toHaveAttribute("contenteditable", "true");
+  await body.locator("p").first().click();
+  await table(await group("Format")).click();
+  const rows = body.locator("table tr");
+  await expect(rows).toHaveCount(3);
+  await rows.nth(1).locator("td").first().click();
+  await (await group("Format")).getByRole("menuitem", { name: "Insert Row Below", exact: true }).click();
+  await expect(rows).toHaveCount(4);
+  await (await group("Edit")).getByRole("menuitem", { name: "Undo Document Edit", exact: true }).click();
+  await expect.poll(() => rows.count()).toBeLessThan(4);
+  await (await group("Edit")).getByRole("menuitem", { name: "Redo Document Edit", exact: true }).click();
+  await expect(rows).toHaveCount(4);
+
+  await page.keyboard.press("Control+Alt+s");
+  await expect(source).toContainText("Guide");
+  await (await group("View")).getByRole("menuitemcheckbox", { name: "Side-by-Side Preview", exact: true }).click();
+  await expect(page.locator(".markdown-preview-scroll")).toBeVisible();
+  await (await group("View")).getByRole("menuitemcheckbox", { name: "Source Mode", exact: true }).click();
+  await expect(body.locator("table")).toBeVisible();
+  await page.getByRole("tab", { name: "alpha.c", exact: true }).click();
+  await expect(source).toContainText("int alpha;");
+  await expect((await group("View")).getByRole("menuitemcheckbox", { name: "Side-by-Side Preview", exact: true })).toBeDisabled();
 });
 
 test("编辑标签只在会话清单保存成功后切换", async ({ page }) => {

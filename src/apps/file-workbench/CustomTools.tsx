@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
 import { isMacPlatform } from "../../lib/shortcuts";
+import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
 import { FileBrowserContextMenu, type FileBrowserMenuAction } from "../../components/FileBrowserContextMenu";
 import type { NotesMenuTarget } from "../../components/NotesContextMenu";
 import { FileBrowserDragContext } from "../../components/FileBrowserHost";
@@ -45,7 +46,7 @@ function locateToolDrop(pointer: ToolPointer): ToolDrop | null {
   return { id: target.dataset.workbenchToolId, after, surface };
 }
 
-export function CustomTools({ settings, context, onRun, onShowResult, hasResult, tools, onToolsChange }: { settings: BrowserSettingsStore; context: BrowserToolContext | null; onRun: (tool: WorkbenchTool, context: BrowserToolContext | null, direct?: boolean) => void; onShowResult: () => void; hasResult: boolean; tools: WorkbenchTool[]; onToolsChange: (tools: WorkbenchTool[]) => void }) {
+export function CustomTools({ settings, context, onRun, onShowResult, hasResult, tools, onToolsChange, menuActive }: { settings: BrowserSettingsStore; context: BrowserToolContext | null; onRun: (tool: WorkbenchTool, context: BrowserToolContext | null, direct?: boolean) => void; onShowResult: () => void; hasResult: boolean; tools: WorkbenchTool[]; onToolsChange: (tools: WorkbenchTool[]) => void; menuActive: boolean }) {
   const [menu, setMenu] = useState<NotesMenuTarget | null>(null);
   const dragging = useContext(FileBrowserDragContext);
   const [dropTool, setDropTool] = useState<string | null>(null);
@@ -186,6 +187,11 @@ export function CustomTools({ settings, context, onRun, onShowResult, hasResult,
     ];
   };
   const iconNames = category === "其它" ? TOOLBAR_ICON_NAMES.filter(name => !Object.values(categories).flat().includes(name)) : TOOLBAR_ICON_NAMES.filter(name => categories[category as keyof typeof categories]?.includes(name));
+  const showResult = () => { cancelMove(); onShowResult(); };
+  useNativeMenuActions({
+    "browser.custom": { run: () => configure() },
+    "browser.tool-result": { run: showResult, enabled: hasResult },
+  }, menuActive && !open);
   return <>
     {tools.map(tool => tool.kind === "separator" ? <span key={tool.id} {...reorderProps(tool)} role="separator" aria-orientation="vertical" aria-label={tool.name} className="workbench-tool-separator" tabIndex={0} title={`${tool.name} · 右键菜单 · Enter 修改`} onContextMenu={event => showMenu(event, tool)} onKeyDown={event => { if (event.key === "Enter" && !movingTool) configure(tool); }} /> : <button key={tool.id} {...reorderProps(tool)} type="button" aria-label={tool.name} title={!isTauriRuntime() ? `${tool.hint || tool.name}（命令仅桌面版可运行）` : !context ? `${tool.hint || tool.name}（当前未选择目录）` : tool.hint || tool.name} aria-disabled={!isTauriRuntime() || undefined} data-tool-drop={dropTool === tool.id || undefined} onDragOver={event => {
       if (!isTauriRuntime() || movingTool || !dragging?.current() || !event.dataTransfer.types.includes(BROWSER_DRAG_TYPE)) return;
@@ -203,7 +209,7 @@ export function CustomTools({ settings, context, onRun, onShowResult, hasResult,
       onRun({ ...tool, arguments: "" }, context, true);
     }} onContextMenu={event => showMenu(event, tool)} onDragStart={event => event.preventDefault()}><ToolIcon tool={tool} /></button>)}
     <button type="button" aria-label="添加工具" title="添加或配置工具栏工具" onClick={() => configure()}><ToolbarIcon name="addTool" /></button>
-    {hasResult && <button type="button" aria-label="查看上次工具执行" title="查看正在运行或上次执行的工具" onClick={() => { cancelMove(); onShowResult(); }}><ToolbarIcon name="toolOutput" /></button>}
+    {hasResult && <button type="button" aria-label="查看上次工具执行" title="查看正在运行或上次执行的工具" onClick={showResult}><ToolbarIcon name="toolOutput" /></button>}
     {movingTool && createPortal(<div className="workbench-tool-notice">
       <span role="status">拖动「{tools.find(tool => tool.id === movingTool)?.name}」调整位置。</span>
       <button type="button" aria-label="取消移动工具" title="取消移动工具（Esc）" onClick={cancelMove}>×</button>

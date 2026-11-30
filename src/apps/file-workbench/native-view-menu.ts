@@ -1,13 +1,17 @@
 import type { createBrowserViewMenu, BrowserViewMenuState } from "../../lib/local-files/browser-view-menu";
+import type { WorkbenchMenuRole } from "./menu-catalog";
+import { hasWorkbenchModal } from "./native-lifecycle";
 
-export async function installWorkbenchEditorMenu() {
+export async function installWorkbenchApplicationMenu(role: WorkbenchMenuRole) {
   const [{ startNativeMenuService }, { invoke }] = await Promise.all([
     import("../../lib/native-menu-service"),
     import("@tauri-apps/api/core"),
   ]);
   return startNativeMenuService(undefined, {
-    update: states => invoke("workbench_set_editor_menu", { states }),
-    actionEvent: "workbench:editor-menu",
+    update: states => role === "editor"
+      ? invoke("workbench_set_editor_menu", { states })
+      : invoke("workbench_set_browser_menu", { states }),
+    actionEvent: `workbench:${role}-menu`,
   });
 }
 
@@ -31,7 +35,11 @@ export async function installWorkbenchViewMenu(menu: ReturnType<typeof createBro
   };
   let live = true, queue = Promise.resolve();
   const sync = () => { queue = queue.then(async () => { if (live) await port.update(menu.getSnapshot()); }).catch(onError); };
-  const unlisten = await port.listen(() => { if (!live) return; menu.toggleHidden(); if (!menu.getSnapshot().enabled) sync(); });
+  const unlisten = await port.listen(() => {
+    if (!live) return;
+    if ((typeof document !== "undefined" && hasWorkbenchModal()) || !menu.getSnapshot().enabled) { sync(); return; }
+    menu.toggleHidden();
+  });
   const initial = menu.getSnapshot();
   try { await port.update(initial); }
   catch (cause) { live = false; unlisten(); throw cause; }

@@ -90,9 +90,11 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
     fileClipboard,
     shortcutReservations: () => [
       { shortcut: "Mod+Shift+P", label: "命令面板" },
+      { shortcut: "Mod+,", label: "工作台设置" },
       ...(isTauriRuntime() ? [
         { shortcut: "Shift+1", label: "目录命令 (!)" },
         { shortcut: "Mod+N", label: "新建文件" },
+        { shortcut: "Mod+Shift+J", label: "切换工作台和编辑器窗口" },
       ] : []),
     ],
     openEditors: isTauriRuntime() ? async files => {

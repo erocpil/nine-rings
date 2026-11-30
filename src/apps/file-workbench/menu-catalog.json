@@ -1,0 +1,209 @@
+[
+  {"text": "Settings", "merge": "app", "items": [
+    {"id": "workbench.settings", "text": "Settings…", "accelerator": "Command+,"}
+  ]},
+  {"text": "File", "merge": "File", "items": [
+    {"id": "workbench.new-file", "text": "New File", "accelerator": "Command+N"},
+    {"id": "browser.file", "text": "New File in Active Folder…", "scope": "browser"},
+    {"id": "browser.directory", "text": "New Folder…", "scope": "browser"},
+    {"id": "document.save", "text": "Save", "accelerator": "Command+S", "scope": "editor"},
+    {"id": "workbench.close-file", "text": "Close Current File", "accelerator": "Command+W"},
+    {"id": "workbench.close-other-tabs", "text": "Close Other Tabs", "scope": "editor"},
+    {"id": "workbench.close-all-tabs", "text": "Close All Tabs", "scope": "editor"},
+    {"id": "workbench.reopen-closed-tab", "text": "Reopen Closed Tab", "accelerator": "Command+Shift+T"},
+    {"separator": true},
+    {"id": "browser.authorize", "text": "Add Authorized Folder…", "scope": "browser"},
+    {"id": "browser.roots", "text": "Manage Authorized Folders…", "scope": "browser"},
+    {"id": "browser.drafts", "text": "Recover Drafts…", "scope": "browser"},
+    {"id": "workbench.reload", "text": "Reload from Disk", "scope": "editor"},
+    {"id": "workbench.disk-changes", "text": "Review Disk Changes…", "scope": "editor"},
+    {"id": "document.readonly", "text": "Read Only", "checkable": true, "scope": "editor"},
+    {"id": "document.properties", "text": "Document Properties", "checkable": true, "accelerator": "Command+Alt+Enter", "scope": "editor"},
+    {"id": "workbench.external-open", "text": "Open in Default App", "scope": "editor"},
+    {"text": "Export", "items": [
+      {"id": "workbench.export-copy", "text": "Source Copy…", "scope": "editor"},
+      {"id": "document.export-html", "text": "HTML…", "scope": "editor"}
+    ]},
+    {"id": "document.export-pdf", "text": "Print or Save as PDF…", "accelerator": "Command+Alt+P", "scope": "editor"}
+  ]},
+  {"text": "Edit", "merge": "Edit", "items": [
+    {"id": "edit.undo", "text": "Undo Document Edit", "scope": "editor"},
+    {"id": "edit.redo", "text": "Redo Document Edit", "scope": "editor"},
+    {"separator": true},
+    {"id": "edit.copy-block", "text": "Copy Current Block", "scope": "editor"},
+    {"id": "document.find", "text": "Find…", "accelerator": "Command+F", "scope": "editor"},
+    {"id": "document.replace", "text": "Find and Replace…", "accelerator": "Command+Alt+F", "scope": "editor"},
+    {"id": "browser.filter", "text": "Filter File Names…", "scope": "browser"},
+    {"id": "browser.search", "text": "Search File Contents…", "scope": "browser"},
+    {"text": "File Operations", "items": [
+      {"id": "browser.clipboard-copy", "text": "Copy Files", "scope": "browser"},
+      {"id": "browser.clipboard-cut", "text": "Cut Files", "scope": "browser"},
+      {"id": "browser.clipboard-paste", "text": "Paste Files into Active Folder", "scope": "browser"},
+      {"separator": true},
+      {"id": "browser.copy", "text": "Copy to Other Panel…", "scope": "browser"},
+      {"id": "browser.move", "text": "Move to Other Panel…", "scope": "browser"},
+      {"id": "browser.rename", "text": "Rename", "scope": "browser"},
+      {"id": "browser.batch-rename", "text": "Batch Rename…", "scope": "browser"},
+      {"id": "browser.trash", "text": "Move to Trash…", "scope": "browser"}
+    ]}
+  ]},
+  {"text": "Format", "before": "View", "items": [
+    {"text": "Text Style", "items": [
+      {"id": "format.bold", "text": "Bold", "checkable": true, "accelerator": "Command+B", "scope": "editor"},
+      {"id": "format.italic", "text": "Italic", "checkable": true, "accelerator": "Command+I", "scope": "editor"},
+      {"id": "format.strike", "text": "Strikethrough", "checkable": true, "accelerator": "Command+Shift+X", "scope": "editor"},
+      {"id": "format.code", "text": "Inline Code", "checkable": true, "accelerator": "Command+E", "scope": "editor"},
+      {"id": "format.clear", "text": "Clear Text Formatting", "accelerator": "Command+Backslash", "scope": "editor"}
+    ]},
+    {"text": "Paragraph Style", "items": [
+      {"id": "format.paragraph", "text": "Body", "accelerator": "Command+Alt+0", "checkable": true, "scope": "editor"},
+      {"id": "format.h1", "text": "Heading 1", "accelerator": "Command+Alt+1", "checkable": true, "scope": "editor"},
+      {"id": "format.h2", "text": "Heading 2", "accelerator": "Command+Alt+2", "checkable": true, "scope": "editor"},
+      {"id": "format.h3", "text": "Heading 3", "accelerator": "Command+Alt+3", "checkable": true, "scope": "editor"},
+      {"id": "format.h4", "text": "Heading 4", "accelerator": "Command+Alt+4", "checkable": true, "scope": "editor"},
+      {"id": "format.h5", "text": "Heading 5", "accelerator": "Command+Alt+5", "checkable": true, "scope": "editor"},
+      {"id": "format.h6", "text": "Heading 6", "accelerator": "Command+Alt+6", "checkable": true, "scope": "editor"}
+    ]},
+    {"text": "Lists", "items": [
+      {"id": "format.bullet", "text": "Bulleted List", "accelerator": "Command+Shift+8", "checkable": true, "scope": "editor"},
+      {"id": "format.ordered", "text": "Numbered List", "accelerator": "Command+Shift+7", "checkable": true, "scope": "editor"},
+      {"id": "format.todo", "text": "Task List", "accelerator": "Command+Shift+9", "checkable": true, "scope": "editor"}
+    ]},
+    {"id": "format.codeblock", "text": "Code Block", "accelerator": "Command+Alt+C", "scope": "editor"},
+    {"id": "format.quote", "text": "Block Quote", "accelerator": "Command+Shift+B", "checkable": true, "scope": "editor"},
+    {"text": "Insert", "items": [
+      {"id": "format.link", "text": "Add or Edit Link…", "accelerator": "Command+K", "scope": "editor"},
+      {"id": "format.insert-image", "text": "Image…", "scope": "editor"},
+      {"id": "format.insert-table", "text": "Table", "scope": "editor"},
+      {"id": "format.insert-flow", "text": "Flow Diagram", "scope": "editor"},
+      {"id": "format.insert-rule", "text": "Horizontal Rule", "scope": "editor"},
+      {"id": "format.hard-break", "text": "Line Break", "scope": "editor"},
+      {"id": "format.insert-blank-block", "text": "Blank Block Below", "scope": "editor"}
+    ]},
+    {"text": "Blocks", "items": [
+      {"id": "format.indent", "text": "Increase Indent", "scope": "editor"},
+      {"id": "format.outdent", "text": "Decrease Indent", "scope": "editor"},
+      {"id": "format.exit-block", "text": "Exit Current Block", "scope": "editor"},
+      {"id": "format.convert-markdown", "text": "Convert Selection from Markdown", "scope": "editor"}
+    ]},
+    {"text": "Table", "items": [
+      {"id": "format.table.select-row", "text": "Select Row", "scope": "editor"},
+      {"id": "format.table.select-column", "text": "Select Column", "scope": "editor"},
+      {"id": "format.table.select-table", "text": "Select Table", "scope": "editor"},
+      {"separator": true},
+      {"id": "format.table.row-before", "text": "Insert Row Above", "scope": "editor"},
+      {"id": "format.table.row-after", "text": "Insert Row Below", "scope": "editor"},
+      {"id": "format.table.column-before", "text": "Insert Column to the Left", "scope": "editor"},
+      {"id": "format.table.column-after", "text": "Insert Column to the Right", "scope": "editor"},
+      {"id": "format.table.merge", "text": "Merge Cells", "scope": "editor"},
+      {"id": "format.table.split", "text": "Split Cell", "scope": "editor"},
+      {"id": "format.table.width", "text": "Fit Columns to Contents", "scope": "editor"},
+      {"separator": true},
+      {"id": "format.table.delete-row", "text": "Delete Row", "scope": "editor"},
+      {"id": "format.table.delete-column", "text": "Delete Column", "scope": "editor"},
+      {"id": "format.table.delete", "text": "Delete Table", "scope": "editor"}
+    ]},
+    {"text": "Document Language", "items": [
+      {"id": "format.language.auto", "text": "Automatic", "checkable": true, "scope": "editor"},
+      {"id": "format.language.gas", "text": "Assembly (GAS)", "checkable": true, "scope": "editor"},
+      {"id": "format.language.nasm", "text": "Assembly (NASM)", "checkable": true, "scope": "editor"},
+      {"id": "format.language.c", "text": "C / C++", "checkable": true, "scope": "editor"},
+      {"id": "format.language.css", "text": "CSS", "checkable": true, "scope": "editor"},
+      {"id": "format.language.flow", "text": "Flow", "checkable": true, "scope": "editor"},
+      {"id": "format.language.go", "text": "Go", "checkable": true, "scope": "editor"},
+      {"id": "format.language.xml", "text": "HTML / XML", "checkable": true, "scope": "editor"},
+      {"id": "format.language.java", "text": "Java", "checkable": true, "scope": "editor"},
+      {"id": "format.language.javascript", "text": "JavaScript", "checkable": true, "scope": "editor"},
+      {"id": "format.language.json", "text": "JSON", "checkable": true, "scope": "editor"},
+      {"id": "format.language.makefile", "text": "Makefile", "checkable": true, "scope": "editor"},
+      {"id": "format.language.markdown", "text": "Markdown", "checkable": true, "scope": "editor"},
+      {"id": "format.language.mermaid", "text": "Mermaid", "checkable": true, "scope": "editor"},
+      {"id": "format.language.python", "text": "Python", "checkable": true, "scope": "editor"},
+      {"id": "format.language.rust", "text": "Rust", "checkable": true, "scope": "editor"},
+      {"id": "format.language.bash", "text": "Shell / Bash", "checkable": true, "scope": "editor"},
+      {"id": "format.language.sql", "text": "SQL", "checkable": true, "scope": "editor"},
+      {"id": "format.language.text", "text": "Plain Text", "checkable": true, "scope": "editor"},
+      {"id": "format.language.typescript", "text": "TypeScript", "checkable": true, "scope": "editor"},
+      {"id": "format.language.yaml", "text": "YAML", "checkable": true, "scope": "editor"}
+    ]},
+    {"text": "Source Code", "items": [
+      {"id": "source.autoIndentSelection", "text": "Indent Selection", "scope": "editor"},
+      {"id": "source.autoIndentDocument", "text": "Indent Document", "scope": "editor"},
+      {"id": "source.formatSelection", "text": "Format Selection", "scope": "editor"},
+      {"id": "source.formatDocument", "text": "Format Document", "scope": "editor"}
+    ]}
+  ]},
+  {"text": "View", "merge": "View", "items": [
+    {"id": "browser.hidden-files", "text": "Show Hidden Files in Active Panel", "scope": "browser", "checkable": true},
+    {"id": "browser.preview", "text": "Quick Preview", "scope": "browser", "checkable": true},
+    {"id": "browser.list-settings", "text": "File List Settings…", "scope": "browser"},
+    {"id": "browser.exchange", "text": "Swap Panels", "scope": "browser"},
+    {"id": "browser.mirror", "text": "Match Other Panel to Active Folder", "scope": "browser"},
+    {"separator": true},
+    {"id": "document.source", "text": "Source Mode", "checkable": true, "accelerator": "Command+Alt+S", "scope": "editor"},
+    {"id": "workbench.split-preview", "text": "Side-by-Side Preview", "scope": "editor", "checkable": true},
+    {"id": "workbench.sync-preview", "text": "Synchronize Preview Scrolling", "scope": "editor", "checkable": true},
+    {"id": "view.tools", "text": "Editing Tools", "checkable": true, "accelerator": "Command+Alt+T", "scope": "editor"},
+    {"id": "workbench.file-tree", "text": "File Tree", "scope": "editor", "accelerator": "Command+Shift+O", "checkable": true},
+    {"id": "document.outline", "text": "Document Outline", "checkable": true, "accelerator": "Command+Alt+O", "scope": "editor"},
+    {"id": "document.bookmarks", "text": "Bookmarks", "checkable": true, "accelerator": "Command+Alt+B", "scope": "editor"},
+    {"id": "source.matches", "text": "Word Matches", "checkable": true, "scope": "editor"},
+    {"text": "Source Display", "items": [
+      {"id": "source.wrap", "text": "Word Wrap", "checkable": true, "scope": "editor"},
+      {"id": "source.highlight", "text": "Syntax Highlighting", "checkable": true, "scope": "editor"},
+      {"id": "source.micro", "text": "Inline Preview", "checkable": true, "scope": "editor"},
+      {"id": "source.vim", "text": "Vim Mode", "checkable": true, "scope": "editor"}
+    ]},
+    {"text": "Folding", "items": [
+      {"id": "document.collapse", "text": "Collapse All Headings", "scope": "editor"},
+      {"id": "document.expand", "text": "Expand All Headings", "scope": "editor"}
+    ]}
+  ]},
+  {"text": "Go", "before": "Window", "items": [
+    {"id": "browser.back", "text": "Back", "scope": "browser"},
+    {"id": "browser.forward", "text": "Forward", "scope": "browser"},
+    {"id": "browser.parent", "text": "Parent Folder", "scope": "browser"},
+    {"id": "browser.home", "text": "Return to Pinned Folder", "scope": "browser"},
+    {"id": "browser.address", "text": "Enter Folder Path…", "scope": "browser"},
+    {"id": "browser.path-history", "text": "Folder History…", "scope": "browser"},
+    {"id": "browser.favorites", "text": "Favorite Folders…", "scope": "browser"},
+    {"id": "browser.favorite", "text": "Favorite Current Folder", "scope": "browser", "checkable": true},
+    {"id": "browser.refresh", "text": "Refresh Folder", "scope": "browser"},
+    {"separator": true},
+    {"id": "document.jump", "text": "Go to Line or Block…", "accelerator": "Command+G", "scope": "editor"},
+    {"id": "document.toggle-bookmark", "text": "Toggle Bookmark at Cursor", "scope": "editor"},
+    {"text": "Source Navigation", "items": [
+      {"id": "source.expand-selection", "text": "Expand Structural Selection", "scope": "editor"},
+      {"id": "source.shrink-selection", "text": "Shrink Structural Selection", "scope": "editor"},
+      {"id": "source.jump-bracket", "text": "Go to Matching Bracket", "scope": "editor"},
+      {"id": "source.previous-word", "text": "Previous Word Match", "scope": "editor"},
+      {"id": "source.next-word", "text": "Next Word Match", "scope": "editor"}
+    ]},
+    {"id": "workbench.link-back", "text": "Back in Link History", "scope": "editor"},
+    {"id": "workbench.link-forward", "text": "Forward in Link History", "scope": "editor"},
+    {"id": "workbench.tab-back", "text": "Previous Visited File", "scope": "editor"},
+    {"id": "workbench.tab-forward", "text": "Next Visited File", "scope": "editor"},
+    {"id": "workbench.switch-tab", "text": "Switch Open File…", "scope": "editor"},
+    {"id": "workbench.show-browser", "text": "Reveal in Workbench", "scope": "editor"}
+  ]},
+  {"text": "Tools", "before": "Window", "items": [
+    {"id": "browser.palette", "text": "Command Palette…", "scope": "browser", "accelerator": "Command+Shift+P"},
+    {"id": "browser.queue", "text": "Operation Queue…", "scope": "browser"},
+    {"id": "browser.shelf", "text": "File Shelf…", "scope": "browser"},
+    {"id": "browser.layouts", "text": "Named Workspaces…", "scope": "browser"},
+    {"id": "browser.compare", "text": "Compare Folders…", "scope": "browser"},
+    {"id": "browser.size", "text": "Calculate Folder Size…", "scope": "browser"},
+    {"id": "browser.shell", "text": "Run Folder Command…", "scope": "browser"},
+    {"id": "browser.custom", "text": "Configure Toolbar Tools…", "scope": "browser"},
+    {"id": "browser.tool-result", "text": "Last Tool Run…", "scope": "browser"},
+    {"id": "browser.update-links", "text": "Update Markdown Links…", "scope": "browser"},
+    {"id": "workbench.check-links", "text": "Check Document Links…", "scope": "editor"}
+  ]},
+  {"text": "Window", "merge": "Window", "items": [
+    {"id": "workbench.switch-window", "text": "Switch Between Workbench and Editor", "accelerator": "Command+Shift+J"}
+  ]},
+  {"text": "Help", "merge": "Help", "items": [
+    {"id": "workbench.manual", "text": "File Workbench User Guide"},
+    {"id": "browser.shortcuts", "text": "File Browser Shortcuts…", "scope": "browser"}
+  ]}
+]

@@ -1,6 +1,7 @@
 import { useBrowserShortcuts } from "../hooks/useBrowserShortcuts";
+import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
 import { browserShortcutAction, displayBrowserShortcut } from "../lib/local-files/browser-shortcuts";
-import { useEffect, useLayoutEffect, useRef, useState, useId, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useId, type ReactNode } from "react";
 import { useFileBrowserHost } from "./FileBrowserHost";
 import type { FileRoot } from "../lib/local-files/file-model";
 import { BROWSER_FAVORITES_EVENT, BROWSER_FAVORITES_KEY, readBrowserFavorites, resolveBrowserDirectoryInput, saveBrowserFavorites } from "../lib/local-files/browser-preferences";
@@ -12,9 +13,9 @@ import type { FileListFilterInput } from "../lib/local-files/file-list-filter";
 import { ToolbarIcon } from "./ToolbarIcon";
 import type { BrowserDirectoryProvider } from "../lib/local-files/browser-contract";
 
-export function FileBrowserLocations({ pane, roots, visible, provider, onNavigate, onHistory, onError, breadcrumbs, filter, leading, directoryTools, compact }: {
+export function FileBrowserLocations({ pane, roots, visible, provider, onNavigate, onHistory, onError, breadcrumbs, filter, leading, directoryTools, compact, applicationMenu = false }: {
   breadcrumbs?: ReactNode; leading?: ReactNode; directoryTools?: FileBrowserMenuAction[]; compact?: boolean; filter?: { value: string; settings: FileListFilterInput; active: boolean; onChange(value: string): void; onSettings(settings: FileListFilterInput): void; onClear(): void };
-  pane: BrowserPaneState; roots: FileRoot[]; visible: boolean; provider: BrowserDirectoryProvider;
+  pane: BrowserPaneState; roots: FileRoot[]; visible: boolean; provider: BrowserDirectoryProvider; applicationMenu?: boolean;
   onNavigate: (rootId: string, node: string) => void; onHistory: (index: number) => void; onError: (message: string) => void;
 }) {
   const workspace = useFileBrowserHost();
@@ -31,6 +32,12 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
   const filterId = useId();
   const form = useRef<HTMLFormElement>(null);
   const hasBreadcrumbs = Boolean(breadcrumbs), hasFilter = Boolean(filter);
+  const editPath = useCallback(() => { setMenu(null); setFilterOpen(false); setEditing(true); pathInput.current?.focus(); pathInput.current?.select(); }, []);
+  const showFilter = useCallback(() => {
+    setMenu(null); setFilterOpen(true);
+    const input = filterInput.current ?? form.current?.closest(".file-browser-pane")?.querySelector<HTMLInputElement>('input[aria-label="过滤文件名称"]');
+    input?.focus(); input?.select();
+  }, []);
   useEffect(() => {
     const paneElement = form.current?.closest(".file-browser-pane");
     if (!paneElement || !visible || !rootId) return;
@@ -39,18 +46,15 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
       if (key.keyCode === 229 || key.getModifierState("AltGraph")) return;
       const action = browserShortcutAction(key, shortcuts, mac, workspace.shortcutReservations?.());
       if (action === "address") {
-        key.preventDefault(); key.stopPropagation(); setMenu(null); setFilterOpen(false); setEditing(true);
-        pathInput.current?.focus(); pathInput.current?.select();
+        key.preventDefault(); key.stopPropagation(); editPath();
       } else if (action === "filter") {
-        key.preventDefault(); key.stopPropagation(); setMenu(null); setFilterOpen(true);
-        const input = filterInput.current ?? paneElement.querySelector<HTMLInputElement>('input[aria-label="过滤文件名称"]');
-        input?.focus(); input?.select();
+        key.preventDefault(); key.stopPropagation(); showFilter();
       }
     };
     // Scope shortcuts to this pane, before they reach browser/app handlers.
     paneElement.addEventListener("keydown", shortcut);
     return () => paneElement.removeEventListener("keydown", shortcut);
-  }, [visible, rootId, hasBreadcrumbs, hasFilter, shortcuts, mac, workspace]);
+  }, [visible, rootId, hasBreadcrumbs, hasFilter, shortcuts, mac, workspace, editPath, showFilter]);
   useLayoutEffect(() => { if (editing) { pathInput.current?.focus(); pathInput.current?.select(); } }, [editing]);
   useLayoutEffect(() => {
     if (!filterOpen || !filterHost.current || !filterInput.current) return;
@@ -82,7 +86,7 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
   }, [workspace]);
   const starred = favorites.some(item => item.rootId === rootId && item.node === node);
   const pathName = (id: string, path: string) => `${roots.find(root => root.id === id)?.name ?? "需重新授权"}/${path}`;
-  const openMenu = (kind: "history" | "favorites", trigger: HTMLButtonElement) => {
+  const openMenu = (kind: "history" | "favorites", trigger: HTMLElement) => {
     if (menu?.kind === kind) { setMenu(null); return; }
     const rect = trigger.getBoundingClientRect(); setMenu({ kind, target: { id: kind, title: kind, x: rect.left, y: rect.bottom, trigger } });
   };
@@ -111,6 +115,13 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
   ];
   const toggleFavorite = () => save(starred ? favorites.filter(item => item.rootId !== rootId || item.node !== node) : [...favorites, { rootId, node }]);
   const closeFilter = () => { setFilterOpen(false); if (filter?.active) filter.onClear(); filterButton.current?.focus({ preventScroll: true }); };
+  useNativeMenuActions({
+    "browser.address": { run: editPath, enabled: !busy },
+    "browser.filter": { run: showFilter, enabled: hasFilter },
+    "browser.path-history": { run: () => { if (address.current) openMenu("history", address.current); }, enabled: pane.history.length > 0 },
+    "browser.favorites": { run: () => { if (address.current) openMenu("favorites", address.current); }, enabled: favorites.length > 0 },
+    "browser.favorite": { run: toggleFavorite, checked: starred },
+  }, applicationMenu && visible && Boolean(rootId) && !filterSettingsOpen);
   return <form ref={form} className="file-browser-path" data-merged={compact || undefined} onSubmit={event => { event.preventDefault(); void submit(); }}>
     {leading}
     <div ref={address} tabIndex={compact && !editing ? 0 : undefined} className={breadcrumbs ? "file-browser-address" : "file-browser-path-input"} onDoubleClick={event => { if (breadcrumbs && !editing && !(event.target as Element).closest("button")) setEditing(true); }}>
@@ -144,7 +155,7 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
       <button type="button" className="btn-icon" aria-label="路径历史" title="当前标签的路径历史" disabled={!pane.history.length} onClick={event => openMenu("history", event.currentTarget)}><ToolbarIcon name="history" /></button>
       <button type="button" className="btn-icon" aria-label="收藏当前目录" title={starred ? "移除当前常用目录" : "收藏当前目录"} aria-pressed={starred} disabled={!rootId} onClick={toggleFavorite}><ToolbarIcon name="star" /></button>
       <button type="button" className="btn-icon" aria-label="常用目录" title="打开常用目录" disabled={!favorites.length} onClick={event => openMenu("favorites", event.currentTarget)}><ToolbarIcon name="chevronDown" /></button>
-      {menu && visible && <NotesContextMenu ignoreTrigger label={menu.kind === "history" ? "路径历史" : "常用目录"} target={menu.target} close={() => setMenu(null)} actions={menu.kind === "history" ? historyActions : favoriteActions} />}
     </>}
+    {menu && visible && <NotesContextMenu ignoreTrigger label={menu.kind === "history" ? "路径历史" : "常用目录"} target={menu.target} close={() => setMenu(null)} actions={menu.kind === "history" ? historyActions : favoriteActions} />}
   </form>;
 }

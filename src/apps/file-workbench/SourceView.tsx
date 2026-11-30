@@ -55,7 +55,7 @@ import { DocumentActiveBoundary } from "../../components/RetainedDocument";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { TextDiffView } from "../../components/TextDiffView";
-import { AUTO_DOCUMENT_LANGUAGE, DOCUMENT_LANGUAGE_OPTIONS, documentLanguageViewOptions, documentLanguageFromFilename } from "../../lib/document-language";
+import { AUTO_DOCUMENT_LANGUAGE, DOCUMENT_LANGUAGE_OPTIONS, documentLanguageCommand, documentLanguageViewOptions, documentLanguageFromFilename } from "../../lib/document-language";
 import type { SourceEditorHandle } from "../../lib/source-editor-handle";
 import type { BrowserFileOpen } from "../../lib/local-files/browser-contract";
 import type { LocalFileSnapshot } from "../../lib/local-files/file-model";
@@ -683,14 +683,38 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const toolsPreference = useFocusEditorTools(state => state.expanded);
   const setMoreTools = useFocusEditorTools(state => state.setExpanded);
   const moreTools = toolsPreference ?? true;
+  const canToggleReadonly = editable && !accessLocked && !diskChangePending && !replacementPending;
+  const toggleReadonly = () => setReadonly(value => !value);
+  const showSettings = () => setSettingsOpen(true);
+  const canReload = !diskChangePending && !untitled && !loading && !saving;
+  const reload = () => { if (dirty) setLeave("reload"); else void read(); };
+  const splitAvailable = markdown && !mobile && !renderMarkdown;
+  const changeFileLanguage = (value: string) => {
+    try { saveWorkbenchFileLanguage(settings, identity, value); setLanguageOverride(value === AUTO_DOCUMENT_LANGUAGE ? null : value); }
+    catch (cause) { setError(String(cause)); }
+  };
   useNativeMenuActions({
+    ...Object.fromEntries(documentLanguageViewOptions(detectedLanguage).map(option => [
+      option.value === AUTO_DOCUMENT_LANGUAGE ? "format.language.auto" : documentLanguageCommand(option.value),
+      { run: () => changeFileLanguage(option.value), enabled: !renderMarkdown, checked: (languageOverride ?? AUTO_DOCUMENT_LANGUAGE) === option.value },
+    ])),
     "document.save": { run: () => save(), enabled: canSave },
     "workbench.export-copy": { run: copy },
     "document.source": { run: () => changePreviewMode(!renderMarkdown), enabled: markdown, checked: !renderMarkdown },
     "view.tools": { run: () => setMoreTools(!moreTools), checked: moreTools },
+    "document.readonly": { run: toggleReadonly, enabled: canToggleReadonly, checked: readonly },
+    "document.properties": { run: () => {
+      const anchor = previewRoot.current?.querySelector<HTMLElement>(renderMarkdown ? ".workbench-rendered-session .note-title" : ".local-file-titlebar .note-title");
+      if (anchor) titleProperties?.toggle(anchor);
+    }, enabled: Boolean(titleProperties), checked: titleProperties?.open },
+    "workbench.settings": { run: showSettings },
+    "workbench.reload": { run: reload, enabled: canReload },
+    "workbench.disk-changes": { run: () => setDiskResolutionRequest(request => request + 1), enabled: diskChangePending },
+    "workbench.split-preview": { run: () => split.setPreview(!split.preview), enabled: splitAvailable, checked: splitAvailable && split.preview },
+    "workbench.sync-preview": { run: () => split.setSync(!split.sync), enabled: splitVisible, checked: splitVisible && split.sync },
   }, active && Boolean(base) && !loading);
   const [navigationTarget, setNavigationTarget] = useState<HTMLSpanElement | null>(null);
-  const accessToggle = <DocumentAccessToggle readonly={readonly} aria-label={readonly ? "允许编辑" : "设为只读"} title={readonly ? "允许编辑" : "设为只读"} disabled={!editable || accessLocked || diskChangePending || replacementPending} onClick={() => setReadonly(value => !value)} />;
+  const accessToggle = <DocumentAccessToggle readonly={readonly} aria-label={readonly ? "允许编辑" : "设为只读"} title={readonly ? "允许编辑" : "设为只读"} disabled={!canToggleReadonly} onClick={toggleReadonly} />;
   const unsupported = !base && /UTF-8|二进制/.test(error);
   const loadFileDetails=useCallback((signal:AbortSignal)=>provider.details ? provider.details(file.rootId,file.node.id,signal) : provider.properties(file.rootId,file.node.id,signal),[provider,file.rootId,file.node.id]);
   const fileDetails = useLocalFileDetails(identity, loadFileDetails, base, active || Boolean(onInspectProperties));
@@ -784,22 +808,30 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     const frame = requestAnimationFrame(() => applyLinkRequest.current());
     return () => cancelAnimationFrame(frame);
   }, [active, base, linkRequest, renderMarkdown, renderedLinkReady, linkSourceReady, file.headingFragment, navigationRequest]);
+  const stepLinkHistory = (direction: -1 | 1) => onLinkHistory?.(direction, capturePosition(), requestClose);
   const historyControls = onLinkHistory && linkHistory ? <span className="workbench-link-navigation">
-    <button type="button" className="btn-icon" title="链接后退" aria-label="链接后退" disabled={!linkHistory.back} onClick={() => onLinkHistory(-1, capturePosition(), requestClose)}><ToolbarIcon name="arrowLeft" /></button>
-    <button type="button" className="btn-icon" title="链接前进" aria-label="链接前进" disabled={!linkHistory.forward} onClick={() => onLinkHistory(1, capturePosition(), requestClose)}><ToolbarIcon name="arrowRight" /></button>
+    <button type="button" className="btn-icon" title="链接后退" aria-label="链接后退" disabled={!linkHistory.back} onClick={() => stepLinkHistory(-1)}><ToolbarIcon name="arrowLeft" /></button>
+    <button type="button" className="btn-icon" title="链接前进" aria-label="链接前进" disabled={!linkHistory.forward} onClick={() => stepLinkHistory(1)}><ToolbarIcon name="arrowRight" /></button>
   </span> : null;
   const [linkCheck, setLinkCheck] = useState<string | null>(null);
   const readLinkTarget = useCallback((node: string) => linkOrigin ? linkOrigin.read(linkOrigin.rootId, node) : host.read(file.rootId, node), [host, file.rootId, linkOrigin]);
+  const checkLinks = () => {
+    try { setLinkCheck(current()); } catch (cause) { setLinkNotice({ message: String(cause) }); }
+  };
+  const canCheckLinks = markdown && (!persistDocument || Boolean(linkOrigin));
+  useNativeMenuActions({
+    "workbench.link-back": { run: () => stepLinkHistory(-1), enabled: Boolean(onLinkHistory && linkHistory?.back) },
+    "workbench.link-forward": { run: () => stepLinkHistory(1), enabled: Boolean(onLinkHistory && linkHistory?.forward) },
+    "workbench.check-links": { run: checkLinks, enabled: canCheckLinks },
+  }, active && Boolean(base) && !loading);
   const titleActions = <>
     {historyControls}
-    {markdown && (!persistDocument || linkOrigin) && <button type="button" className="btn-icon" aria-label="检查文档链接" title="检查文档链接" disabled={!base || loading} onClick={() => {
-      try { setLinkCheck(current()); } catch (cause) { setLinkNotice({ message: String(cause) }); }
-    }}><ToolbarIcon name="linkCheck" /></button>}
-    <button className="btn-icon" type="button" aria-label="编辑器设置" title="编辑器设置" onClick={() => setSettingsOpen(true)}><ToolbarIcon name="sliders" /></button>
+    {canCheckLinks && <button type="button" className="btn-icon" aria-label="检查文档链接" title="检查文档链接" disabled={!base || loading} onClick={checkLinks}><ToolbarIcon name="linkCheck" /></button>}
+    <button className="btn-icon" type="button" aria-label="编辑器设置" title="编辑器设置" onClick={showSettings}><ToolbarIcon name="sliders" /></button>
     {onNavigate && <><button className="btn-icon" type="button" aria-label="上一文件" title="上一文件（←，只读预览）" disabled={!previous} onClick={() => requestClose(() => onNavigate(-1))}><ToolbarIcon name="filePrevious" /></button><button className="btn-icon" type="button" aria-label="下一文件" title="下一文件（→，只读预览）" disabled={!next} onClick={() => requestClose(() => onNavigate(1))}><ToolbarIcon name="fileNext" /></button></>}
     <button className="btn-icon" type="button" aria-label="保存文件" title={accessLocked ? "此目录已设置为只读" : diskChangePending ? "保存前处理磁盘变更（⌘/Ctrl+S）" : "保存文件（⌘/Ctrl+S）"} disabled={!canSave} onClick={() => void save()}><ToolbarIcon name="save" /></button>
     <button className="btn-icon" type="button" aria-label="导出副本" title="导出副本" disabled={loading || !base} onClick={() => void copy()}><ToolbarIcon name="download" /></button>
-    <button className="btn-icon" type="button" aria-label="重新读取原文件" title="重新读取原文件" disabled={diskChangePending || untitled || loading || saving} onClick={() => { if (dirty) setLeave("reload"); else void read(); }}><ToolbarIcon name="refresh" /></button>
+    <button className="btn-icon" type="button" aria-label="重新读取原文件" title="重新读取原文件" disabled={!canReload} onClick={reload}><ToolbarIcon name="refresh" /></button>
     {headerActions}
     {beforeCloseActions}
     <button className="btn-icon workbench-file-close" type="button" aria-label={closeLabel} title={closeLabel === "返回文件浏览" ? "关闭预览，返回文件浏览" : closeLabel} onClick={() => requestClose()}><ToolbarIcon name="close" /></button>
@@ -903,10 +935,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
         </Suspense>
       </DocumentImageLibraryContext.Provider>
     </div>}
-    {!loading && base && sourceMounted && <div className="local-file-editor-shell workbench-source-session" style={{ "--editor-font-family": blockFontFamily(typography.source_font_family), "--editor-source-font-family": blockFontFamily(typography.source_font_family) } as React.CSSProperties} hidden={renderMarkdown}><DocumentNavigationWorkspace origin="local" active={active && !renderMarkdown} revision={sourceNavigation} bookmarkItems={lineBookmarks.map(item => ({ ...item, offset: item.position, blockNumber: source.slice(0, item.position).split("\n").length }))} sourceHandle={position.sourceHandle} onJump={offset => { handle.current?.setSelectionRange(offset, offset); handle.current?.scrollToOffset(offset, true); }} onToggleBookmark={offset => setLineBookmarks(items => items.some(item => item.position === offset) ? items.filter(item => item.position !== offset) : [...items, { id: crypto.randomUUID(), position: offset, label: "", preview: source.slice(offset, offset + 80) }])} onRemoveBookmark={id => setLineBookmarks(items => items.filter(item => item.id !== id))} onRenameBookmark={(id, label) => setLineBookmarks(items => items.map(item => item.id === id ? { ...item, label } : item))}>{controls => <>{navigationTarget && createPortal(controls, navigationTarget)}<DocumentActiveBoundary active={active && !renderMarkdown}><DocumentSourceSurface key={renderEpoch} editor={{ value: sourceProjection.current, readonly: readonly || Boolean(relocation) || renderMarkdown || !active, areaRef: handle, session, onChange: change, fontSize: typography.note_font_size, highlightActiveLine: editorSettings.highlight_active_line, showLineNumbers: editorSettings.editor_show_line_numbers, onEditorConfigChange: updateEditorSettings, showStatusBar: editorSettings.editor_show_status_bar, contextMenuEnabled: editorSettings.use_custom_context_menu, onCreateDocument, createDocumentLabel: "新建文件", documentLanguage: language, documentLanguageValue: languageOverride ?? AUTO_DOCUMENT_LANGUAGE, documentLanguageOptions: documentLanguageViewOptions(detectedLanguage), onDocumentLanguageChange: value => {
-        try { saveWorkbenchFileLanguage(settings, identity, value); setLanguageOverride(value === AUTO_DOCUMENT_LANGUAGE ? null : value); }
-        catch (cause) { setError(String(cause)); }
-      }, saveStatus: saving ? "saving" : dirty ? "dirty" : "clean", savedLabel: "保存到原文件；不参与数据库备份", navigation: null, statusAlert: renderMarkdown ? undefined : statusAlert,
+    {!loading && base && sourceMounted && <div className="local-file-editor-shell workbench-source-session" style={{ "--editor-font-family": blockFontFamily(typography.source_font_family), "--editor-source-font-family": blockFontFamily(typography.source_font_family) } as React.CSSProperties} hidden={renderMarkdown}><DocumentNavigationWorkspace origin="local" active={active && !renderMarkdown} revision={sourceNavigation} bookmarkItems={lineBookmarks.map(item => ({ ...item, offset: item.position, blockNumber: source.slice(0, item.position).split("\n").length }))} sourceHandle={position.sourceHandle} onJump={offset => { handle.current?.setSelectionRange(offset, offset); handle.current?.scrollToOffset(offset, true); }} onToggleBookmark={offset => setLineBookmarks(items => items.some(item => item.position === offset) ? items.filter(item => item.position !== offset) : [...items, { id: crypto.randomUUID(), position: offset, label: "", preview: source.slice(offset, offset + 80) }])} onRemoveBookmark={id => setLineBookmarks(items => items.filter(item => item.id !== id))} onRenameBookmark={(id, label) => setLineBookmarks(items => items.map(item => item.id === id ? { ...item, label } : item))}>{controls => <>{navigationTarget && createPortal(controls, navigationTarget)}<DocumentActiveBoundary active={active && !renderMarkdown}><DocumentSourceSurface key={renderEpoch} editor={{ value: sourceProjection.current, readonly: readonly || Boolean(relocation) || renderMarkdown || !active, areaRef: handle, session, onChange: change, fontSize: typography.note_font_size, highlightActiveLine: editorSettings.highlight_active_line, showLineNumbers: editorSettings.editor_show_line_numbers, onEditorConfigChange: updateEditorSettings, showStatusBar: editorSettings.editor_show_status_bar, contextMenuEnabled: editorSettings.use_custom_context_menu, onCreateDocument, createDocumentLabel: "新建文件", documentLanguage: language, documentLanguageValue: languageOverride ?? AUTO_DOCUMENT_LANGUAGE, documentLanguageOptions: documentLanguageViewOptions(detectedLanguage), onDocumentLanguageChange: changeFileLanguage, saveStatus: saving ? "saving" : dirty ? "dirty" : "clean", savedLabel: "保存到原文件；不参与数据库备份", navigation: null, statusAlert: renderMarkdown ? undefined : statusAlert,
       onReady: bindHandle, onOpenLink: href => void followLink(href), canOpenLink: canFollowMarkdownLink,
     }} renderContent={editor => <DocumentImageLibraryContext.Provider value={false}><DocumentResourceContext.Provider value={resolveResource}>
       <MarkdownSplitPreview enabled={splitVisible} sync={split.sync} revision={sourceNavigation} sourceEditor={position.sourceHandle}

@@ -6,7 +6,7 @@ import { applyToolbarColor } from "../lib/toolbar-color";
 import { useToolbarColor } from "../hooks/useToolbarColor";
 import { EditorBackgroundMenu } from "./EditorBackgroundMenu";
 import { OrderedListNumberingMenu } from "./OrderedListNumberingMenu";
-import { FLOW_BLOCK_TEMPLATE } from "../lib/flow-block";
+import { insertEditorFlowBlock, insertEditorTable } from "../lib/editor-toolbar-commands";
 import { resetTableColumnWidths } from "../extensions/ContentSizedTable";
 import { insertTableAxis } from "../lib/table-insertion";
 import { exitCurrentStructuredBlock } from "../extensions/StructuredBlockExit";
@@ -143,12 +143,6 @@ export function EditorToolbarContents({ editor, readonly, saveStatus, layout, me
     editor.chain().focus().toggleBlockquote().run();
     if (editor.state.doc === before) editor.chain().focus().setNode("blockquote").run();
   };
-  const insertFlow = () => {
-    editor.chain().focus().insertContent([
-      { type: "codeBlock", attrs: { language: "flow" }, content: [{ type: "text", text: FLOW_BLOCK_TEMPLATE }] },
-      { type: "paragraph" },
-    ]).run();
-  };
   const clearTextFormatting = () => {
     editor.chain().focus().unsetAllMarks().run();
   };
@@ -268,7 +262,7 @@ export function EditorToolbarContents({ editor, readonly, saveStatus, layout, me
     {layout.showBlankBlockShortcut && btn(<ToolbarIcon name="plus" />, actions.insertBlankBlockAfterCurrent, false, "在当前块后插入空白块", readonly)}
     </>)}
     <span className="menu-sep" />
-    {btn(<ToolbarIcon name="table" />, () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), editor.isActive("table"), "插入 3×3 表格", readonly || editor.isActive("table"))}
+    {btn(<ToolbarIcon name="table" />, () => insertEditorTable(editor), editor.isActive("table"), "插入 3×3 表格", readonly || editor.isActive("table"))}
     {editor.isActive("table") && <>
       {btn(<ToolbarIcon name="tableRow" />, () => setTableSelection("row"), false, "选择当前行", readonly)}
       {btn(<ToolbarIcon name="tableColumn" />, () => setTableSelection("column"), false, "选择当前列", readonly)}
@@ -319,7 +313,7 @@ export function EditorToolbarContents({ editor, readonly, saveStatus, layout, me
         )}
       </div>
     )}
-    {btn(<ToolbarIcon name="flowDiagram" />, insertFlow, false, "插入流程块", readonly)}
+    {btn(<ToolbarIcon name="flowDiagram" />, () => insertEditorFlowBlock(editor), false, "插入流程块", readonly)}
     {btn(<ToolbarIcon name="horizontalRule" />, () => editor.chain().focus().setHorizontalRule().run(), false, "水平分隔线", readonly)}
     <button className="menu-btn" data-toolbar-tool="image" onClick={() => { if (!readonly) setImageDialog(true); }} type="button" title="插入图片" disabled={readonly}>
       <ToolbarIcon name="image" />
