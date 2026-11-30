@@ -23,8 +23,7 @@ import { BLOCK_WORKSPACE_DISPLAY_EVENT, blockWorkspacePreferences, codeLineNumbe
 import { CodeLanguageSelect } from "../extensions/CodeBlockLineNumbers";
 import { normalizeCodeLanguage } from "../lib/code-highlight";
 import { exitCurrentStructuredBlock } from "../extensions/StructuredBlockExit";
-import { storeImage } from "../lib/storage/db-images";
-import { blobToBase64 } from "../lib/storage/core";
+import { useDocumentImageWriter } from "./DocumentResourceContext";
 import { normalizePastedHTML, normalizeSingleParagraphPaste } from "../extensions/NormalizeSingleParagraphPaste";
 import type { CodeVimMode } from "./CodeMirrorBlockEditor";
 import { MermaidDiagram, type MermaidViewTransform } from "./MermaidDiagram";
@@ -79,6 +78,7 @@ export function BlockWorkspaceHost(props: Props) {
 /** A scoped view of the original block. Edits are mapped into the source
  * transaction stream; only the source owns undo history and persistence. */
 export function BlockWorkspace({ source, vimModeEnabled = false, highlightActiveLine = true, readonly, sensitive, embedImages = false, manualSave = false, saveStatus, onFlush, request, onClose, onNavigate }: Props & { request: Request; onClose: () => void; onNavigate: Navigate }) {
+  const writeImage = useDocumentImageWriter(Boolean(sensitive || embedImages));
   const initial = useMemo(() => source.state.doc.nodeAt(request.position)!, [source, request]);
   const position = useRef(request.position);
   // Track document positions through every edit, including this workspace's
@@ -484,7 +484,7 @@ export function BlockWorkspace({ source, vimModeEnabled = false, highlightActive
           const selection = editor.state.selection.getBookmark();
           const documentBeforeUpload = editor.state.doc;
           try {
-            const src = await (sensitive || embedImages ? blobToBase64(file) : storeImage(file));
+            const src = await writeImage(file);
             if (editor.isDestroyed || !editableRef.current || !source.isEditable) return;
             if (editor.state.doc !== documentBeforeUpload) { setNotice("图片读取期间内容已改变，请在新位置重新插入。"); return; }
             editor.view.dispatch(editor.state.tr.setSelection(selection.resolve(editor.state.doc)));

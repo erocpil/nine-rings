@@ -777,6 +777,7 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
   if (preview && isMarkdown && baseSnapshot && !loading) return <section ref={localViewRef} className="local-file-view" data-properties-open={propertiesOpen || undefined} aria-label="本地文件工作区">
     {fileNotices}
     <LocalMarkdownWorkspace separateTitle afterTitle={diskNoticeSlot} key={`${identity}:${renderEpoch}`} identity={identity} source={source} title={data.name} active={active}
+      toolbarPreference={{ expanded: moreToolsPreference, setExpanded: setMoreTools }}
       readonly={readOnly} focusMode={focusMode} fontSize={fontSize} vimModeEnabled={vimModeEnabled} useCustomContextMenu={useCustomContextMenu} showStatusBlockNumber={showStatusBlockNumber} highlightActiveLine={highlightActiveLine}
       showLineNumbers={showLineNumbers} showStatusBar={showStatusBar} defaultCodeBlockWrap={defaultCodeBlockWrap}
       cjkLatinSpacing={cjkLatinSpacing} readonlyHeadingFoldInFocusMode={readonlyHeadingFoldInFocusMode}

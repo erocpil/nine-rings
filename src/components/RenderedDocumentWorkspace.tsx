@@ -16,11 +16,10 @@ import { readonlyTableTextSelection, resetTableColumnWidths } from "../extension
 import { insertTableAxis } from "../lib/table-insertion";
 import { exitCurrentStructuredBlock } from "../extensions/StructuredBlockExit";
 import { documentRenderingExtensions, readonlyDocumentGuard } from "../extensions/document-rendering";
-import { DocumentImageLibraryContext } from "./DocumentResourceContext";
+import { DocumentImageLibraryContext, useDocumentImageWriter } from "./DocumentResourceContext";
 import { shortcutTitle } from "../lib/editor-shortcuts";
 import { vimModePluginKey } from "../extensions/VimMode";
 import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
-import { useFocusEditorTools } from "../stores/useFocusEditorTools";
 import { EditorStatusBar } from "./EditorStatusBar";
 import { useStatusBarDisplay } from "../hooks/useStatusBarDisplay";
 import { useNumberingDisplay } from "../hooks/useNumberingDisplay";
@@ -37,7 +36,6 @@ import { IncrementalDocumentSerializer } from "../lib/incremental-document-seria
 import { editorDocumentFromContent } from "../lib/editor-content-model";
 import { useDesktopDocumentPanels } from "../hooks/useDesktopDocumentPanels";
 import { DesktopDocumentPanels, desktopPanelClass, desktopPanelStyle } from "./DesktopDocumentPanels";
-import { NavigationButtons } from "./NavigationButtons";
 import { useMobileEditorScroll, handleMobileEditorScroll } from "../hooks/useMobileEditorScroll";
 import { useEditorNavigation, setNavigationSelection } from "../hooks/useEditorNavigation";
 import { ActiveLinePlugin, activeLinePluginKey, type ActiveLinePluginMeta, ToolbarSelection, setToolbarSelectionHighlight } from "../extensions/EditorHighlights";
@@ -114,8 +112,6 @@ import { openBlockWorkspace } from "../lib/block-workspace";
 import { BLOCK_WORKSPACE_DISPLAY_EVENT, codeLineNumbersEnabled, saveBlockWorkspacePreferences, watchBlockDisplaySettings } from "../lib/block-display-settings";
 import { DocumentPanelDrawer, type DocumentPanelPresentation } from "./DocumentPanelDrawer";
 import { useDocumentPanelPosition } from "../hooks/useDocumentPanelPosition";
-import { storeImage } from "../lib/storage/db-images";
-import { blobToBase64 } from "../lib/storage/core";
 import { BlockSelectAll } from "../extensions/BlockSelectAll";
 import { DocumentReferenceSearchContext } from "./DocumentReferenceSearchContext";
 import { createReadingAnnotation, deleteReadingAnnotation, deleteReadingAnnotations, listReadingAnnotations, putReadingAnnotation, reanchorReadingAnnotations, READING_ANNOTATIONS_ENABLED, type ReadingAnnotation } from "../lib/reading-annotations";
@@ -246,6 +242,7 @@ export interface RenderedWorkspaceHost {
   virtualReading?: boolean;
   navigation?: boolean;
   navigationControls?: React.ReactNode;
+  toolbarPreference?: { expanded: boolean | null; setExpanded: (value: boolean | null) => void };
   panelSideToggle?: boolean;
   titleEditable?: boolean;
   modified?: boolean;
@@ -665,8 +662,10 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
 
   // 受控标题：本地状态 + 从 prop 同步（支持外部重命名如 DocTree 右键改名）
   const { draft: localTitle, setDraft: setLocalTitle, finish: finishTitleDraft } = useDocumentTitleDraft(title, titleInputRef);
-  const toolbarExpandedPreference = useFocusEditorTools(state => state.expanded);
-  const setToolbarExpandedPreference = useFocusEditorTools(state => state.setExpanded);
+  const [ownToolbarPreference, setOwnToolbarPreference] = useState<boolean | null>(null);
+  const { expanded: toolbarExpandedPreference, setExpanded: setToolbarExpandedPreference } =
+    workspaceHost?.toolbarPreference ?? { expanded: ownToolbarPreference, setExpanded: setOwnToolbarPreference };
+  const writeImage = useDocumentImageWriter(Boolean(sensitive || workspaceHost?.embedImages));
   const focusToolbarExpanded = toolbarExpandedPreference ?? !focusMode;
   const dismissNativeSelectionMenu = useCallback(() => {
     const selection = window.getSelection();
@@ -2866,7 +2865,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
           e.preventDefault();
           const file = item.getAsFile();
           if (!file) continue;
-          (sensitive || workspaceHost?.embedImages ? blobToBase64(file) : storeImage(file)).then((ref) => {
+          writeImage(file).then((ref) => {
             if (readonlyRef.current || editor.isDestroyed || !editor.isEditable) return;
             const { $from } = editor.state.selection;
             // ResizableImage 是 block node，不能在段落中间插入。
@@ -2880,7 +2879,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
         }
       }
     },
-    [editor, sensitive, pasteMarkdown, workspaceHost?.embedImages],
+    [editor, pasteMarkdown, writeImage],
   );
 
   const handleDrop = useCallback(
@@ -2895,14 +2894,14 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       for (const file of Array.from(files)) {
         if (file.type.startsWith("image/")) {
           e.preventDefault();
-          (sensitive || workspaceHost?.embedImages ? blobToBase64(file) : storeImage(file)).then((ref) => {
+          writeImage(file).then((ref) => {
             if (readonlyRef.current || editor.isDestroyed || !editor.isEditable) return;
             editor.chain().focus().setResizableImage({ src: ref }).run();
           });
         }
       }
     },
-    [editor, sensitive, workspaceHost?.embedImages],
+    [editor, writeImage],
   );
 
   const insertImageUrl = () => {
@@ -4445,7 +4444,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
           <MoreToolsButton className="focus-btn" title={shortcutTitle("view.tools", "更多工具")} expanded={focusToolbarExpanded} onToggle={() => setToolbarExpandedPreference(!focusToolbarExpanded)} />
           {workspaceHost?.panelSideToggle !== false && <PanelSideToggle />}
           {workspaceHost?.titleActions}
-          {!statusBar.navigationInStatus && (workspaceHost?.navigationControls ?? (workspaceHost?.navigation !== false ? <NavigationButtons /> : null))}
+          {!statusBar.navigationInStatus && workspaceHost?.navigationControls}
           {isMobileToolbarViewport && <button
             className={`focus-btn document-focus-toggle ${focusMode ? "active" : ""}`}
             onClick={() => { onFocusModeChange?.(!focusMode); }}
@@ -4622,7 +4621,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
               setToolbarExpandedPreference(!focusToolbarExpanded);
             }} />{workspaceHost?.panelSideToggle !== false && <PanelSideToggle />}</>
           )}{workspaceHost?.titleActions}
-          {!statusBar.navigationInStatus && (workspaceHost?.navigationControls ?? (workspaceHost?.navigation !== false ? <NavigationButtons /> : null))}
+          {!statusBar.navigationInStatus && workspaceHost?.navigationControls}
           <button
             type="button"
             onClick={() => {
@@ -4982,7 +4981,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       </div>
 
       {/* ── 文档状态栏：本机保存状态、位置统计与诊断/历史入口 ── */}
-      <EditorStatusBar statusAlert={workspaceHost?.statusAlert} sourceViewControls={<RenderedGutterSettings visible={showLineNumbers} onConfigChange={onEditorConfigChange} />} savedLabel={workspaceHost?.savedLabel} navigation={workspaceHost?.navigationControls ?? (workspaceHost?.navigation === false ? null : undefined)} onCreateDocument={onCreateDocument} createDocumentLabel={createDocumentLabel} enabled={showStatusBar} focusMode={focusMode} saveStatus={saveStatus ?? "clean"} blockPosition={(statusBar.display ? statusBar.items.includes("block") : showStatusBlockNumber) ? { current: currentStatusBlock, total: totalBlocks } : undefined} position="位置 0%" positionRef={scrollPositionRef} characters={chars} words={words} fallbackVisible={searchMatches.length > 0} className={`${showStatusBar ? "" : "editor-stats-search-only"}${searchMatches.length > 0 && !editorFindOpen ? " editor-stats-has-search-navigation" : ""}`}>
+      <EditorStatusBar statusAlert={workspaceHost?.statusAlert} sourceViewControls={<RenderedGutterSettings visible={showLineNumbers} onConfigChange={onEditorConfigChange} />} savedLabel={workspaceHost?.savedLabel} navigation={workspaceHost?.navigationControls} onCreateDocument={onCreateDocument} createDocumentLabel={createDocumentLabel} enabled={showStatusBar} focusMode={focusMode} saveStatus={saveStatus ?? "clean"} blockPosition={(statusBar.display ? statusBar.items.includes("block") : showStatusBlockNumber) ? { current: currentStatusBlock, total: totalBlocks } : undefined} position="位置 0%" positionRef={scrollPositionRef} characters={chars} words={words} fallbackVisible={searchMatches.length > 0} className={`${showStatusBar ? "" : "editor-stats-search-only"}${searchMatches.length > 0 && !editorFindOpen ? " editor-stats-has-search-navigation" : ""}`}>
         {saveIssue && <button type="button" className="workspace-error-indicator" onClick={onOpenSaveIssue}>保存异常 · 查看详情</button>}
         {searchMatches.length > 0 && !editorFindOpen && (
           <span className="editor-search-navigation" role="status" aria-live="polite">

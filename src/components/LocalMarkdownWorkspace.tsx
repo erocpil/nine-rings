@@ -1,4 +1,5 @@
 import type { DocumentInfoCardProps } from "./DocumentInfoCard";
+import type { RenderedWorkspaceHost } from "./RenderedDocumentWorkspace";
 import { DocumentActiveBoundary } from "./RetainedDocument";
 import {
   lazy,
@@ -90,6 +91,7 @@ export function LocalMarkdownWorkspace({
   statusAlert,
   viewToggle,
   navigationControls,
+  toolbarPreference,
   panelSideToggle,
   resolveResource,
   saveStatus,
@@ -148,6 +150,7 @@ export function LocalMarkdownWorkspace({
   statusAlert?: ReactNode;
   viewToggle: ReactNode;
   navigationControls?: ReactNode;
+  toolbarPreference?: RenderedWorkspaceHost["toolbarPreference"];
   panelSideToggle?: boolean;
   resolveResource: (source: string) => Promise<string | null>;
   saveStatus: "clean" | "dirty" | "saving" | "saved" | "error";
@@ -375,6 +378,7 @@ export function LocalMarkdownWorkspace({
               virtualReading: false,
               navigation: false,
               navigationControls,
+              toolbarPreference,
               panelSideToggle,
               titleEditable: Boolean(onRename),
               titleRevealOnClick,

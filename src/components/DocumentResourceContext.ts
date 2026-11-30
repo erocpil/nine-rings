@@ -1,4 +1,5 @@
-import { createContext } from "react";
+import { createContext, useContext } from "react";
+import { blobToBase64 } from "../lib/storage/core";
 
 /** Resolve display resources without replacing their stored Markdown addresses.
  * The source adapter owns authorization, caching and URI lifetime. */
@@ -8,3 +9,12 @@ export const DocumentResourceContext = createContext<
 
 /** Independent file viewers must not resolve database-owned nr-image resources. */
 export const DocumentImageLibraryContext = createContext(true);
+
+/** The host may store attachments separately. Standalone and protected
+ * documents carry their own image bytes. */
+export const DocumentImageWriterContext = createContext<((image: Blob) => Promise<string>) | null>(null);
+
+export function useDocumentImageWriter(embed: boolean) {
+  const writeImage = useContext(DocumentImageWriterContext);
+  return embed ? blobToBase64 : writeImage ?? blobToBase64;
+}

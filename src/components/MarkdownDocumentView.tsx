@@ -29,7 +29,7 @@ import { useMobileViewport } from "../hooks/useEdgeDrawer";
 import { NavigationButtons } from "./NavigationButtons";
 import { useNavigationStore } from "../stores/useNavigationStore";
 import { Suspense, lazy, useEffect, useLayoutEffect, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import type { NoteEditorProps } from "./NoteEditor";
+import type { NoteEditorProps, RenderedWorkspaceHost } from "./NoteEditor";
 import type { DeltaOps } from "../types/models";
 import { deltaToMarkdownAsync } from "../lib/data-transform-client";
 import { SourceNavigationDocument, SourceNavigationSession, type SourceEditRange } from "../lib/markdown-source-navigation";
@@ -81,6 +81,13 @@ export function MarkdownDocumentView({ props, render }: { props: NoteEditorProps
   const moreToolsPreference = useFocusEditorTools(state => state.expanded);
   const setMoreTools = useFocusEditorTools(state => state.setExpanded);
   const moreTools = moreToolsPreference ?? !props.focusMode;
+  const workspaceHost: RenderedWorkspaceHost = {
+    origin: "database",
+    ...props.workspaceHost,
+    navigationControls: props.workspaceHost?.navigationControls ?? (props.workspaceHost?.navigation === false ? null : <NavigationButtons />),
+    savedLabel: props.workspaceHost?.savedLabel ?? "已保存到本机；GitHub 备份需要单独 Push",
+    toolbarPreference: { expanded: moreToolsPreference, setExpanded: setMoreTools },
+  };
   const sourceOpenTarget = useDocumentOpenStore(state => state.target?.noteId === props.noteId ? state.target : null);
   const navigationTarget = useNavigationStore(state => state.target?.noteId === props.noteId ? state.target : null);
   const mobile = useMobileViewport();
@@ -461,7 +468,7 @@ export function MarkdownDocumentView({ props, render }: { props: NoteEditorProps
     "document.source": { run: () => changeView(), checked: source !== null, enabled: supported && hasPreview && !busy },
     "document.readonly": { run: () => props.onReadonlyChange?.(!props.readonly), checked: Boolean(props.readonly), enabled: Boolean(props.onReadonlyChange) && !busy },
   }, active);
-  if (!supported) return render({ ...props, ...languageProps, onHostSelection: hostSelection, onHostEditorReady: hostRenderedReady });
+  if (!supported) return render({ ...props, ...languageProps, workspaceHost, onHostSelection: hostSelection, onHostEditorReady: hostRenderedReady });
   const toggle = <>{hasPreview && <button type="button" className="markdown-view-toggle" disabled={busy}
     title={shortcutTitle("document.source", source === null ? "切换到源码" : "切换到渲染视图")}
     aria-label={source === null ? "源码" : "渲染"}
@@ -479,10 +486,11 @@ export function MarkdownDocumentView({ props, render }: { props: NoteEditorProps
       <Suspense fallback={<div role="status">正在加载预览…</div>}>
         <SourceDocumentPreview language={documentLanguage} source={sourceSession.current?.current.source ?? readDocumentSource(props.content)} fontSize={props.editorFontSize} />
       </Suspense>
-      <EditorStatusBar enabled={props.showStatusBar} focusMode={props.focusMode} saveStatus={props.saveStatus} onCreateDocument={props.onCreateDocument} sourceIndentControls={<span className="source-indentation-controls"><SourceTabWidthSelect /></span>} documentLanguage={documentLanguage} documentLanguageValue={languageSelectionValue} documentLanguageOptions={languageOptions} onDocumentLanguageChange={languageProps.onDocumentLanguageChange} />
+      <EditorStatusBar enabled={props.showStatusBar} focusMode={props.focusMode} saveStatus={props.saveStatus} navigation={workspaceHost.navigationControls} savedLabel={workspaceHost.savedLabel} onCreateDocument={props.onCreateDocument} sourceIndentControls={<span className="source-indentation-controls"><SourceTabWidthSelect /></span>} documentLanguage={documentLanguage} documentLanguageValue={languageSelectionValue} documentLanguageOptions={languageOptions} onDocumentLanguageChange={languageProps.onDocumentLanguageChange} />
     </> : source === null ? render({
       ...props,
       ...languageProps,
+      workspaceHost,
       documentViewToggle: toggle,
       onHostSelection: hostSelection,
       onHostEditorReady: hostRenderedReady,
@@ -536,7 +544,7 @@ export function MarkdownDocumentView({ props, render }: { props: NoteEditorProps
         {(!props.readonly || source !== null) && <MoreToolsButton className="markdown-view-toggle" title={shortcutTitle("view.tools", "更多工具")} expanded={moreTools} onToggle={() => setMoreTools(!moreTools)} />}
         {!mobile && hasPreview && <DocumentPreviewControls state={previewState} />}
         {controls}
-        {!(statusBar.navigationInStatus) && <NavigationButtons />}
+        {!statusBar.navigationInStatus && workspaceHost.navigationControls}
         {mobile && props.onFocusModeChange && <button type="button" className="focus-btn document-focus-toggle" aria-label={props.focusMode ? "退出专注模式" : "专注模式"}
           onClick={() => props.onFocusModeChange?.(!props.focusMode)}><ToolbarIcon name={props.focusMode ? "compress" : "expand"} /></button>}
       </DocumentTitleBar>
@@ -546,6 +554,7 @@ export function MarkdownDocumentView({ props, render }: { props: NoteEditorProps
         documentLanguage, documentLanguageValue: languageSelectionValue, documentLanguageOptions: languageOptions,
         onDocumentLanguageChange: languageProps.onDocumentLanguageChange, onCreateDocument: props.onCreateDocument,
         focusMode: props.focusMode, showStatusBar: props.showStatusBar, saveStatus: props.saveStatus,
+        navigation: workspaceHost.navigationControls, savedLabel: workspaceHost.savedLabel,
         value: source, readonly: Boolean(props.readonly), editingDisabled: busy,
         canOpenLink: href => href.startsWith("#") || Boolean(linkedDocuments?.canOpen(href)),
         onOpenLink: href => {

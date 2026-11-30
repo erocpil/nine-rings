@@ -3,12 +3,18 @@ import { RenderedLinkMenu } from "./RenderedLinkMenu";
 import { MarkdownDocumentView } from "./MarkdownDocumentView";
 import { RenderedDocumentWorkspace, type NoteEditorProps } from "./RenderedDocumentWorkspace";
 import { DocumentReferenceSearchContext } from "./DocumentReferenceSearchContext";
+import { DocumentImageWriterContext } from "./DocumentResourceContext";
 import { api } from "../lib/api";
+import { storeImage } from "../lib/storage/db-images";
 export type { NoteEditorProps, RenderedWorkspaceHost } from "./RenderedDocumentWorkspace";
 export { RenderedDocumentWorkspace } from "./RenderedDocumentWorkspace";
 const searchDocuments = () => api.docs.search({});
 
 /** Database-only composition. File hosts import the rendered workspace directly. */
 export function NoteEditor(props: NoteEditorProps) {
-  return <DocumentReferenceSearchContext.Provider value={searchDocuments}><ProtectedNoteEditor props={props} render={next => <RenderedLinkMenu key={next.noteId} noteId={next.noteId} onOpenLinkedNote={next.onOpenLinkedNote}><MarkdownDocumentView props={next} render={current => <RenderedDocumentWorkspace {...current} />} /></RenderedLinkMenu>} /></DocumentReferenceSearchContext.Provider>;
+  return <DocumentImageWriterContext.Provider value={storeImage}>
+    <DocumentReferenceSearchContext.Provider value={searchDocuments}>
+      <ProtectedNoteEditor props={props} render={next => <RenderedLinkMenu key={next.noteId} noteId={next.noteId} onOpenLinkedNote={next.onOpenLinkedNote}><MarkdownDocumentView props={next} render={current => <RenderedDocumentWorkspace {...current} />} /></RenderedLinkMenu>} />
+    </DocumentReferenceSearchContext.Provider>
+  </DocumentImageWriterContext.Provider>;
 }

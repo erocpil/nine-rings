@@ -24,7 +24,6 @@ import { DocumentPanelTitle, OutlinePanelTitle } from "./OutlinePanelTitle";
 import { useDesktopDocumentPanels } from "../hooks/useDesktopDocumentPanels";
 import { listFollowupBlocks } from "../lib/list-followup-blocks";
 import { DesktopDocumentPanels, desktopPanelClass, desktopPanelStyle } from "./DesktopDocumentPanels";
-import { NavigationButtons } from "./NavigationButtons";
 import { useNavigationStore } from "../stores/useNavigationStore";
 import { EditorFoldIcon } from "./EditorFoldIcon";
 import React, {
@@ -1060,7 +1059,7 @@ export function ReadonlyVirtualNote(
         <FocusModeIcon name="bookmark" />
         {annotationTotal > 0 && <span className="focus-bookmark-count" aria-hidden="true">{annotationTotal > 99 ? "99+" : annotationTotal}</span>}
       </button>
-      {!statusBar.navigationInStatus && <NavigationButtons />}
+      {!statusBar.navigationInStatus && props.workspaceHost?.navigationControls}
       {mobileDrawerViewport && <button
         type="button"
         className="document-focus-toggle"
@@ -1596,7 +1595,7 @@ export function ReadonlyVirtualNote(
           onDelete={() => { void removeAnnotation(annotation.id); }} />;
       })()}
       {documentHover.preview}
-      <EditorStatusBar sourceViewControls={<RenderedGutterSettings visible={props.showLineNumbers} onConfigChange={props.onEditorConfigChange} />} onCreateDocument={props.onCreateDocument} createDocumentLabel={props.createDocumentLabel} enabled={props.showStatusBar} focusMode={props.focusMode} saveStatus={props.saveStatus ?? "clean"} blockPosition={(statusBar.display ? statusBar.items.includes("block") : props.showStatusBlockNumber) ? { current: Math.min(Math.max(1, currentNumber), doc.childCount), total: doc.childCount } : undefined} />
+      <EditorStatusBar navigation={props.workspaceHost?.navigationControls} savedLabel={props.workspaceHost?.savedLabel} sourceViewControls={<RenderedGutterSettings visible={props.showLineNumbers} onConfigChange={props.onEditorConfigChange} />} onCreateDocument={props.onCreateDocument} createDocumentLabel={props.createDocumentLabel} enabled={props.showStatusBar} focusMode={props.focusMode} saveStatus={props.saveStatus ?? "clean"} blockPosition={(statusBar.display ? statusBar.items.includes("block") : props.showStatusBlockNumber) ? { current: Math.min(Math.max(1, currentNumber), doc.childCount), total: doc.childCount } : undefined} />
 
     </div></DocumentOutlineContext.Provider>
   );

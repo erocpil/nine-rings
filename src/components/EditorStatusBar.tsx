@@ -13,7 +13,6 @@ import {
   statusDisplayStyle,
   type StatusItem,
 } from "../lib/plugin-system/status-display";
-import { NavigationButtons } from "./NavigationButtons";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { DOCUMENT_LANGUAGE_OPTIONS } from "../lib/document-language";
 import { useStatusBarIdleGlow } from "../hooks/useStatusBarIdleGlow";
@@ -44,7 +43,7 @@ export function EditorStatusBar({
   onCreateDocument,
   createDocumentLabel,
   sourceModeControl,
-  navigation = <NavigationButtons />,
+  navigation,
 }: {
   enabled: boolean;
   focusMode?: boolean;
@@ -173,7 +172,7 @@ export function EditorStatusBar({
         ? "保存中"
         : saveStatus === "error"
           ? "保存失败"
-          : (savedLabel ?? "已保存到本机；GitHub 备份需要单独 Push");
+          : (savedLabel ?? "已保存");
   const content: Record<StatusItem, ReactNode> = {
     navigation,
     save:
