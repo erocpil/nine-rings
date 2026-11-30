@@ -2,6 +2,8 @@
 
 更新：2026-11-24
 
+File Workbench 与 Editor 的现有功能审查、Git 可视化设计及验收顺序见[设计审查及 Git 集成方案](file-workbench-editor-design-and-git.md)。
+
 ## 同类产品对照与功能优先级
 
 Workbench 已有模板式批量重命名和逐项预览、可配置快捷键、多目录区、固定标签、递归目录比较、正文搜索和独立 Markdown 编辑器。排序优先考虑现有工作流的收益和复用程度。难度是基于当前实现的相对估算，主要取决于文件写入、跨平台行为和异常恢复。现有入口见[批量重命名](../../src/components/FileBrowserOperationDialog.tsx)和[目录比较](../../src/components/FileBrowserComparison.tsx)。
