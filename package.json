@@ -31,6 +31,7 @@
     "test:smoke:workspace": "playwright test e2e/readers/epub-reader.spec.ts e2e/readers/pdf-reader.spec.ts e2e/workspace/session-restore.spec.ts e2e/workspace/settings-navigation.spec.ts --grep \"本地 EPUB 可导入|本地 PDF 从阅读资料库导入|安装版重启后优先定位|新代码块遵循默认软换行\" --workers=1",
     "test:pwa": "npm run build && npx playwright test --config playwright.pwa.config.ts",
     "test:e2e:ui": "npx playwright test --ui",
+    "test:editor-host": "vite build --config vite.editor-host.config.ts && playwright test --config playwright.editor-host.config.ts --browser=all --workers=1",
     "test:editor:regression": "playwright test e2e/workspace/document-history.spec.ts e2e/editor/font-reading-position.spec.ts e2e/editor/mobile-caret-scroll.spec.ts e2e/editor/deferred-heading-input.spec.ts --workers=1 && playwright test e2e/editor/clipboard-paste.spec.ts e2e/editor/structured-block-exit.spec.ts --grep \"富文本粘贴|异步读取剪贴板|原始纯文本|复制有序列表|引用段落之间|撤销退出|第三次 Enter\" --workers=1 && playwright test e2e/workspace/document-history.spec.ts e2e/editor/font-reading-position.spec.ts e2e/editor/mobile-caret-scroll.spec.ts e2e/editor/deferred-heading-input.spec.ts --browser=webkit --workers=1 && playwright test e2e/editor/structured-block-exit.spec.ts --grep \"撤销退出|第三次 Enter\" --browser=webkit --workers=1",
     "test:plugin-schema": "node schema/plugin/test/validate.mjs && node scripts/generate-plugin-validator.mjs --check",
     "test:e2e:ci": "node scripts/run-e2e-ci.mjs",
