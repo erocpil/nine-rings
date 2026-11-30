@@ -759,12 +759,28 @@ test("桌面目录复制、重命名和移动走确认队列，运行中不退�
   const left = browser.getByRole("region", { name: "左侧目录", exact: true }), rightFirst = browser.getByRole("region", { name: "右侧目录", exact: true });
   // Rename is local to one pane and must work before the other pane is chosen.
   const menu = page.getByRole("menu", { name: "文件菜单", exact: true });
-  await left.getByRole("option", { name: /^folder/ }).click({ button: "right" });
-  await menu.getByRole("menuitem", { name: "重命名", exact: true }).click();
-  await page.getByRole("dialog", { name: "重命名", exact: true }).getByRole("textbox", { name: "名称", exact: true }).fill("package");
-  await page.getByRole("dialog", { name: "重命名", exact: true }).getByRole("button", { name: "确认", exact: true }).click();
+  const folderName = left.getByText("folder", { exact: true });
+  await folderName.click();
+  await page.waitForTimeout(650); // Cross the double-click interval to exercise a second single click.
+  await folderName.click();
+  const rename = browser.getByRole("textbox", { name: "重命名", exact: true });
+  await expect(rename).toBeFocused();
+  await rename.fill("invalid:name");
+  await rename.press("Enter");
+  await expect(left.getByRole("alert")).toContainText("请输入有效的文件或目录名称");
+  expect(await page.evaluate(() => (window as any).__workbenchOps.calls.length)).toBe(0);
+  await rename.fill("target");
+  await rename.press("Enter");
+  await expect(left.getByRole("alert")).toContainText("同名项目已存在");
+  await expect(rename).toHaveValue("target");
+  await rename.fill("package");
+  await rename.press("Enter");
   await expect.poll(() => page.evaluate(() => Boolean((window as any).__workbenchOps.tree["package/a.c"]))).toBe(true);
-  await page.getByRole("button", { name: "收起操作队列", exact: true }).click();
+  await expect(rename).toHaveCount(0);
+  await left.getByRole("option", { name: /^package/ }).click();
+  await left.getByRole("listbox", { name: "文件列表" }).press("F2");
+  await expect(rename).toHaveValue("package");
+  await rename.press("Escape");
   await page.getByRole("button", { name: "更新 Markdown 引用", exact: true }).click();
   const links = page.getByRole("dialog", { name: "预览 Markdown 引用更新", exact: true });
   await expect(links).toContainText("发现 2 份文档可更新");
@@ -793,7 +809,7 @@ test("桌面目录复制、重命名和移动走确认队列，运行中不退�
   await expect(menu.getByRole("menuitem", { name: "快速预览", exact: true })).toHaveCount(0);
   await menu.getByRole("menuitem", { name: "复制到另一栏", exact: true }).click();
   await page.getByRole("dialog", { name: "复制到另一栏", exact: true }).getByRole("button", { name: "确认", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => (window as any).__workbenchOps.calls.length)).toBe(2);
+  await expect.poll(() => page.evaluate(() => (window as any).__workbenchOps.calls.length)).toBe(3);
   await page.evaluate(() => (window as any).__workbenchOpsClose());
   expect(await page.evaluate(() => (window as any).__workbenchOps.confirmed)).toBe(0);
   const queue = page.getByRole("dialog", { name: "文件操作队列", exact: true });
@@ -816,11 +832,9 @@ test("桌面目录复制、重命名和移动走确认队列，运行中不退�
   await left.getByRole("button", { name: "上级目录", exact: true }).click();
   await left.getByRole("option", { name: /^package/ }).click({ button: "right" });
   await menu.getByRole("menuitem", { name: "重命名", exact: true }).click();
-  const rename = page.getByRole("dialog", { name: "重命名", exact: true });
-  await rename.getByRole("textbox", { name: "名称", exact: true }).fill("renamed");
-  await rename.getByRole("button", { name: "确认", exact: true }).click();
+  await rename.fill("renamed");
+  await rename.press("Enter");
   await expect.poll(() => page.evaluate(() => Boolean((window as any).__workbenchOps.tree["renamed/a.c"]))).toBe(true);
-  await page.getByRole("button", { name: "收起操作队列", exact: true }).click();
   await left.getByRole("option", { name: /^renamed/ }).click({ button: "right" });
   await menu.getByRole("menuitem", { name: "移动到另一栏", exact: true }).click();
   await page.getByRole("dialog", { name: "移动到另一栏", exact: true }).getByRole("button", { name: "确认", exact: true }).click();
@@ -837,10 +851,11 @@ test("桌面目录复制、重命名和移动走确认队列，运行中不退�
   await right.getByRole("button", { name: "上级目录", exact: true }).click();
   await right.getByRole("option", { name: /^renamed/ }).click({ button: "right" });
   await menu.getByRole("menuitem", { name: "重命名", exact: true }).click();
-  await rename.getByRole("textbox", { name: "名称", exact: true }).fill("protected");
-  await rename.getByRole("button", { name: "确认", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "文件操作队列", exact: true })).toContainText("关联恢复草稿");
-  expect(await page.evaluate(() => (window as any).__workbenchOps.calls.length)).toBe(4);
+  await rename.fill("protected");
+  await rename.press("Enter");
+  await expect(right.getByRole("alert")).toContainText("关联恢复草稿");
+  await expect(rename).toHaveValue("protected");
+  expect(await page.evaluate(() => (window as any).__workbenchOps.calls.length)).toBe(5);
 });
 
 test("工作台全选只作用于焦点所在的文件栏或文本框", async ({ page }) => {
@@ -8755,8 +8770,12 @@ test("Editor 文件树可对关闭文件改名和跨授权目录移动，并保�
   await confirmName("新建文件", "new.txt");
   await tree.getByRole("button", { name: "fresh", exact: true }).click();
   await expect(tree.getByRole("button", { name: "new.txt", exact: true })).toBeVisible();
-  await action("move.txt", "重命名");
-  await confirmName("重命名", "renamed.txt");
+  const rename = tree.getByRole("textbox", { name: "重命名", exact: true });
+  await tree.getByRole("button", { name: "move.txt", exact: true }).press("F2");
+  await expect(rename).toBeFocused();
+  expect(await rename.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 4]);
+  await rename.fill("renamed.txt");
+  await rename.press("Enter");
   await action("renamed.txt", "移动到…");
   const destination = page.getByRole("dialog", { name: "移动到目录" });
   await expect(destination.getByRole("button", { name: "移动到此目录" })).toBeDisabled();
@@ -8779,7 +8798,8 @@ test("Editor 文件树可对关闭文件改名和跨授权目录移动，并保�
   await expect(tree.getByRole("button", { name: "new.txt", exact: true })).toHaveCount(0);
 
   await action("obsolete", "重命名");
-  await confirmName("重命名", "old-folder");
+  await rename.fill("old-folder");
+  await rename.press("Enter");
   await action("old-folder", "删除本目录及所有子文件");
   await trash.getByRole("button", { name: "取消", exact: true }).click();
   await expect(tree.getByRole("button", { name: "old-folder", exact: true })).toBeVisible();
@@ -8794,6 +8814,55 @@ test("Editor 文件树可对关闭文件改名和跨授权目录移动，并保�
   await expect(queue.getByRole("article").last()).toContainText("PATH_IN_USE");
   expect(await page.evaluate(() => (window as any).__editorFixture.sources["docs/active.txt"])).toBe("active");
   await expect(page.getByRole("tab", { name: "docs/active.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+});
+
+test("Editor 慢速二次点击文件名可原地改名并保留打开的标签", async ({ page }) => {
+  await setupIndependentEditor(page, { "docs/active.txt": "original", "docs/child/other.txt": "other" }, "docs/active.txt", {}, false, 50);
+  await displayWorkbenchPalette(page, "yugen");
+  await page.evaluate(() => {
+    const fixtureWindow = window as any;
+    const bridge = fixtureWindow.__TAURI_INTERNALS__;
+    const invoke = bridge.invoke.bind(bridge);
+    let finish: ((args: any) => void) | undefined;
+    bridge.invoke = async (command: string, args: any) => {
+      if (command === "workbench_move_open_file") {
+        if (!args.inlineRename || args.parent !== "docs") throw new Error("同目录原地改名入口未启用");
+        const target = `docs/${args.name}`;
+        return new Promise((resolve, reject) => {
+          finish = reply => {
+            finish = undefined;
+            if (reply.reason || !reply.revision) reject(new Error(`MOVE_RELOCATION_NOT_WRITTEN: ${reply.reason}`));
+            else resolve(target);
+          };
+          fixtureWindow.__editorRequestRelocation(target);
+        });
+      }
+      const result = await invoke(command, args);
+      if (command === "workbench_editor_relocation_reply") finish?.(args);
+      return result;
+    };
+  });
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const name = tree.getByText("active.txt", { exact: true });
+  await name.click();
+  await page.waitForTimeout(650);
+  await name.click();
+  const input = tree.getByRole("textbox", { name: "重命名", exact: true });
+  await expect(input).toBeFocused();
+  await input.fill("renamed.txt");
+  await input.press("Enter");
+  await expect(page.getByRole("tab", { name: "renamed.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(tree.getByRole("button", { name: "renamed.txt", exact: true })).toBeVisible();
+  await expect(page.locator(".cm-content:visible")).toHaveText("original");
+  await tree.getByRole("button", { name: "浏览此目录", exact: true }).click();
+  await expect(tree.getByRole("list", { name: "此目录内容" })).toBeVisible();
+  const child = tree.getByRole("button", { name: "child", exact: true });
+  await child.press("F2");
+  await expect(input).toHaveValue("child");
+  await input.press("Escape");
+  await child.click();
+  await expect(tree.getByRole("button", { name: "other.txt", exact: true })).toBeVisible();
 });
 
 test("Editor 从文件树新建文件后可以打开新标签", async ({ page }) => {

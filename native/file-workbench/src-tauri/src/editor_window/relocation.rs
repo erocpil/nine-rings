@@ -21,8 +21,16 @@ pub async fn workbench_move_open_file(
     node: String,
     parent: String,
     name: String,
+    inline_rename: Option<bool>,
 ) -> Result<String, String> {
-    crate::main_window(&window)?;
+    if inline_rename == Some(true) && window.label() != "main" {
+        editor(&window)?;
+        if node.rsplit_once('/').map_or("", |(parent, _)| parent) != parent {
+            return Err("MOVE_RELOCATION_NOT_WRITTEN: 编辑器只支持在原目录内重命名".into());
+        }
+    } else {
+        crate::main_window(&window)?;
+    }
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         relocate_open_file(&app, &root_id, &node, &parent, &name)

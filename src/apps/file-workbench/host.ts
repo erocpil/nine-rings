@@ -43,11 +43,12 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
       assertReplacementTarget(paths);
       return invoke<{ backupPath: string }>("workbench_replace_file", { paths, expected });
     } : undefined,
-    relocateOpen: isTauriRuntime() ? (rootId, node, parent, name, signal) => {
-      if (!allowOpenFileRelocation()) throw new Error("PATH_IN_USE: 请先保存并关闭相关编辑标签，再执行文件树操作。");
+    relocateOpen: isTauriRuntime() ? (rootId, node, parent, name, signal, inlineRename) => {
+      if (!allowOpenFileRelocation() && !inlineRename) throw new Error("PATH_IN_USE: 请先保存并关闭相关编辑标签，再执行文件树操作。");
       if (signal.aborted) throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 已停止移动");
+      if (isLocalFileReadOnly(rootId, node)) throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 来源为只读");
       if (isLocalFileReadOnly(rootId, [parent, name].filter(Boolean).join("/"))) throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 目标为只读");
-      return invoke<string>("workbench_move_open_file", { rootId, node, parent, name });
+      return invoke<string>("workbench_move_open_file", { rootId, node, parent, name, inlineRename });
     } : undefined,
   }, notify, resolvePath: async (rootId, node) => canonicalChildPath(await localFileService.displayPath(rootId, ""), node),
   async reconcileMove(rootId, node, targetRootId, targetNode) {

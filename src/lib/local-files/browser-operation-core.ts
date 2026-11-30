@@ -65,7 +65,9 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
                 if (!relocate || nodes.length !== 1 || rootId !== operation.rootId || !/^(?:Error: )?PATH_IN_USE:/.test(String(error))) throw error;
                 if (signal.aborted) throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 已停止移动");
                 try {
-                  const target = await relocate(rootId, node, parent, targetName, signal);
+                  const target = operation.kind === "rename" && operation.inlineRename
+                    ? await relocate(rootId, node, parent, targetName, signal, true)
+                    : await relocate(rootId, node, parent, targetName, signal);
                   movedByEditor = true;
                   return target;
                 }

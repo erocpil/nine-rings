@@ -78,6 +78,12 @@
 .file-browser-actions kbd { color: var(--text-secondary); opacity: .7; font: 10px var(--font-mono, monospace); }
 @container (max-width: 880px) { .file-browser-actions kbd { display: none; } }
 .file-browser-operation-dialog [role='status'] { overflow-wrap: anywhere; font-size: 13px; }
+.file-inline-rename {
+  box-sizing: border-box; flex: 1; min-width: 0; width: 100%; max-height: 100%;
+  margin: 0; padding: 0 4px; border: 1px solid var(--accent); border-radius: 4px;
+  background: var(--surface, var(--bg)); color: var(--text); font: inherit; user-select: text;
+}
+.file-inline-rename[aria-invalid="true"] { border-color: var(--danger); }
 .file-browser-operation-dialog progress { width: 100%; accent-color: var(--accent); }
 .file-browser-operation-dialog .file-browser-operation-fields {
   display: grid;

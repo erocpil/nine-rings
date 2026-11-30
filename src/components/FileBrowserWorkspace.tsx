@@ -148,6 +148,7 @@ function FileBrowserWorkspaceBody({ workspace, active, initialRootId, revealFile
   }), [workspace]);
   const startOperation = (kind: BrowserOperation["kind"], side: 0 | 1 = state.active, selection?: readonly string[]) => {
     if (operationDisabled(kind, side, selection?.length, selection)) return;
+    if (compact && kind === "rename" && !selection) { previewNavigation.current[side]?.rename?.(); return; }
     const source = browserLocation(panes[side]);
     const target = browserLocation(panes[side === 0 ? 1 : 0]);
     if (!source || ((!target || !workspace.canWrite(target.rootId)) && (kind === "copy" || kind === "move"))) return;

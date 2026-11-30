@@ -20,6 +20,8 @@ import { localFileService } from "../../lib/local-files/service";
 import { appendLocalFileNodes, localFileListKey, visibleLocalFileDirectories, type ListedFilePage, type LocalFileListOptions } from "../../lib/local-files/tree";
 import { EditorTreeDirectoryPath } from "./EditorTreeDirectoryPath";
 import { EditorTreeMoveDialog } from "./EditorTreeMoveDialog";
+import { InlineFileRename } from "../../components/InlineFileRename";
+import { useInlineFileRename } from "../../hooks/useInlineFileRename";
 
 export type TreeLocation = { rootId: string; node: string };
 type TreeMenuEntry = { rootId: string; item: FileNode; inlineDirectory?: boolean };
@@ -126,6 +128,11 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
   const mode = directoryMode ? "directory" : "tree";
   const query = queries[mode];
   const filter = filters[mode];
+  const rename = useInlineFileRename(workspace.queue, active && locating ? JSON.stringify([mode, browsedKey, filter, showHidden]) : "", entry => {
+    const key = CSS.escape(directoryKey(entry.rootId, entry.item.id));
+    const row = rows.current?.querySelector<HTMLElement>(`button[data-tree-path="${key}"]`);
+    (row ?? rows.current?.closest<HTMLElement>(".workbench-tree-body"))?.focus({ preventScroll: true });
+  });
   const scopedFilter = Boolean(browsed && filter);
   const [pages, setPages] = !filter ? unfilteredPages : scopedFilter ? filteredDirectoryPages : filteredTreePages;
   const { options, pending, pendingReads } = useMemo(() => {
@@ -507,13 +514,27 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
       setMenu(previous => previous?.target === target ? { ...previous, path } : previous);
     }).catch(() => { if (trigger.isConnected) showMessage("无法读取完整路径"); });
   };
+  const canRenameEntry = ({ rootId, item }: TreeMenuEntry) => Boolean(item.id && !item.link && workspace.canWrite(rootId) && !isLocalFileTreeReadOnly(rootId, item.id));
+  const beginRename = (entry: TreeMenuEntry) => canRenameEntry(entry)
+    && rename.start(entry.rootId, roots.find(root => root.id === entry.rootId)?.name ?? entry.rootId, entry.item);
+  const slowRename = (event: MouseEvent, entry: TreeMenuEntry) =>
+    rename.clickedNameAgain(event, directoryKey(entry.rootId, entry.item.id)) && beginRename(entry);
+  const editingRow = (entry: TreeMenuEntry, icons: React.ReactNode) =>
+    rename.entry?.rootId === entry.rootId && rename.entry.item.id === entry.item.id
+      ? <div className="workbench-tree-row">{icons}<InlineFileRename rename={rename} /></div>
+      : null;
   const rowMenu = (entry: TreeMenuEntry) => ({
+    onPointerDown: rename.pointerDown,
     onContextMenu: (event: MouseEvent<HTMLButtonElement>) => {
       event.preventDefault();
       event.stopPropagation();
       openMenu(event.currentTarget, entry, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
     },
     onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
+      if (event.key === "F2" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        if (beginRename(entry)) { event.preventDefault(); event.stopPropagation(); }
+        return;
+      }
       if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
       event.preventDefault();
       event.stopPropagation();
@@ -524,11 +545,15 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
   const renderDirectory = (rootId: string, node: string, name: string) => {
     const key = directoryKey(rootId, node);
     const isOpen = expanded.has(key);
+    const entry = { rootId, item: { id: node, name, directory: true, size: 0 }, inlineDirectory: true };
+    const icons = <><ToolbarIcon name={isOpen ? "chevronDown" : "chevronRight"} /><FileEntryIcon item={entry.item} /></>;
     return <li key={key}>
-      <button type="button" className="workbench-tree-row" data-tree-path={key} aria-expanded={isOpen} title={node || name} onClick={() => toggle(key)}
-        {...rowMenu({ rootId, item: { id: node, name, directory: true, size: 0 }, inlineDirectory: true })}>
-        <ToolbarIcon name={isOpen ? "chevronDown" : "chevronRight"} /><FileEntryIcon item={{ directory: true }} /><span>{name}</span>
-      </button>
+      {editingRow(entry, icons) ?? <button type="button" className="workbench-tree-row" data-tree-path={key} aria-expanded={isOpen} title={node || name} onClick={event => {
+        if (slowRename(event, entry)) return;
+        rename.cancel(); toggle(key);
+      }} {...rowMenu(entry)}>
+        {icons}<span data-file-rename-name>{name}</span>
+      </button>}
       {isOpen && <ul>{renderEntries(rootId, node)}</ul>}
     </li>;
   };
@@ -541,24 +566,31 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
         <ParentDirectoryButton className="workbench-tree-row" onUp={() => browseDirectory(rootId, node.slice(0, Math.max(0, node.lastIndexOf("/"))))} />
       </li>}
       {page?.nodes.map(child => {
+        const entry = { rootId, item: child };
+        const path = directoryKey(rootId, child.id);
+        const icon = <FileEntryIcon item={child} />;
         if (child.directory && !child.link) {
           if (!scoped) return renderDirectory(rootId, child.id, child.name);
           return <li key={child.id}>
-            <button type="button" className="workbench-tree-row" title={child.id} onClick={() => browseDirectory(rootId, child.id)}
-              {...rowMenu({ rootId, item: child })}>
-              <FileEntryIcon item={child} /><span>{child.name}</span>
-            </button>
+            {editingRow(entry, icon) ?? <button type="button" className="workbench-tree-row" data-tree-path={path} title={child.id} onClick={() => browseDirectory(rootId, child.id)}
+              {...rowMenu(entry)}>
+              {icon}<span>{child.name}</span>
+            </button>}
           </li>;
         }
         return <li key={child.id}>
-          <button type="button" className="workbench-tree-row workbench-tree-file" data-tree-path={directoryKey(rootId, child.id)}
+          {editingRow(entry, icon) ?? <button type="button" className="workbench-tree-row workbench-tree-file" data-tree-path={path}
             aria-current={selection?.rootId === rootId && selection.node === child.id ? "true" : undefined}
             title={child.link ? `${child.id} · ${localFileLinkLabel[child.link]}` : child.id}
             aria-disabled={child.link && child.link !== "file" ? true : undefined}
-            onClick={event => void open(rootId, child, event.button === 0 && event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey)}
-            {...rowMenu({ rootId, item: child })}>
-            <FileEntryIcon item={child} /><span>{child.name}</span>
-          </button>
+            onClick={event => {
+              if (slowRename(event, entry)) return;
+              rename.cancel();
+              void open(rootId, child, event.button === 0 && event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey);
+            }}
+            {...rowMenu(entry)}>
+            {icon}<span data-file-rename-name>{child.name}</span>
+          </button>}
         </li>;
       })}
       {failure && <li role="status">{failure}</li>}
@@ -649,6 +681,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
       {roots.map(root => renderDirectory(root.id, "", root.name))}
     </ul>}
     {message && <p role="status" className="workbench-tree-note">{message}</p>}
+    {rename.entry?.error && <p id={rename.errorId} role="alert" className="workbench-tree-note">{rename.entry.error}</p>}
     {operation && (operation.kind === "move"
       ? <EditorTreeMoveDialog operation={operation} roots={roots} workspace={workspace} onConfirm={confirmOperation} onClose={() => setOperation(undefined)} />
       : <FileBrowserOperationDialog operation={operation} workspace={workspace} allowOpenAfterCreate onConfirm={confirmOperation} onClose={() => setOperation(undefined)} requireClosed />)}
@@ -668,7 +701,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
       ]),
       { label: "复制完整路径", disabled: !menu.path, run: () => { if (menu.path) copy(menu.path, "完整路径"); } },
       ...(entry.item.id ? [
-        { label: "重命名", separator: true, disabled: !canRelocate, run: () => startOperation("rename", entry) },
+        { label: "重命名", separator: true, disabled: !canRenameEntry(entry), run: () => beginRename(entry) },
         ...(!entry.item.directory ? [{ label: "移动到…", disabled: !canRelocate || !workspace.canTransfer(), run: () => startOperation("move", entry) }] : []),
         { label: entry.item.directory ? "删除本目录及所有子文件" : "删除", danger: true, disabled: !canRelocate || !workspace.canTrash(), run: () => startOperation("trash", entry) },
       ] : []),

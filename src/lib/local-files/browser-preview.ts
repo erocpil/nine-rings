@@ -75,6 +75,7 @@ export function browserSelectionSummary(nodes: readonly FileNode[], selected: re
   return { bytes, files, directories, unknown };
 }
 export interface BrowserPreviewNavigation {
+  rename?(): void;
   step: (direction: -1 | 1) => boolean;
   hasLink(selection: readonly string[]): boolean;
 }

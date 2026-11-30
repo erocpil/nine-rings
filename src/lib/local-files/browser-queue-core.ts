@@ -122,17 +122,22 @@ export class BrowserOperationQueueCore {
         try {
           const result = await this.host.execute(job.operation, job.name, controller.signal,
             progress => this.update(job.id, { progress }),
-            (conflict, conflictPaths) => new Promise(resolve => {
-              if (controller.signal.aborted || this.disposed) { resolve({ action: "stop" }); return; }
-              this.current!.decide = resolve; this.update(job.id, { status: "waiting", conflict, conflictPaths });
-            }),
+            (conflict, conflictPaths) => {
+              if (job.operation.kind === "rename" && job.operation.inlineRename) return Promise.resolve({ action: "skip" });
+              return new Promise(resolve => {
+                if (controller.signal.aborted || this.disposed) { resolve({ action: "stop" }); return; }
+                this.current!.decide = resolve; this.update(job.id, { status: "waiting", conflict, conflictPaths });
+              });
+            },
             item => {
               const current = this.jobs.find(value => value.id === job.id);
               if (current) this.update(job.id, { items: Object.freeze(current.items.map(value => value.node === item.node ? Object.freeze(item) : value)) });
             });
           this.update(job.id, { progress: result, status: result.cancelled ? "stopped" : "completed", endedAt: Date.now(), conflict: undefined, conflictPaths: undefined });
         } catch (error) {
-          if (!controller.signal.aborted || this.jobs.find(value => value.id === job.id)?.items.some(item => item.status === "uncertain")) this.paused = true;
+          const items = this.jobs.find(value => value.id === job.id)?.items;
+          const rejectedBeforeWrite = job.operation.kind === "rename" && job.operation.inlineRename && items?.every(item => item.status === "failed");
+          if ((!controller.signal.aborted && !rejectedBeforeWrite) || items?.some(item => item.status === "uncertain")) this.paused = true;
           this.update(job.id, { status: controller.signal.aborted ? "stopped" : "failed", error: String(error), endedAt: Date.now(), conflict: undefined, conflictPaths: undefined });
         } finally { this.current = null; }
       }
