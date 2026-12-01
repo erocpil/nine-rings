@@ -1664,6 +1664,7 @@ html[data-interface-style] .editor-menu .toolbar-split-button > .menu-btn:is(:ho
 }
 .editor-status-item { display: inline-flex; align-items: center; flex: 0 0 auto; white-space: nowrap; gap: inherit; }
 .editor-status-actions-start { margin-inline-start: auto; }
+.editor-status-host-actions { display: inline-flex; min-width: 0; max-width: min(30%, 180px); }
 .editor-status-bar [data-status-item="navigation"] {
   transform: translateX(0);
   transition: transform 180ms ease-out;

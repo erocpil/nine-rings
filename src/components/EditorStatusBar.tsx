@@ -33,6 +33,7 @@ export function EditorStatusBar({
   words,
   children,
   statusAlert,
+  statusActions,
   sourceIndentControls,
   sourceViewControls,
   fallbackVisible = false,
@@ -60,6 +61,7 @@ export function EditorStatusBar({
   words?: number;
   children?: ReactNode;
   statusAlert?: ReactNode;
+  statusActions?: ReactNode;
   sourceIndentControls?: ReactNode;
   sourceViewControls?: ReactNode;
   fallbackVisible?: boolean;
@@ -164,7 +166,7 @@ export function EditorStatusBar({
     window.addEventListener("wheel", wheel, { capture: true, passive: false });
     return () => window.removeEventListener("wheel", wheel, true);
   }, []);
-  if (!state.visible && !fallbackVisible && !statusAlert) return null;
+  if (!state.visible && !fallbackVisible && !statusAlert && !statusActions) return null;
   const saveLabel =
     saveStatus === "dirty"
       ? "待保存"
@@ -260,6 +262,7 @@ export function EditorStatusBar({
         !items.includes("save") &&
         content.save}
       {items.map((item) => {
+        if (statusActions && item === "block") return null;
         if (
           !state.display &&
           ["position", "characters", "words"].includes(item)
@@ -288,13 +291,17 @@ export function EditorStatusBar({
           </span>
         );
       })}
+      {statusActions && <>
+        <span className={`editor-status-host-actions${firstAction ? "" : " editor-status-actions-start"}`}>{statusActions}</span>
+        {items.includes("block") && <span className="editor-status-item" data-status-item="block">{content.block}</span>}
+      </>}
       {state.visible &&
         (sourceViewControls ||
           sourceIndentControls ||
           documentLanguage !== undefined ||
           onCreateDocument) && (
           <span
-            className={`editor-status-item editor-status-source-controls${firstAction ? "" : " editor-status-actions-start"}`}
+            className={`editor-status-item editor-status-source-controls${firstAction || statusActions ? "" : " editor-status-actions-start"}`}
           >
             {sourceViewControls}
             {sourceIndentControls}

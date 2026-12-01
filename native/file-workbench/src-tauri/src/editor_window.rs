@@ -463,7 +463,7 @@ pub async fn workbench_editor_open_tree_file(
     root_id: String,
     node: String,
     replace: Option<TreeTabReplacement>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     if replace.is_some() {
         editor(&window)?;
         local_files::local_files_read(
@@ -487,7 +487,6 @@ pub async fn workbench_editor_open_tree_file(
             true,
             EditorOpenOrigin::Tree(&label, replace.as_ref()),
         )
-        .map(|_| ())
     })
     .await
     .map_err(|error| error.to_string())?

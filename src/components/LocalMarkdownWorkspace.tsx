@@ -95,6 +95,7 @@ export function LocalMarkdownWorkspace({
   titleActions,
   afterTitle,
   statusAlert,
+  statusActions,
   viewToggle,
   navigationControls,
   toolbarPreference,
@@ -156,6 +157,7 @@ export function LocalMarkdownWorkspace({
   titleActions: ReactNode;
   afterTitle?: ReactNode;
   statusAlert?: ReactNode;
+  statusActions?: ReactNode;
   viewToggle: ReactNode;
   navigationControls?: ReactNode;
   toolbarPreference?: RenderedWorkspaceHost["toolbarPreference"];
@@ -414,6 +416,7 @@ export function LocalMarkdownWorkspace({
               titleActions,
               afterTitle: <>{afterTitle}{formatNotice && <p role="status" className="local-files-message">{formatNotice}</p>}</>,
               statusAlert,
+              statusActions,
               separateTitle,
               bodyClassName: "markdown-reading-view",
               bodyLabel: "Markdown 渲染",

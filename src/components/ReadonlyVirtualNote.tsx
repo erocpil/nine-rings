@@ -1649,7 +1649,7 @@ export function ReadonlyVirtualNote(
           onDelete={() => { void removeAnnotation(annotation.id); }} />;
       })()}
       {documentHover.preview}
-      <EditorStatusBar statusAlert={workspaceHost?.statusAlert} navigation={props.workspaceHost?.navigationControls} savedLabel={props.workspaceHost?.savedLabel} sourceViewControls={<RenderedGutterSettings visible={props.showLineNumbers} onConfigChange={props.onEditorConfigChange} />} onCreateDocument={props.onCreateDocument} createDocumentLabel={props.createDocumentLabel} enabled={props.showStatusBar} focusMode={props.focusMode} saveStatus={props.saveStatus ?? "clean"} blockPosition={(statusBar.display ? statusBar.items.includes("block") : props.showStatusBlockNumber) ? { current: Math.min(Math.max(1, currentNumber), doc.childCount), total: doc.childCount } : undefined} />
+      <EditorStatusBar statusAlert={workspaceHost?.statusAlert} statusActions={workspaceHost?.statusActions} navigation={props.workspaceHost?.navigationControls} savedLabel={props.workspaceHost?.savedLabel} sourceViewControls={<RenderedGutterSettings visible={props.showLineNumbers} onConfigChange={props.onEditorConfigChange} />} onCreateDocument={props.onCreateDocument} createDocumentLabel={props.createDocumentLabel} enabled={props.showStatusBar} focusMode={props.focusMode} saveStatus={props.saveStatus ?? "clean"} blockPosition={(statusBar.display ? statusBar.items.includes("block") : props.showStatusBlockNumber) ? { current: Math.min(Math.max(1, currentNumber), doc.childCount), total: doc.childCount } : undefined} />
 
     </div></DocumentOutlineContext.Provider>
   );

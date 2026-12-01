@@ -16,7 +16,7 @@ export interface WorkbenchEditorPort {
   select(id: string): Promise<void>;
   reorder(id: string, anchor: string, after: boolean): Promise<void>;
   followLink?(sourceId: string, rootId: string, node: string): Promise<string>;
-  openTreeFile?(rootId: string, node: string, replace?: { id: string; discardUntitled: boolean }): Promise<void>;
+  openTreeFile?(rootId: string, node: string, replace?: { id: string; discardUntitled: boolean }): Promise<string>;
   remove(id: string, discardUntitled?: boolean): Promise<void>;
   confirm(token: number, id: string): Promise<void>;
   finish(token: number, cancelled: boolean, discardUntitled?: string[]): Promise<void>;

@@ -315,6 +315,7 @@ export function MarkdownSourceEditor({
   toolbarTarget,
   statusTarget,
   statusAlert,
+  statusActions,
   showStatusBar = true,
   focusMode = false,
   saveStatus,
@@ -347,6 +348,7 @@ export function MarkdownSourceEditor({
   toolbarTarget?: HTMLElement | null;
   statusTarget?: HTMLElement | null;
   statusAlert?: ReactNode;
+  statusActions?: ReactNode;
   showStatusBar?: boolean;
   focusMode?: boolean;
   saveStatus?: "clean" | "dirty" | "saving" | "saved" | "error";
@@ -1777,6 +1779,7 @@ export function MarkdownSourceEditor({
   const sourceStatus = (
     <EditorStatusBar
       statusAlert={statusAlert}
+      statusActions={statusActions}
       savedLabel={savedLabel}
       navigation={navigation}
       sourceViewControls={gutterControls}

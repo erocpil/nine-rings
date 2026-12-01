@@ -1,13 +1,28 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef } from "react";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { copyToClipboard } from "../../lib/clipboard";
+import { SELECT_FOCUSED_CONTENT_EVENT } from "../../lib/shortcuts";
 
-export function CopyGitText({ text, label }: { text: string; label: string }) {
+export function GitTextButton({ onActivate, ...props }: ComponentPropsWithoutRef<"span"> & { onActivate: () => void }) {
+  // WebKit's native buttons suppress drag selection inside selectable text.
+  return <span {...props} role="button" tabIndex={0} onClick={event => {
+    const selection = event.currentTarget.ownerDocument.getSelection();
+    if (!selection || selection.isCollapsed || !event.currentTarget.contains(selection.anchorNode)) onActivate();
+  }} onKeyDown={event => {
+    if (!["Enter", " "].includes(event.key) || event.repeat) return;
+    event.preventDefault();
+    onActivate();
+  }} />;
+}
+
+export function CopyGitText({ text, label, display }: { text: string; label: string; display?: string }) {
   const [feedback, setFeedback] = useState("");
+  const copy = () => { void copyToClipboard(text, { reportFailure: true }).then(() => setFeedback("Copied"), () => setFeedback("Copy failed")); };
   return <>
-    <button type="button" className="btn-icon" aria-label={label} title={label} onBlur={() => setFeedback("")} onClick={() => {
-      void copyToClipboard(text, { reportFailure: true }).then(() => setFeedback("Copied"), () => setFeedback("Copy failed"));
-    }}><ToolbarIcon name="copy" /></button>
+    {display === undefined
+      ? <button type="button" className="btn-icon" aria-label={label} title={label} onBlur={() => setFeedback("")} onClick={copy}><ToolbarIcon name="copy" /></button>
+      : <GitTextButton className="git-review-commit-id" aria-label={label} title={`${label}: ${text}`}
+        onBlur={() => setFeedback("")} onActivate={copy}><code>{display}</code></GitTextButton>}
     {feedback && <span className="git-review-copy-feedback" role="status">{feedback}</span>}
   </>;
 }
@@ -41,7 +56,22 @@ function patchRows(patch: string) {
 
 export function GitPatch({ patch, text, wrap }: { patch?: string; text?: string; wrap: boolean }) {
   const rows = useMemo(() => patch ? patchRows(patch) : null, [patch]);
-  return <div className="git-review-patch" data-wrap={wrap || undefined} tabIndex={0}
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const area = body.current;
+    if (!area) return;
+    const select = () => {
+      const selection = area.ownerDocument.getSelection();
+      if (!selection) return;
+      const range = area.ownerDocument.createRange();
+      range.selectNodeContents(area);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    };
+    area.addEventListener(SELECT_FOCUSED_CONTENT_EVENT, select);
+    return () => area.removeEventListener(SELECT_FOCUSED_CONTENT_EVENT, select);
+  }, []);
+  return <div ref={body} className="git-review-patch" data-wrap={wrap || undefined} tabIndex={0}
     role="region" aria-label={patch ? "Git Patch" : "Untracked File Contents"}>
     {rows ? <div className="git-review-patch-lines">{rows.map(({ text, kind, before, after }, index) =>
       <div className="git-review-patch-line" key={index} data-patch-kind={kind}>

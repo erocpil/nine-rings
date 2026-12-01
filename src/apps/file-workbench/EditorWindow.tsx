@@ -1,4 +1,5 @@
 import { useEditorGit } from "./git/EditorGit";
+import type { GitLocation } from "../../features/git-review/model";
 import { EditorStatusBar } from "../../components/EditorStatusBar";
 import { useDiskChanges } from "../../hooks/useDiskChange";
 import { DiskChanges } from "../../lib/local-files/disk-changes";
@@ -520,16 +521,17 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     if (activeFile && !activeFile.file.bufferId)
       return host.workspace.externalOpen?.open(activeFile.file.rootId, activeFile.file.node.id, false).catch(report);
   };
+  const openGitFile = useCallback(async (location: GitLocation) => {
+    if (!port.openTreeFile) throw new Error("This editor cannot open files from disk.");
+    try { return await port.openTreeFile(location.rootId, location.node); }
+    catch { throw new Error("Could not open the working copy. Check that the file still exists and is accessible."); }
+  }, [port]);
   const git = useEditorGit({
     settings,
     activeTab: activeFile ? editorSessionKey(activeFile) : undefined,
-    tabs: state.files.map(item => ({ key: editorSessionKey(item), file: item.file.bufferId ? undefined : { rootId: item.file.rootId, node: item.file.node.id } })),
+    tabs: state.files.map(item => ({ id: item.id, key: editorSessionKey(item), file: item.file.bufferId ? undefined : { rootId: item.file.rootId, node: item.file.node.id } })),
     hasUnsavedFile: Boolean(current && dirty[current]),
-    openFile: async location => {
-      if (!port.openTreeFile) throw new Error("This editor cannot open files from disk.");
-      try { await port.openTreeFile(location.rootId, location.node); }
-      catch { throw new Error("Could not open the working copy. Check that the file still exists and is accessible."); }
-    },
+    openFile: openGitFile,
     returnToBrowser: async () => {
       try { await port.showBrowser(); }
       catch { throw new Error("Could not open the File Workbench browser window."); }
@@ -625,7 +627,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       </div>
       {git.panel}
     </div>
-    {reviewingGit && <EditorStatusBar enabled={false} statusAlert={git.button} />}
+    {reviewingGit && <EditorStatusBar enabled={false} statusActions={git.button} />}
     <DocumentDockFileTreeContext.Provider value={fileTreeDock}>{state.files.map(item => {
       let closeRequest = closeRefs.current.get(item.id);
       if (!closeRequest) { closeRequest = { current: null }; closeRefs.current.set(item.id, closeRequest); }

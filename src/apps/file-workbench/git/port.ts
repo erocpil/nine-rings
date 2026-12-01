@@ -4,6 +4,7 @@ export interface GitOpenRequest {
   sequence: number;
   location: GitLocation;
   view: GitReviewView;
+  directory: boolean;
 }
 
 async function read<T>(location: GitLocation, repository: GitRepository, kind: string, fields = {}) {

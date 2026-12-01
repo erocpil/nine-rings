@@ -39,6 +39,7 @@ pub struct OpenRequest {
     sequence: u64,
     location: Location,
     view: ReviewView,
+    directory: bool,
 }
 
 #[derive(Serialize)]
@@ -144,9 +145,9 @@ pub async fn workbench_git_open(
     let sequence = service.sequence.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
         let files = window.state::<LocalFiles>();
-        if resolve(&files, &location)?.is_none() {
-            return Err("There is no authorized Git working tree for this path.".into());
-        }
+        let (_, path, _) = resolve(&files, &location)?
+            .ok_or("There is no authorized Git working tree for this path.")?;
+        let directory = path.is_dir();
         let editor = super::editor_window::tool_window(window.app_handle())
             .map_err(|_| "Could not open the Editor window for Git Review.")?;
         let state = window.state::<GitReview>();
@@ -163,6 +164,7 @@ pub async fn workbench_git_open(
                 sequence,
                 location,
                 view,
+                directory,
             },
         ));
         drop(slot);
