@@ -1,10 +1,10 @@
-import { markFrameSearch } from "../lib/epub-frame-search";
-import type { EpubFrameResource } from "../lib/epub-frame-protocol";
+import type { EpubFrameCommand, EpubFrameDecorations, EpubFrameEvent, EpubFrameResource } from "../lib/epub-frame-protocol";
+import { useIsolatedEpubFrame } from "../hooks/useIsolatedEpubFrame";
 import { EditorFoldIcon } from "./EditorFoldIcon";
 import { ReaderToolbar, type ReaderToolPanel } from "./ReaderToolbar";
 import { normalizeEpubWidth } from "../lib/reader-width";
 import { ToolbarIcon } from "./ToolbarIcon";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   addLocalEpubBookmark,
@@ -41,8 +41,6 @@ interface EpubSelection {
   text: string;
   lineMergeBoundary?: Pick<LocalEpubLineMerge, "left" | "right">;
 }
-
-interface ViewportTextAnchor { text: string; offsetY: number; }
 
 interface EpubSearchMatch {
   chapter: number;
@@ -158,109 +156,6 @@ function applyManualLineMerges(document: Document, fixes: LocalEpubLineMerge[]):
   document.body?.normalize();
 }
 
-function selectionLineMergeBoundary(range: Range): Pick<LocalEpubLineMerge, "left" | "right"> | undefined {
-  const elementFor = (node: Node) => (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement);
-  const startElement = elementFor(range.startContainer);
-  const endElement = elementFor(range.endContainer);
-  const startBlock = startElement?.closest("p, div");
-  const endBlock = endElement?.closest("p, div");
-  if (startBlock && endBlock && startBlock !== endBlock) {
-    const left = normalizedText(startBlock.textContent ?? "").slice(-48);
-    const right = normalizedText(endBlock.textContent ?? "").slice(0, 48);
-    return left && right ? { left, right } : undefined;
-  }
-  const root = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
-    ? range.commonAncestorContainer as Element
-    : range.commonAncestorContainer.parentElement;
-  const crossedBreak = root && [...root.querySelectorAll("br")].find((node) => range.intersectsNode(node));
-  if (!crossedBreak) return undefined;
-  const left = normalizedText(crossedBreak.previousSibling?.textContent ?? "").slice(-48);
-  const right = normalizedText(crossedBreak.nextSibling?.textContent ?? "").slice(0, 48);
-  return left && right ? { left, right } : undefined;
-}
-
-function captureViewportTextAnchor(document: Document, window: Window): ViewportTextAnchor | null {
-  const caretRange = (document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null })
-    .caretRangeFromPoint?.(Math.max(20, window.innerWidth / 2), 96);
-  const node = caretRange?.startContainer;
-  if (!node || node.nodeType !== 3 || !(node as Text).data.trim()) return null;
-  const textNode = node as Text;
-  const from = Math.max(0, caretRange.startOffset - 12);
-  const text = textNode.data.slice(from, from + 60).trim();
-  return text.length >= 8 ? { text, offsetY: 96 } : null;
-}
-
-function restoreViewportTextAnchor(document: Document, window: Window, anchor: ViewportTextAnchor): boolean {
-  const body = document.body;
-  if (!body) return false;
-  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) {
-    const node = walker.currentNode as Text;
-    const index = node.data.indexOf(anchor.text);
-    if (index < 0) continue;
-    node.parentElement?.scrollIntoView({ block: "start" });
-    const range = document.createRange();
-    range.setStart(node, Math.min(index, node.data.length));
-    range.setEnd(node, Math.min(node.data.length, index + 1));
-    window.scrollBy(0, range.getBoundingClientRect().top - anchor.offsetY);
-    return true;
-  }
-  return false;
-}
-
-function resolveAnchor(text: string, anchor: EpubTextAnchor): { start: number; end: number } | null {
-  if (text.slice(anchor.start, anchor.end) === anchor.exact) return { start: anchor.start, end: anchor.end };
-  const candidates: number[] = [];
-  let from = 0;
-  while (from <= text.length - anchor.exact.length) {
-    const index = text.indexOf(anchor.exact, from);
-    if (index < 0) break;
-    candidates.push(index);
-    from = index + Math.max(1, anchor.exact.length);
-  }
-  if (candidates.length === 0) return null;
-  const best = candidates.sort((left, right) => {
-    const score = (index: number) => Number(text.slice(Math.max(0, index - anchor.prefix.length), index) === anchor.prefix)
-      + Number(text.slice(index + anchor.exact.length, index + anchor.exact.length + anchor.suffix.length) === anchor.suffix);
-    return score(right) - score(left) || Math.abs(left - anchor.start) - Math.abs(right - anchor.start);
-  })[0];
-  return { start: best, end: best + anchor.exact.length };
-}
-
-function markFrameHighlights(document: Document, highlights: LocalEpubHighlight[], targetId?: string | null): HTMLElement | null {
-  document.querySelectorAll("mark.epub-highlight").forEach((mark) => mark.replaceWith(document.createTextNode(mark.textContent ?? "")));
-  const body = document.body;
-  if (!body) return null;
-  body.normalize();
-  const bodyText = body.textContent ?? "";
-  let target: HTMLElement | null = null;
-  [...highlights].reverse().forEach((highlight) => {
-    const range = resolveAnchor(bodyText, highlight.anchor);
-    if (!range) return;
-    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-    let offset = 0;
-    const nodes: Array<{ node: Text; start: number; end: number }> = [];
-    while (walker.nextNode()) {
-      const node = walker.currentNode as Text;
-      const end = offset + node.data.length;
-      if (end > range.start && offset < range.end) nodes.push({ node, start: Math.max(0, range.start - offset), end: Math.min(node.data.length, range.end - offset) });
-      offset = end;
-    }
-    nodes.reverse().forEach(({ node, start, end }) => {
-      const selected = node.splitText(start);
-      selected.splitText(end - start);
-      const mark = document.createElement("mark");
-      mark.className = `epub-highlight${highlight.id === targetId ? " epub-highlight-target" : ""}`;
-      mark.dataset.highlightId = highlight.id;
-      mark.style.backgroundColor = highlight.color;
-      selected.replaceWith(mark);
-      mark.append(selected);
-      if (highlight.id === targetId) target = mark;
-    });
-  });
-  return target;
-}
-
 function rewriteCssResources(css: string, basePath: string, resourceUrl: (path: string) => string | null): string {
   return css
     .replace(/@import\s+(?:url\()?[^;]+;?/gi, "")
@@ -270,28 +165,6 @@ function rewriteCssResources(css: string, basePath: string, resourceUrl: (path: 
       const targetUrl = resourceUrl(resolveEpubPath(basePath, href).path);
       return targetUrl ? `url("${targetUrl}")` : "url(\"\")";
     });
-}
-
-export function createResourceRegistry(book: ParsedEpub) {
-  const urls = new Map<string, string>();
-  const resourceUrl = (path: string): string | null => {
-    if (urls.has(path)) return urls.get(path)!;
-    const bytes = book.files[path];
-    if (!bytes) return null;
-    const mime = mimeForPath(path);
-    let body: BlobPart = bytes;
-    if (mime === "text/css") {
-      const css = rewriteCssResources(new TextDecoder().decode(bytes), path, resourceUrl);
-      body = css;
-    }
-    const url = URL.createObjectURL(new Blob([body], { type: mime }));
-    urls.set(path, url);
-    return url;
-  };
-  return {
-    resourceUrl,
-    destroy() { urls.forEach((url) => URL.revokeObjectURL(url)); urls.clear(); },
-  };
 }
 
 /** Return references and structured-cloneable bytes. Object URLs are created
@@ -327,7 +200,6 @@ export function safeChapterDocument(
   customBackground?: string,
   smartLineMerge = false,
   manualLineMerges: LocalEpubLineMerge[] = [],
-  includeBridge = true,
 ): string {
   const bytes = book.files[chapterPath];
   if (!bytes) throw new Error("EPUB 章节内容不存在");
@@ -405,19 +277,11 @@ export function safeChapterDocument(
   `;
   const head = document.head ?? document.documentElement.insertBefore(document.createElement("head"), document.documentElement.firstChild);
   head.appendChild(style);
-  const bridge = document.createElement("script");
-  bridge.setAttribute("src", "/epub-frame-bridge.js");
-  // XMLSerializer 会把空的 script 写成自闭合标签，而 srcDoc 最终按 HTML
-  // 解析；保留一个空白文本节点以确保生成显式结束标签。
-  bridge.textContent = " ";
-  if (includeBridge) head.appendChild(bridge);
   return `<!doctype html>${new XMLSerializer().serializeToString(document.documentElement)}`;
 }
 
 export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClose, initialHighlightId, onFullscreenChange, onCreateExcerpt, embedded = false }: Props) {
   const readerRef = useRef<HTMLElement>(null);
-  const iframeRef = useRef<HTMLIFrameElement>(null);
-  const registryRef = useRef<ReturnType<typeof createResourceRegistry> | null>(null);
   const closingRef = useRef(false);
   const mountedRef = useRef(false);
   useEffect(() => {
@@ -430,9 +294,8 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
   const themeLongPressTimerRef = useRef<number | null>(null);
   const themeLongPressTriggeredRef = useRef(false);
   const swipeNoticeTimerRef = useRef<number | null>(null);
-  const pendingViewportAnchorRef = useRef<ViewportTextAnchor | null>(null);
-  const boundFrameDocumentRef = useRef<{ document: Document; chapterPath: string } | null>(null);
-  const bridgeRestoredDocumentRef = useRef<Document | null>(null);
+  const preserveTextAnchor = useRef(false);
+  const frameProgress = useRef(0);
   const chapterProgressRef = useRef<Record<string, number>>({});
   const pendingTargetScrollRef = useRef<"highlight" | "search" | null>(initialHighlightId ? "highlight" : null);
   const fullscreenRef = useRef(false);
@@ -465,7 +328,6 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
   const [toolsPanel, setToolsPanel] = useState<ReaderToolPanel>(null);
   const [focusControlsVisible, setFocusControlsVisible] = useState(false);
   const focusControlsHoverRef = useRef(false);
-  const [frameRevision, setFrameRevision] = useState(0);
   const [actionBusy, setActionBusy] = useState(false);
   const [tocOpen, setTocOpen] = useState(!embedded);
   const [loading, setLoading] = useState(true);
@@ -551,8 +413,6 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
         listLocalEpubBookmarks(documentId),
       ]);
       if (cancelled) return;
-      registryRef.current?.destroy();
-      registryRef.current = createResourceRegistry(parsed);
       setEntry(stored.entry);
       setBook(parsed);
       const targetHighlight = storedHighlights.find((highlight) => highlight.id === initialHighlightId);
@@ -573,7 +433,8 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
       setThemeBackgrounds(stored.entry.themeBackgrounds ?? {});
       setSmartLineMerge(Boolean(stored.entry.smartLineMerge));
       setManualLineMerges(stored.entry.manualLineMerges ?? []);
-      setScrollProgress(savedChapterProgress[savedChapterPath] ?? 0);
+      frameProgress.current = savedChapterProgress[savedChapterPath] ?? 0;
+      setScrollProgress(frameProgress.current);
       setHighlights(storedHighlights);
       setBookmarks(storedBookmarks);
       setTargetHighlightId(initialHighlightId ?? null);
@@ -588,21 +449,23 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
       if (focusControlsTimerRef.current !== null) window.clearTimeout(focusControlsTimerRef.current);
       if (themeLongPressTimerRef.current !== null) window.clearTimeout(themeLongPressTimerRef.current);
       if (swipeNoticeTimerRef.current !== null) window.clearTimeout(swipeNoticeTimerRef.current);
-      boundFrameDocumentRef.current = null;
-      registryRef.current?.destroy();
-      registryRef.current = null;
     };
   }, [documentId, initialHighlightId, loadRevision]);
 
   const chapterResult = useMemo(() => {
-    if (!book || !registryRef.current) return { html: "", error: null as string | null };
+    if (!book) return { content: null, error: null };
     try {
-      return { html: safeChapterDocument(book, book.chapters[chapter].path, registryRef.current.resourceUrl, fontSize, contentWidth, theme, themeBackgrounds[theme], smartLineMerge, manualLineMerges), error: null };
+      const { resources, resourceUrl } = createIsolatedChapterResources(book);
+      const html = safeChapterDocument(book, book.chapters[chapter].path, resourceUrl, fontSize, contentWidth, theme, themeBackgrounds[theme], smartLineMerge, manualLineMerges);
+      return { content: { html, resources }, error: null };
     } catch (reason) {
-      return { html: "", error: `准备 EPUB 章节失败：${reason instanceof Error ? reason.message : String(reason)}` };
+      return { content: null, error: `准备 EPUB 章节失败：${reason instanceof Error ? reason.message : String(reason)}` };
     }
   }, [book, chapter, contentWidth, fontSize, manualLineMerges, smartLineMerge, theme, themeBackgrounds]);
   const displayError = error ?? chapterResult.error;
+  const bridge = useIsolatedEpubFrame(!loading && !displayError && Boolean(chapterResult.content), receiveFrameEvent);
+  const sendFrame = bridge.send;
+  const [frameReady, setFrameReady] = useState(false);
 
   const tocTree = useMemo<EpubTocItem[]>(() => book
     ? (book.toc.length > 0 ? book.toc : book.chapters.map((item) => ({ label: item.title, path: item.path, href: item.path, fragment: undefined, children: [] })))
@@ -619,38 +482,12 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
   }, [tocTree]);
   const progress = book ? Math.round((chapter + 1) / book.chapters.length * 100) : 0;
 
-  const readFrameScrollProgress = useCallback(() => {
-    const frameDocument = iframeRef.current?.contentDocument;
-    const frameWindow = iframeRef.current?.contentWindow;
-    if (!frameDocument || !frameWindow) return scrollProgress;
-    const root = frameDocument.documentElement;
-    const body = frameDocument.body;
-    if (!root || !body) return scrollProgress;
-    const top = Math.max(frameWindow.scrollY, root.scrollTop, body.scrollTop);
-    const viewportHeight = Math.max(1, frameWindow.innerHeight, root.clientHeight);
-    const maximum = Math.max(0, root.scrollHeight, body.scrollHeight) - viewportHeight;
-    return maximum > 0 ? Math.max(0, Math.min(1, top / maximum)) : 0;
-  }, [scrollProgress]);
+  const readFrameScrollProgress = useCallback(() => frameProgress.current, []);
 
   const applyFrameScrollProgress = useCallback((progressValue: number) => {
-    const frameDocument = iframeRef.current?.contentDocument;
-    const frameWindow = iframeRef.current?.contentWindow;
-    if (!frameDocument || !frameWindow) return;
-    const apply = () => {
-      if (iframeRef.current?.contentDocument !== frameDocument || !frameDocument.body) return;
-      const root = frameDocument.documentElement;
-      const body = frameDocument.body;
-      const maximum = Math.max(0, root.scrollHeight, body.scrollHeight)
-        - Math.max(1, frameWindow.innerHeight, root.clientHeight);
-      const top = Math.max(0, Math.min(1, progressValue)) * Math.max(0, maximum);
-      frameWindow.scrollTo(0, top);
-      root.scrollTop = top;
-      body.scrollTop = top;
-    };
-    apply();
-    window.requestAnimationFrame(apply);
-    window.setTimeout(apply, 80);
-  }, []);
+    frameProgress.current = progressValue;
+    sendFrame({ type: "seek", position: { progress: progressValue } });
+  }, [sendFrame]);
 
   const goToChapter = useCallback((next: number, options?: {
     fragment?: string;
@@ -665,17 +502,13 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
     const targetProgress = options?.scrollProgress
       ?? (options?.fragment || options?.restoreProgress === false ? 0 : chapterProgressRef.current[targetPath] ?? 0);
     chapterProgressRef.current[targetPath] = targetProgress;
+    if (scrollSaveTimerRef.current !== null) window.clearTimeout(scrollSaveTimerRef.current);
+    frameProgress.current = targetProgress;
     setFragment(options?.fragment);
     setScrollProgress(targetProgress);
     setChapter(targetChapter);
-    if (targetChapter === chapter) {
-      if (options?.fragment) {
-        window.requestAnimationFrame(() => iframeRef.current?.contentDocument?.getElementById(options.fragment!)?.scrollIntoView());
-      } else {
-        applyFrameScrollProgress(targetProgress);
-      }
-    }
-  }, [applyFrameScrollProgress, book, chapter, readFrameScrollProgress]);
+    if (targetChapter === chapter) sendFrame({ type: "seek", position: { progress: targetProgress, fragment: options?.fragment } });
+  }, [book, chapter, readFrameScrollProgress, sendFrame]);
 
   const changeChapter = useCallback((next: number) => {
     goToChapter(next);
@@ -736,11 +569,6 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
     if (index < 0) return;
     goToChapter(index, { fragment: targetFragment });
   }, [book, goToChapter]);
-
-  useEffect(() => {
-    if (!fragment) return;
-    iframeRef.current?.contentDocument?.getElementById(fragment)?.scrollIntoView();
-  }, [chapter, fragment]);
 
   const persistProgress = useCallback(async (liveScrollProgress = scrollProgress) => {
     if (!entry || !book) return;
@@ -818,271 +646,77 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
     }, 1400);
   }, []);
 
-  const receiveFrameMessageRef = useRef<(event: MessageEvent) => void>(() => undefined);
-  receiveFrameMessageRef.current = (event: MessageEvent) => {
-    if (event.source !== iframeRef.current?.contentWindow) return;
-    const message = event.data as { type?: unknown; action?: unknown } | null;
-    if (message?.type !== "nine-rings:epub-frame" || typeof message.action !== "string") return;
-    if (message.action === "ready") {
-      handleFrameLoad();
-      const frameDocument = iframeRef.current?.contentDocument;
-      const frameWindow = iframeRef.current?.contentWindow;
-      if (boundFrameDocumentRef.current?.document === frameDocument) {
-        bridgeRestoredDocumentRef.current = frameDocument ?? null;
-        return;
-      }
-      if (frameDocument && frameWindow && bridgeRestoredDocumentRef.current !== frameDocument) {
-        bridgeRestoredDocumentRef.current = frameDocument;
-        window.requestAnimationFrame(() => {
-          if (iframeRef.current?.contentDocument !== frameDocument || !frameDocument.body) return;
-          if (fragment) frameDocument.getElementById(fragment)?.scrollIntoView();
-          else if (scrollProgress > 0) {
-            const root = frameDocument.documentElement;
-            const body = frameDocument.body;
-            if (!root || !body) return;
-            const maximum = Math.max(0, root.scrollHeight, body.scrollHeight) - Math.max(1, frameWindow.innerHeight, root.clientHeight);
-            const top = scrollProgress * Math.max(0, maximum);
-            frameWindow.scrollTo(0, top);
-            root.scrollTop = top;
-            body.scrollTop = top;
-          }
-        });
-      }
-      return;
-    }
-    if (message.action === "tap") {
-      toggleFocusControls();
-      return;
-    }
-    if (!book || (message.action !== "swipe-left" && message.action !== "swipe-right")) return;
-    if (message.action === "swipe-left") {
-      if (chapter >= book.chapters.length - 1) showSwipeNotice("已经是最后一章");
-      else changeChapter(chapter + 1);
-    }
-    else if (chapter <= 0) showSwipeNotice("已经是第一章");
-    else changeChapter(chapter - 1);
-  };
-
-  useEffect(() => {
-    const receiveFrameMessage = (event: MessageEvent) => receiveFrameMessageRef.current(event);
-    window.addEventListener("message", receiveFrameMessage);
-    return () => window.removeEventListener("message", receiveFrameMessage);
-  }, []);
-
-  const handleFrameLoad = () => {
-    const frameDocument = iframeRef.current?.contentDocument;
-    const frameWindow = iframeRef.current?.contentWindow;
-    if (!frameDocument || !frameWindow || !book) return;
-    if (frameDocument.documentElement?.getAttribute("data-nine-rings-epub-chapter") !== book.chapters[chapter].path) return;
-    // srcDoc 的 <html> 标记在正文解析完成前就可见。此时若提前记为“已绑定”，
-    // 后续 ready 会跳过真正的正文监听器，正是部分 WebView 上点击失效的来源。
-    if (frameDocument.readyState === "loading" || !frameDocument.body) return;
-    const chapterPath = book.chapters[chapter].path;
-    const alreadyBound = boundFrameDocumentRef.current?.document === frameDocument
-      && boundFrameDocumentRef.current.chapterPath === chapterPath;
-    if (!alreadyBound) boundFrameDocumentRef.current = { document: frameDocument, chapterPath };
-    const chapterSearchMatches = searchMatches.filter((match) => match.chapter === chapter);
-    const activeMatch = searchMatches[activeSearchIndex];
-    const activeOccurrence = activeMatch?.chapter === chapter
-      ? chapterSearchMatches.findIndex((match) => match === activeMatch)
-      : -1;
-    const chapterHighlights = highlights.filter((highlight) => highlight.anchor.chapterPath === book.chapters[chapter].path);
-    const targetMark = markFrameHighlights(frameDocument, chapterHighlights, targetHighlightId);
-    const activeMark = markFrameSearch(frameDocument, completedSearchQuery, activeOccurrence);
-    // 桥接脚本会在 DOM 就绪后的多个时刻报告 ready。后续报告只刷新依赖
-    // 异步存储加载的标记，不重复绑定监听器，也不能再次滚动并覆盖读者
-    // 在首次 ready 之后产生的新位置。
-    if (alreadyBound) {
-      return;
-    }
-    const viewportAnchor = pendingViewportAnchorRef.current;
-    pendingViewportAnchorRef.current = null;
-    if (viewportAnchor) {
-      const restoreAnchor = () => restoreViewportTextAnchor(frameDocument, frameWindow, viewportAnchor);
-      window.requestAnimationFrame(restoreAnchor);
-      window.setTimeout(restoreAnchor, 80);
-      window.setTimeout(restoreAnchor, 240);
-    }
-    else if (targetMark && pendingTargetScrollRef.current === "highlight") {
-      pendingTargetScrollRef.current = null;
-      targetMark.scrollIntoView({ block: "center" });
-    }
-    else if (activeMark && pendingTargetScrollRef.current === "search") {
-      pendingTargetScrollRef.current = null;
-      activeMark.scrollIntoView({ block: "center" });
-    }
-    else if (fragment) frameDocument.getElementById(fragment)?.scrollIntoView();
-    else if (scrollProgress > 0) {
-      const restoreScroll = () => {
-        if (iframeRef.current?.contentDocument !== frameDocument) return;
-        const root = frameDocument.documentElement;
-        const body = frameDocument.body;
-        if (!root || !body) return;
-        const maximum = Math.max(0, root.scrollHeight, body.scrollHeight) - Math.max(1, frameWindow.innerHeight, root.clientHeight);
-        const top = scrollProgress * Math.max(0, maximum);
-        frameWindow.scrollTo(0, top);
-        root.scrollTop = top;
-        body.scrollTop = top;
-      };
-      window.requestAnimationFrame(restoreScroll);
-      window.setTimeout(restoreScroll, 80);
-      window.setTimeout(restoreScroll, 240);
-    }
-    const captureScroll = () => {
+  function receiveFrameEvent(event: EpubFrameEvent) {
+    const chapterPath = book?.chapters[chapter]?.path;
+    if (!chapterPath) return;
+    if (event.type === "ready" || event.type === "scroll") {
+      if (event.type === "ready") setFrameReady(true);
+      frameProgress.current = event.progress;
+      chapterProgressRef.current[chapterPath] = event.progress;
       if (scrollSaveTimerRef.current !== null) window.clearTimeout(scrollSaveTimerRef.current);
-      scrollSaveTimerRef.current = window.setTimeout(() => {
-        if (iframeRef.current?.contentDocument !== frameDocument) return;
-        const root = frameDocument.documentElement;
-        const body = frameDocument.body;
-        if (!root || !body) return;
-        const top = Math.max(frameWindow.scrollY, root.scrollTop, body.scrollTop);
-        const maximum = Math.max(0, root.scrollHeight, body.scrollHeight) - Math.max(1, frameWindow.innerHeight, root.clientHeight);
-        const nextProgress = maximum > 0 ? Math.max(0, Math.min(1, top / maximum)) : 0;
-        chapterProgressRef.current[chapterPath] = nextProgress;
-        setScrollProgress(nextProgress);
-      }, 160);
-    };
-    const captureFrameSelection = () => {
-      const current = frameWindow.getSelection();
-      if (!current || current.rangeCount === 0 || current.isCollapsed) { setSelection(null); return; }
-      const body = frameDocument.body;
-      if (!body) return;
-      const range = current.getRangeAt(0);
-      if (!body.contains(range.commonAncestorContainer)) return;
-      const before = frameDocument.createRange();
-      before.selectNodeContents(body);
-      before.setEnd(range.startContainer, range.startOffset);
-      const text = current.toString().trim();
-      if (!text) { setSelection(null); return; }
-      const start = before.toString().length + current.toString().indexOf(text);
-      const bodyText = body.textContent ?? "";
-      setSelection({
-        text,
-        lineMergeBoundary: selectionLineMergeBoundary(range),
-        anchor: {
-          chapterPath: book.chapters[chapter].path,
-          start,
-          end: start + text.length,
-          exact: text,
-          prefix: bodyText.slice(Math.max(0, start - 32), start),
-          suffix: bodyText.slice(start + text.length, start + text.length + 32),
-        },
-      });
-    };
-    frameWindow.addEventListener("scroll", captureScroll, { passive: true });
-    frameDocument.addEventListener("scroll", captureScroll, { passive: true, capture: true });
-    frameDocument.addEventListener("mouseup", captureFrameSelection);
-    frameDocument.addEventListener("selectionchange", () => window.requestAnimationFrame(captureFrameSelection));
-    frameDocument.addEventListener("click", () => {
-      // In focus mode the frame bridge owns taps so one gesture cannot close a
-      // panel here and then toggle the controls again in the parent window.
-      if (fullscreenRef.current || !navigationPinnedRef.current) return;
-      setTocOpen(false);
-      setToolsPanel(null);
-    });
-    frameDocument.addEventListener("click", (event) => {
-      const marked = (event.target as { closest?: (selector: string) => Element | null } | null)?.closest?.("mark.epub-highlight") as HTMLElement | null;
-      if (!marked?.dataset.highlightId) return;
-      setTargetHighlightId(marked.dataset.highlightId);
-      setAnnotationOpen(true);
-    });
-    frameDocument.addEventListener("click", (event) => {
-      // iframe 有独立的 DOM realm，不能用父窗口的 instanceof Element 判断。
-      const anchor = (event.target as { closest?: (selector: string) => Element | null } | null)
-        ?.closest?.("a[href]") as HTMLAnchorElement | null;
-      if (!anchor) return;
-      const href = anchor.getAttribute("href") ?? "";
-      if (!href || /^(?:https?:|mailto:|tel:)/i.test(href)) {
-        event.preventDefault();
-        return;
+      scrollSaveTimerRef.current = window.setTimeout(() => setScrollProgress(event.progress), 160);
+      return;
+    }
+    if (event.type === "selection") {
+      const selection = event.selection;
+      setSelection(selection ? { ...selection, text: selection.anchor.exact, anchor: { ...selection.anchor, chapterPath } } : null);
+      return;
+    }
+    if (event.type === "highlight") {
+      if (highlights.some(item => item.id === event.id && item.anchor.chapterPath === chapterPath)) {
+        setTargetHighlightId(event.id);
+        setAnnotationOpen(true);
       }
-      event.preventDefault();
-      const target = resolveEpubPath(book.chapters[chapter].path, href);
-      navigateTo(target.path || book.chapters[chapter].path, target.fragment);
-    });
-  };
+      return;
+    }
+    if (event.type === "link") {
+      if (/^(?:[a-z][a-z\d+.-]*:|[\\/]{2})/i.test(event.href.trim())) return;
+      const target = resolveEpubPath(chapterPath, event.href);
+      navigateTo(target.path || chapterPath, target.fragment);
+      return;
+    }
+    if (event.type !== "gesture") return;
+    if (event.action === "tap") {
+      if (fullscreenRef.current) toggleFocusControls();
+      else if (navigationPinnedRef.current) { setTocOpen(false); setToolsPanel(null); }
+    } else if (event.action === "swipe-left") {
+      if (chapter >= (book?.chapters.length ?? 0) - 1) showSwipeNotice("已经是最后一章");
+      else changeChapter(chapter + 1);
+    } else if (chapter <= 0) showSwipeNotice("已经是第一章");
+    else changeChapter(chapter - 1);
+  }
 
-  useEffect(() => {
-    if (!chapterResult.html) return;
-    bridgeRestoredDocumentRef.current = null;
-    const bind = () => handleFrameLoad();
-    const frameElement = iframeRef.current;
-    frameElement?.addEventListener("load", bind);
-    const frame = window.requestAnimationFrame(bind);
-    const timers = [40, 160, 480, 1200].map((delay) => window.setTimeout(bind, delay));
-    return () => {
-      window.cancelAnimationFrame(frame);
-      timers.forEach((timer) => window.clearTimeout(timer));
-      frameElement?.removeEventListener("load", bind);
-    };
-    // WebView 可能只为空白 srcDoc 触发 onLoad；章节 HTML 变化时主动重试绑定。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chapterResult.html]);
-
-  useEffect(() => {
-    if (!chapterResult.html) return;
-    let resumeTimer: number | null = null;
-    const inspectFrameAfterResume = () => {
-      resumeTimer = null;
-      if (document.visibilityState === "hidden") return;
-      try {
-        const frameDocument = iframeRef.current?.contentDocument;
-        const expectedChapter = book?.chapters[chapter]?.path;
-        const valid = Boolean(frameDocument?.body
-          && frameDocument.readyState !== "loading"
-          && frameDocument.documentElement?.getAttribute("data-nine-rings-epub-chapter") === expectedChapter);
-        if (valid) {
-          handleFrameLoad();
-          return;
-        }
-      } catch {
-        // iOS 从后台恢复 WebView 时，旧 iframe realm 可能已不可访问。
-      }
-      boundFrameDocumentRef.current = null;
-      bridgeRestoredDocumentRef.current = null;
-      setFrameRevision((revision) => revision + 1);
-    };
-    const scheduleResumeInspection = () => {
-      if (document.visibilityState === "hidden") return;
-      if (resumeTimer !== null) window.clearTimeout(resumeTimer);
-      // 给 WebKit 一个恢复 iframe 文档的机会；若仍为空，再用相同 srcDoc
-      // 重建 frame，并通过已有阅读进度恢复可见位置。
-      resumeTimer = window.setTimeout(inspectFrameAfterResume, 180);
-    };
-    window.addEventListener("pageshow", scheduleResumeInspection);
-    window.addEventListener("focus", scheduleResumeInspection);
-    document.addEventListener("visibilitychange", scheduleResumeInspection);
-    return () => {
-      if (resumeTimer !== null) window.clearTimeout(resumeTimer);
-      window.removeEventListener("pageshow", scheduleResumeInspection);
-      window.removeEventListener("focus", scheduleResumeInspection);
-      document.removeEventListener("visibilitychange", scheduleResumeInspection);
-    };
-    // 恢复检查只需跟随实际渲染的章节/frame 代次重新注册。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chapterResult.html, frameRevision]);
-
-  useEffect(() => {
-    const frameDocument = iframeRef.current?.contentDocument;
-    if (!frameDocument?.body || frameDocument.readyState === "loading") return;
-    if (frameDocument.documentElement?.getAttribute("data-nine-rings-epub-chapter") !== book?.chapters[chapter]?.path) return;
-    const chapterMatches = searchMatches.filter((match) => match.chapter === chapter);
+  const decorations = useMemo<Omit<EpubFrameDecorations, "reveal">>(() => {
+    const chapterMatches = searchMatches.filter(match => match.chapter === chapter);
     const activeMatch = searchMatches[activeSearchIndex];
-    const activeOccurrence = activeMatch?.chapter === chapter
-      ? chapterMatches.findIndex((match) => match === activeMatch)
-      : -1;
-    const chapterHighlights = highlights.filter((highlight) => highlight.anchor.chapterPath === book?.chapters[chapter].path);
-    const targetMark = markFrameHighlights(frameDocument, chapterHighlights, targetHighlightId);
-    const searchMark = markFrameSearch(frameDocument, completedSearchQuery, activeOccurrence);
-    if (targetMark && pendingTargetScrollRef.current === "highlight") {
-      pendingTargetScrollRef.current = null;
-      targetMark.scrollIntoView({ block: "center" });
-    }
-    else if (searchMark && pendingTargetScrollRef.current === "search") {
-      pendingTargetScrollRef.current = null;
-      searchMark.scrollIntoView({ block: "center" });
-    }
+    return {
+      highlights: highlights.filter(item => item.anchor.chapterPath === book?.chapters[chapter].path),
+      targetId: targetHighlightId,
+      search: { query: completedSearchQuery, occurrence: activeMatch ? chapterMatches.indexOf(activeMatch) : -1 },
+    };
   }, [activeSearchIndex, book, chapter, completedSearchQuery, highlights, searchMatches, targetHighlightId]);
+  const frameOptions = useRef({ decorations, fragment });
+  useLayoutEffect(() => { frameOptions.current = { decorations, fragment }; });
+  useLayoutEffect(() => {
+    if (!bridge.connected || !chapterResult.content) return;
+    setFrameReady(false);
+    setSelection(null);
+    const command: EpubFrameCommand = {
+      type: "render", chapter: chapterResult.content, reflow: false,
+      preserveTextAnchor: preserveTextAnchor.current,
+      position: { progress: frameProgress.current, fragment: frameOptions.current.fragment },
+      decorations: { ...frameOptions.current.decorations, reveal: pendingTargetScrollRef.current },
+    };
+    preserveTextAnchor.current = false;
+    pendingTargetScrollRef.current = null;
+    sendFrame(command);
+  }, [bridge.connected, chapterResult.content, sendFrame]);
+
+  useLayoutEffect(() => {
+    if (!bridge.connected || !frameReady) return;
+    sendFrame({ type: "decorate", decorations: { ...decorations, reveal: pendingTargetScrollRef.current } });
+    pendingTargetScrollRef.current = null;
+  }, [bridge.connected, decorations, frameReady, sendFrame]);
 
   const ensureHighlight = useCallback(async () => {
     if (!entry || !selection) throw new Error("请先选择 EPUB 文字");
@@ -1099,11 +733,11 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
     setActionBusy(true);
     try {
       await ensureHighlight();
-      iframeRef.current?.contentWindow?.getSelection()?.removeAllRanges();
+      sendFrame({ type: "clear-selection" });
       setSelection(null);
       setAnnotationOpen(true);
     } finally { setActionBusy(false); }
-  }, [ensureHighlight]);
+  }, [ensureHighlight, sendFrame]);
 
   const createExcerpt = useCallback(async () => {
     if (!onCreateExcerpt || !entry || !book || !selection) return;
@@ -1123,11 +757,7 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
     } finally { setActionBusy(false); }
   }, [applyFullscreenState, book, chapter, ensureHighlight, entry, onCreateExcerpt, selection]);
 
-  const rememberViewportForReflow = useCallback(() => {
-    const frameDocument = iframeRef.current?.contentDocument;
-    const frameWindow = iframeRef.current?.contentWindow;
-    if (frameDocument && frameWindow) pendingViewportAnchorRef.current = captureViewportTextAnchor(frameDocument, frameWindow);
-  }, []);
+  const rememberViewportForReflow = useCallback(() => { preserveTextAnchor.current = true; }, []);
 
   const addManualLineMerge = useCallback(() => {
     if (!book || !selection?.lineMergeBoundary) return;
@@ -1139,10 +769,10 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
       createdAt: new Date().toISOString(),
     };
     setManualLineMerges((current) => [...current, fix]);
-    iframeRef.current?.contentWindow?.getSelection()?.removeAllRanges();
+    sendFrame({ type: "clear-selection" });
     setSelection(null);
     showSwipeNotice("已合并此处断行");
-  }, [book, chapter, rememberViewportForReflow, selection, showSwipeNotice]);
+  }, [book, chapter, rememberViewportForReflow, selection, sendFrame, showSwipeNotice]);
 
   const removeManualLineMerge = useCallback((id: string) => {
     rememberViewportForReflow();
@@ -1333,15 +963,15 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
         <main className="epub-reading-viewport">
           {loading && <div className="pdf-reader-message">正在打开 EPUB…</div>}
           {displayError && <div className="pdf-reader-message pdf-reader-error"><strong>无法打开 EPUB</strong><span>{displayError}</span><button type="button" onClick={() => setLoadRevision((revision) => revision + 1)}>重试打开</button></div>}
-          {!loading && !displayError && chapterResult.html && (
+          {!loading && !displayError && chapterResult.content && (
             <iframe
-              ref={iframeRef}
-              key={`${chapter}-${frameRevision}`}
+              ref={bridge.iframe}
+              key={bridge.src}
+              style={{ visibility: frameReady ? undefined : "hidden" }}
               className="epub-chapter-frame"
               title={book?.chapters[chapter].title ?? "EPUB 章节"}
-              sandbox="allow-same-origin allow-scripts"
-              srcDoc={chapterResult.html}
-              onLoad={handleFrameLoad}
+              sandbox="allow-scripts"
+              src={bridge.src}
             />
           )}
           {!loading && !displayError && book && (

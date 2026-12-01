@@ -132,8 +132,13 @@ test("本地 EPUB 可导入、阅读目录章节并恢复进度", async ({ page,
   await expect(page.getByRole("status").filter({ hasText: "已经是最后一章" })).toHaveText("已经是最后一章");
   await swipeFrame(100, 330);
   await expect(chapterFrame.getByRole("heading", { name: "第一章" })).toBeVisible();
-  await expect(chapterFrame.locator('script[src="/epub-frame-bridge.js"]')).toHaveCount(1);
-  await expect(chapterFrame.locator('script:not([src="/epub-frame-bridge.js"])')).toHaveCount(0);
+  await expect(chapterFrame.owner()).toHaveAttribute("sandbox", "allow-scripts");
+  await expect(chapterFrame.locator("script")).toHaveCount(0);
+  await expect(chapterFrame.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute("content", /script-src 'sha256-/);
+  expect(await chapterFrame.locator("html").evaluate(() => {
+    try { void window.parent.document; return false; }
+    catch (error) { return self.origin === "null" && (error as DOMException).name === "SecurityError"; }
+  })).toBe(true);
   await expect(page.locator("body")).not.toHaveAttribute("data-epub-unsafe");
 
   await selectChapter("继续阅读");

@@ -1,21 +1,16 @@
-(() => {
-  "use strict";
+type Gesture = "tap" | "swipe-left" | "swipe-right";
 
-  const MESSAGE_TYPE = "nine-rings:epub-frame";
-  let touchStart = null;
-  let pointerStart = null;
+export function installEpubFrameGestures(post: (gesture: Gesture) => void) {
+  let touchStart: { x: number; y: number; time: number } | null = null;
+  let pointerStart: { x: number; y: number; time: number } | null = null;
   let suppressCompatClickUntil = 0;
-
-  const post = (action) => {
-    window.parent.postMessage({ type: MESSAGE_TYPE, action }, "*");
-  };
 
   const hasSelection = () => {
     const selection = window.getSelection();
     return Boolean(selection && !selection.isCollapsed);
   };
 
-  const finish = (start, x, y) => {
+  const finish = (start: typeof touchStart, x: number, y: number) => {
     if (!start || hasSelection()) return;
     const dx = x - start.x;
     const dy = y - start.y;
@@ -90,10 +85,4 @@
     }
     if (!hasSelection()) post("tap");
   }, { passive: true, capture: true });
-
-  const ready = () => post("ready");
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ready, { once: true });
-  else ready();
-  window.setTimeout(ready, 100);
-  window.setTimeout(ready, 500);
-})();
+}

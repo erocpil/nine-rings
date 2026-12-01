@@ -239,7 +239,7 @@ export function FileBrowserPreviewEpub({
     const source = safeChapterDocument(
       book, book.chapters[chapter].path, resourceUrl, font, 100,
       reading.extras.theme, customBackground,
-      false, [], false,
+      false, [],
     );
     const layout = `<style>body{line-height:${reading.extras.lineHeight}!important;padding-left:${reading.extras.margin}vw!important;padding-right:${reading.extras.margin}vw!important}</style>`;
     return { html: source.replace("</head>", `${layout}</head>`), resources };
@@ -329,6 +329,7 @@ export function FileBrowserPreviewEpub({
       if (index >= 0) go(index, target.fragment);
       return;
     }
+    if (event.type !== "key") return;
     switch (event.action) {
       case "find":
         controls.current.showTools?.();
@@ -735,6 +736,7 @@ export function FileBrowserPreviewEpub({
             title="EPUB 内容"
             tabIndex={0}
             ref={bridge.iframe}
+            key={bridge.src}
             sandbox="allow-scripts"
             src={bridge.src}
           />

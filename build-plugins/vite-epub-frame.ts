@@ -10,7 +10,7 @@ async function framePage(): Promise<string> {
   const result = await build({ entryPoints: [entry], bundle: true, write: false, format: "iife", target: "es2022", minify: true });
   const script = result.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
   const digest = createHash("sha256").update(script).digest("base64");
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${digest}'; style-src 'unsafe-inline' blob:; img-src blob: data:; font-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><script>${script}</script></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${digest}'; style-src 'unsafe-inline'; img-src blob: data:; font-src data:; media-src blob: data:; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><script>${script}</script></body></html>`;
 }
 
 /** A fixed app-owned page. Its policy and script are independent of chapter HTML. */

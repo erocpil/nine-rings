@@ -49,7 +49,9 @@ for (const fullscreen of [false, true]) {
     const beforePress = await page.locator(".epub-chapter-frame").screenshot({ animations: "disabled", path: test.info().outputPath("before-press.png") });
     await page.mouse.move(12, 740);
     await expect(backdrop).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await expect(backdrop).toHaveCSS("-webkit-tap-highlight-color", "rgba(0, 0, 0, 0)");
+    if (await backdrop.evaluate(button => button.ownerDocument.defaultView!.CSS.supports("-webkit-tap-highlight-color", "transparent"))) {
+      await expect(backdrop).toHaveCSS("-webkit-tap-highlight-color", "rgba(0, 0, 0, 0)");
+    }
     await page.mouse.down();
     await expect(backdrop).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(backdrop).toHaveCSS("box-shadow", "none");

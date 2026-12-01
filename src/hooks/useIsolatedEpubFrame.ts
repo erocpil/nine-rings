@@ -1,11 +1,33 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { epubFrameType, type EpubFrameCommand, type EpubFrameEvent } from "../lib/epub-frame-protocol";
 
+function isSelection(value: unknown) {
+  if (value === null) return true;
+  if (!value || typeof value !== "object" || !("anchor" in value)) return false;
+  const anchor = value.anchor;
+  if (!anchor || typeof anchor !== "object" ||
+    !("start" in anchor && "end" in anchor && "exact" in anchor && "prefix" in anchor && "suffix" in anchor)) return false;
+  if (typeof anchor.start !== "number" || !Number.isSafeInteger(anchor.start) || anchor.start < 0 ||
+    typeof anchor.end !== "number" || !Number.isSafeInteger(anchor.end) || typeof anchor.exact !== "string" ||
+    anchor.exact.length === 0 || anchor.end !== anchor.start + anchor.exact.length ||
+    typeof anchor.prefix !== "string" || anchor.prefix.length > 32 ||
+    typeof anchor.suffix !== "string" || anchor.suffix.length > 32) return false;
+  const boundary = "lineMergeBoundary" in value ? value.lineMergeBoundary : undefined;
+  return boundary === undefined || Boolean(boundary && typeof boundary === "object" &&
+    "left" in boundary && typeof boundary.left === "string" && boundary.left.length <= 48 &&
+    "right" in boundary && typeof boundary.right === "string" && boundary.right.length <= 48);
+}
+
 function isFrameEvent(value: unknown): value is EpubFrameEvent {
   if (!value || typeof value !== "object" || !("type" in value)) return false;
   if (value.type === "ready" || value.type === "scroll") {
-    return "top" in value && typeof value.top === "number" && Number.isFinite(value.top) && value.top >= 0;
+    return "top" in value && typeof value.top === "number" && Number.isFinite(value.top) && value.top >= 0 &&
+      "progress" in value && typeof value.progress === "number" && value.progress >= 0 && value.progress <= 1;
   }
+  if (value.type === "selection") return "selection" in value && isSelection(value.selection);
+  if (value.type === "highlight") return "id" in value && typeof value.id === "string" && value.id.length <= 128;
+  if (value.type === "gesture") return "action" in value &&
+    (value.action === "tap" || value.action === "swipe-left" || value.action === "swipe-right");
   if (value.type === "link") {
     return "href" in value && typeof value.href === "string" && value.href.length <= 8192 &&
       "note" in value && typeof value.note === "boolean";
@@ -20,7 +42,7 @@ export function useIsolatedEpubFrame(
   receive: (event: EpubFrameEvent) => void,
 ) {
   const iframe = useRef<HTMLIFrameElement>(null);
-  const [token] = useState(() => crypto.randomUUID());
+  const [token, setToken] = useState(() => crypto.randomUUID());
   const [connected, setConnected] = useState(false);
   const port = useRef<MessagePort>();
   const revision = useRef(0);
@@ -28,6 +50,9 @@ export function useIsolatedEpubFrame(
   useLayoutEffect(() => { latest.current = receive; });
   useLayoutEffect(() => {
     if (!enabled) return;
+    let probe = 0;
+    let resume: number | undefined;
+    let deadline: number | undefined;
     const connect = (event: MessageEvent) => {
       const target = iframe.current?.contentWindow;
       if (port.current || !target || event.source !== target || event.origin !== "null" ||
@@ -35,14 +60,37 @@ export function useIsolatedEpubFrame(
       const channel = new MessageChannel();
       port.current = channel.port1;
       channel.port1.onmessage = ({ data }) => {
+        if (port.current === channel.port1 && data?.pong === probe) {
+          window.clearTimeout(deadline);
+          return;
+        }
         if (port.current === channel.port1 && data?.revision === revision.current && isFrameEvent(data.event)) latest.current(data.event);
       };
       target.postMessage({ type: epubFrameType, token }, "*", [channel.port2]);
       setConnected(true);
     };
+    const checkAfterResume = () => {
+      if (document.visibilityState === "hidden") return;
+      window.clearTimeout(resume);
+      resume = window.setTimeout(() => {
+        const request = ++probe;
+        port.current?.postMessage({ revision: revision.current, command: { type: "ping", request } });
+        window.clearTimeout(deadline);
+        deadline = window.setTimeout(() => {
+          setConnected(false);
+          setToken(crypto.randomUUID());
+        }, 800);
+      }, 180);
+    };
     window.addEventListener("message", connect);
+    window.addEventListener("pageshow", checkAfterResume);
+    document.addEventListener("visibilitychange", checkAfterResume);
     return () => {
+      window.clearTimeout(resume);
+      window.clearTimeout(deadline);
       window.removeEventListener("message", connect);
+      window.removeEventListener("pageshow", checkAfterResume);
+      document.removeEventListener("visibilitychange", checkAfterResume);
       port.current?.close();
       port.current = undefined;
       setConnected(false);
