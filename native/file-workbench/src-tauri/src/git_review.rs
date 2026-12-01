@@ -40,6 +40,8 @@ pub struct OpenRequest {
     location: Location,
     view: ReviewView,
     directory: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    directory_path: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -165,6 +167,7 @@ pub async fn workbench_git_open(
                 location,
                 view,
                 directory,
+                directory_path: directory.then(|| path.to_string_lossy().into_owned()),
             },
         ));
         drop(slot);

@@ -344,6 +344,10 @@ export function GitReviewPanel({ port, location, initialView, visible, hasUnsave
     setActive(view);
     setVisited(current => current[view] ? current : { ...current, [view]: true });
   };
+  const switchWindow = openInEditor
+    ? () => openInEditor(singleFile && active === "changes" ? "diff" : active)
+    : returnToBrowser;
+  const switchWindowLabel = openInEditor ? "Open Git Review in Editor" : "Return to File Browser";
   return <section ref={panel} tabIndex={-1} className="git-review" data-single-file={singleFile || undefined} aria-label={singleFile ? "File Git Review" : "Git Review"} onKeyDown={event => {
     if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); onClose(); }
   }}>
@@ -361,11 +365,10 @@ export function GitReviewPanel({ port, location, initialView, visible, hasUnsave
           if (repository) refresh(active);
           else rediscover(value => value + 1);
         }}><ToolbarIcon name="refresh" /></button>
-        <button type="button" className="btn-icon" aria-label={singleFile ? "Open Git Review in Editor" : "Return to File Browser"} title={singleFile ? "Open Git Review in Editor" : "Return to File Browser"} onClick={() => {
+        {switchWindow && <button type="button" className="btn-icon" aria-label={switchWindowLabel} title={switchWindowLabel} onClick={() => {
           setNavigationError("");
-          const action = singleFile ? openInEditor?.(active === "changes" ? "diff" : "history") : returnToBrowser?.();
-          void action?.catch(cause => setNavigationError(String(cause)));
-        }}><ToolbarIcon name={singleFile ? "editorWindow" : "folder"} /></button>
+          void switchWindow().catch(cause => setNavigationError(String(cause)));
+        }}><ToolbarIcon name={openInEditor ? "editorWindow" : "folder"} /></button>}
         <button type="button" className="btn-icon" title="Close Git Review" aria-label="Close Git Review" onClick={onClose}><ToolbarIcon name="close" /></button>
       </div>
     </header>

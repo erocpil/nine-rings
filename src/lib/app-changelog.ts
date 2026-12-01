@@ -4,6 +4,8 @@ export const APP_CHANGELOG = [
     date: "2026-12-02",
     title: "File Workbench Git Review",
     changes: [
+      "点击 File Workbench 底栏的 Git 状态可在对侧审阅当前目录，并从工具栏将当前视图打开到 Editor。",
+      "Editor 用独立的 Git 标签查看目录，重复打开同一授权目录时复用标签，原文档继续保留。",
       "Editor 的 Git 文件变更列表将文件名与目录路径显示在同一行，悬停可查看完整路径。",
     ],
   },

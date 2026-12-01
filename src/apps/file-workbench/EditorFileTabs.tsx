@@ -5,17 +5,14 @@ import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { copyToClipboard } from "../../lib/clipboard";
 import { containingDirectory } from "./file-path-state";
-import type { WorkbenchEditorSession } from "./editor-window";
 
-function filePath({ id, file }: WorkbenchEditorSession) {
-  return file.bufferId ? file.bufferPath : id;
-}
+export type EditorTab = { id: string; name: string; path?: string; draft?: boolean; directoryReview?: boolean };
 
 type Drop = { anchor: string; after: boolean };
 type Drag = { id: string; pointerId: number; startX: number; startY: number; x: number; y: number; moved: boolean; drop?: Drop };
 
 export function EditorFileTabs({ files, current, previous, dirty, changed, widthChars, shrinkShortTabs, select, close, closeMany, discard, reorder, reveal, report, onHoverProperties, onLeaveProperties, onDismissProperties, onOpenProperties }: {
-  files: WorkbenchEditorSession[]; current: string | null; previous?: string; dirty: Record<string, boolean>; changed: DiskChange[];
+  files: EditorTab[]; current: string | null; previous?: string; dirty: Record<string, boolean>; changed: DiskChange[];
   widthChars: number;
   shrinkShortTabs: boolean;
   select: (id: string) => void; close: (id: string) => void; closeMany: (ids: string[]) => void;
@@ -74,7 +71,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
   const locateDrop = (pointer: Drag, list: HTMLDivElement) => {
     const target = document.elementFromPoint(pointer.x, pointer.y)?.closest<HTMLElement>("[data-editor-tab-id]");
     let next: Drop | undefined;
-    if (target?.parentElement === list && target.dataset.editorTabId && target.dataset.editorTabId !== pointer.id) {
+    if (target?.parentElement === list && !target.hasAttribute("data-directory-review") && target.dataset.editorTabId && target.dataset.editorTabId !== pointer.id) {
       const bounds = target.getBoundingClientRect();
       const rightHalf = pointer.x >= bounds.left + bounds.width / 2;
       next = { anchor: target.dataset.editorTabId, after: rightHalf !== (getComputedStyle(list).direction === "rtl") };
@@ -99,12 +96,17 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
   };
   const menuIndex = files.findIndex(file => file.id === menu?.id);
   const menuFile = files[menuIndex];
-  const path = menuFile && filePath(menuFile);
+  const documentTabs = files.filter(file => !file.directoryReview);
+  const documentIndex = documentTabs.findIndex(file => file.id === menuFile?.id);
+  const path = menuFile?.path;
   const directory = containingDirectory(path);
   const copy = (text: string) => { void copyToClipboard(text, { reportFailure: true }).catch(report); };
-  const recentOther = (id: string) => id === current ? previous : current;
+  const recentOther = (id: string) => {
+    const other = id === current ? previous : current;
+    return documentTabs.find(file => file.id === other)?.id;
+  };
   const moveTo = (id: string, address: string): boolean => {
-    const index = files.findIndex(file => file.id === id);
+    const index = documentTabs.findIndex(file => file.id === id);
     if (index < 0) return false;
     const value = address.trim();
     let anchor: string | undefined | null;
@@ -112,13 +114,13 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
     if (value === "#") {
       anchor = recentOther(id);
     } else if (value === "." || value === "$" || value === "" || /^\d+$/.test(value)) {
-      const position = value === "." ? index + 1 : value === "$" || value === "" ? files.length : Number(value);
+      const position = value === "." ? index + 1 : value === "$" || value === "" ? documentTabs.length : Number(value);
       after = position !== 0;
-      anchor = files[Math.max(0, position - 1)]?.id;
+      anchor = documentTabs[Math.max(0, position - 1)]?.id;
     } else if (/^[+-]\d*$/.test(value)) {
       after = value.startsWith("+");
       const distance = value.length === 1 ? 1 : Number(value.slice(1));
-      anchor = files[Math.max(0, Math.min(files.length - 1, index + (after ? distance : -distance)))]?.id;
+      anchor = documentTabs[Math.max(0, Math.min(documentTabs.length - 1, index + (after ? distance : -distance)))]?.id;
     }
     if (!anchor) return false;
     if (anchor !== id) reorder(id, anchor, after);
@@ -144,16 +146,16 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
       {files.map(file => {
         const hasDiskChange = changed.some(item => item.id === file.id);
         return <div className="workbench-editor-tab" key={file.id} data-editor-tab-id={file.id}
-          data-overflow={hidden.has(file.id) || undefined} aria-hidden={hidden.has(file.id) || undefined}
+          data-directory-review={file.directoryReview || undefined} data-overflow={hidden.has(file.id) || undefined} aria-hidden={hidden.has(file.id) || undefined}
           data-disk-changed={hasDiskChange || undefined} data-active={file.id === current || undefined} data-drop-edge={drop?.anchor === file.id ? (drop.after ? "after" : "before") : undefined}>
           <button role="tab" type="button" aria-selected={file.id === current} tabIndex={file.id === tabStop ? 0 : -1} onFocus={() => setFocusedTab(file.id)}
             aria-description={hasDiskChange ? "磁盘版本有变更" : undefined}
-            aria-label={`${dirty[file.id] ? "未保存 " : ""}${file.file.node.name}`}
-            onPointerEnter={event => { if (!drag.current && event.pointerType === "mouse") onHoverProperties(file.id, event.currentTarget); }}
+            aria-label={`${dirty[file.id] ? "未保存 " : ""}${file.name}`} title={file.directoryReview ? file.path || file.name : undefined}
+            onPointerEnter={event => { if (!file.directoryReview && !drag.current && event.pointerType === "mouse") onHoverProperties(file.id, event.currentTarget); }}
             onPointerLeave={onLeaveProperties}
             onPointerDown={event => {
               onDismissProperties();
-              if (event.button !== 0 || event.pointerType === "touch") return;
+              if (file.directoryReview || event.button !== 0 || event.pointerType === "touch") return;
               clearTimeout(clickTimer.current);
               suppressClick.current = false;
               drag.current = { id: file.id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, moved: false };
@@ -175,17 +177,17 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
             onClick={event => { if (suppressClick.current && event.detail > 0) { event.preventDefault(); return; } select(file.id); }}
             onAuxClick={event => { if (event.button === 1) { event.preventDefault(); close(file.id); } }}
             onKeyDown={event => {
-              if (event.nativeEvent.isComposing || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+              if (file.directoryReview || event.nativeEvent.isComposing || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
               const shortcuts: Record<string, string> = { ArrowLeft: "-", ArrowRight: "+", Home: "0", End: "$" };
               const address = shortcuts[event.key];
               if (!address) return;
               event.preventDefault();
               moveTo(file.id, address);
             }}
-            onContextMenu={event => { onDismissProperties(); event.preventDefault(); setMenu({ id: file.id, x: event.clientX, y: event.clientY, title: file.file.node.name, trigger: event.currentTarget }); }}>
-            {dirty[file.id] && <span aria-hidden="true">●</span>}{hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}<span className="workbench-editor-tab-name">{file.file.node.name}</span>
+            onContextMenu={event => { onDismissProperties(); event.preventDefault(); setMenu({ id: file.id, x: event.clientX, y: event.clientY, title: file.name, trigger: event.currentTarget }); }}>
+            {dirty[file.id] && <span aria-hidden="true">●</span>}{hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}<span className="workbench-editor-tab-name">{file.name}</span>
           </button>
-          <button type="button" className="btn-icon" aria-label={`关闭 ${file.file.node.name}`} onClick={() => close(file.id)}><ToolbarIcon name="close" /></button>
+          <button type="button" className="btn-icon" aria-label={`关闭 ${file.name}`} onClick={() => close(file.id)}><ToolbarIcon name="close" /></button>
         </div>;
       })}
     </div>
@@ -197,26 +199,28 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
     </div>
     {overflowMenu && overflowFiles.length > 0 && <NotesContextMenu label="更多文件标签" target={overflowMenu} ignoreTrigger close={() => setOverflowMenu(null)}
       actions={overflowFiles.map(file => ({
-        label: `${dirty[file.id] ? "● " : ""}${changed.some(change => change.id === file.id) ? "↻ " : ""}${file.file.node.name}`,
-        key: file.id, hint: filePath(file),
+        label: `${dirty[file.id] ? "● " : ""}${changed.some(change => change.id === file.id) ? "↻ " : ""}${file.name}`,
+        key: file.id, hint: file.path,
         run: () => { select(file.id); overflowMenu.trigger.focus({ preventScroll: true }); },
       }))} />}
     {menu && menuFile && <NotesContextMenu label="编辑文件标签菜单" target={menu} close={() => setMenu(null)} actions={[
-      { label: "文档属性", run: () => { if (menu.trigger) onOpenProperties(menuFile.id, menu.trigger); } },
-      { label: "在文件浏览中显示", disabled: !path, run: () => reveal(menuFile.id) },
-      { label: "复制文件名", run: () => copy(menuFile.file.node.name) },
-      { label: "复制路径", disabled: !directory, run: () => { if (directory) copy(directory); } },
-      { label: "复制完整路径", disabled: !path, run: () => { if (path) copy(path); } },
-      { label: "向左移动标签", separator: true, disabled: menuIndex === 0, run: () => { moveTo(menuFile.id, "-"); } },
-      { label: "向右移动标签", disabled: menuIndex === files.length - 1, run: () => { moveTo(menuFile.id, "+"); } },
-      { label: "移动到最前", disabled: menuIndex === 0, run: () => { moveTo(menuFile.id, "0"); } },
-      { label: "移动到最后", disabled: menuIndex === files.length - 1, run: () => { moveTo(menuFile.id, "$"); } },
-      { label: "移动到最近访问的标签之后", disabled: !recentOther(menuFile.id) || files[menuIndex - 1]?.id === recentOther(menuFile.id), run: () => { moveTo(menuFile.id, "#"); } },
-      { label: "指定移动位置…", disabled: files.length < 2, run: () => { moveTrigger.current = menu.trigger; setMove({ id: menuFile.id, address: "" }); } },
-      { label: "关闭此文件", separator: true, run: () => close(menuFile.id) },
+      ...(!menuFile.directoryReview ? [
+        { label: "文档属性", run: () => { if (menu.trigger) onOpenProperties(menuFile.id, menu.trigger); } },
+        { label: "在文件浏览中显示", disabled: !path, run: () => reveal(menuFile.id) },
+        { label: "复制文件名", run: () => copy(menuFile.name) },
+        { label: "复制路径", disabled: !directory, run: () => { if (directory) copy(directory); } },
+        { label: "复制完整路径", disabled: !path, run: () => { if (path) copy(path); } },
+        { label: "向左移动标签", separator: true, disabled: documentIndex === 0, run: () => { moveTo(menuFile.id, "-"); } },
+        { label: "向右移动标签", disabled: documentIndex === documentTabs.length - 1, run: () => { moveTo(menuFile.id, "+"); } },
+        { label: "移动到最前", disabled: documentIndex === 0, run: () => { moveTo(menuFile.id, "0"); } },
+        { label: "移动到最后", disabled: documentIndex === documentTabs.length - 1, run: () => { moveTo(menuFile.id, "$"); } },
+        { label: "移动到最近访问的标签之后", disabled: !recentOther(menuFile.id) || documentTabs[documentIndex - 1]?.id === recentOther(menuFile.id), run: () => { moveTo(menuFile.id, "#"); } },
+        { label: "指定移动位置…", disabled: documentTabs.length < 2, run: () => { moveTrigger.current = menu.trigger; setMove({ id: menuFile.id, address: "" }); } },
+      ] : path ? [{ label: "复制目录路径", run: () => copy(path) }] : []),
+      { label: menuFile.directoryReview ? "关闭此标签" : "关闭此文件", separator: true, run: () => close(menuFile.id) },
       { label: "关闭其它标签", disabled: files.length <= 1, run: () => closeMany(files.filter(file => file.id !== menuFile.id).map(file => file.id)) },
       { label: "关闭右侧标签", disabled: menuIndex === files.length - 1, run: () => closeMany(files.slice(menuIndex + 1).map(file => file.id)) },
-      ...(menuFile.file.bufferId ? [{ label: "删除本机编辑草稿…", separator: true, danger: true, run: () => discard(menuFile.id) }] : []),
+      ...(menuFile.draft ? [{ label: "删除本机编辑草稿…", separator: true, danger: true, run: () => discard(menuFile.id) }] : []),
     ]} />}
     {move && <WorkspaceDialog title="移动文件标签" initialFocusRef={moveInput} restoreFocusRef={moveTrigger} onClose={() => setMove(undefined)}>
       <form onSubmit={event => {

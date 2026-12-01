@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ToolbarIcon } from "../../../components/ToolbarIcon";
 import { gitBranch, gitStatusDetails, type GitLocation } from "../../../features/git-review/model";
 import { useGitQuery } from "../../../features/git-review/useGitQuery";
@@ -7,24 +7,35 @@ import { gitOpenRequest, gitReviewPort, listenGitOpen, type GitOpenRequest } fro
 import { useGitReviewEnabled } from "./settings";
 
 const GitReviewPanel = lazy(() => import("../../../features/git-review/GitReviewPanel").then(module => ({ default: module.GitReviewPanel })));
-const directoryReviewKey = "\0git-directory";
+const directoryReviewKey = ({ rootId, node }: GitLocation) => `git-directory:${JSON.stringify([rootId, node])}`;
 
-export function useEditorGit({ settings, activeTab, tabs, hasUnsavedFile, openFile, returnToBrowser }: {
+export function useEditorGit({ settings, activeTab, documentSelection, tabs, suspended, hasUnsavedFile, openFile, returnToBrowser }: {
   settings: BrowserSettingsStore;
   activeTab?: string;
+  documentSelection?: string;
   tabs: readonly { id: string; key: string; file?: GitLocation }[];
+  suspended: boolean;
   hasUnsavedFile: boolean;
   openFile: (location: GitLocation) => Promise<string>;
   returnToBrowser: () => Promise<void>;
 }) {
   const enabled = useGitReviewEnabled(settings);
-  const [requests, setRequests] = useState(() => new Map<string, GitOpenRequest>());
+  const [{ requests, selectedDirectory }, setReviews] = useState<{ requests: Map<string, GitOpenRequest>; selectedDirectory?: string }>(() => ({ requests: new Map() }));
+  const setRequests = useCallback((update: (current: Map<string, GitOpenRequest>) => Map<string, GitOpenRequest>) => {
+    setReviews(current => {
+      const requests = update(current.requests);
+      return requests === current.requests ? current : { ...current, requests };
+    });
+  }, []);
+  const selectDirectory = useCallback((id?: string) => {
+    setReviews(current => current.selectedDirectory === id ? current : { ...current, selectedDirectory: id });
+  }, []);
   const [incoming, setIncoming] = useState<{ fileId: string; request: GitOpenRequest }>();
-  const [standalone, setStandalone] = useState<{ tab?: string; request: GitOpenRequest }>();
-  const directoryReview = standalone && standalone.tab === activeTab ? standalone.request : undefined;
-  const owner = directoryReview ? directoryReviewKey : activeTab ?? "";
+  const activeDirectory = enabled ? selectedDirectory : undefined;
+  const owner = activeDirectory ?? activeTab ?? "";
   const activeFile = tabs.find(tab => tab.key === activeTab)?.file;
-  const request = directoryReview ?? requests.get(owner);
+  const request = requests.get(owner);
+  const directoryReview = request?.directory ? request : undefined;
   const statusLocation = directoryReview?.location ?? activeFile;
   const rootId = statusLocation?.rootId, node = statusLocation?.node;
   const [revision, setRevision] = useState(0);
@@ -43,33 +54,34 @@ export function useEditorGit({ settings, activeTab, tabs, hasUnsavedFile, openFi
     window.addEventListener("focus", refresh);
     return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
   }, [enabled, rootId, node]);
-  const activeTabRef = useRef(activeTab);
+  const previousSelection = useRef(documentSelection);
   const [loadError, setLoadError] = useState(false);
   const seen = useRef(0);
   const trigger = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => { activeTabRef.current = activeTab; }, [activeTab]);
-  useEffect(() => {
-    setStandalone(current => current?.tab === activeTab ? current : undefined);
-  }, [activeTab]);
+  useLayoutEffect(() => {
+    if (!suspended && previousSelection.current !== undefined && previousSelection.current !== documentSelection) {
+      selectDirectory();
+    }
+    previousSelection.current = documentSelection;
+  }, [documentSelection, selectDirectory, suspended]);
   useEffect(() => {
     if (!incoming || !enabled) return;
     const target = tabs.find(tab => tab.id === incoming.fileId);
     if (!target) return;
     setRequests(current => new Map(current).set(target.key, incoming.request));
     setIncoming(undefined);
-  }, [incoming, tabs, enabled]);
+  }, [incoming, tabs, enabled, setRequests]);
   useEffect(() => {
     const allowed = new Set(tabs.map(tab => tab.key));
     setRequests(current => {
-      const retained = [...current].filter(([key]) => allowed.has(key));
+      const retained = [...current].filter(([key, review]) => review.directory || allowed.has(key));
       return retained.length === current.size ? current : new Map(retained);
     });
-  }, [tabs]);
+  }, [tabs, setRequests]);
   useEffect(() => {
     if (!enabled) {
-      setRequests(current => current.size ? new Map() : current);
+      setReviews(current => current.requests.size || current.selectedDirectory ? { requests: new Map() } : current);
       setIncoming(undefined);
-      setStandalone(undefined);
       setLoadError(false);
       return;
     }
@@ -90,12 +102,12 @@ export function useEditorGit({ settings, activeTab, tabs, hasUnsavedFile, openFi
             seen.current = next.sequence;
             setLoadError(false);
             if (next.directory) {
-              setIncoming(undefined);
-              setStandalone({ tab: activeTabRef.current, request: next });
+              const key = directoryReviewKey(next.location);
+              setReviews(current => ({ requests: new Map(current.requests).set(key, next), selectedDirectory: key }));
             } else {
               const fileId = await openFile(next.location);
               if (!live) continue;
-              setStandalone(undefined);
+              selectDirectory();
               setIncoming({ fileId, request: next });
             }
           } catch { report(); }
@@ -108,19 +120,31 @@ export function useEditorGit({ settings, activeTab, tabs, hasUnsavedFile, openFi
       return receive();
     }).catch(report);
     return () => { live = false; stop?.(); };
-  }, [enabled, openFile]);
+  }, [enabled, openFile, selectDirectory]);
+  const closeDirectories = (ids: readonly string[]) => {
+    const removed = new Set(ids.filter(id => requests.get(id)?.directory));
+    if (!removed.size) return;
+    setReviews(current => {
+      const next = new Map(current.requests);
+      for (const id of removed) if (next.get(id) === requests.get(id)) next.delete(id);
+      if (next.size === current.requests.size) return current;
+      const selected = current.selectedDirectory;
+      return { requests: next, selectedDirectory: selected && !next.has(selected)
+        ? (activeTab ? undefined : [...next].find(([, review]) => review.directory)?.[0]) : selected };
+    });
+  };
   const close = (key: string, closing: GitOpenRequest, destination?: string) => {
-    if (key === directoryReviewKey) setStandalone(current => current?.request === closing ? undefined : current);
+    if (closing.directory) closeDirectories([key]);
     setRequests(current => {
-      if (key !== directoryReviewKey && current.get(key) !== closing) return current;
+      if (!closing.directory && current.get(key) !== closing) return current;
       const next = new Map(current);
-      next.delete(key);
+      if (!closing.directory) next.delete(key);
       const tab = destination && tabs.find(tab => tab.id === destination);
       if (tab && current.get(tab.key) === requests.get(tab.key)) next.delete(tab.key);
       return next.size === current.size ? current : next;
     });
   };
-  const reviewing = enabled && Boolean(request);
+  const reviewing = enabled && !suspended && Boolean(request);
   const details = summary?.value;
   const fileChange = details?.status.changes.find(change =>
     change.path === details.repository.scopePath || change.oldPath === details.repository.scopePath ||
@@ -134,10 +158,18 @@ export function useEditorGit({ settings, activeTab, tabs, hasUnsavedFile, openFi
     details.repository.directory ? `Repository: ${details.status.changes.length} changed` : fileState,
     !directoryReview && hasUnsavedFile ? "Unsaved edits in this tab" : "",
   ].filter(Boolean), details.at) : summary?.error ?? (summary?.value === null ? "This path is outside an authorized Git working tree." : statusLocation?.node);
-  const reviews = [...requests];
-  if (directoryReview) reviews.push([directoryReviewKey, directoryReview]);
+  const directoryTabs = useMemo(() => enabled ? [...requests].flatMap(([id, review]) => {
+    if (!review.directory) return [];
+    const path = review.directoryPath ?? review.location.node;
+    const name = path.split(/[\\/]/).filter(Boolean).pop() ?? (path || "Repository");
+    return [{ id, name: `Git: ${name}`, path, directoryReview: true as const }];
+  }) : [], [enabled, requests]);
   return {
     reviewing,
+    activeDirectory,
+    directoryTabs,
+    selectDirectory,
+    closeDirectories,
     button: enabled && (request || activeFile) && <button ref={trigger} type="button" className="git-browser-summary git-editor-summary" lang="en" aria-label="Git Review"
       data-tooltip-label={details?.repository.name ?? "Git Review"} data-tooltip-detail={tooltip} data-tooltip-always="true" aria-expanded={reviewing}
       onClick={() => {
@@ -148,10 +180,10 @@ export function useEditorGit({ settings, activeTab, tabs, hasUnsavedFile, openFi
       <span role="alert">Could not receive the Git Review request from File Workbench.</span>
       <button type="button" className="btn-icon" aria-label="Dismiss Git Review error" onClick={() => setLoadError(false)}><ToolbarIcon name="close" /></button>
     </div>,
-    panel: enabled && reviews.map(([key, review]) => <div key={key} hidden={key !== owner} className="git-review-editor-slot" lang="en">
+    panel: enabled && [...requests].map(([key, review]) => <div key={key} hidden={!reviewing || key !== owner} className="git-review-editor-slot" lang="en">
       <Suspense fallback={<p role="status">Opening Git Review…</p>}>
         <GitReviewPanel key={`${review.sequence}:${review.location.rootId}:${review.location.node}`} port={gitReviewPort} location={review.location} initialView={review.view}
-          visible={key === owner} hasUnsavedFile={key === owner && !review.directory && hasUnsavedFile}
+          visible={reviewing && key === owner} hasUnsavedFile={key === owner && !review.directory && hasUnsavedFile}
           openFile={async location => { const destination = await openFile(location); close(key, review, destination); }}
           returnToBrowser={async () => { await returnToBrowser(); close(key, review); }} onClose={() => {
             close(key, review);
