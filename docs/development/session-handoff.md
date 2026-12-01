@@ -25,7 +25,8 @@
 - `11d891c2` 建立[磁盘保存协议](../decisions/006-disk-text-save.md)，加入多硬链接文件的覆盖保护。`8bbf989f` 加入路径规范等价和多硬链接身份比较，并验证状态锁外的租约释放。`fada6424` 补齐 macOS 磁盘保存故障测试及源码编辑区保留。
 - `4f19593c` 和 `9ecee3aa` 增加 macOS APFS 与 Gentoo ext4 覆盖保存的所有者／组、ACL 和扩展属性核验。Windows 附加数据流及 NTFS 故障验收仍待进行。`5fce7e09` 提供受阻草稿入口，`eba50a7d` 对异常迁移保留两端租约和重启恢复记录。
 - `7ceb50f4` 增加文件身份和 Unix 状态变更时间。macOS 与 Gentoo 原生测试覆盖同大小／修改时间的文件替换及删除重建。Chromium、Firefox、WebKit 的 Nine Rings 与 Workbench 定向回归通过，Workbench 使用模拟 Tauri 事件。`638237d4` 扩大磁盘 Markdown 局部写回范围，覆盖列表、GFM 表格和可对应的脚注定义。
-- 渲染查找、替换和跳转使用现有窗口分发器。三种浏览器验证 Nine Rings 数据库／磁盘视图、Workbench 保留标签及源码／渲染模式。独立生产测试宿主通过；实际系统菜单与原生输入法另行验收。
+- `2315086a` 将渲染查找、替换和跳转接入现有窗口分发器。三种浏览器验证 Nine Rings 数据库／磁盘视图、Workbench 保留标签及源码／渲染模式。独立生产测试宿主通过；实际系统菜单与原生输入法另行验收。
+- `76e2b043` 修复 Workbench 的局部只读全选，长文档 HTML 及模拟 PDF 打印已核对未挂载部分。`4cdab949` 将纯文本快速预览书签从滚动位置单独保存，依据唯一预览文本重新定位。PDF／EPUB 采用各自的修订定位规则，见[阅读状态待办](../planning/file-workbench-followups.md#6-阅读状态原生验收与后续产品改进)。
 - `15faeb8d` 将 Git Review 约束在触发它的 Editor 标签。History 与 Changes 的文件列表和差异区可独立滚动，所选文件的信息合并在差异标题行。Chromium、Firefox、WebKit 的 Workbench 生产预览定向回归各通过三项。
 - 余项与验收条件统一跟踪于[审查待办](../planning/file-workbench-followups.md#安全边界与数据完整性审查待办)。
 

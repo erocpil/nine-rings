@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
   readReaderExtras,
+  saveReaderBookmarks,
   saveReaderExtras,
+  type ReaderBookmark,
   type ReaderExtras,
   type ReaderLocation,
 } from "../lib/local-files/reader-extras";
@@ -14,13 +16,17 @@ export function useReaderPreviewNavigation(
   locate: () => ReaderLocation,
   navigate: (location: ReaderLocation) => void,
   defaultContinuous = false,
+  relocateBookmark?: (bookmark: ReaderBookmark) => ReaderLocation | undefined,
 ) {
   const [storedExtras, setExtras] = useState(() => ({
-    identity, value: readReaderExtras(settings, identity, fingerprint, defaultContinuous),
+    identity,
+    value: readReaderExtras(settings, identity, fingerprint, defaultContinuous),
   }));
-  const extras = storedExtras.identity === identity && storedExtras.value.fingerprint === fingerprint
-    ? storedExtras.value
-    : readReaderExtras(settings, identity, fingerprint, defaultContinuous);
+  const extras =
+    storedExtras.identity === identity &&
+    storedExtras.value.fingerprint === fingerprint
+      ? storedExtras.value
+      : readReaderExtras(settings, identity, fingerprint, defaultContinuous);
   const [notice, setNotice] = useState("");
   const [rename, setRename] = useState<{ index: number; label: string }>();
   const live = useRef({
@@ -37,7 +43,15 @@ export function useReaderPreviewNavigation(
   );
   const [, refresh] = useState(0);
   useEffect(() => {
-    setExtras({ identity, value: readReaderExtras(live.current.settings, identity, fingerprint, defaultContinuous) });
+    setExtras({
+      identity,
+      value: readReaderExtras(
+        live.current.settings,
+        identity,
+        fingerprint,
+        defaultContinuous,
+      ),
+    });
     setRename(undefined);
     history.current = { back: [], forward: [] };
     refresh((value) => value + 1);
@@ -65,6 +79,25 @@ export function useReaderPreviewNavigation(
     } catch {
       setNotice("无法保存阅读设置，本次阅读仍可继续。");
       setExtras({ identity: value.identity, value: next });
+    }
+  };
+  const updateBookmarks = (bookmarks: ReaderBookmark[]) => {
+    const value = live.current;
+    try {
+      saveReaderBookmarks(
+        value.settings,
+        value.identity,
+        value.fingerprint,
+        bookmarks,
+      );
+      const next = { ...value.extras, bookmarks };
+      value.extras = next;
+      setExtras({ identity: value.identity, value: next });
+      setNotice("");
+    } catch (cause) {
+      setNotice(
+        `无法保存阅读书签。${cause instanceof Error ? cause.message : String(cause)}`,
+      );
     }
   };
   const record = () => {
@@ -131,29 +164,34 @@ export function useReaderPreviewNavigation(
           if (
             !extras.bookmarks.some(
               (item) =>
-                item.page === point.page && Math.abs(item.top - point.top) < 20,
+                !item.previousRevision &&
+                item.page === point.page &&
+                Math.abs(item.top - point.top) < 20,
             )
           )
-            update({ bookmarks: [...extras.bookmarks.slice(-99), point] });
+            updateBookmarks([...extras.bookmarks, point]);
         }}
       >
         <ToolbarIcon name="bookmark" />
       </button>
       <div className="file-browser-reader-bookmark-list">
         {extras.bookmarks.length === 0 && <span>暂无书签</span>}
-        {extras.bookmarks.map((item, index) =>
-          rename?.index === index ? (
+        {extras.bookmarks.map((item, index) => {
+          const target = item.previousRevision
+            ? relocateBookmark?.(item)
+            : item;
+          return rename?.index === index ? (
             <form
               key={index}
               onSubmit={(event) => {
                 event.preventDefault();
-                update({
-                  bookmarks: extras.bookmarks.map((bookmark, position) =>
+                updateBookmarks(
+                  extras.bookmarks.map((bookmark, position) =>
                     position === index
                       ? { ...bookmark, label: rename.label.trim() }
                       : bookmark,
                   ),
-                });
+                );
                 setRename(undefined);
               }}
               onKeyDown={(event) => {
@@ -179,8 +217,19 @@ export function useReaderPreviewNavigation(
             </form>
           ) : (
             <div key={index}>
-              <button type="button" onClick={() => { jump(item); onNavigate(); }}>
+              <button
+                type="button"
+                disabled={!target}
+                onClick={() => {
+                  if (target) {
+                    jump(target);
+                    onNavigate();
+                  }
+                }}
+              >
                 {item.label || `第 ${item.page} 页／章`}
+                {item.previousRevision &&
+                  (target ? "（已定位到章节）" : "（位置待确认）")}
               </button>
               <button
                 type="button"
@@ -195,16 +244,16 @@ export function useReaderPreviewNavigation(
                 aria-label={`删除阅读书签 ${index + 1}`}
                 onClick={() => {
                   setRename(undefined);
-                  update({
-                    bookmarks: extras.bookmarks.filter((_, i) => i !== index),
-                  });
+                  updateBookmarks(
+                    extras.bookmarks.filter((_, i) => i !== index),
+                  );
                 }}
               >
                 ×
               </button>
             </div>
-          ),
-        )}
+          );
+        })}
       </div>
       {notice && <span role="status">{notice}</span>}
     </div>

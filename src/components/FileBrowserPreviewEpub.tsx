@@ -91,8 +91,17 @@ export function FileBrowserPreviewEpub({
       page: live.current.chapter + 1,
       top: top.current,
       label: live.current.book?.chapters[live.current.chapter]?.title,
+      chapterPath: live.current.book?.chapters[live.current.chapter]?.path,
     }),
     (point) => go(point.page - 1, undefined, point.top, false),
+    false,
+    bookmark => {
+      if (!bookmark.chapterPath) return;
+      const chapters = live.current.book?.chapters ?? [];
+      const index = chapters.findIndex(item => item.path === bookmark.chapterPath);
+      if (index >= 0 && chapters.findIndex((item, position) => position > index && item.path === bookmark.chapterPath) < 0)
+        return { page: index + 1, top: 0 };
+    },
   );
   const [query, setQuery] = useState(""),
     [results, setResults] = useState<

@@ -6863,6 +6863,18 @@ async function selectPdfMode(preview: Locator, continuous: boolean) {
   await expect(toggle).toHaveAttribute("aria-pressed", String(continuous));
 }
 
+async function simulateEarlierReaderBookmarkRevision(page: Page) {
+  return page.evaluate(() => {
+    const key = Object.keys(localStorage).find(name => name.endsWith("nr:file-browser-reader-bookmarks"));
+    if (!key) throw new Error("未保存阅读书签");
+    const records: Record<string, Array<{ previousRevision: string; chapterPath?: string }>> = JSON.parse(localStorage.getItem(key)!);
+    const bookmarks = Object.values(records).flat();
+    for (const mark of bookmarks) mark.previousRevision = "previous-document-revision";
+    localStorage.setItem(key, JSON.stringify(records));
+    return bookmarks;
+  });
+}
+
 test("PDF 默认连续竖向浏览，切换模式后保留页码和已保存选择", async ({ page }) => {
   const { PDFDocument } = await import("pdf-lib");
   const pdf = await PDFDocument.create();
@@ -7065,7 +7077,11 @@ test("PDF 阅读视图支持缩略图、旋转、整页、连续滚动及书签�
     await expect(preview.locator('.reader-pdf-continuous .page[data-page-number="2"] canvas')).toBeVisible();
     await page.screenshot({path:"/tmp/nr-reader-pdf-continuous.png"});
     await preview.getByRole("button",{name:"关闭快速预览",exact:true}).click();
+    expect(await simulateEarlierReaderBookmarkRevision(page)).toHaveLength(1);
     await page.getByRole("button",{name:"快速预览",exact:true}).click();
+    await openPreviewReaderPanel(preview, "PDF", "书签");
+    await expect(preview.getByRole("button", { name: /第 1 页.*位置待确认/ })).toBeDisabled();
+    await expect(preview.getByRole("button", { name: "删除阅读书签 1" })).toBeVisible();
     await openPreviewReaderPanel(preview, "PDF", "阅读设置");
     await expect(preview.getByRole("button",{name:"PDF 连续滚动",exact:true})).toHaveAttribute("aria-pressed","true");
     await expect(preview.getByRole("spinbutton",{name:"PDF 页码"})).toHaveValue("2");
@@ -7709,7 +7725,16 @@ test("EPUB 全书查找、脚注弹层、排版和章节位置共用阅读导航
     await preview.getByRole("button",{name:"EPUB 下一章",exact:true}).click();
     await expect.poll(()=>frame.locator("body").evaluate(element=>element.ownerDocument.defaultView!.scrollY)).toBeGreaterThan(500);
     await preview.getByRole("button",{name:"关闭快速预览",exact:true}).click();
+    expect(await simulateEarlierReaderBookmarkRevision(page)).toEqual([
+      expect.objectContaining({ chapterPath: "OEBPS/chapter-2.xhtml" }),
+    ]);
     await page.getByRole("button",{name:"快速预览",exact:true}).click();
+    await expect(frame.getByRole("heading", { name: "第二章", exact: true })).toBeVisible();
+    await preview.getByRole("button", { name: "EPUB 上一章", exact: true }).click();
+    await expect(frame.getByRole("heading", { name: "第一章", exact: true })).toBeVisible();
+    await openPreviewReaderPanel(preview, "EPUB", "书签");
+    await preview.getByRole("button", { name: /已定位到章节/ }).click();
+    await expect(frame.getByRole("heading", { name: "第二章", exact: true })).toBeVisible();
     await openPreviewReaderPanel(preview, "EPUB", "阅读设置");
     await expect(preview.getByRole("combobox",{name:"EPUB 配色",exact:true})).toHaveValue("dark");
     await expect(preview.getByRole("combobox",{name:"EPUB 行距",exact:true})).toHaveValue("2.2");
