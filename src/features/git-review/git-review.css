@@ -259,6 +259,18 @@
 .git-review-history-row { flex-direction: column; }
 .git-review-row small { color: var(--text-secondary); }
 .git-review-file-label { display: grid; gap: 2px; }
+.git-review:not([data-single-file]) .git-review-file-label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.git-review:not([data-single-file]) .git-review-file-label > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-review:not([data-single-file]) .git-review-file-label > small { flex-shrink: 2; }
 .git-review-code {
   display: inline-grid;
   place-items: center;

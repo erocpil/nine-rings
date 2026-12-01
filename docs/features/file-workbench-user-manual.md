@@ -149,7 +149,7 @@ Markdown 渲染视图可用块右上方的复制按钮复制引用、表格、�
 - 浏览窗口可从文件右键 **View Git Diff in Other Pane** 或 **View File History in Other Pane** 在对侧查看选中文件。也可用 **View Git Diff** 或 **View File History** 在 Editor 打开，继续查看同一工作树的其他文件。
 - 每栏底部的 Git 摘要跟随当前目录及子目录。Editor 的 Git 按钮在状态栏右侧，位于块号和折叠设置左侧。两处沿用各自状态栏的字号，悬停可查看分支、完整 HEAD 和可用的上游信息，点击打开 **Git Review**。
 - **Staged** 比较 HEAD 与暂存区，**Unstaged** 比较暂存区与工作树。Git Review 随各编辑标签独立开关，切换后恢复目标标签的正文或 Git 界面。切回时保留原标签已选的提交、文件和查找条件。历史可按分支筛选，单文件历史可追踪改名。
-- **Changes** 和 **History** 在 **Refresh Git** 左侧。**File history** 勾选时仅列出影响当前文件的提交，并追踪改名前的历史。取消勾选后显示所选分支的完整提交历史。展开 **Changed Files** 可切换文件，补丁正文独立滚动。
+- **Changes** 和 **History** 在 **Refresh Git** 左侧。**File history** 勾选时仅列出影响当前文件的提交，并追踪改名前的历史。取消勾选后显示所选分支的完整提交历史。展开 **Changed Files** 可切换文件，补丁正文独立滚动。Editor 的文件名与目录路径同排显示，长路径可悬停查看完整内容。
 - 补丁、命令、提交标题、短 ID、作者和日期可选中复制。点击短提交 ID 会复制完整 ID。**Wrap Lines** 切换长行换行，**Copy Patch** 复制原始补丁。
 - 差异标题栏上的 **Git command** 位于 **Wrap Lines** 左侧。展开后可复制命令，切换文件或提交时会更新命令并保持展开。状态和提交列表也各有对应的命令。**Refresh Git** 重新核对状态，**Return to File Browser** 回到浏览窗口。
 - 从文件浏览窗口把某个文件的审阅送到 Editor 时，Editor 优先激活该文件的现有标签，文件尚未打开时新建文件标签。目录 Git 审阅可独立打开。

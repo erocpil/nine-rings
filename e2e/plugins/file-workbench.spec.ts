@@ -10422,6 +10422,7 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   const calls: string[] = [];
   const before = "1".repeat(40), after = "2".repeat(40);
   const item = { path: "same.c", oldPath: null, index: "M", working: "M", conflict: false, addressable: true };
+  const changedDoc = { ...item, path: "docs/chapter-0.md", working: "." };
   const untracked = { ...item, path: "untracked.txt", index: ".", working: "?" };
   const renamed = { ...item, index: "R", oldPath: `src/${"old".repeat(30)}.c`, path: `src/${"new".repeat(35)}.c` };
   const commitFiles = [item, renamed, ...Array.from({ length: 20 }, (_, index) => ({ ...item, path: `docs/chapter-${index}.md` }))];
@@ -10443,7 +10444,7 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
     const { query } = args;
     if (args.repositoryKey !== `/root/${repository}`) throw new Error("Wrong worktree");
     if (query.kind === "status") return { kind: "status", value: {
-      branch: repository === "from" ? "main" : "feature", head: after, upstream: null, ahead: 0, behind: 0, changes: [item, untracked],
+      branch: repository === "from" ? "main" : "feature", head: after, upstream: null, ahead: 0, behind: 0, changes: query.full ? [item, untracked, changedDoc] : [item, untracked],
     } };
     if (query.kind === "diff") return { kind: "diff", value: query.kindOfDiff === "untracked"
       ? { patch: null, text: "new on disk\n" }
@@ -10588,6 +10589,28 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await expect(patch).toContainText("+to staged");
   await expect(wrap).toHaveAttribute("aria-pressed", "true");
   await git.getByRole("checkbox", { name: /Only this path/ }).uncheck();
+  const checkSingleLineFile = async (row: Locator, fullPath: string, truncated = false) => {
+    await expect(row).toBeVisible();
+    await expect(row).toHaveAttribute("title", fullPath);
+    await expect.poll(() => row.evaluate(element => {
+      const label = element.querySelector(".git-review-file-label")!;
+      const [name, path] = [...label.children];
+      const nameBox = name.getBoundingClientRect();
+      const pathBox = path.getBoundingClientRect();
+      const range = document.createRange();
+      const oneLine = (child: Element) => {
+        range.selectNodeContents(child);
+        const [first, ...fragments] = [...range.getClientRects()];
+        return first && fragments.every(fragment => fragment.top === first.top);
+      };
+      return {
+        singleLine: oneLine(name) && oneLine(path) && pathBox.left >= nameBox.right &&
+          Math.min(nameBox.bottom, pathBox.bottom) > Math.max(nameBox.top, pathBox.top),
+        truncated: path.scrollWidth > path.clientWidth,
+      };
+    })).toEqual({ singleLine: true, truncated });
+  };
+  await checkSingleLineFile(git.getByRole("button", { name: `Modified: ${changedDoc.path}`, exact: true }), changedDoc.path);
   const filter = git.getByRole("searchbox", { name: "Filter files" });
   await filter.fill("UNTRACKED");
   await expect(git.getByRole("complementary", { name: "Changes" }).getByRole("button", { name: /same\.c/ })).toHaveCount(0);
@@ -10725,6 +10748,7 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
     await picker.click();
     const files = git.getByRole("group", { name: "Commit Files" });
     const file = files.getByRole("button", { name: /oldoldold/ });
+    await checkSingleLineFile(file, `${renamed.oldPath} → ${renamed.path}`, true);
     await file.click();
     await expect(patch).toContainText("+to commit");
     await diffContent.evaluate(region => { region.scrollTop = 950; });
@@ -10750,9 +10774,15 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
       const commitHeading = panel.querySelector(".git-review-commit-heading h2")!;
       const commitTitle = commitHeading.getBoundingClientRect();
       const commitMeta = panel.querySelector(".git-review-commit-meta")!.getBoundingClientRect();
+      const fileRows = [...panel.querySelectorAll(".git-review-commit-files .git-review-row")];
       return {
         historyFits: allRowsFit(".git-review-history-row"),
-        pathsFit: allRowsFit(".git-review-commit-files .git-review-row"),
+        pathsFit: fileRows.every((row, index) => {
+          const bounds = row.getBoundingClientRect();
+          const labels = row.querySelector(".git-review-file-label")!.children;
+          return [...labels].every(label => inside(bounds, label.getBoundingClientRect()))
+            && (index === 0 || fileRows[index - 1].getBoundingClientRect().bottom <= bounds.top);
+        }),
         actionsFit: [...heading.querySelectorAll("button")].every(button => inside(header, button.getBoundingClientRect())),
         diffActionsFit: [...diffHeader.querySelectorAll("button")].every(button => {
           const box = button.getBoundingClientRect(), bounds = diffHeader.getBoundingClientRect();

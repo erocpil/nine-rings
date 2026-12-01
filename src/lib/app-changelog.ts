@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-02",
+    title: "File Workbench Git Review",
+    changes: [
+      "Editor 的 Git 文件变更列表将文件名与目录路径显示在同一行，悬停可查看完整路径。",
+    ],
+  },
+  {
     date: "2026-12-01",
     title: "File Workbench Git 查看与编辑器预览",
     changes: [
