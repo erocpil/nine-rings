@@ -75,7 +75,7 @@ function matchesDraftBase(draft: LocalFileDraft, identity: string, disk: LocalFi
     && draft.baseSource === disk.source && draft.bom === disk.bom && draft.lineEnding === disk.lineEnding;
 }
 
-export function WorkbenchSourceView({ file, host, provider, settings, preferences = settings, onClose, closeRequest, onNavigate, headerActions, previous = false, next = false, active = true, closeLabel = "返回文件浏览", onCloseCancelled, onDirtyChange, navigationRequest, beforeCloseActions, onCreateDocument, untitled = false, initialReadonly = true, documentPath, persistDocument = false, onFollowFile, linkRequest, onLinkHistory, linkHistory, linkOrigin, relocation, relocationReply, diskChanges, diskChangeId, diskChangePending = false, replacementPending = false, restoreDraftOnOpen = false, initialDraftPosition, titleProperties, onInspectProperties }: {
+export function WorkbenchSourceView({ file, host, provider, settings, preferences = settings, onClose, closeRequest, onNavigate, headerActions, previous = false, next = false, active = true, closeLabel = "返回文件浏览", onCloseCancelled, onDirtyChange, navigationRequest, beforeCloseActions, onCreateDocument, untitled = false, initialReadonly = true, documentPath, persistDocument = false, onFollowFile, linkRequest, onLinkHistory, linkHistory, linkOrigin, relocation, relocationReply, diskChanges, diskChangeId, diskChangePending = false, replacementPending = false, restoreDraftOnOpen = false, initialDraftPosition, titleProperties, onInspectProperties, gitStatus }: {
   diskChangePending?: boolean;
   replacementPending?: boolean;
   restoreDraftOnOpen?: boolean;
@@ -99,6 +99,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   settings: BrowserSettingsStore;
   preferences?: BrowserSettingsStore;
   headerActions?: ReactNode;
+  gitStatus?: ReactNode;
   file: BrowserFileOpen & { relocatedFrom?: string }; host: LocalSourceHost; provider: BrowserDirectoryProvider; onClose: (decision?: WorkbenchCloseDecision) => void;
   closeRequest: MutableRefObject<WorkbenchCloseRequest | null>;
   onNavigate?: (direction: -1 | 1) => void; previous?: boolean; next?: boolean;
@@ -342,7 +343,10 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const [previewDiskChanges] = useState(() => new DiskChanges());
   const changeStore = diskChanges ?? previewDiskChanges;
   const hasDiskChanges = useSyncExternalStore(changeStore.subscribe, () => Boolean(diskChanges && changeStore.snapshot().length));
-  const statusAlert = active && hasDiskChanges ? <span className="disk-change-status-slot" ref={setDiskStatusTarget} /> : undefined;
+  const statusAlert = active && (hasDiskChanges || gitStatus) ? <>
+    {gitStatus}
+    {hasDiskChanges && <span className="disk-change-status-slot" ref={setDiskStatusTarget} />}
+  </> : undefined;
   const read = useCallback(async () => {
     if (reading.current || busy.current) return;
     reading.current = true;

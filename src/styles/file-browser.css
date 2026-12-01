@@ -5,6 +5,7 @@
 .file-browser-heading > button { margin-left: auto; }
 .file-browser-panes { display: grid; flex: 1; min-height: 0; }
 .file-browser-pane-slot { grid-row: 1; min-width: 0; min-height: 0; }
+.file-browser-opposite-pane { height: 100%; min-height: 0; }
 .file-browser-pane { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
 .file-browser-pane.is-active { box-shadow: inset 0 2px var(--accent); }
 .file-browser-pane-tools { display: flex; align-items: center; gap: 3px; padding: 6px; flex-shrink: 0; min-width: 0; overflow-x: auto; scrollbar-width: none; }

@@ -1,4 +1,4 @@
-.file-browser-pane-status .git-browser-summary {
+:is(.file-browser-pane-status, .editor-stats) .git-browser-summary {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -16,24 +16,8 @@
   cursor: pointer;
 }
 .git-browser-summary:hover, .git-browser-summary:focus-visible { background: var(--hover-bg); }
-.git-browser-summary:focus-visible::after {
-  content: attr(title);
-  position: absolute;
-  z-index: 6;
-  inset-inline-end: 8px;
-  bottom: calc(100% + 4px);
-  max-width: min(calc(100% - 16px), 28rem);
-  box-sizing: border-box;
-  padding: 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius, 6px);
-  background: var(--bg);
-  color: var(--text);
-  text-align: start;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-}
+.editor-stats .git-editor-summary { max-width: min(35%, 240px); }
+.git-editor-summary .toolbar-icon { flex: none; width: 14px; height: 14px; }
 .git-browser-branch {
   color: var(--text);
   min-width: 0;
@@ -78,6 +62,7 @@
 .git-review {
   --git-divider: var(--border);
   --git-selected: var(--active-bg, var(--hover-bg));
+  container: git-review / inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -391,7 +376,13 @@
 }
 .git-review-patch [data-patch-kind="metadata"] { color: var(--text-secondary); }
 
-@media (max-width: 700px) {
+.git-review-command { flex: none; min-width: 0; padding: 5px 12px; color: var(--text-secondary); border-bottom: 1px solid var(--git-divider); font-size: 12px; }
+.git-review-command > summary { cursor: pointer; }
+.git-review-command > div { display: flex; align-items: flex-start; gap: 6px; margin-block-start: 4px; }
+.git-review-command code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.git-review-command .btn-icon { flex: none; }
+
+@container git-review (max-width: 700px) {
   .git-review-heading { grid-template-columns: minmax(0, 1fr) auto; }
   .git-review-heading > .git-review-actions { grid-column: 2; grid-row: 1; }
   .git-review-nav { grid-column: 1 / -1; justify-self: start; }

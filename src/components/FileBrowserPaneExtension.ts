@@ -11,5 +11,6 @@ export interface FileBrowserPaneLocation {
 export interface FileBrowserPaneExtension {
   directory(location: FileBrowserPaneLocation, revision: string): ReactNode;
   fileBadge?(location: FileBrowserPaneLocation, item: FileNode): ReactNode;
-  fileActions?(location: FileBrowserPaneLocation, item: FileNode): FileBrowserMenuAction[];
+  fileActions?(location: FileBrowserPaneLocation, item: FileNode, side: 0 | 1): FileBrowserMenuAction[];
+  oppositePane?: { source: 0 | 1; content: ReactNode; close: () => void };
 }

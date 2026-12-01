@@ -4,6 +4,10 @@ export const APP_CHANGELOG = [
     date: "2026-12-01",
     title: "File Workbench Git 查看与编辑器预览",
     changes: [
+      "未保存编辑提示及共用的工作区和文件操作弹层默认居中偏上。源码和渲染的查找面板可从标题行拖动。",
+      "File Workbench 高亮当前排序列。Editor 标签超出宽度时通过右侧更多菜单切换，保留活动标签及原有顺序。",
+      "Editor 将 Git 入口放在状态栏，悬停显示当前文件的 Git 状态及完整 HEAD。Workbench 的悬停提示显示仓库摘要和完整 HEAD。",
+      "Workbench 可从文件右键菜单在对侧栏查看该文件的 Git 差异或历史。Git 审阅提供可复制的对应命令。",
       "桌面版可在设置中启用 Git 可视化。浏览窗口显示工作树状态，Editor 支持查看已暂存与未暂存差异、文件历史和提交详情。",
       "File Workbench 的目录 Git 状态移至各栏底部。暂存、未暂存、未跟踪和冲突使用不同颜色，同一工作树内切换目录复用状态。",
       "File Workbench 的目录标签可独立选择列表或树形视图，按需展开子目录。",

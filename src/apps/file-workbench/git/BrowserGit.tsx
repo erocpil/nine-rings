@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { FileBrowserPaneExtension } from "../../../components/FileBrowserPaneExtension";
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
-import { gitBranch, gitChangeInScope, worktreeNode, type GitChange, type GitLocation, type GitRepository, type GitStatus } from "../../../features/git-review/model";
+import { gitBranch, gitChangeInScope, gitStatusDetails, worktreeNode, type GitChange, type GitLocation, type GitRepository, type GitStatus } from "../../../features/git-review/model";
 import { gitReviewPort, openGitReview } from "./port";
 import { useGitReviewEnabled } from "./settings";
+import { openWorkbenchEditor } from "../editor-window";
 import "../../../features/git-review/git-review.css";
 
 type Snapshot = { status?: GitStatus; error?: string; byNode: Map<string, GitChange>; readAt: number };
 type Worktree = { rootId: string; repository: GitRepository; snapshot: Snapshot };
+const GitReviewPanel = lazy(() => import("../../../features/git-review/GitReviewPanel").then(module => ({ default: module.GitReviewPanel })));
 
 const locationKey = ({ rootId, node }: GitLocation) => JSON.stringify([rootId, node]);
 const worktreeKey = (rootId: string, repository: GitRepository) => JSON.stringify([rootId, repository.key, repository.repoNode]);
@@ -42,7 +44,7 @@ function GitDirectory({ location, revision, worktree, load, report }: {
     return () => { window.clearInterval(interval); window.removeEventListener("focus", refresh); };
   }, [rootId, node, revision, load]);
   if (!worktree) return null;
-  const { snapshot: { status, error }, repository } = worktree;
+  const { snapshot: { status, error, readAt }, repository } = worktree;
   const scope = node === repository.repoNode ? "" : node.slice(repository.repoNode ? repository.repoNode.length + 1 : 0);
   const branch = status ? gitBranch(status) : null;
   const changes = status?.changes.filter(change => gitChangeInScope(change, scope));
@@ -64,7 +66,10 @@ function GitDirectory({ location, revision, worktree, load, report }: {
   ].filter(item => item.count > 0);
   const details = [branch, message, ...labels.map(item => `${item.count} ${item.label}`)].filter(Boolean).join(" · ");
   return <button type="button" className="git-browser-summary" lang="en" aria-label="Open Git Review in Editor" aria-description={details}
-    title={error || details} onClick={() => void openGitReview(location, "changes").catch(cause => report(String(cause)))}>
+    data-tooltip-label={repository.name} data-tooltip-detail={status ? gitStatusDetails(repository, status, [
+      `Repository: ${status.changes.length} changed`, scope ? `Directory: ${scope} · ${message}` : message,
+      ...labels.map(item => `${item.count} ${item.label}`), ...(error ? [error] : []),
+    ], readAt) : error} onClick={() => void openGitReview(location, "changes").catch(cause => report(String(cause)))}>
     {branch && <span className="git-browser-branch">{branch}</span>}
     <span className="git-browser-count git-browser-total">{message}</span>
     {labels.map(({ kind, count, label }) => <span key={kind} className="git-browser-count" data-git-state={kind}>{count} {label}</span>)}
@@ -75,6 +80,8 @@ export function useBrowserGit(settings: BrowserSettingsStore, report: (error: st
   const enabled = useGitReviewEnabled(settings);
   const [claims, setClaims] = useState(new Map<string, string | null>());
   const [worktrees, setWorktrees] = useState(new Map<string, Worktree>());
+  const [review, setReview] = useState<{ location: GitLocation; view: "diff" | "history"; source: 0 | 1 }>();
+  const closeReview = useCallback(() => setReview(undefined), []);
   const snapshots = useRef(new Map<string, Snapshot>());
   const pending = useRef(new Map<string, Promise<Snapshot>>());
   const generation = useRef(0);
@@ -85,6 +92,7 @@ export function useBrowserGit(settings: BrowserSettingsStore, report: (error: st
     pending.current.clear();
     setClaims(current => current.size ? new Map() : current);
     setWorktrees(current => current.size ? new Map() : current);
+    setReview(undefined);
   }, [enabled]);
 
   const load = useCallback(async (location: GitLocation) => {
@@ -132,6 +140,11 @@ export function useBrowserGit(settings: BrowserSettingsStore, report: (error: st
     return enclosing;
   };
   return {
+    oppositePane: review && { source: review.source, close: closeReview, content: <Suspense fallback={<p role="status">Opening Git Review…</p>}>
+      <GitReviewPanel key={JSON.stringify(review)} port={gitReviewPort} location={review.location} initialView={review.view} visible singleFile
+        hasUnsavedFile={false} openInEditor={view => openGitReview(review.location, view)} onClose={closeReview}
+        openFile={({ rootId, node }) => openWorkbenchEditor({ rootId, rootName: "", node: { id: node, name: node.split("/").pop() ?? node, directory: false, size: 0 } })} />
+    </Suspense> },
     directory: (location, revision) => <GitDirectory {...{ location, revision, load, report }} worktree={findWorktree(location)} />,
     fileBadge: (location, item) => {
       if (item.link) return null;
@@ -143,13 +156,15 @@ export function useBrowserGit(settings: BrowserSettingsStore, report: (error: st
         {marks.map(([kind, code, label]) => <span key={kind} className="git-browser-mark" data-git-state={kind} aria-label={label}>{code}</span>)}
       </span>;
     },
-    fileActions: (location, item) => {
+    fileActions: (location, item, side) => {
       if (!findWorktree(location) || item.link) return [];
       const target = { rootId: location.rootId, node: item.id };
       const open = (view: "changes" | "diff" | "history") => { void openGitReview(target, view).catch(cause => report(String(cause))); };
       return item.directory ? [{ label: "View Directory Git Changes", run: () => open("changes") }] : [
         { label: "View Git Diff", separator: true, run: () => open("diff") },
         { label: "View File History", run: () => open("history") },
+        { label: "View Git Diff in Other Pane", separator: true, run: () => setReview({ location: target, view: "diff", source: side }) },
+        { label: "View File History in Other Pane", run: () => setReview({ location: target, view: "history", source: side }) },
       ];
     },
   };

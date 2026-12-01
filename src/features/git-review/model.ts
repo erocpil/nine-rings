@@ -72,3 +72,18 @@ export function worktreeNode(repository: GitRepository, path: string) {
 export function gitChangeInScope(change: GitChange, scope: string) {
   return !scope || [change.path, change.oldPath].some(path => path === scope || path?.startsWith(`${scope}/`));
 }
+
+export function gitStatusDetails(repository: GitRepository, status: GitStatus, notes: string[], refreshedAt: number) {
+  return [
+    repository.key, `Branch: ${gitBranch(status)}`,
+    `HEAD: ${status.head ?? "No commits yet"}`,
+    status.upstream && `Upstream: ${status.upstream} · ahead ${status.ahead} · behind ${status.behind}`,
+    ...notes, `Updated: ${new Date(refreshedAt).toLocaleTimeString()}`,
+  ].filter(Boolean).join("\n");
+}
+
+// Readable POSIX shell equivalents. These strings are displayed/copied only.
+export function gitCommand(repository: GitRepository, ...args: string[]) {
+  const quote = (arg: string) => /^[\w@%+=:,./-]+$/.test(arg) ? arg : "'" + arg.replace(/'/g, "'\\''") + "'";
+  return ["git", "-C", repository.key, "--literal-pathspecs", ...args].map(quote).join(" ");
+}

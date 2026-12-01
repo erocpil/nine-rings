@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ToolbarIcon } from "../../../components/ToolbarIcon";
-import type { GitLocation } from "../../../features/git-review/model";
+import { gitBranch, gitStatusDetails, type GitLocation } from "../../../features/git-review/model";
+import { useGitQuery } from "../../../features/git-review/useGitQuery";
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
 import { gitOpenRequest, gitReviewPort, listenGitOpen, type GitOpenRequest } from "./port";
 import { useGitReviewEnabled } from "./settings";
@@ -20,6 +21,23 @@ export function useEditorGit({ settings, activeTab, tabs, hasUnsavedFile, openFi
   const owner = activeTab ?? "";
   const activeFile = tabs.find(tab => tab.key === owner)?.file;
   const request = requests.get(owner);
+  const rootId = activeFile?.rootId, node = activeFile?.node;
+  const [revision, setRevision] = useState(0);
+  const loadStatus = useCallback(async () => {
+    const location = { rootId: rootId!, node: node! };
+    const repository = await gitReviewPort.repository(location);
+    if (!repository) return null;
+    const status = await gitReviewPort.status(location, repository, false);
+    return { repository, status, at: Date.now() };
+  }, [rootId, node]);
+  const summary = useGitQuery(enabled && rootId && node ? loadStatus : null, revision, true);
+  useEffect(() => {
+    if (!enabled || !rootId || !node) return;
+    const refresh = () => { if (!document.hidden && document.hasFocus()) setRevision(value => value + 1); };
+    const timer = window.setInterval(refresh, 6000);
+    window.addEventListener("focus", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, [enabled, rootId, node]);
   const ownerRef = useRef(owner);
   const [loadError, setLoadError] = useState(false);
   const seen = useRef(0);
@@ -66,13 +84,25 @@ export function useEditorGit({ settings, activeTab, tabs, hasUnsavedFile, openFi
     return next;
   });
   const reviewing = enabled && Boolean(request);
+  const details = summary?.value;
+  const fileChange = details?.status.changes.find(change =>
+    change.path === details.repository.scopePath || change.oldPath === details.repository.scopePath ||
+    (change.working === "?" && change.path.endsWith("/") && details.repository.scopePath.startsWith(change.path)));
+  const fileState = fileChange ? [
+    fileChange.conflict ? "Merge conflict" : fileChange.working === "?" ? "Untracked" : `Index: ${fileChange.index} · Working tree: ${fileChange.working}`,
+    fileChange.oldPath ? `Renamed from: ${fileChange.oldPath}` : "",
+  ].filter(Boolean).join("\n") : "Git status: Clean";
+  const tooltip = details ? gitStatusDetails(details.repository, details.status, [
+    `File: ${details.repository.scopePath}`, fileState, hasUnsavedFile ? "Unsaved edits in this tab" : "",
+  ].filter(Boolean), details.at) : summary?.error ?? (summary?.value === null ? "This file is outside an authorized Git working tree." : activeFile?.node);
   return {
     reviewing,
-    button: enabled && <button ref={trigger} type="button" className="btn-icon" aria-label="Git Review" title="Git Review" aria-expanded={reviewing}
-      disabled={!request && !activeFile} onClick={() => {
+    button: enabled && (request || activeFile) && <button ref={trigger} type="button" className="git-browser-summary git-editor-summary" aria-label="Git Review"
+      data-tooltip-label={details?.repository.name ?? "Git Review"} data-tooltip-detail={tooltip} data-tooltip-always="true" aria-expanded={reviewing}
+      onClick={() => {
         if (request) close(owner, request);
         else if (activeFile) setRequests(current => new Map(current).set(owner, { sequence: 0, location: activeFile, view: "changes" }));
-      }}>Git</button>,
+      }}><ToolbarIcon name="history" /><span>Git</span>{details && <span className="git-browser-branch">{gitBranch(details.status)}</span>}</button>,
     notice: enabled && loadError && <div className="git-review-request-notice" lang="en">
       <span role="alert">Could not receive the Git Review request from File Workbench.</span>
       <button type="button" className="btn-icon" aria-label="Dismiss Git Review error" onClick={() => setLoadError(false)}><ToolbarIcon name="close" /></button>
@@ -83,7 +113,7 @@ export function useEditorGit({ settings, activeTab, tabs, hasUnsavedFile, openFi
           visible={key === owner} hasUnsavedFile={hasUnsavedFile} openFile={async location => { await openFile(location); close(key, review, location); }}
           returnToBrowser={async () => { await returnToBrowser(); close(key, review); }} onClose={() => {
             close(key, review);
-            trigger.current?.focus({ preventScroll: true });
+            requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
           }} />
       </Suspense>
     </div>),

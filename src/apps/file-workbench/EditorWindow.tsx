@@ -1,4 +1,5 @@
 import { useEditorGit } from "./git/EditorGit";
+import { EditorStatusBar } from "../../components/EditorStatusBar";
 import { useDiskChanges } from "../../hooks/useDiskChange";
 import { DiskChanges } from "../../lib/local-files/disk-changes";
 import { LinkHistory, type LinkDestination, type LinkRequest, type LinkViewPosition } from "./link-navigation";
@@ -523,7 +524,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     settings,
     activeTab: activeFile ? editorSessionKey(activeFile) : undefined,
     tabs: state.files.map(item => ({ key: editorSessionKey(item), file: item.file.bufferId ? undefined : { rootId: item.file.rootId, node: item.file.node.id } })),
-    hasUnsavedFile: Object.values(dirty).some(Boolean),
+    hasUnsavedFile: Boolean(current && dirty[current]),
     openFile: async location => {
       if (!port.openTreeFile) throw new Error("This editor cannot open files from disk.");
       try { await port.openTreeFile(location.rootId, location.node); }
@@ -567,7 +568,6 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title={reviewingGit ? "Close Git Review to use the file tree" : "显示或隐藏文件树"} data-tooltip-always="true" aria-expanded={treeVisible && !reviewingGit} aria-controls="workbench-editor-tree" disabled={reviewingGit} onClick={toggleTree}><ToolbarIcon name="folder" /></button>
       <EditorFileTabs files={state.files} current={current} previous={state.files.find(file => editorSessionKey(file) === tabAccess.current.previous)?.id} dirty={dirty} changed={pendingDiskChanges} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report}
         onHoverProperties={properties.hover} onLeaveProperties={properties.leave} onDismissProperties={properties.dismissHover} onOpenProperties={properties.toggle} />
-      {git.button}
       <div className="workbench-tab-history" role="group" aria-label="最近访问的文件">
         <button type="button" className="btn-icon" aria-label="上一个访问的文件" title={tabVisit(-1)?.file.node.name || "上一个访问的文件"}
           disabled={!tabVisit(-1) || visitPending || Boolean(state.closing)} onClick={() => navigateTabVisit(-1)}><ToolbarIcon name="chevronLeft" /></button>
@@ -625,6 +625,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       </div>
       {git.panel}
     </div>
+    {reviewingGit && <EditorStatusBar enabled={false} statusAlert={git.button} />}
     <DocumentDockFileTreeContext.Provider value={fileTreeDock}>{state.files.map(item => {
       let closeRequest = closeRefs.current.get(item.id);
       if (!closeRequest) { closeRequest = { current: null }; closeRefs.current.set(item.id, closeRequest); }
@@ -640,6 +641,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           onLinkHistory={(direction, position) => { void traverseLinks(direction, position).catch(report); }}
           relocation={state.relocation?.id === item.id ? state.relocation : undefined}
           relocationReply={port.relocationReply}
+          gitStatus={current === item.id && !reviewingGit ? git.button : undefined}
           restoreDraftOnOpen={state.restoredFiles?.includes(item.id)}
           navigationRequest={item.openRevision} active={current === item.id && !state.closing && !closeBatch} replacementPending={replacingTab === item.id} closeLabel="关闭当前文件" closeRequest={closeRequest} onClose={decision => { void port.remove(item.id, decision === "discard").catch(report); }} onCloseCancelled={() => { if (tabClosing.current?.id === item.id) tabClosing.current.cancel(); cancelClosing(); }} onDirtyChange={value => setDirty(previous => previous[item.id] === value ? previous : { ...previous, [item.id]: value })} host={host.source} provider={host.workspace.provider} settings={settings} preferences={preferences} /></Suspense>
       </ParkedDocument>;
