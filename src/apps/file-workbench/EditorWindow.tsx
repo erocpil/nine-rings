@@ -22,7 +22,7 @@ import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
 import { useReopenClosedTab } from "./useReopenClosedTab";
 import { useWorkbenchAppearance } from "./Palette";
 import type { createWorkbenchHost } from "./host";
-import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision, type WorkbenchCloseProof } from "./native-lifecycle";
+import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision, type WorkbenchCloseProof, type WorkbenchDiscardEdits } from "./native-lifecycle";
 import { editorSessionKey, editorWindowPort, readWorkbenchLinkOrigin, showWorkbenchManual, watchWorkbenchEditor, type WorkbenchEditorPort, type WorkbenchEditorState } from "./editor-window";
 import { containingDirectory, moveWorkbenchFilePreferences } from "./file-path-state";
 import { useWorkbenchEditorSettings } from "./editor-settings";
@@ -75,7 +75,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   const [dirty, setDirty] = useState<Record<string, boolean>>({});
   const closeRefs = useRef(new Map<string, MutableRefObject<WorkbenchCloseRequest | null>>());
   const container = useRef<HTMLDivElement>(null);
-  const closing = useRef<{ token: number; original: string | null; ids: string[]; index: number; discardUntitled: string[] } | null>(null);
+  const closing = useRef<{ token: number; original: string | null; ids: string[]; index: number; discardUntitled: string[]; discardEdits: WorkbenchDiscardEdits[] } | null>(null);
   const [closeBatch, setCloseBatch] = useState<CloseBatch>();
   const tabClosing = useRef<{ id: string; cancel: () => void } | null>(null);
   const [closingFileTabs, setClosingFileTabs] = useState(false);
@@ -251,13 +251,22 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     const request = state.closing;
     if (!request || closing.current) return;
     if (tabClosing.current || host.operations.busy()) { void port.finish(request.token, true).catch(report); return; }
-    const chain = { token: request.token, original: state.current, ids: state.files.map(file => file.id), index: 0, discardUntitled: [] as string[] };
+    const chain = { token: request.token, original: state.current, ids: state.files.map(file => file.id), index: 0,
+      discardUntitled: [] as string[], discardEdits: [] as WorkbenchDiscardEdits[] };
     closing.current = chain;
     reviewClose(chain.ids, prepared => {
       const next = () => {
         if (closing.current !== chain) return;
         const id = chain.ids[chain.index++];
-        if (!id) { closing.current = null; void port.finish(chain.token, false, chain.discardUntitled).catch(report); return; }
+        if (!id) {
+          void (async () => {
+            for (const discardEdits of chain.discardEdits) await discardEdits();
+            if (closing.current !== chain) return;
+            closing.current = null;
+            await port.finish(chain.token, false, chain.discardUntitled);
+          })().catch(cause => { report(cause); cancelClosing(); });
+          return;
+        }
         const proof = prepared.get(id);
         const finishFile = () => {
           if (closing.current !== chain) return;
@@ -266,6 +275,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           close(decision => {
             if (closing.current !== chain) return;
             if (decision === "discard") chain.discardUntitled.push(id);
+            else if (typeof decision === "function") chain.discardEdits.push(decision);
             void port.confirm(chain.token, id).then(next).catch(cause => { report(cause); cancelClosing(); });
           }, true, proof && { prepared: proof });
         };
@@ -393,7 +403,10 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           decisions.set(id, decision);
         }
         confirmed = true;
-        for (const [id, decision] of decisions) await port.remove(id, decision === "discard");
+        for (const [id, decision] of decisions) {
+          if (typeof decision === "function") await decision();
+          await port.remove(id, decision === "discard");
+        }
         onClosed();
       } catch (cause) { report(cause); }
       finally {
@@ -477,6 +490,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           requestClose(resolve, true, "replace");
         });
         if (!decision) return;
+        if (typeof decision === "function") await decision();
         await port.openTreeFile(rootId, target.id, { id: job.id, discardUntitled: decision === "discard" });
       } finally {
         tabClosing.current = null;

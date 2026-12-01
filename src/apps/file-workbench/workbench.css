@@ -293,7 +293,7 @@ html[data-workbench-palette] .workspace-dialog .workbench-close-batch-primary:no
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 16%, var(--surface));
 }
-html[data-workbench-palette] .workspace-dialog .workbench-discard-untitled {
+html[data-workbench-palette] .workspace-dialog :is(.workbench-discard-untitled, .workbench-discard-edits) {
   color: var(--danger, #b33b36);
   border-color: currentColor;
 }

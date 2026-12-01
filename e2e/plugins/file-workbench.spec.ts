@@ -8750,6 +8750,7 @@ for (const palette of ["light", "dark", "calm", "mono-aware"]) test(`工作台�
     probe.remove(); return value;
   });
   await expect(dialog.getByRole("button", { name: "丢弃内容并继续", exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "放弃未保存修改", exact: true })).toBeVisible();
   for (const name of ["保存后继续", "保留草稿后继续", "取消"]) {
     const button = dialog.getByRole("button", { name, exact: true });
     await expect(button).toHaveCSS("appearance", "none");
@@ -8764,6 +8765,79 @@ for (const palette of ["light", "dark", "calm", "mono-aware"]) test(`工作台�
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(page.getByLabel("未保存修改", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+});
+
+test("放弃普通文件的未保存修改并关闭，重开读取磁盘且不恢复草稿", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "disk original\n", "beta.c": "other\n" });
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  const content = page.locator(".cm-content:visible");
+  await replaceSource(content, "draft to discard\n");
+  const drafts = () => readFileRecoveryDrafts(page, "file-workbench-local-recovery");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ identity: "root:alpha.c", source: "draft to discard\n" })]);
+  await page.getByRole("button", { name: "关闭当前文件", exact: true }).click();
+  const leave = page.getByRole("dialog", { name: "未保存的文件编辑", exact: true });
+  await expect(leave).toBeVisible();
+  await page.evaluate(() => { (window as any).__editorFixture.sources["alpha.c"] = "newer external version\n"; });
+  await leave.getByRole("button", { name: "放弃未保存修改", exact: true }).click();
+  await expect(page.getByRole("tab", { name: /alpha\.c$/ })).toHaveCount(0);
+  await expect.poll(drafts).toEqual([]);
+  await page.keyboard.press("ControlOrMeta+Shift+t");
+  await expect(content).toContainText("newer external version");
+  await expect(page.getByLabel("未保存修改", { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+});
+
+test("放弃渲染编辑后重新读取最新的磁盘 Markdown", async ({ page }) => {
+  await setupIndependentEditor(page, { "doc.md": "# Document\n\nDisk before\n" }, "doc.md");
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  const rendered = page.locator(".workbench-rendered-session .ProseMirror:visible");
+  await rendered.getByText("Disk before", { exact: true }).click();
+  await page.keyboard.insertText("DRAFTMARKER");
+  const drafts = () => readFileRecoveryDrafts(page, "file-workbench-local-recovery");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ identity: "root:doc.md", source: expect.stringContaining("DRAFTMARKER") })]);
+  await page.getByRole("button", { name: "重新读取原文件", exact: true }).click();
+  const leave = page.getByRole("dialog", { name: "未保存的文件编辑", exact: true });
+  await expect(leave).toBeVisible();
+  const discard = leave.getByRole("button", { name: "放弃未保存修改并重新载入", exact: true });
+  await page.evaluate(() => { delete (window as any).__editorFixture.sources["doc.md"]; });
+  await discard.click();
+  await expect(leave.getByRole("alert")).toBeVisible();
+  await expect(rendered).toContainText("DRAFTMARKER");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ identity: "root:doc.md", source: expect.stringContaining("DRAFTMARKER") })]);
+  await page.evaluate(() => { (window as any).__editorFixture.sources["doc.md"] = "# Document\n\nNewer version from disk\n"; });
+  await discard.click();
+  await expect(leave).toHaveCount(0);
+  await expect(rendered).toContainText("Newer version from disk");
+  await expect(page.getByLabel("未保存修改", { exact: true })).toHaveCount(0);
+  await expect.poll(drafts).toEqual([]);
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+});
+
+test("逐项退出时取消会保留之前选择放弃的磁盘文件草稿", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "first\n", "beta.c": "second\n" });
+  const drafts = async () => (await readFileRecoveryDrafts(page, "file-workbench-local-recovery")).map(draft => draft.identity).sort();
+  for (const path of ["alpha.c", "beta.c"]) {
+    await page.getByRole("tab", { name: path, exact: true }).click();
+    await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+    await replaceSource(page.locator(".cm-content:visible"), `unsaved ${path}\n`);
+  }
+  await expect.poll(drafts).toEqual(["root:alpha.c", "root:beta.c"]);
+  const leave = page.getByRole("dialog", { name: "未保存的文件编辑", exact: true });
+  const chooseFirst = async () => {
+    await page.evaluate(() => (window as any).__editorClose(true));
+    await page.getByRole("button", { name: "逐项处理", exact: true }).click();
+    await leave.getByRole("button", { name: "放弃未保存修改", exact: true }).click();
+    await expect(page.getByRole("tab", { name: /beta\.c$/ })).toHaveAttribute("aria-selected", "true");
+    await expect(leave).toBeVisible();
+  };
+  await chooseFirst();
+  await leave.getByRole("button", { name: "取消", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.state.closing)).toBeNull();
+  await expect.poll(drafts).toEqual(["root:alpha.c", "root:beta.c"]);
+  await chooseFirst();
+  await leave.getByRole("button", { name: "保留草稿后继续", exact: true }).click();
+  await expect.poll(drafts).toEqual(["root:beta.c"]);
   expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
 });
 

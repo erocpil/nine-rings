@@ -316,6 +316,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const [diskIssue, setDiskIssue] = useState("");
   const changeId = diskChangeId ?? identity;
   const [leave, setLeave] = useState<"close" | "reload" | null>(null);
+  const [discarding, setDiscarding] = useState(false);
   const [draftAvailable, setDraftAvailable] = useState(true);
   const [candidate, setCandidate] = useState<LocalFileDraft | null>(null);
   const [draftComparison, setDraftComparison] = useState<{ draft: LocalFileDraft; disk: LocalFileSnapshot }>();
@@ -334,6 +335,14 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   }, [identity, lineBookmarks, settings]);
   const renderedChange = (text: string) => { change(text); setRenderPending(false); };
   const applyBase = (snapshot: LocalFileSnapshot) => { baseRef.current = snapshot; setBase(snapshot); };
+  const resetSource = useCallback((snapshot: LocalFileSnapshot) => {
+    sourceRef.current = snapshot.source;
+    sourceProjection.current = snapshot.source;
+    setSource(snapshot.source);
+    session.current = null;
+    setRenderEpoch(value => value + 1);
+    setRenderPending(false);
+  }, []);
   const checkpoint = useCallback(() => checkpointLocalSource({
     identity, drafts: host.drafts, retainClean: persistDocument,
     read: () => ({ source: current(), base: baseRef.current }),
@@ -345,23 +354,44 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const hasDiskChanges = useSyncExternalStore(changeStore.subscribe, () => Boolean(diskChanges && changeStore.snapshot().length));
   const statusAlert = active && hasDiskChanges ? <span className="disk-change-status-slot" ref={setDiskStatusTarget} /> : undefined;
   const statusActions = active ? gitStatus : undefined;
-  const read = useCallback(async () => {
-    if (reading.current || busy.current) return;
+  const read = useCallback(async (discardEdits = false) => {
+    if (reading.current || busy.current) return false;
     reading.current = true;
     const anchor = virtualReader.current?.capture();
-    setLoading(true); setError("");
+    if (!discardEdits) setLoading(true);
+    setError("");
     try {
+      const baseline = baseRef.current;
+      const buffered = discardEdits ? current() : undefined;
       const snapshot = await host.read(file.rootId, file.node.id);
       let draft: LocalFileDraft | null = null;
-      try { draft = await host.drafts.read(identity); setDraftAvailable(true); }
-      catch (cause) { setDraftAvailable(false); setNotice(`恢复草稿不可用，暂时只读：${String(cause)}`); }
+      if (discardEdits) {
+        const verify = () => {
+          if (!mounted.current || baseRef.current !== baseline || current() !== buffered) {
+            throw new Error("编辑内容已变化，请重新确认后再放弃修改。");
+          }
+        };
+        verify();
+        await host.drafts.remove(identity);
+        verify();
+        setDraftAvailable(true);
+      } else {
+        try { draft = await host.drafts.read(identity); setDraftAvailable(true); }
+        catch (cause) { setDraftAvailable(false); setNotice(`恢复草稿不可用，暂时只读：${String(cause)}`); }
+      }
       setCandidate(draft?.source !== snapshot.source ? draft : null);
       if (anchor) handoffReadingAnchor(`local-file:workbench:${identity}`, anchor);
-      sourceRef.current = snapshot.source; sourceProjection.current = snapshot.source; setSource(snapshot.source); baseRef.current = snapshot; setBase(snapshot);
-      session.current = null; setRenderEpoch(value => value + 1); setRenderPending(false); changeStore.clear(changeId); setDiskIssue(""); setReadonlyState(readWorkbenchFileView(settings, identity).readonly ?? initialReadonly);
-    } catch (cause) { setError(String(cause)); }
-    finally { reading.current = false; setLoading(false); }
-  }, [file.rootId, file.node.id, host, identity, initialReadonly, settings, changeStore, changeId]);
+      resetSource(snapshot);
+      baseRef.current = snapshot;
+      setBase(snapshot);
+      changeStore.clear(changeId); setDiskIssue(""); setReadonlyState(readWorkbenchFileView(settings, identity).readonly ?? initialReadonly);
+      return true;
+    } catch (cause) {
+      setError(discardEdits ? `未能放弃修改并重新载入，当前修改已保留。${String(cause)}` : String(cause));
+      return false;
+    }
+    finally { reading.current = false; if (!discardEdits) setLoading(false); }
+  }, [file.rootId, file.node.id, host, identity, initialReadonly, settings, changeStore, changeId, resetSource, current]);
   useEffect(() => {
     let live = true;
     if (loadedFile.current?.identity === identity && loadedFile.current.host === host) return;
@@ -500,7 +530,10 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     pendingClose.current = null;
     pending?.finish(decision);
   }, []);
-  const cancelLeave = () => { pendingClose.current = null; setLeave(null); setError(""); setNotice(""); onCloseCancelled?.(); };
+  const cancelLeave = () => {
+    if (discarding) return;
+    pendingClose.current = null; setLeave(null); setError(""); setNotice(""); onCloseCancelled?.();
+  };
   const requestClose = useCallback<WorkbenchCloseRequest>((afterLeave, allowDiscard = !afterLeave, reason) => {
     if (busy.current || loading) { setNotice("文件正在加载或保存，请等待完成后再关闭。"); onCloseCancelled?.(); return; }
     const proceed = () => {
@@ -512,7 +545,14 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
           return;
         }
       } catch (cause) { setError(String(cause)); onCloseCancelled?.(); return; }
-      pendingClose.current = { finish: afterLeave ?? onClose, allowDiscard };
+      const next = afterLeave ?? onClose;
+      pendingClose.current = {
+        finish: afterLeave && allowDiscard ? afterLeave : decision => {
+          if (typeof decision === "function") void decision().then(() => next("keep"), cause => setError(String(cause)));
+          else next(decision);
+        },
+        allowDiscard,
+      };
       if (baseRef.current && (untitled || text !== baseRef.current.source)) setLeave("close");
       else if (candidate || !draftAvailable) finishClose();
       else void checkpoint().then(() => {
@@ -666,6 +706,38 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     try { await checkpoint(); const target = leave; setLeave(null); if (target === "close") finishClose(); else await read(); }
     catch (cause) { setError(String(cause)); }
   };
+  const discardAndLeave = async () => {
+    if (busy.current || reading.current || handle.current?.view.composing || renderedEditor.current?.view.composing) {
+      setError("文件尚未就绪，请稍后重试。");
+      return;
+    }
+    if (leave === "reload") {
+      setDiscarding(true);
+      try { if (await read(true)) setLeave(null); }
+      finally { setDiscarding(false); }
+      return;
+    }
+    const baseline = baseRef.current;
+    if (!baseline || !pendingClose.current) return;
+    try {
+      const text = current();
+      setLeave(null);
+      finishClose(async () => {
+        const stillCurrent = () => mounted.current && baseRef.current === baseline && current() === text;
+        if (busy.current || reading.current || !stillCurrent()) throw new Error("编辑内容已变化，请重新确认后再放弃修改。");
+        busy.current = true;
+        setSaving(true);
+        try {
+          await host.drafts.remove(identity);
+          if (!stillCurrent()) throw new Error("编辑内容已变化，请重新确认后再放弃修改。");
+          resetSource(baseline);
+        } finally {
+          busy.current = false;
+          setSaving(false);
+        }
+      });
+    } catch (cause) { setError(String(cause)); }
+  };
   const searchLocation = useRef(file.location), appliedSearch = useRef(false);
   useEffect(() => {
     if (navigationRequest === undefined || !file.location) return;
@@ -703,6 +775,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     editor.scrollToOffset(Math.min(location.from, editor.value.length), true);
   }, [current, onSourceReady, handle, restoreReloadPosition]);
   const discardUntitled = untitled && leave === "close" && pendingClose.current?.allowDiscard;
+  const discardDiskEdits = !untitled && !candidate && Boolean(base);
   const editable = !relocation && !loading && Boolean(base) && !candidate && draftAvailable;
   const editorLocked = readonly || Boolean(relocation) || (renderMarkdown && !editable);
   const isLockedBody = (target: EventTarget) => active && editorLocked && target instanceof Element &&
@@ -996,10 +1069,10 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     {leave && <WorkspaceDialog title="未保存的文件编辑" onClose={cancelLeave}>
       {discardUntitled && <p><strong>{file.node.name}</strong> 尚未保存。丢弃后，本机草稿也会删除。</p>}
       {error && <p role="alert">{error}</p>}
-      <p>{persistDocument ? "首次保存时选择文件位置。保留草稿后，可以在本机继续编辑。" : "请先保存到原文件，或确认恢复草稿已持久化后离开。导出副本不会将原文件标记为已保存。最多保留 5 份草稿，不自动淘汰；满额时须先处理旧草稿。"}</p>
+      <p>{untitled ? "首次保存时选择文件位置。保留草稿后，可以在本机继续编辑。" : "保存会写入原文件。保留草稿可在本机继续编辑。放弃修改会清除本次未保存内容和对应草稿。"}</p>
       <div className="workbench-leave-actions">
-        {diskChangePending && <p>磁盘版本有变更。请先处理变更，或保留本机草稿后离开。</p>}
-        <button type="button" disabled={diskChangePending || saving || !host.canSaveOriginal(file.rootId)} onClick={() => {
+        {diskChangePending && <p>磁盘版本有变更。可以保留草稿或放弃本次修改。保存前请先处理磁盘变更。</p>}
+        <button type="button" disabled={discarding || diskChangePending || saving || !host.canSaveOriginal(file.rootId)} onClick={() => {
           void save().then(clean => {
             if (!clean) return;
             setLeave(null);
@@ -1007,12 +1080,15 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
             else void read();
           });
         }}>保存后继续</button>
-        <button type="button" disabled={saving} onClick={() => void keepAndLeave()}>保留草稿后继续</button>
+        <button type="button" disabled={discarding || saving} onClick={() => void keepAndLeave()}>保留草稿后继续</button>
+        {discardDiskEdits && <button type="button" className="workbench-discard-edits" disabled={discarding || saving} onClick={() => void discardAndLeave()}>
+          {leave === "reload" ? "放弃未保存修改并重新载入" : "放弃未保存修改"}
+        </button>}
         {discardUntitled && <button type="button" className="workbench-discard-untitled" disabled={saving} onClick={() => {
           setLeave(null);
           finishClose("discard");
         }}>丢弃内容并继续</button>}
-        <button type="button" onClick={cancelLeave}>取消</button>
+        <button type="button" disabled={discarding} onClick={cancelLeave}>取消</button>
       </div>
     </WorkspaceDialog>}
   </section></EditorFoldIconContext.Provider>;

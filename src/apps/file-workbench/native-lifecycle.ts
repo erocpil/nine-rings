@@ -4,7 +4,10 @@ export function hasWorkbenchModal() {
     .some(element => element.getClientRects().length > 0);
 }
 
-export type WorkbenchCloseDecision = "keep" | "discard";
+export type WorkbenchDiscardEdits = () => Promise<void>;
+// Disk edits are discarded only after every affected tab has been confirmed.
+// The "discard" decision still refers to deleting an untitled native document.
+export type WorkbenchCloseDecision = "keep" | "discard" | WorkbenchDiscardEdits;
 export type WorkbenchCloseStatus = "save" | "untitled" | "conflict" | "readonly" | "waiting";
 export type WorkbenchCloseAction = "save" | "draft";
 export type WorkbenchCloseProof = () => boolean;
