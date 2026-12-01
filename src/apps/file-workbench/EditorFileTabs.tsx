@@ -1,5 +1,5 @@
 import type { DiskChange } from "../../lib/local-files/disk-changes";
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { NotesContextMenu, type NotesMenuTarget } from "../../components/NotesContextMenu";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
@@ -31,14 +31,45 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
   const moveInput = useRef<HTMLInputElement>(null);
   const moveTrigger = useRef<HTMLElement | null>(null);
   const [focusedTab, setFocusedTab] = useState<string>();
-  const tabStop = files.some(file => file.id === focusedTab) ? focusedTab : current;
+  const [overflow, setOverflow] = useState<string[]>([]);
+  const [overflowMenu, setOverflowMenu] = useState<NotesMenuTarget | null>(null);
+  const hidden = new Set(overflow);
+  const tabStop = files.some(file => file.id === focusedTab && !hidden.has(file.id)) ? focusedTab : current;
   const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = root.current;
+    if (!list) return;
+    const tabs = Array.from(list.querySelectorAll<HTMLElement>(":scope > [data-editor-tab-id]"));
+    const measure = () => {
+      const width = list.clientWidth;
+      if (!width) return;
+      const widths = tabs.map(tab => tab.getBoundingClientRect().width);
+      const available = width - 36;
+      const active = tabs.findIndex(tab => tab.dataset.editorTabId === current);
+      let remaining = available - (widths[active] ?? 0);
+      const next = widths.reduce<string[]>((result, size, index) => {
+        if (index === active) return result;
+        if (size <= remaining + 0.5) remaining -= size;
+        else result.push(tabs[index].dataset.editorTabId!);
+        return result;
+      }, []);
+      const overflow = widths.reduce((sum, size) => sum + size, 0) <= width + 0.5 ? [] : next;
+      setOverflow(previous => previous.length === overflow.length && previous.every((id, index) => id === overflow[index]) ? previous : overflow);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    for (const tab of tabs) observer.observe(tab);
+    return () => observer.disconnect();
+  }, [current, files, widthChars, shrinkShortTabs]);
   const drag = useRef<Drag | null>(null);
   const [drop, setDrop] = useState<Drop>();
-  const frame = useRef(0);
   const suppressClick = useRef(false);
   const clickTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => { cancelAnimationFrame(frame.current); clearTimeout(clickTimer.current); }, []);
+  useEffect(() => () => clearTimeout(clickTimer.current), []);
+  useEffect(() => {
+    if (!overflow.length) setOverflowMenu(null);
+  }, [overflow.length]);
 
   const locateDrop = (pointer: Drag, list: HTMLDivElement) => {
     const target = document.elementFromPoint(pointer.x, pointer.y)?.closest<HTMLElement>("[data-editor-tab-id]");
@@ -53,21 +84,9 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
       setDrop(next);
     }
   };
-  const tick = () => {
-    const pointer = drag.current, list = root.current;
-    if (!pointer?.moved || !list) return;
-    const rect = list.getBoundingClientRect();
-    if (pointer.y >= rect.top && pointer.y < rect.bottom && pointer.x >= rect.left && pointer.x < rect.right) {
-      if (pointer.x < rect.left + 22) list.scrollLeft -= 8;
-      else if (pointer.x > rect.right - 22) list.scrollLeft += 8;
-    }
-    locateDrop(pointer, list);
-    frame.current = requestAnimationFrame(tick);
-  };
   const finishDrag = (event: PointerEvent<HTMLButtonElement>, commit: boolean) => {
     const pointer = drag.current;
     if (!pointer || pointer.pointerId !== event.pointerId) return;
-    cancelAnimationFrame(frame.current);
     if (pointer.moved && commit && root.current) {
       pointer.x = event.clientX; pointer.y = event.clientY;
       locateDrop(pointer, root.current);
@@ -105,18 +124,17 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
     if (anchor !== id) reorder(id, anchor, after);
     return true;
   };
+  const overflowFiles = files.filter(file => hidden.has(file.id));
   return <>
+    <div className="workbench-editor-tab-strip">
     <div className="workbench-editor-tabs" ref={root} role="tablist" aria-label="编辑文件标签"
       data-shrink-short-tabs={shrinkShortTabs || undefined}
-      style={{ "--editor-tab-name-width": `${widthChars}ch` } as CSSProperties} onWheel={event => {
-      if (!root.current || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-      root.current.scrollLeft += event.deltaY;
-    }} onBlur={event => {
+      style={{ "--editor-tab-name-width": `${widthChars}ch` } as CSSProperties} onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(undefined);
     }} onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey ||
           !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+      const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.workbench-editor-tab:not([data-overflow]) > [role="tab"]'));
       const index = tabs.findIndex(tab => tab === event.target);
       if (index < 0) return;
       const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
@@ -126,6 +144,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
       {files.map(file => {
         const hasDiskChange = changed.some(item => item.id === file.id);
         return <div className="workbench-editor-tab" key={file.id} data-editor-tab-id={file.id}
+          data-overflow={hidden.has(file.id) || undefined} aria-hidden={hidden.has(file.id) || undefined}
           data-disk-changed={hasDiskChange || undefined} data-active={file.id === current || undefined} data-drop-edge={drop?.anchor === file.id ? (drop.after ? "after" : "before") : undefined}>
           <button role="tab" type="button" aria-selected={file.id === current} tabIndex={file.id === tabStop ? 0 : -1} onFocus={() => setFocusedTab(file.id)}
             aria-description={hasDiskChange ? "磁盘版本有变更" : undefined}
@@ -147,8 +166,8 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
               if (!pointer.moved && Math.hypot(pointer.x - pointer.startX, pointer.y - pointer.startY) >= 6) {
                 pointer.moved = true;
                 suppressClick.current = true;
-                tick();
               }
+              if (pointer.moved && root.current) locateDrop(pointer, root.current);
             }}
             onPointerUp={event => finishDrag(event, true)}
             onPointerCancel={event => finishDrag(event, false)}
@@ -170,6 +189,18 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
         </div>;
       })}
     </div>
+      {overflowFiles.length > 0 && <button type="button" className="btn-icon workbench-tab-overflow" aria-label="更多文件标签" title={`更多文件标签（${overflowFiles.length}）`}
+        aria-haspopup="menu" aria-expanded={Boolean(overflowMenu)} onClick={event => {
+          const trigger = event.currentTarget, rect = trigger.getBoundingClientRect();
+          setOverflowMenu(menu => menu ? null : { id: "overflow", title: "更多文件标签", trigger, x: rect.right - 240, y: rect.bottom });
+        }}><ToolbarIcon name="chevronDown" /></button>}
+    </div>
+    {overflowMenu && overflowFiles.length > 0 && <NotesContextMenu label="更多文件标签" target={overflowMenu} ignoreTrigger close={() => setOverflowMenu(null)}
+      actions={overflowFiles.map(file => ({
+        label: `${dirty[file.id] ? "● " : ""}${changed.some(change => change.id === file.id) ? "↻ " : ""}${file.file.node.name}`,
+        key: file.id, hint: filePath(file),
+        run: () => { select(file.id); overflowMenu.trigger.focus({ preventScroll: true }); },
+      }))} />}
     {menu && menuFile && <NotesContextMenu label="编辑文件标签菜单" target={menu} close={() => setMenu(null)} actions={[
       { label: "文档属性", run: () => { if (menu.trigger) onOpenProperties(menuFile.id, menu.trigger); } },
       { label: "在文件浏览中显示", disabled: !path, run: () => reveal(menuFile.id) },

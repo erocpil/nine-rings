@@ -5,7 +5,7 @@ export interface NotesMenuTarget { id: string; title: string; x: number; y: numb
 export function NotesContextMenu({ target, close, actions, label = "随记菜单", ignoreTrigger = false }: {
   target: NotesMenuTarget;
   close: () => void;
-  actions: { label: string; run: () => void; disabled?: boolean; checked?: boolean; separator?: boolean; danger?: boolean }[];
+  actions: { label: string; key?: string; hint?: string; run: () => void; disabled?: boolean; checked?: boolean; separator?: boolean; danger?: boolean }[];
   label?: string;
   ignoreTrigger?: boolean;
 }) {
@@ -53,9 +53,9 @@ export function NotesContextMenu({ target, close, actions, label = "随记菜单
         buttons[next]?.focus();
       }
     }}>
-    {actions.map(action => <Fragment key={action.label}>
+    {actions.map(action => <Fragment key={action.key ?? action.label}>
       {action.separator && <span role="separator" className="notes-context-separator" />}
-      <button type="button" role={action.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={action.checked} className={`doc-context-item${action.danger ? " doc-context-danger" : ""}`} disabled={action.disabled} onClick={() => { close(); action.run(); }}>{action.checked !== undefined && <span aria-hidden="true">{action.checked ? "✓ " : "　"}</span>}{action.label}</button>
+      <button type="button" role={action.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={action.checked} title={action.hint} className={`doc-context-item${action.danger ? " doc-context-danger" : ""}`} disabled={action.disabled} onClick={() => { close(); action.run(); }}>{action.checked !== undefined && <span aria-hidden="true">{action.checked ? "✓ " : "　"}</span>}{action.label}</button>
     </Fragment>)}
   </div>, document.body);
 }

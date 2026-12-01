@@ -297,12 +297,15 @@ html[data-workbench-palette] .workspace-dialog .workbench-discard-untitled {
   color: var(--danger, #b33b36);
   border-color: currentColor;
 }
-.workbench-editor-tabs { display: flex; flex: none; min-height: 32px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--border); background: var(--bg-secondary); }
-.workbench-editor-tabs::-webkit-scrollbar { display: none; }
+.workbench-editor-tabs { display: flex; min-height: 32px; overflow: clip; border-bottom: 1px solid var(--border); background: var(--bg-secondary); }
+.workbench-editor-tab-strip { position: relative; flex: 1; min-width: 0; }
+.workbench-tab-overflow.btn-icon { position: absolute; inset-block: 0 1px; inset-inline-end: 0; width: 36px; height: auto; border-inline-start: 1px solid var(--border); border-radius: 0; background: var(--bg-secondary); }
+.workbench-tab-overflow.btn-icon:hover { background: var(--hover-bg); }
+.workbench-editor-tab[data-overflow] { order: 1; visibility: hidden; }
 .workbench-editor-tab {
   --editor-tab-bg: var(--bg-secondary);
   /* Name space plus horizontal padding and the tab divider. */
-  --editor-tab-maximum-width: calc(var(--editor-tab-name-width) + 17px);
+  --editor-tab-maximum-width: min(calc(var(--editor-tab-name-width) + 17px), max(32px, calc(100% - 36px)));
   position: relative;
   display: flex;
   flex: 0 0 var(--editor-tab-maximum-width);
@@ -352,7 +355,6 @@ html[data-workbench-palette] .workspace-dialog .workbench-discard-untitled {
 .workbench-manual .markdown-preview-scroll > * { max-width: 780px; margin-inline: auto; }
 
 .workbench-editor-tabbar { display: flex; flex: none; min-width: 0; background: var(--surface); }
-.workbench-editor-tabbar > .workbench-editor-tabs { min-width: 0; flex: 1; }
 .workbench-tab-history { display: flex; flex: none; align-items: stretch; border-inline-start: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .workbench-tab-history .btn-icon { height: auto; min-height: 30px; }
 .workbench-editor-tabbar > .workbench-tree-toggle { flex: none; align-self: stretch; width: 34px; height: auto; border-inline-end: 1px solid var(--border); border-bottom: 1px solid var(--border); border-radius: 0; }

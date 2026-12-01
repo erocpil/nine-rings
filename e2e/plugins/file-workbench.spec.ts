@@ -2867,6 +2867,10 @@ test("点击列头空白可排序，拖动列边界只调整宽度", async ({ pa
         expect(spot.x).toBeGreaterThan(spot.labelEnd);
         await page.mouse.click(spot.x, spot.y);
         await expect(button).toHaveText(`${label} ${arrow}`);
+        await expect(button).toHaveAttribute("aria-pressed", "true");
+        const backgrounds = await left.locator(".file-browser-column > button").evaluateAll(buttons =>
+          buttons.map(button => [button.getAttribute("aria-pressed"), getComputedStyle(button).backgroundColor]));
+        expect(backgrounds.filter(([pressed, color]) => pressed === "true" && color !== "rgba(0, 0, 0, 0)")).toHaveLength(1);
       }
     }
     const handle = left.getByRole("separator", { name: "调整名称列宽", exact: true });
@@ -8939,6 +8943,30 @@ test("Editor 标签可以移到首尾、按 Vim 位置移动并保留活动文�
   await page.reload();
   await expect(tabs).toHaveText(["alpha.c", "beta.c", "gamma.c", "delta.c"]);
   await expect(tab("delta.c")).toHaveAttribute("aria-selected", "true");
+});
+
+test("编辑标签溢出时通过更多菜单切换，保留活动标签和原有顺序", async ({ page }) => {
+  const files = Object.fromEntries(["alpha.c", ...Array.from({ length: 13 }, (_, i) => "file-" + (i + 1) + ".c")].map(name => [name, "/* " + name + " */"]));
+  await page.setViewportSize({ width: 600, height: 800 });
+  await setupIndependentEditor(page, files);
+  const strip = page.getByRole("tablist", { name: "编辑文件标签" });
+  const more = page.getByRole("button", { name: "更多文件标签" });
+  await expect(more).toBeVisible();
+  await expect(strip.getByRole("tab", { name: "file-13.c" })).toHaveCount(0);
+  await more.click();
+  const menu = page.getByRole("menu", { name: "更多文件标签" });
+  await menu.getByRole("menuitem", { name: "file-13.c", exact: true }).click();
+  await expect(page.locator(".cm-content:visible")).toContainText("file-13.c");
+  await expect(strip.getByRole("tab", { name: "file-13.c" })).toHaveAttribute("aria-selected", "true");
+  const result = await strip.evaluate(element => ({
+    overflow: getComputedStyle(element).overflowX,
+    order: Array.from(element.children, child => child.getAttribute("data-editor-tab-id")),
+  }));
+  expect(result.overflow).toBe("clip");
+  expect(result.order).toEqual(Object.keys(files).map(name => "/root/" + name));
+  await page.setViewportSize({ width: 1800, height: 800 });
+  await expect(more).toHaveCount(0);
+  await expect(strip.getByRole("tab")).toHaveCount(Object.keys(files).length);
 });
 
 test("编辑标签拖拽和菜单排序会持久保存，关闭其它标签保留未保存内容", async ({ page }) => {
