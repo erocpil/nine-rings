@@ -13,6 +13,7 @@ export interface BrowserPaneState {
   index: number;
   sort: LocalFileSort;
   showHidden: boolean;
+  view?: "tree";
 }
 export interface FileBrowserState {
   panes: [BrowserPaneState, BrowserPaneState];
@@ -69,6 +70,16 @@ export function selectBrowserItems(current: readonly string[], ids: readonly str
   return toggle ? current.includes(id) ? current.filter(value => value !== id) : [...current, id] : [id];
 }
 
+export function browserItemParent(node: string) {
+  return node.slice(0, Math.max(0, node.lastIndexOf("/")));
+}
+
+export function browserSelectionParent(nodes: readonly string[]) {
+  if (!nodes.length) return undefined;
+  const parent = browserItemParent(nodes[0]);
+  return nodes.every(node => browserItemParent(node) === parent) ? parent : undefined;
+}
+
 /** Device-local UI only. Invalid or oversized persisted state cannot become a filesystem path. */
 export function parseBrowserState(raw: string | null): FileBrowserState {
   const result = emptyBrowserState();
@@ -89,7 +100,7 @@ export function parseBrowserState(raw: string | null): FileBrowserState {
         }).slice(0, 2000) : [];
         history.push({ rootId: entry.rootId, node: entry.node, selected: [...new Set(selected)], scrollTop: typeof entry.scrollTop === "number" && Number.isFinite(entry.scrollTop) ? Math.max(0, entry.scrollTop) : 0 });
       }
-      return { history, index: history.length ? Math.max(0, Math.min(history.length - 1, Number.isInteger(pane.index) ? pane.index : history.length - 1)) : -1, sort: isLocalFileSort(pane?.sort) ? pane.sort : "name", showHidden: pane?.showHidden === true };
+      return { history, ...(pane?.view === "tree" ? { view: "tree" as const } : {}), index: history.length ? Math.max(0, Math.min(history.length - 1, Number.isInteger(pane.index) ? pane.index : history.length - 1)) : -1, sort: isLocalFileSort(pane?.sort) ? pane.sort : "name", showHidden: pane?.showHidden === true };
     }) as FileBrowserState["panes"];
     return result;
   } catch { return emptyBrowserState(); }

@@ -9,7 +9,7 @@ import { WorkspaceDialog } from "./WorkspaceDialog";
 import { FileBrowserFileDetails } from "./FileBrowserFileDetails";
 import { browserTabAnchor, browserTabAllows, type BrowserWorkspaceTab } from "../lib/local-files/browser-tabs";
 import { useCallback, useEffect, useLayoutEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Dispatch, type SetStateAction, type ReactNode, type CSSProperties, type ClipboardEvent, type DragEvent, type Ref } from "react";
-import { browserLocation, moveBrowserHistory, navigateBrowserPane, selectBrowserItems, updateBrowserLocation, type BrowserPaneState } from "../lib/local-files/browser-state";
+import { browserItemParent, browserSelectionParent, browserLocation, moveBrowserHistory, navigateBrowserPane, selectBrowserItems, updateBrowserLocation, type BrowserPaneState } from "../lib/local-files/browser-state";
 import { fileSegments, localFileLinkLabel, type FileNode, type FileRoot, type LocalFileFingerprint } from "../lib/local-files/file-model";
 import type { BrowserDirectoryProvider } from "../lib/local-files/browser-contract";
 import { FileEntryIcon } from "./FileEntryIcon";
@@ -27,6 +27,7 @@ import { appendLocalFileNodes, sameLocalFilePage, type LocalFileSort, localFileT
 import { useFileBrowserHost } from "./FileBrowserHost";
 import type { BrowserOperation } from "../lib/local-files/browser-operation-contract";
 import { FileBrowserColumnHeaders } from "./FileBrowserColumnHeaders";
+import { useFileBrowserTree } from "../hooks/useFileBrowserTree";
 import { useFileBrowserRefresh } from "../hooks/useFileBrowserRefresh";
 import { browserRefreshScroll, browserRefreshSelection, readBrowserPage, readBrowserPages } from "../lib/local-files/browser-refresh";
 import { BROWSER_DRAG_TYPE } from "../lib/local-files/browser-drag";
@@ -67,10 +68,10 @@ interface Props {
   onShelf?: (rootId: string, rootName: string, parent: string, selected: readonly string[]) => void;
   onOpen: (rootId: string, rootName: string, node: FileNode, siblings?: readonly FileNode[]) => void;
   onOperation: (kind: BrowserOperation["kind"], selection?: readonly string[]) => void;
-  operationDisabled: (kind: BrowserOperation["kind"], count: number) => boolean;
+  operationDisabled: (kind: BrowserOperation["kind"], count: number, selection?: readonly string[]) => boolean;
   onPreview: () => void;
   onClipboardPasteQueued: () => void;
-  onDragStart: (event: DragEvent, nodes: readonly string[]) => void;
+  onDragStart: (event: DragEvent, nodes: readonly string[], parent: string) => void;
   onDragEnd: () => void;
   canDrop: (parent: string, moving: boolean) => boolean;
   onDrop: (event: DragEvent, parent: string) => void;
@@ -104,7 +105,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     sort: pane.sort, showHidden: pane.showHidden, query, includeLinks: true,
     ...(hasFilterOptions ? compileFileListFilter(filterSettings) : {}),
   }), [pane.sort, pane.showHidden, query, hasFilterOptions, filterSettings]);
-  const [nodes, setNodes] = useState<FileNode[]>([]);
+  const [rootNodes, setNodes] = useState<FileNode[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -122,10 +123,20 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const [backgroundMenu, setBackgroundMenu] = useState<NotesMenuTarget | null>(null);
   const { message, showMessage } = useTransientMessage();
   const clipboard = useBrowserFileClipboard(workspace, onClipboardPasteQueued, showMessage);
+  const treeView = compact && pane.view === "tree";
+  const supportsChanges = useCallback((id: string) => workspace.supportsDirectoryChanges(id), [workspace]);
+  const showTreeError = useCallback((message: string) => showMessage(message, "error"), [showMessage]);
+  const key = JSON.stringify([rootId, node, listOptions, refresh, revision, revealNode]);
+  const loadedKey = useRef("");
+  const listedLocation = useRef<{ rootId: string; node: string } | null>(null);
+  const tree = useFileBrowserTree({ enabled: treeView, visible: visible && Boolean(root), busy: refreshPaused || loading || loadedKey.current !== key || Boolean(menu),
+    rootId, node, roots, nodes: rootNodes, options: listOptions, provider, supportsChanges, revision: `${revision}:${refresh}`, onError: showTreeError });
+  const nodes = tree.nodes;
   const clipboardTarget = (parent = node) => root ? { rootId, rootName: root.name, parent } : null;
   const clipboardSource = (selection: readonly string[]) => {
-    const location = clipboardTarget();
-    if (!location || !selection.length) return null;
+    const parent = browserSelectionParent(selection);
+    const location = parent === undefined ? null : clipboardTarget(parent);
+    if (!location) return null;
     const transferable = new Set(nodes.filter(item => !item.link).map(item => item.id));
     if (selection.some(id => !transferable.has(id))) return null;
     return { ...location, nodes: selection };
@@ -151,13 +162,11 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   }, [ROW, onChange, scroll]);
   const request = useRef<AbortController | null>(null);
   const metadataCache = useRef(new Map<string, LocalFileFingerprint>());
-  const loadedKey = useRef("");
   const pageBusy = useRef<AbortController | null>(null);
   const anchor = useRef<string | null>(null);
   const cursor = useRef<string | null>(null);
   const restoring = useRef(false);
   const refreshPosition = useRef<number | null>(null);
-  const key = JSON.stringify([rootId, node, listOptions, refresh, revision, revealNode]);
   const selected = useMemo(() => location?.selected ?? [], [location?.selected]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const linkIds = useMemo(() => new Set(nodes.filter(item => item.link).map(item => item.id)), [nodes]);
@@ -177,9 +186,9 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     onError: text => showMessage(text, "error"),
     snapshot: {
       ready: !loading && !paging && loadedKey.current === key,
-      nodes, visibleIds: nodes.slice(start, end).map(item => item.id),
+      nodes: rootNodes, visibleIds: nodes.slice(start, end).map(item => item.id),
       apply: (page, properties) => {
-        const changed = !sameLocalFilePage({ nodes, next }, page);
+        const changed = !sameLocalFilePage({ nodes: rootNodes, next }, page);
         let metadataChanged = false;
         if (changed) {
           const ids = new Set(page.nodes.map(item => item.id));
@@ -191,12 +200,13 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
         }
         if (changed) {
           const element = scrollRef.current;
-          const top = browserRefreshScroll(nodes, page.nodes, element?.scrollTop ?? scroll, ROW, element?.clientHeight ?? height);
+          const top = treeView ? element?.scrollTop ?? scroll
+            : browserRefreshScroll(nodes, page.nodes, element?.scrollTop ?? scroll, ROW, element?.clientHeight ?? height);
           refreshPosition.current = top; restoring.current = true;
           setNodes(page.nodes); setNext(page.next);
           onChange(current => {
             const entry = browserLocation(current);
-            return entry?.rootId === rootId && entry.node === node ? updateBrowserLocation(current, { scrollTop: top, selected: browserRefreshSelection(entry.selected, page) }) : current;
+            return entry?.rootId === rootId && entry.node === node ? updateBrowserLocation(current, { scrollTop: top, selected: treeView ? entry.selected : browserRefreshSelection(entry.selected, page) }) : current;
           });
         }
         if (metadataChanged) setMetadata(Object.fromEntries(metadataCache.current));
@@ -230,17 +240,27 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   useEffect(() => { try { workspace.settings.setItem(`nr:file-browser-columns:${side}`, JSON.stringify(columns)); } catch { showMessage("无法保存列宽，本次仍可调整", "error"); } }, [columns, side, showMessage, workspace]);
   useEffect(() => { setMenu(null); setBackgroundMenu(null); }, [key, visible]);
   const menuTarget = menu?.target;
+  const menuParent = menu ? browserItemParent(menu.item.id) : node;
   useEffect(() => {
     if (!menuTarget) return;
     let live = true;
-    void workspace.displayPath(rootId, node).then(path => { if (live) setMenu(current => current?.target === menuTarget ? { ...current, path } : current); }).catch(() => {});
+    void workspace.displayPath(rootId, menuParent).then(path => { if (live) setMenu(current => current?.target === menuTarget ? { ...current, path } : current); }).catch(() => {});
     return () => { live = false; };
-  }, [menuTarget, rootId, node, workspace]);
+  }, [menuTarget, rootId, menuParent, workspace]);
   useEffect(() => { anchor.current = null; cursor.current = null; pendingReveal.current = null; setFocused(null); setTypeahead({ query: "", at: 0 }); onCurrentChange(side, tabId, rootId, null); }, [rootId, node, side, tabId, onCurrentChange]);
   useEffect(() => { setTypeahead({ query: "", at: 0 }); }, [query, pane.sort, pane.showHidden]);
   useEffect(() => {
     if (!loading && loadedKey.current === key && focused && !nodes.some(item => item.id === focused)) { cursor.current = null; setFocused(null); onCurrentChange(side, tabId, rootId, null); }
   }, [loading, key, focused, nodes, onCurrentChange, side, tabId, rootId]);
+  useEffect(() => {
+    if (!treeView || loading || loadedKey.current !== key) return;
+    const ids = new Set(nodes.map(item => item.id));
+    if (selected.some(id => !ids.has(id))) onChange(current => {
+      const entry = browserLocation(current);
+      return entry?.rootId === rootId && entry.node === node
+        ? updateBrowserLocation(current, { selected: entry.selected.filter(id => ids.has(id)) }) : current;
+    });
+  }, [treeView, loading, key, selected, nodes, onChange, rootId, node]);
   useEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
@@ -265,19 +285,28 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     restoring.current = true;
     setAutoFailed(false); setPaging(false);
     metadataCache.current.clear(); setMetadata({});
-    setLoading(true); setError(""); setNodes([]); setNext(null);
+    setLoading(true); setError(""); setNext(null);
+    // Keep the old rows inert during a same-grant directory read. This also
+    // keeps the scroll viewport filled while Git scope is being revalidated.
+    if (!compact || listedLocation.current?.rootId !== rootId) setNodes([]);
     const top = location?.scrollTop ?? 0;
-    void readBrowserPages(provider, rootId, node, listOptions, controller.signal, found =>
-      revealNode ? !found.has(revealNode) : found.size * ROW < top + height)
+    const sameTree = treeView && listedLocation.current?.rootId === rootId && listedLocation.current.node === node;
+    const loadedRootCount = rootNodes.length;
+    void readBrowserPages(provider, rootId, node, listOptions, controller.signal, found => {
+      if (revealNode) return !found.has(revealNode);
+      return sameTree ? found.size < loadedRootCount : found.size * ROW < top + height;
+    })
       .then(({ nodes: entries, next: nextPage }) => {
         if (controller.signal.aborted) return;
         for (const item of entries) if (!item.directory && item.modifiedMs !== undefined) metadataCache.current.set(item.id, { size: item.size, modifiedMs: item.modifiedMs });
         setMetadata(Object.fromEntries(metadataCache.current));
         const viewportHeight = scrollRef.current?.clientHeight || height;
         const revealAt = revealNode ? entries.findIndex(item => item.id === revealNode) : -1;
-        const restoredTop = browserRefreshScroll([], entries, revealAt >= 0 ? revealAt * ROW : top, ROW, viewportHeight);
+        const restoredTop = sameTree && revealAt < 0 ? top
+          : browserRefreshScroll([], entries, revealAt >= 0 ? revealAt * ROW : top, ROW, viewportHeight);
         if (revealAt >= 0) { cursor.current = revealNode!; setFocused(revealNode!); onCurrentChange(side, tabId, rootId, revealNode!); }
         refreshPosition.current = restoredTop;
+        listedLocation.current = { rootId, node };
         loadedKey.current = key; setNodes(entries); setNext(nextPage);
         onChange(current => {
           const entry = browserLocation(current);
@@ -286,8 +315,9 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
             selected: browserRefreshSelection(entry.selected, { nodes: entries, next: nextPage }),
           }) : current;
         });
-      }).catch(reason => { if (!controller.signal.aborted) setError(String(reason)); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+      }).catch(reason => {
+        if (!controller.signal.aborted) { setError(String(reason)); setNodes([]); restoring.current = false; }
+      }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
     // Selection and scroll updates do not enumerate the directory again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -355,7 +385,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
       setScroll(list.scrollTop); setScrollLeft(list.scrollLeft);
     }
   };
-  const canRename = (item: FileNode) => compact && !item.link && workspace.canWrite(rootId) && !isLocalFileTreeReadOnly(rootId, item.id) && !operationDisabled("rename", 1);
+  const canRename = (item: FileNode) => compact && !item.link && workspace.canWrite(rootId) && !isLocalFileTreeReadOnly(rootId, item.id) && !operationDisabled("rename", 1, [item.id]);
   const beginRename = (item: FileNode) => {
     if (!canRename(item) || !rename.start(rootId, root?.name ?? rootId, item)) return false;
     revealIndex(nodes.indexOf(item));
@@ -376,7 +406,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     if (!item.link && system && compact && workspace.externalOpen) {
       workspace.assertActive();
       void workspace.externalOpen.open(rootId, item.id, false).catch(cause => showMessage(`系统打开失败：${String(cause)}`, "error"));
-    } else onOpen(rootId, root?.name ?? rootId, item, compact ? nodes : undefined);
+    } else onOpen(rootId, root?.name ?? rootId, item, compact ? (treeView ? nodes.filter(row => browserItemParent(row.id) === browserItemParent(item.id)) : nodes) : undefined);
   };
   const openMenu = (item: FileNode, x: number, y: number) => {
     if (loading || loadedKey.current !== key || !scrollRef.current) return;
@@ -427,10 +457,11 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     finally { batchOpening.current = false; }
   };
   const shelfNodes = menu ? nodes.filter(item => menu.selection.includes(item.id) && !item.directory && !item.link) : [];
+  const menuSelectionParent = menu ? browserSelectionParent(menu.selection) : undefined;
   const stageFiles = () => {
-    if (!onShelf || !menu || shelfNodes.length !== menu.selection.length) return;
+    if (!onShelf || !menu || menuSelectionParent === undefined || shelfNodes.length !== menu.selection.length) return;
     try {
-      onShelf(rootId, root?.name ?? rootId, node, shelfNodes.map(item => item.id));
+      onShelf(rootId, root?.name ?? rootId, menuSelectionParent, shelfNodes.map(item => item.id));
       showMessage("已加入文件暂存架");
     } catch (cause) { showMessage(String(cause), "error"); }
   };
@@ -447,14 +478,14 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     ] }] : []),
     ...(!compact || (menu.selection.length === 1 && !menu.item.directory) ? [{ label: "快速预览", disabled: menu.selection.length !== 1 || menu.item.directory, run: onPreview }] : []),
     ...(menu.selection.length === 1 ? [{ label: "属性", run: showProperties, separator: true }] : []),
-    ...clipboard.actions(clipboardSource(menu.selection), clipboardTarget(menu.item.directory ? menu.item.id : node),
+    ...clipboard.actions(clipboardSource(menu.selection), clipboardTarget(menu.item.directory ? menu.item.id : menuParent),
       menu.item.directory ? "粘贴到此目录" : "粘贴", menu.target.trigger),
     { label: "复制名称", separator: true, run: () => copy(menu.selection.map(id => id.split("/").pop()).join("\n"), "名称") },
     { label: "复制路径", disabled: menu.path === null, run: () => menu.path !== null && copy(menu.path, "路径") },
-    { label: "复制完整路径", disabled: menu.path === null, run: () => menu.path !== null && copy(menu.selection.map(id => browserFullPath(menu.path!, id.split("/").pop()!)).join("\n"), "完整路径") },
+    { label: "复制完整路径", disabled: menu.path === null || menuSelectionParent === undefined, run: () => menu.path !== null && menuSelectionParent !== undefined && copy(menu.selection.map(id => browserFullPath(menu.path!, id.split("/").pop()!)).join("\n"), "完整路径") },
     ...(menu.selection.length === 1 ? extension?.fileActions?.({ rootId, node }, menu.item) ?? [] : []),
-    ...(onShelf ? [{ label: "加入文件暂存架", disabled: !shelfNodes.length || shelfNodes.length !== menu.selection.length, run: stageFiles }] : []),
-    ...(["copy", "move", "rename", "batch-rename", "trash"] as const).filter(kind => !compact || (workspace.canWrite(rootId) && (!(kind === "copy" || kind === "move") || workspace.canTransfer()) && (kind !== "trash" || workspace.canTrash()) && (kind !== "rename" || menu.selection.length === 1))).map(kind => ({ label: { copy: "复制到另一栏", move: "移动到另一栏", rename: "重命名", "batch-rename": "批量重命名", trash: "移入系统回收站" }[kind], separator: kind === "copy" || kind === "trash", danger: kind === "trash", disabled: hasLink(menu.selection) || operationDisabled(kind, menu.selection.length) || (compact && kind === "rename" && !canRename(menu.item)), run: () => compact && kind === "rename" ? beginRename(menu.item) : onOperation(kind, menu.selection) })),
+    ...(onShelf ? [{ label: "加入文件暂存架", disabled: menuSelectionParent === undefined || !shelfNodes.length || shelfNodes.length !== menu.selection.length, run: stageFiles }] : []),
+    ...(["copy", "move", "rename", "batch-rename", "trash"] as const).filter(kind => !compact || (workspace.canWrite(rootId) && (!(kind === "copy" || kind === "move") || workspace.canTransfer()) && (kind !== "trash" || workspace.canTrash()) && (kind !== "rename" || menu.selection.length === 1))).map(kind => ({ label: { copy: "复制到另一栏", move: "移动到另一栏", rename: "重命名", "batch-rename": "批量重命名", trash: "移入系统回收站" }[kind], separator: kind === "copy" || kind === "trash", danger: kind === "trash", disabled: menuSelectionParent === undefined || hasLink(menu.selection) || operationDisabled(kind, menu.selection.length, menu.selection) || (compact && kind === "rename" && !canRename(menu.item)), run: () => compact && kind === "rename" ? beginRename(menu.item) : onOperation(kind, menu.selection) })),
   ] : [];
   const changeColumn = (column: BrowserColumn, value: number) => setColumns(current => ({ ...current, [column]: clampBrowserColumn(column, value), autoName: column === "name" ? false : current.autoName, autoModified: column === "modified" ? false : current.autoModified }));
   const sortColumn = (column: BrowserColumn) => { const sort: LocalFileSort = pane.sort === column ? `${column}-desc` : column; onChange(current => ({ ...updateBrowserLocation(current, { scrollTop: 0 }), sort })); };
@@ -468,6 +499,11 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const goUp = () => navigate(parent);
   const refreshDirectory = () => { onRefreshRoots(); setRefresh(value => value + 1); };
   const showDisplaySettings = () => setDisplaySettings(true);
+  const changeTreeView = (tree: boolean) => {
+    resetListPosition();
+    onChange(current => ({ ...current, view: tree ? "tree" : undefined }));
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  };
   const clipboardCommands = clipboard.actions(clipboardSource(selected), clipboardTarget(), "粘贴", scrollRef.current ?? undefined);
   useNativeMenuActions({
     "browser.back": { run: () => stepHistory(-1), enabled: pane.index > 0 },
@@ -507,7 +543,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
       {pieces.map((part, index) => <button key={index} type="button" onClick={() => navigate(pieces.slice(0, index + 1).join("/"))}>{part}</button>)}
     </nav>;
   return <section style={columnStyle} className={`file-browser-pane${active ? " is-active" : ""}`} aria-label={`${side === 0 ? "左侧目录" : "右侧目录"}${row ? ` ${row + 1}` : ""}`} data-browser-side={side} data-browser-row={row} onPointerDown={onActivate} onFocusCapture={onActivate}>
-    {displaySettings && <FileBrowserDisplaySettings display={display} inherited={inherited} onChange={patch => { try { changeDisplay(patch); } catch (cause) { showMessage(`无法保存列表设置：${String(cause)}`, "error"); } }} onClose={() => setDisplaySettings(false)} />}
+    {displaySettings && <FileBrowserDisplaySettings display={display} inherited={inherited} treeView={treeView} onTreeView={compact ? changeTreeView : undefined} onChange={patch => { try { changeDisplay(patch); } catch (cause) { showMessage(`无法保存列表设置：${String(cause)}`, "error"); } }} onClose={() => setDisplaySettings(false)} />}
     {propertyNode !== null && <WorkspaceDialog title="属性" onClose={() => setPropertyNode(null)}><FileBrowserFileDetails rootId={rootId} node={propertyNode.id} directory={propertyNode.directory} provider={provider} /></WorkspaceDialog>}
     {!compact && tabBar}
     {!compact && <header className="file-browser-pane-tools">
@@ -526,7 +562,6 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
       onSettings: settings => { setFilterSettings(settings); resetListPosition(); },
       onClear: () => { clearFilter(); resetListPosition(); },
     } : undefined} pane={pane} roots={roots} visible={visible} applicationMenu={applicationMenu && active && !refreshPaused} provider={provider} onError={setError} onNavigate={(id, path) => { navigateChange(current => navigateBrowserPane(current, id, path)); }} onHistory={index => { navigateChange(current => ({ ...current, index })); }} />
-    {visible && root && extension?.directory({ rootId, node }, `${revision}:${refresh}`)}
     {!compact && <div className="file-browser-options">
       {!compact && <input type="search" aria-label="过滤文件名称" placeholder="过滤名称" value={query} onKeyDown={event => { if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); setQuery(""); } }} onChange={event => { setQuery(event.target.value); setScroll(0); onChange(current => updateBrowserLocation(current, { scrollTop: 0, selected: [] })); }} />}
       <select aria-label="文件排序" title="大小/时间在完整目录中排序，会读取文件属性" value={pane.sort} onChange={event => { const sort = event.target.value as BrowserPaneState["sort"]; onChange(current => ({ ...updateBrowserLocation(current, { scrollTop: 0 }), sort })); }}><option value="name">名称 ↑</option><option value="name-desc">名称 ↓</option><option value="type">类型</option><option value="size">大小 ↑</option><option value="size-desc">大小 ↓</option><option value="modified">修改时间 ↑</option><option value="modified-desc">修改时间 ↓</option></select>
@@ -544,17 +579,19 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
         openBackgroundMenu(event.currentTarget, event.clientX, event.clientY);
       }} onDragOver={event => {
       if (loading || loadedKey.current !== key || !event.dataTransfer.types.includes(BROWSER_DRAG_TYPE)) return;
-      const row = (event.target as Element).closest<HTMLElement>('[data-directory="true"]');
-      const parent = row?.dataset.nodeId ?? node;
+      const row = (event.target as Element).closest<HTMLElement>("[data-node-id]");
+      const id = row?.dataset.nodeId;
+      const parent = id && row?.dataset.directory === "true" ? id : treeView && id ? browserItemParent(id) : node;
       if (!canDrop(parent, event.shiftKey)) { setDrop(null); return; }
       event.preventDefault(); event.dataTransfer.dropEffect = event.shiftKey ? "move" : "copy";
       setDrop(current => current?.parent === parent && current.moving === event.shiftKey ? current : { parent, moving: event.shiftKey });
     }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDrop(null); }} onDrop={event => {
       event.preventDefault(); event.stopPropagation();
-      const row = (event.target as Element).closest<HTMLElement>('[data-directory="true"]');
-      const parent = row?.dataset.nodeId ?? node; setDrop(null);
+      const row = (event.target as Element).closest<HTMLElement>("[data-node-id]");
+      const id = row?.dataset.nodeId;
+      const parent = id && row?.dataset.directory === "true" ? id : treeView && id ? browserItemParent(id) : node; setDrop(null);
       if (!loading && loadedKey.current === key && canDrop(parent, event.shiftKey)) onDrop(event, parent);
-    }} role="listbox" aria-label="文件列表" aria-busy={loading} aria-multiselectable="true" aria-activedescendant={focused && nodes.slice(start, end).some(item => item.id === focused) ? rowId(focused) : undefined} tabIndex={0} onFocus={event => {
+    }} role={treeView ? "tree" : "listbox"} aria-label={treeView ? "目录树形视图" : "文件列表"} aria-busy={loading} aria-multiselectable="true" aria-activedescendant={focused && nodes.slice(start, end).some(item => item.id === focused) ? rowId(focused) : undefined} tabIndex={0} onFocus={event => {
       if (event.target !== event.currentTarget) return;
       if (loading || loadedKey.current !== key) return;
       const item = nodes.find(item => item.id === cursor.current) ?? nodes.find(item => item.id === selected[selected.length - 1]) ?? nodes[0];
@@ -571,6 +608,17 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
       if (event.nativeEvent.isComposing || event.altKey) return;
       if (clipboard.enabled && (event.ctrlKey || event.metaKey) && clipboard.keys(event, clipboardSource(selected), clipboardTarget())) return;
       if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) { event.preventDefault(); event.stopPropagation(); const item = nodes.find(item => item.id === cursor.current); if (item) { const rect = document.getElementById(rowId(item.id))?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect(); openMenu(item, rect.left + 20, rect.top + 20); } else if (clipboard.enabled && root) { const rect = event.currentTarget.getBoundingClientRect(); openBackgroundMenu(event.currentTarget, rect.left + 20, rect.top + 20); } return; }
+      if (treeView && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+        const item = nodes.find(value => value.id === cursor.current);
+        if (!item) return;
+        event.preventDefault();
+        const open = tree.branch(item).open;
+        if (item.directory && !item.link && open !== (event.key === "ArrowRight")) { tree.toggle(item); return; }
+        const id = event.key === "ArrowLeft" ? browserItemParent(item.id) : open ? nodes.find(value => browserItemParent(value.id) === item.id)?.id : undefined;
+        const index = nodes.findIndex(value => value.id === id);
+        if (index >= 0) { chooseItem(nodes[index]); revealIndex(index); }
+        return;
+      }
       if (event.key === "Enter") { const item = nodes.find(value => value.id === (cursor.current ?? selected[selected.length - 1])); if (item) { event.preventDefault(); openItem(item); } }
       else if (event.key === "Backspace" && node) { event.preventDefault(); navigate(pieces.slice(0, -1).join("/")); }
       else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") { event.preventDefault(); selectAll(); }
@@ -593,29 +641,44 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
       }
     }}>
       <div style={{ height: start * ROW }} aria-hidden="true" />
-      {nodes.slice(start, end).map(item => <div key={item.id} id={rowId(item.id)} className="file-browser-row" role="option" aria-selected={selectedSet.has(item.id)} aria-description={item.link ? localFileLinkLabel[item.link] : undefined} data-current={focused === item.id} data-node-id={item.id} data-directory={item.directory} data-file-cut={clipboard.isCut(rootId, item.id) || undefined} onPointerDown={rename.pointerDown} draggable={rename.entry?.item.id !== item.id && !item.link && !loading && workspace.canTransfer()} onDragStart={event => {
+      {nodes.slice(start, end).map(item => {
+        const listingNode = listedLocation.current?.node ?? node;
+        const depth = treeView ? item.id.slice(listingNode ? listingNode.length + 1 : 0).split("/").length : 0;
+        const branch = treeView && item.directory && !item.link ? tree.branch(item) : undefined;
+        return <div key={item.id} id={rowId(item.id)} className="file-browser-row" role={treeView ? "treeitem" : "option"} aria-level={depth || undefined} aria-expanded={branch?.open} aria-busy={branch?.loading || undefined} aria-selected={selectedSet.has(item.id)} aria-description={item.link ? localFileLinkLabel[item.link] : undefined} data-current={focused === item.id} data-node-id={item.id} data-directory={item.directory} data-file-cut={clipboard.isCut(rootId, item.id) || undefined} onPointerDown={rename.pointerDown} draggable={rename.entry?.item.id !== item.id && !item.link && !loading && workspace.canTransfer()} onDragStart={event => {
         if (loading || loadedKey.current !== key) { event.preventDefault(); return; }
         const selection = selectedSet.has(item.id) ? selected : [item.id];
-        if (hasLink(selection)) { event.preventDefault(); return; }
+        const parent = browserSelectionParent(selection);
+        if (parent === undefined || hasLink(selection)) { event.preventDefault(); return; }
         if (!selectedSet.has(item.id)) chooseItem(item);
-        onDragStart(event, selection);
-      }} onDragEnd={() => { setDrop(null); onDragEnd(); }} data-tooltip-path={!rename.entry && hintPath?.rootId === rootId && hintPath.node === node ? browserFullPath(hintPath.path, item.name) : undefined} onMouseDown={event => { if (event.button === 2) event.preventDefault(); }} onContextMenu={event => { event.preventDefault(); event.stopPropagation(); openMenu(item, event.clientX, event.clientY); }} onClick={event => {
+        onDragStart(event, selection, parent);
+      }} onDragEnd={() => { setDrop(null); onDragEnd(); }} data-tooltip-path={!loading && loadedKey.current === key && !rename.entry && hintPath?.rootId === rootId && hintPath.node === node ? item.id.slice(node ? node.length + 1 : 0).split("/").reduce(browserFullPath, hintPath.path) : undefined} onMouseDown={event => { if (event.button === 2) event.preventDefault(); }} onContextMenu={event => { event.preventDefault(); event.stopPropagation(); openMenu(item, event.clientX, event.clientY); }} onClick={event => {
         if (loading || loadedKey.current !== key || (event.ctrlKey && isMacPlatform())) return;
         if (rename.clickedNameAgain(event, item.id) && selected.length === 1 && selected[0] === item.id && beginRename(item)) return;
         rename.cancel();
         chooseItem(item, event.ctrlKey || event.metaKey, event.shiftKey); scrollRef.current?.focus({ preventScroll: true });
       }} onDoubleClick={event => { if (!loading && loadedKey.current === key) openItem(item, !isPrimaryShortcutModifier(event)); }}>
-        <span className={`file-browser-name${item.directory || item.link === "directory" ? " is-directory" : ""}`}><FileEntryIcon item={item} />{rename.entry?.item.id === item.id ? <InlineFileRename rename={rename} /> : <span className="file-browser-name-text" data-file-rename-name>{item.name}</span>}{extension?.fileBadge?.({ rootId, node }, item)}</span>
+        <span className={`file-browser-name${item.directory || item.link === "directory" ? " is-directory" : ""}`} style={depth ? { paddingInlineStart: (depth - 1) * 14 } : undefined}>
+          {treeView && (branch ? <button type="button" className="file-browser-tree-toggle" tabIndex={-1}
+            aria-label={`${branch.open ? "折叠" : "展开"} ${item.name}`} title={branch.empty ? "空目录" : undefined}
+            disabled={loading || loadedKey.current !== key} onClick={event => { event.stopPropagation(); tree.toggle(item); scrollRef.current?.focus({ preventScroll: true }); }}
+            onDoubleClick={event => event.stopPropagation()}>
+            <ToolbarIcon name={branch.open ? "chevronDown" : "chevronRight"} />
+          </button> : <span className="file-browser-tree-toggle-space" aria-hidden="true" />)}
+          <FileEntryIcon item={item} />{rename.entry?.item.id === item.id ? <InlineFileRename rename={rename} /> : <span className="file-browser-name-text" data-file-rename-name>{item.name}</span>}{extension?.fileBadge?.({ rootId, node }, item)}
+          {branch?.more && <button type="button" className="file-browser-tree-more" aria-label={`加载更多 ${item.name}`}
+            disabled={loading || loadedKey.current !== key} onClick={event => { event.stopPropagation(); branch.more?.(); }} onDoubleClick={event => event.stopPropagation()}>…</button>}
+        </span>
         {compact && display.type && <span className="file-browser-type">{localFileTypeLabel(item)}</span>}
         {display.size && <span aria-label={item.directory ? "目录内部大小尚未统计" : undefined}>{item.directory ? "—" : metadata[item.id] ? sizeText(metadata[item.id].size) : item.size ? sizeText(item.size) : "…"}</span>}
         {display.modified && <span data-browser-column="modified">{browserDateText(metadata[item.id]?.modifiedMs ?? item.modifiedMs, display.dateFormat)}</span>}
-      </div>)}
+      </div>; })}
       <div style={{ height: Math.max(0, nodes.length - end) * ROW }} aria-hidden="true" />
       {!nodes.length && <p className="file-browser-empty">{loading ? "正在读取目录…" : rootId ? error ? "目录暂不可用，可返回上级或重新授权" : filterActive ? "没有匹配的文件或目录" : "空目录" : "选择或添加一个本地目录"}</p>}
     </div>
     {rename.entry?.error && <p id={rename.errorId} className="file-browser-error" role="alert">{rename.entry.error}</p>}
     {error && <div className="file-browser-error" role="alert">{error}<button type="button" aria-label="关闭目录错误" onClick={() => setError("")}>×</button></div>}
-    <footer className="file-browser-pane-status">{filterActive && <span className="file-browser-active-filter" title={query ? `名称过滤：${query}` : "已应用筛选选项"}><span>{query ? `过滤：${query}` : "已筛选"}</span><button type="button" aria-label="清除名称过滤" title="清除名称过滤（Esc）" onClick={() => { clearFilter(); resetListPosition(); scrollRef.current?.focus({ preventScroll: true }); }}>×</button></span>}<span title="选择操作最多 2000 项；目录数量不包含其内部文件">{selected.length ? `选中 ${selected.length} 项 · ` : ""}{nodes.length} 项{next !== null ? "（已加载）" : ""} · {nodes.filter(item => item.directory).length} 目录 / {nodes.filter(item => !item.directory).length} 文件</span>{selected.length > 0 && <span className="file-browser-selection-size" aria-label="选中大小" title={`已知 ${selectionSummary.files} 个文件，共 ${selectionSummary.bytes} bytes；不扫描目录正文或子项`}>已知文件 {sizeText(selectionSummary.bytes)}{selectionSummary.directories ? ` · ${selectionSummary.directories} 目录未统计内部` : ""}{selectionSummary.unknown ? ` · ${selectionSummary.unknown} 项大小未知` : ""}</span>}{typeahead.query && <span className="file-browser-typeahead" role="status">定位：{typeahead.query}（已加载）</span>}{next !== null && <button type="button" disabled={paging} onClick={() => void more(true)}>{paging ? "加载中…" : "加载更多"}</button>}</footer>
+    <footer className="file-browser-pane-status"><div className="file-browser-pane-status-details">{filterActive && <span className="file-browser-active-filter" title={query ? `名称过滤：${query}` : "已应用筛选选项"}><span>{query ? `过滤：${query}` : "已筛选"}</span><button type="button" aria-label="清除名称过滤" title="清除名称过滤（Esc）" onClick={() => { clearFilter(); resetListPosition(); scrollRef.current?.focus({ preventScroll: true }); }}>×</button></span>}<span title="选择操作最多 2000 项；目录数量不包含其内部文件">{selected.length ? `选中 ${selected.length} 项 · ` : ""}{nodes.length} 项{next !== null ? "（已加载）" : ""} · {nodes.filter(item => item.directory).length} 目录 / {nodes.filter(item => !item.directory).length} 文件</span>{selected.length > 0 && <span className="file-browser-selection-size" aria-label="选中大小" title={`已知 ${selectionSummary.files} 个文件，共 ${selectionSummary.bytes} bytes；不扫描目录正文或子项`}>已知文件 {sizeText(selectionSummary.bytes)}{selectionSummary.directories ? ` · ${selectionSummary.directories} 目录未统计内部` : ""}{selectionSummary.unknown ? ` · ${selectionSummary.unknown} 项大小未知` : ""}</span>}{typeahead.query && <span className="file-browser-typeahead" role="status">定位：{typeahead.query}（已加载）</span>}{next !== null && <button type="button" disabled={paging} onClick={() => void more(true)}>{paging ? "加载中…" : "加载更多"}</button>}</div>{visible && root && extension?.directory({ rootId, node }, `${revision}:${refresh}`)}</footer>
     {menu && visible && <FileBrowserContextMenu target={menu.target} close={() => setMenu(null)} actions={menuActions} />}
     {backgroundMenu && visible && <FileBrowserContextMenu target={backgroundMenu} close={() => setBackgroundMenu(null)} label="当前目录菜单" actions={clipboard.pasteAction(clipboardTarget(), "粘贴", backgroundMenu.trigger)} />}
     {message && <div className="file-browser-notice" role="status">{message}</div>}

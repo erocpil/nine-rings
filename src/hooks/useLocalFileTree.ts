@@ -8,15 +8,16 @@ export type LocalFileTreePort = Required<Pick<BrowserDirectoryHost["files"], "li
   supportsDirectoryChanges(rootId: string): boolean;
 };
 
-export function useLocalFileTree({ directory, active, ready, roots, expanded, pages, options, busy, extraDirectory, setPages, onError }: {
+export function useLocalFileTree({ directory, active, ready, roots, expanded, pages, options, busy, extraDirectory, baseDirectory, setPages, onError }: {
   directory: LocalFileTreePort;
   active: boolean; ready: boolean; roots: FileRoot[]; expanded: ReadonlySet<string>;
   pages: Record<string, ListedFilePage>; options: LocalFileListOptions; busy: boolean;
   extraDirectory?: string;
+  baseDirectory?: string;
   setPages: Dispatch<SetStateAction<Record<string, ListedFilePage>>>; onError: (message: string) => void;
 }) {
-  const latest = useRef({ directory, active, ready, roots, expanded, pages, options, busy, extraDirectory });
-  latest.current = { directory, active, ready, roots, expanded, pages, options, busy, extraDirectory };
+  const latest = useRef({ directory, active, ready, roots, expanded, pages, options, busy, extraDirectory, baseDirectory });
+  latest.current = { directory, active, ready, roots, expanded, pages, options, busy, extraDirectory, baseDirectory };
   const alive = useRef(true);
   const failures = useRef(new Set<string>());
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -29,9 +30,9 @@ export function useLocalFileTree({ directory, active, ready, roots, expanded, pa
   }, []);
   const reload = useCallback(async (background = false, includeSnapshots = false, changed?: ReadonlySet<string>) => {
     const snapshot = latest.current;
-    const currentListing = () => alive.current && latest.current.directory === snapshot.directory && latest.current.options === snapshot.options;
+    const currentListing = () => alive.current && latest.current.directory === snapshot.directory && latest.current.options === snapshot.options && latest.current.baseDirectory === snapshot.baseDirectory;
     const rootIds = new Set(snapshot.roots.map(root => root.id));
-    const keys = visibleLocalFileDirectories(snapshot.expanded, snapshot.pages, rootIds, snapshot.options.showHidden);
+    const keys = visibleLocalFileDirectories(snapshot.expanded, snapshot.pages, rootIds, snapshot.options.showHidden, snapshot.baseDirectory);
     // The inline directory already has a page from an explicit browse request.
     // Revalidate it on later refreshes without reading it again on activation.
     if (!includeSnapshots && snapshot.extraDirectory && !keys.includes(snapshot.extraDirectory)) keys.push(snapshot.extraDirectory);
@@ -42,7 +43,7 @@ export function useLocalFileTree({ directory, active, ready, roots, expanded, pa
       if (changed && !changed.has(key)) continue;
       if (!currentListing()) return;
       if (background && (!latest.current.active || document.visibilityState === "hidden" || !document.hasFocus() || latest.current.busy)) break;
-      if (key !== latest.current.extraDirectory && !isLocalFileDirectoryVisible(key, latest.current.expanded, observedPages, rootIds, snapshot.options.showHidden)) continue;
+      if (key !== latest.current.extraDirectory && !isLocalFileDirectoryVisible(key, latest.current.expanded, observedPages, rootIds, snapshot.options.showHidden, snapshot.baseDirectory)) continue;
       const at = key.indexOf(":"), rootId = key.slice(0, at), node = key.slice(at + 1);
       if (background && !includeSnapshots && !snapshot.directory.supportsDirectoryChanges(rootId)) continue;
       if (!latest.current.roots.some(root => root.id === rootId)) continue;
@@ -141,11 +142,11 @@ export function useLocalFileTree({ directory, active, ready, roots, expanded, pa
       for (const watch of current.values()) watch.stop();
       current.clear();
     };
-  }, [active, ready, directory, options, reload]);
+  }, [active, ready, directory, options, baseDirectory, reload]);
 
   useEffect(() => {
     if (!active || !ready) return;
-    const keys = new Set(visibleLocalFileDirectories(expanded, pages, new Set(roots.map(root => root.id)), options.showHidden));
+    const keys = new Set(visibleLocalFileDirectories(expanded, pages, new Set(roots.map(root => root.id)), options.showHidden, baseDirectory));
     if (extraDirectory) keys.add(extraDirectory);
     const current = watches.current;
     for (const [key, watch] of current) {

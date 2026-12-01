@@ -1656,8 +1656,8 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
       groups: ["from", "to"].map(node => ({ active: 0, tabs: [{ tabId: node, index: 0, history: [{ rootId: "root", node, selected: [], scrollTop: 0 }] }] })),
     }));
     const tree = { from: null, to: null, ...entries } as Record<string, string | null>;
-    const transferred: string[] = [];
-    Object.assign(window, { __roadmapFiles: tree, __roadmapTransfers: transferred });
+    const transferred: string[] = [], listings: string[] = [];
+    Object.assign(window, { __roadmapFiles: tree, __roadmapTransfers: transferred, __roadmapListings: listings });
     let sequence = 1;
     (window as any).__TAURI_INTERNALS__ = { transformCallback() { return sequence++; }, unregisterCallback() {}, async invoke(command: string, args: any = {}) {
       if (command.startsWith("workbench_git_") && (window as any).__workbenchGitFixture) return (window as any).__workbenchGitFixture(command, args);
@@ -1669,7 +1669,12 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
       if (command === "workbench_open_editor") { (window as any).__roadmapEditor = args; return; }
       if (command === "local_files_roots") return [{ id: "root", name: "Root" }];
       if (command === "local_files_display_path") return ["/fixture", args.node].filter(Boolean).join("/");
-      if (command === "local_files_list") return { nodes: Object.entries(tree).filter(([id]) => id.split("/").slice(0, -1).join("/") === args.node).map(([id, source]) => ({ id, name: id.split("/").pop(), directory: source === null, size: source?.length ?? 0 })), next: null };
+      if (command === "local_files_list") {
+        listings.push(args.node);
+        const nodes = Object.entries(tree).filter(([id]) => id.split("/").slice(0, -1).join("/") === args.node)
+          .map(([id, source]) => ({ id, name: id.split("/").pop(), directory: source === null, size: source?.length ?? 0 }));
+        return { nodes, next: null };
+      }
       if (command === "local_files_stat" || command === "local_files_read") {
         if (!(args.node in tree)) throw new Error("NOT_FOUND");
         const source = tree[args.node] ?? "";
@@ -9934,6 +9939,115 @@ test("Workbench Editor 可直接输入待办标记并保存为 Markdown", async 
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.sources["tasks.md"])).toMatch(/^- \[x\] 已完成事项\s*$/);
 });
 
+test("Workbench Git 底栏在同一工作树切换目录时持续显示，统计跟随目录", async ({ page, context }) => {
+  let resumeDiscovery: () => void = () => {};
+  let nestedDiscovered = false;
+  const nestedGate = new Promise<void>(resolve => { resumeDiscovery = resolve; });
+  const change = { oldPath: null, index: "M", working: ".", conflict: false, addressable: true };
+  await context.exposeFunction("__workbenchGitFixture", async (command, args) => {
+    const scope = args.location?.node ?? "";
+    if (scope !== "from" && !scope.startsWith("from/")) return null;
+    if (command === "workbench_git_repository") {
+      if (scope === "from/nested") { nestedDiscovered = true; await nestedGate; }
+      return { key: "worktree", name: "Fixture", repoNode: "from", scopePath: scope.slice(5), directory: true };
+    }
+    return { kind: "status", value: { branch: "main", head: "a".repeat(40), upstream: null, ahead: 0, behind: 0,
+      changes: [{ ...change, path: "root.c" }, { ...change, path: "nested/changed.c", conflict: true }] } };
+  });
+  await setupRoadmapFileBrowser(page, { "from/root.c": "root", "from/nested": null, "from/nested/changed.c": "nested" });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  await page.getByRole("button", { name: "外观设置", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "外观设置", exact: true });
+  await settings.getByRole("checkbox", { name: "Enable Git Review" }).check();
+  await settings.getByRole("button", { name: "关闭外观设置" }).click();
+  const status = left.locator(".file-browser-pane-status").getByRole("button", { name: "Open Git Review in Editor" });
+  await expect(status).toHaveAttribute("title", /main · 2 changed · 1 conflict/);
+  await expect(right.getByRole("button", { name: "Open Git Review in Editor" })).toHaveCount(0);
+  await expect(status.locator('[data-git-state="conflict"]')).toBeVisible();
+  const colors = () => status.locator("[data-git-state]").evaluateAll(items => items.map(item => getComputedStyle(item).color));
+  for (const palette of ["light", "dark", "yugen"]) {
+    await displayWorkbenchPalette(page, palette);
+    expect(new Set(await colors()).size).toBe(2);
+  }
+  const before = await left.locator(".file-browser-list").boundingBox();
+  try {
+    await left.getByRole("option", { name: "nested", exact: false }).dblclick();
+    await expect.poll(() => nestedDiscovered).toBe(true);
+    await expect(left.getByRole("option", { name: /changed\.c/ })).toBeVisible();
+    await expect(status).toHaveAttribute("title", "main · 1 changed · 1 conflict");
+    expect(await left.locator(".file-browser-list").boundingBox()).toEqual(before);
+  } finally {
+    resumeDiscovery();
+  }
+  await left.getByRole("button", { name: "上级目录", exact: true }).click();
+  await expect(status).toHaveAttribute("title", /main · 2 changed · 1 conflict/);
+});
+
+test("Workbench 树形视图按标签保存，按需展开且从实际父目录发起文件操作", async ({ page, context }) => {
+  const clipboard = await mockFileClipboard(context);
+  await setupRoadmapFileBrowser(page, {
+    "from/nested": null, "from/nested/deep": null, "from/nested/deep/further.txt": "deep",
+    "from/nested/child.txt": "child", "from/root.txt": "root",
+  }, "Linux x86_64");
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  await left.getByRole("button", { name: "目录工具", exact: true }).click();
+  await page.getByRole("menuitem", { name: "文件列表展示", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "文件列表展示", exact: true });
+  await settings.getByRole("combobox", { name: "当前标签视图" }).selectOption("tree");
+  await settings.getByRole("button", { name: "关闭文件列表展示" }).click();
+  const tree = left.getByRole("tree", { name: "目录树形视图" });
+  const branch = tree.locator('[data-node-id="from/nested"]');
+  const child = tree.locator('[data-node-id="from/nested/child.txt"]');
+  const subbranch = tree.locator('[data-node-id="from/nested/deep"]');
+  await expect(right.getByRole("listbox")).toBeVisible();
+  await expect(branch).toHaveAttribute("aria-expanded", "false");
+  await expect(child).toHaveCount(0);
+  const listings = () => page.evaluate(() => (window as any).__roadmapListings);
+  expect(await listings()).not.toContain("from/nested");
+  await branch.getByRole("button", { name: "展开 nested", exact: true }).click();
+  await expect(child).toBeVisible();
+  await expect(child).toHaveAttribute("aria-level", "2");
+  await expect(subbranch).toHaveAttribute("aria-expanded", "false");
+  expect(await listings()).not.toContain("from/nested/deep");
+  await page.evaluate(() => { (window as any).__roadmapFiles["from/nested/late.txt"] = "external"; });
+  await left.getByRole("button", { name: "目录工具", exact: true }).click();
+  await page.getByRole("menuitem", { name: "刷新目录", exact: true }).click();
+  await expect(tree.locator('[data-node-id="from/nested/late.txt"]')).toBeVisible();
+  await expect(branch).toHaveAttribute("aria-expanded", "true");
+  await subbranch.locator(".file-browser-name-text").click();
+  await tree.press("ArrowRight");
+  await expect(tree.locator('[data-node-id="from/nested/deep/further.txt"]')).toHaveAttribute("aria-level", "3");
+  await tree.press("ArrowLeft");
+  await expect(subbranch).toHaveAttribute("aria-expanded", "false");
+  await tree.locator('[data-node-id="from/root.txt"] .file-browser-name-text').click();
+  await child.locator(".file-browser-name-text").click({ modifiers: ["Shift"] });
+  await expect(tree.locator('[data-node-id="from/root.txt"]')).toHaveAttribute("aria-selected", "true");
+  await expect(child).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "复制到另一栏", exact: true })).toBeDisabled();
+  await child.locator(".file-browser-name-text").click();
+  await tree.press("Control+c");
+  await expect.poll(clipboard.nodes).toEqual(["from/nested/child.txt"]);
+  await child.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "复制到另一栏", exact: true }).click();
+  const transfer = page.getByRole("dialog", { name: "复制到另一栏", exact: true });
+  await expect(transfer.getByText("Root/from/nested", { exact: true })).toBeVisible();
+  await transfer.getByRole("button", { name: "确认", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__roadmapFiles["to/child.txt"])).toBe("child");
+  await page.getByRole("dialog", { name: "文件操作队列" }).getByRole("button", { name: "收起操作队列" }).click();
+  await branch.getByRole("button", { name: "折叠 nested", exact: true }).click();
+  await expect(child).toHaveCount(0);
+  await page.reload();
+  await expect(tree).toBeVisible();
+  await expect(branch).toHaveAttribute("aria-expanded", "false");
+  await expect(right.getByRole("listbox")).toBeVisible();
+  await left.getByRole("button", { name: "新建目录标签", exact: true }).click();
+  await expect(left.getByRole("listbox")).toBeVisible();
+  await left.getByRole("tab", { name: "from", exact: true }).first().click();
+  await expect(tree).toBeVisible();
+});
+
 test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看磁盘差异和历史", async ({ page, context }, testInfo) => {
   let request: { sequence: number; location: { rootId: string; node: string }; view: string } | null = null;
   let rejectRequest = false;
@@ -9994,8 +10108,10 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await appearance.getByRole("button", { name: "关闭外观设置" }).click();
   await expect(left.getByRole("button", { name: "Open Git Review in Editor" })).toHaveText(/main/);
   await expect(right.getByRole("button", { name: "Open Git Review in Editor" })).toHaveText(/feature/);
-  await expect(right.locator(".git-browser-mark")).toHaveText("MM");
-  await expect(right.locator(".git-browser-mark")).toHaveAttribute("title", "Staged and unstaged changes");
+  await expect(right.locator(".file-browser-pane-status").getByRole("button", { name: "Open Git Review in Editor" })).toBeVisible();
+  await expect(right.locator(".git-browser-mark")).toHaveText(["M", "M"]);
+  await expect(right.locator('.git-browser-mark[data-git-state="staged"]')).toHaveAttribute("aria-label", "Staged changes");
+  await expect(right.locator('.git-browser-mark[data-git-state="working"]')).toHaveAttribute("aria-label", "Unstaged changes");
   await expect(editor.getByRole("button", { name: "Git Review", exact: true })).toBeVisible();
   await displayWorkbenchPalette(editor, "calm");
   await editor.getByRole("button", { name: "允许编辑", exact: true }).click();

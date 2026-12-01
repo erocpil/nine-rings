@@ -1,93 +1,150 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FileBrowserPaneExtension } from "../../../components/FileBrowserPaneExtension";
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
-import { gitBranch, worktreeNode, type GitLocation, type GitRepository, type GitStatus } from "../../../features/git-review/model";
-import { useGitQuery } from "../../../features/git-review/useGitQuery";
+import { gitBranch, gitChangeInScope, worktreeNode, type GitChange, type GitLocation, type GitRepository, type GitStatus } from "../../../features/git-review/model";
 import { gitReviewPort, openGitReview } from "./port";
 import { useGitReviewEnabled } from "./settings";
 import "../../../features/git-review/git-review.css";
 
-type Snapshot = { repository: GitRepository; status?: GitStatus; byNode: Map<string, string> };
+type Snapshot = { status?: GitStatus; error?: string; byNode: Map<string, GitChange>; readAt: number };
+type Worktree = { rootId: string; repository: GitRepository; snapshot: Snapshot };
 
-function key(location: GitLocation) {
-  return JSON.stringify([location.rootId, location.node]);
+const locationKey = ({ rootId, node }: GitLocation) => JSON.stringify([rootId, node]);
+const worktreeKey = (rootId: string, repository: GitRepository) => JSON.stringify([rootId, repository.key, repository.repoNode]);
+const containsPath = (parent: string, path: string) => !parent || path === parent || path.startsWith(`${parent}/`);
+
+function remember<T>(current: Map<string, T>, key: string, value: T, limit: number) {
+  const next = new Map(current);
+  next.delete(key);
+  next.set(key, value);
+  if (next.size > limit) {
+    const oldest = next.keys().next();
+    if (!oldest.done) next.delete(oldest.value);
+  }
+  return next;
 }
 
-function GitDirectory({ location: input, revision, publish, report }: {
-  location: GitLocation; revision: string; publish: (key: string, snapshot: Snapshot | null) => void; report: (message: string) => void;
+function GitDirectory({ location, revision, worktree, load, report }: {
+  location: GitLocation;
+  revision: string;
+  worktree?: Worktree;
+  load: (location: GitLocation) => Promise<void>;
+  report: (message: string) => void;
 }) {
-  const { rootId, node } = input;
-  const [cycle, setCycle] = useState(0);
+  const { rootId, node } = location;
   useEffect(() => {
-    const refresh = () => { if (document.visibilityState !== "hidden") setCycle(value => value + 1); };
+    const refresh = () => {
+      if (document.visibilityState !== "hidden") void load({ rootId, node }).catch(() => {});
+    };
+    refresh();
     const interval = window.setInterval(refresh, 6000);
     window.addEventListener("focus", refresh);
     return () => { window.clearInterval(interval); window.removeEventListener("focus", refresh); };
-  }, []);
-  const load = useCallback(async () => {
-    const location = { rootId, node };
-    const repository = await gitReviewPort.repository(location);
-    if (!repository) return null;
-    try {
-      const status = await gitReviewPort.status(location, repository, false);
-      return { repository, status, error: "" };
-    } catch (error) { return { repository, error: String(error) }; }
-  }, [rootId, node]);
-  const result = useGitQuery(load, `${revision}:${cycle}`);
-  const [last, setLast] = useState<{ key: string; repository: GitRepository; status?: GitStatus; error: string }>();
-  const location = { rootId, node };
-  const id = key(location);
-  useEffect(() => {
-    if (!result) return;
-    const value = result.value;
-    if (!value) {
-      publish(id, null);
-      setLast(undefined);
-      return;
+  }, [rootId, node, revision, load]);
+  if (!worktree) return null;
+  const { snapshot: { status, error }, repository } = worktree;
+  const scope = node === repository.repoNode ? "" : node.slice(repository.repoNode ? repository.repoNode.length + 1 : 0);
+  const branch = status ? gitBranch(status) : null;
+  const changes = status?.changes.filter(change => gitChangeInScope(change, scope));
+  const counts = { conflict: 0, staged: 0, working: 0, untracked: 0 };
+  for (const change of changes ?? []) {
+    if (change.conflict) counts.conflict++;
+    else if (change.working === "?") counts.untracked++;
+    else {
+      if (change.index !== ".") counts.staged++;
+      if (change.working !== ".") counts.working++;
     }
-    setLast({ key: id, ...value });
-    const byNode = new Map<string, string>();
-    for (const change of value.status?.changes ?? []) {
-      const marker = change.conflict ? "!" : change.working === "?" ? "?" : change.index !== "." && change.working !== "."
-        ? change.index + change.working : change.working !== "." ? change.working : change.index;
-      byNode.set(worktreeNode(value.repository, change.path), marker);
-    }
-    publish(id, { repository: value.repository, status: value.status, byNode });
-  }, [id, publish, result]);
-  const value = last?.key === id ? last : undefined;
-  if (!value) return null;
-  const summary = value.status ? `${gitBranch(value.status)} · ${value.status.changes.length} changed` : "Status unavailable";
-  return <div className="git-browser-summary" lang="en">
-    <button type="button" className="git-review-button" aria-label="Open Git Review in Editor" title={value.error || summary}
-      onClick={() => void openGitReview(location, "changes").catch(cause => report(String(cause)))}>
-      <span>Git · {summary}</span>
-    </button>
-  </div>;
+  }
+  const message = changes ? (changes.length ? `${changes.length} changed` : "Clean") : "Status unavailable";
+  const labels = [
+    { kind: "conflict", count: counts.conflict, label: "conflict" },
+    { kind: "staged", count: counts.staged, label: "staged" },
+    { kind: "working", count: counts.working, label: "unstaged" },
+    { kind: "untracked", count: counts.untracked, label: "untracked" },
+  ].filter(item => item.count > 0);
+  const details = [branch, message, ...labels.map(item => `${item.count} ${item.label}`)].filter(Boolean).join(" · ");
+  return <button type="button" className="git-browser-summary" lang="en" aria-label="Open Git Review in Editor" aria-description={details}
+    title={error || details} onClick={() => void openGitReview(location, "changes").catch(cause => report(String(cause)))}>
+    {branch && <span className="git-browser-branch">{branch}</span>}
+    <span className="git-browser-count git-browser-total">{message}</span>
+    {labels.map(({ kind, count, label }) => <span key={kind} className="git-browser-count" data-git-state={kind}>{count} {label}</span>)}
+  </button>;
 }
 
 export function useBrowserGit(settings: BrowserSettingsStore, report: (error: string) => void): FileBrowserPaneExtension | undefined {
   const enabled = useGitReviewEnabled(settings);
-  const [values, setValues] = useState(new Map<string, Snapshot>());
-  const publish = useCallback((key: string, snapshot: Snapshot | null) => setValues(current => {
-    if (!snapshot && !current.has(key)) return current;
-    const next = new Map(current);
-    next.delete(key);
-    if (snapshot) next.set(key, snapshot);
-    if (next.size > 32) next.delete(next.keys().next().value!);
-    return next;
-  }), []);
-  useEffect(() => { if (!enabled) setValues(current => current.size ? new Map() : current); }, [enabled]);
+  const [claims, setClaims] = useState(new Map<string, string | null>());
+  const [worktrees, setWorktrees] = useState(new Map<string, Worktree>());
+  const snapshots = useRef(new Map<string, Snapshot>());
+  const pending = useRef(new Map<string, Promise<Snapshot>>());
+  const generation = useRef(0);
+  useEffect(() => {
+    if (enabled) return;
+    generation.current++;
+    snapshots.current.clear();
+    pending.current.clear();
+    setClaims(current => current.size ? new Map() : current);
+    setWorktrees(current => current.size ? new Map() : current);
+  }, [enabled]);
+
+  const load = useCallback(async (location: GitLocation) => {
+    const epoch = generation.current;
+    const repository = await gitReviewPort.repository(location);
+    if (generation.current !== epoch) return;
+    const id = locationKey(location);
+    const key = repository ? worktreeKey(location.rootId, repository) : null;
+    setClaims(current => current.get(id) === key ? current : remember(current, id, key, 128));
+    if (!key || !repository) return;
+
+    let request = pending.current.get(key);
+    const cached = snapshots.current.get(key);
+    if (!request && (!cached || Date.now() - cached.readAt > 1500)) {
+      const query = gitReviewPort.status(location, repository, false).then(status => ({
+        status, readAt: Date.now(),
+        byNode: new Map(status.changes.map(change => [worktreeNode(repository, change.path).replace(/\/$/, ""), change])),
+      }), error => ({
+        status: cached?.status, error: String(error), byNode: cached?.byNode ?? new Map(), readAt: Date.now(),
+      }));
+      pending.current.set(key, query);
+      request = query;
+    }
+    const snapshot = request ? await request : cached;
+    if (generation.current !== epoch || !snapshot) return;
+    if (pending.current.get(key) === request) pending.current.delete(key);
+    if (snapshots.current.get(key) !== snapshot) snapshots.current = remember(snapshots.current, key, snapshot, 32);
+    setWorktrees(current => current.get(key)?.snapshot === snapshot ? current
+      : remember(current, key, { rootId: location.rootId, repository, snapshot }, 32));
+  }, []);
+
   if (!enabled) return undefined;
+
+  const findWorktree = (location: GitLocation) => {
+    const claim = claims.get(locationKey(location));
+    if (claim !== undefined) return claim ? worktrees.get(claim) : undefined;
+    // While the native service resolves a newly opened directory, only reuse a
+    // known enclosing working tree from the same grant. A nested repository
+    // discovered by the native service takes precedence.
+    let enclosing: Worktree | undefined;
+    for (const worktree of worktrees.values()) {
+      if (worktree.rootId === location.rootId && containsPath(worktree.repository.repoNode, location.node)
+        && (!enclosing || worktree.repository.repoNode.length > enclosing.repository.repoNode.length)) enclosing = worktree;
+    }
+    return enclosing;
+  };
   return {
-    directory: (location, revision) => <GitDirectory key={key(location)} {...{ location, revision, publish, report }} />,
+    directory: (location, revision) => <GitDirectory {...{ location, revision, load, report }} worktree={findWorktree(location)} />,
     fileBadge: (location, item) => {
       if (item.link) return null;
-      const marker = values.get(key(location))?.byNode.get(item.id);
-      const label = marker === "!" ? "Conflict" : marker === "?" ? "Untracked" : marker?.length === 2 ? "Staged and unstaged changes" : "Git change";
-      return marker && <span className="git-browser-mark" title={label} aria-label={label}>{marker}</span>;
+      const change = findWorktree(location)?.snapshot.byNode.get(item.id);
+      if (!change) return null;
+      const marks = change.conflict ? [["conflict", "!", "Conflict"]] : change.working === "?" ? [["untracked", "?", "Untracked"]]
+        : [["staged", change.index, "Staged changes"], ["working", change.working, "Unstaged changes"]].filter(([, code]) => code !== ".");
+      return <span className="git-browser-marks" title={marks.map(([, , label]) => label).join(" · ")}>
+        {marks.map(([kind, code, label]) => <span key={kind} className="git-browser-mark" data-git-state={kind} aria-label={label}>{code}</span>)}
+      </span>;
     },
     fileActions: (location, item) => {
-      if (!values.get(key(location)) || item.link) return [];
+      if (!findWorktree(location) || item.link) return [];
       const target = { rootId: location.rootId, node: item.id };
       const open = (view: "changes" | "diff" | "history") => { void openGitReview(target, view).catch(cause => report(String(cause))); };
       return item.directory ? [{ label: "View Directory Git Changes", run: () => open("changes") }] : [

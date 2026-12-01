@@ -68,3 +68,7 @@ export function gitBranch(status: GitStatus) {
 export function worktreeNode(repository: GitRepository, path: string) {
   return repository.repoNode ? `${repository.repoNode}/${path}` : path;
 }
+
+export function gitChangeInScope(change: GitChange, scope: string) {
+  return !scope || [change.path, change.oldPath].some(path => path === scope || path?.startsWith(`${scope}/`));
+}

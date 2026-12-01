@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { CopyGitText, GitPatch } from "./GitPatch";
-import { gitBranch, worktreeNode, type GitChange, type GitCommit, type GitDiffKind, type GitHistory, type GitLocation, type GitRepository, type GitReviewPort, type GitReviewView } from "./model";
+import { gitBranch, gitChangeInScope, worktreeNode, type GitChange, type GitCommit, type GitDiffKind, type GitHistory, type GitLocation, type GitRepository, type GitReviewPort, type GitReviewView } from "./model";
 import { useGitQuery } from "./useGitQuery";
 import "./git-review.css";
 
@@ -125,8 +125,7 @@ function GitChanges({ focusDiff, ...view }: ReviewLocation & { focusDiff: boolea
   const [filter, setFilter] = useState("");
   const [showDetails, setShowDetails] = useState(focusDiff && !repository.directory);
   const changes = result?.value?.changes;
-  const inScope = changes?.filter(change => !scoped || !repository.scopePath ||
-    [change.path, change.oldPath].some(path => path === repository.scopePath || path?.startsWith(`${repository.scopePath}/`)));
+  const inScope = changes?.filter(change => !scoped || gitChangeInScope(change, repository.scopePath));
   const needle = filter.trim().toLowerCase();
   const visible = inScope?.filter(change => !needle || [change.path, change.oldPath].some(path => path?.toLowerCase().includes(needle)));
   const focused = focusDiff && !repository.directory && visible?.find(change => change.addressable &&

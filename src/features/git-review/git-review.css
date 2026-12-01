@@ -1,24 +1,75 @@
-.git-browser-summary {
-  flex: none;
-  padding: 0 8px 3px;
+.file-browser-pane-status .git-browser-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
+  max-width: 60%;
+  min-height: 22px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: var(--radius, 6px);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--workbench-ui-font-size, 14px);
+  white-space: nowrap;
+  cursor: pointer;
 }
-.git-browser-summary button {
-  max-width: 100%;
+.git-browser-summary:hover, .git-browser-summary:focus-visible { background: var(--hover-bg); }
+.git-browser-summary:focus-visible::after {
+  content: attr(title);
+  position: absolute;
+  z-index: 6;
+  inset-inline-end: 8px;
+  bottom: calc(100% + 4px);
+  max-width: min(calc(100% - 16px), 28rem);
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 6px);
+  background: var(--bg);
+  color: var(--text);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
-.git-browser-summary button span, .git-review-worktree {
+.git-browser-branch {
+  color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.git-browser-count { flex: none; }
+.git-browser-summary [data-git-state], .git-browser-mark { color: color-mix(in srgb, var(--git-state-color) 76%, var(--text)); }
+[data-git-state="staged"] { --git-state-color: var(--success, #258044); }
+[data-git-state="working"] { --git-state-color: var(--warning, #a36a15); }
+[data-git-state="untracked"] { --git-state-color: var(--accent, #3069af); }
+[data-git-state="conflict"] { --git-state-color: var(--danger, #c7353c); font-weight: 650; }
+@container (max-width: 760px) and (min-width: 521px) {
+  .git-browser-summary:has([data-git-state]) .git-browser-total { display: none; }
+}
+@container (max-width: 520px) {
+  .git-browser-summary:has([data-git-state="conflict"]) .git-browser-total { display: none; }
+  .git-browser-summary [data-git-state]:not([data-git-state="conflict"]) { display: none; }
+}
+@container (max-width: 415px) {
+  .git-browser-branch { display: none; }
+}
+.git-review-worktree {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.git-browser-marks { display: inline-flex; flex: none; gap: 2px; }
 .git-browser-mark, .git-review-code {
   display: inline-block;
   flex: none;
-  color: var(--text-secondary);
   font-family: ui-monospace, monospace;
   font-size: .82em;
 }
+.git-review-code { color: var(--text-secondary); }
 .git-browser-mark {
   border: 1px solid var(--border);
   border-radius: 4px;

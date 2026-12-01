@@ -62,19 +62,23 @@ export function sameLocalFilePage(left: FilePage | undefined, right: FilePage) {
     && left.nodes.every((node, index) => { const other = right.nodes[index]!; return node.id === other.id && node.name === other.name && node.directory === other.directory && node.size === other.size && node.modifiedMs === other.modifiedMs && node.link === other.link; });
 }
 /** Descendants of collapsed or hidden folders do not need background enumeration. */
-export function isLocalFileDirectoryVisible(key: string, expanded: ReadonlySet<string>, pages: Readonly<Record<string, FilePage>>, rootIds: ReadonlySet<string>, showHidden: boolean) {
-    const at = key.indexOf(":"), root = key.slice(0, at), node = key.slice(at + 1);
-    if (!rootIds.has(root)) return false;
-    const parts = node ? node.split("/") : [];
-    if (!showHidden && parts.some(part => part.startsWith("."))) return false;
-    return parts.every((_, index) => {
-      const parent = `${root}:${parts.slice(0, index).join("/")}`;
-      const child = parts.slice(0, index + 1).join("/");
-      return expanded.has(parent) && pages[parent]?.nodes.some(item => item.directory && item.id === child);
-    });
+export function isLocalFileDirectoryVisible(key: string, expanded: ReadonlySet<string>, pages: Readonly<Record<string, FilePage>>, rootIds: ReadonlySet<string>, showHidden: boolean, base?: string) {
+  const at = key.indexOf(":"), root = key.slice(0, at), node = key.slice(at + 1);
+  if (!rootIds.has(root)) return false;
+  const parts = node ? node.split("/") : [];
+  const basePath = base?.slice(base.indexOf(":") + 1);
+  if (base && (key === base || !key.startsWith(basePath ? `${base}/` : base))) return false;
+  const depth = basePath ? basePath.split("/").length : 0;
+  if (!showHidden && parts.slice(depth).some(part => part.startsWith("."))) return false;
+  return parts.slice(depth).every((_, offset) => {
+    const index = depth + offset;
+    const parent = `${root}:${parts.slice(0, index).join("/")}`;
+    const child = parts.slice(0, index + 1).join("/");
+    return expanded.has(parent) && pages[parent]?.nodes.some(item => item.directory && item.id === child);
+  });
 }
-export function visibleLocalFileDirectories(expanded: ReadonlySet<string>, pages: Readonly<Record<string, FilePage>>, rootIds: ReadonlySet<string>, showHidden: boolean) {
-  return [...expanded].filter(key => isLocalFileDirectoryVisible(key, expanded, pages, rootIds, showHidden))
+export function visibleLocalFileDirectories(expanded: ReadonlySet<string>, pages: Readonly<Record<string, FilePage>>, rootIds: ReadonlySet<string>, showHidden: boolean, base?: string) {
+  return [...expanded].filter(key => isLocalFileDirectoryVisible(key, expanded, pages, rootIds, showHidden, base))
     .sort((a, b) => a.split("/").length - b.split("/").length);
 }
 

@@ -1,9 +1,11 @@
 import { BROWSER_LIST_FONTS, type BrowserDisplay } from "../lib/local-files/browser-display";
 import { WorkspaceDialog } from "./WorkspaceDialog";
-export function FileBrowserDisplaySettings({ display, inherited, onChange, onClose }: {
+export function FileBrowserDisplaySettings({ display, inherited, treeView, onTreeView, onChange, onClose }: {
+  treeView?: boolean; onTreeView?: (tree: boolean) => void;
   display: BrowserDisplay; inherited: boolean; onChange: (patch: Partial<BrowserDisplay> | { inherited: boolean }) => void; onClose: () => void;
 }) {
   return <WorkspaceDialog title="文件列表展示" onClose={onClose} previewBackdrop><div className="file-browser-display-settings">
+    {onTreeView && <label>当前标签视图<select className="settings-input" aria-label="当前标签视图" value={treeView ? "tree" : "list"} onChange={event => onTreeView(event.target.value === "tree")}><option value="list">列表</option><option value="tree">树形</option></select></label>}
     <label><input type="checkbox" checked={inherited} onChange={event => onChange({ inherited: event.target.checked })} />使用统一默认设置</label>
     <p>{inherited ? "修改以下选项会应用到所有使用默认设置的目录栏。" : "以下选项仅应用到当前一侧，所有目录标签共用。"}列宽和排序保持不变。</p>
     <label>字体<select className="settings-input" aria-label="列表字体" value={display.fontFamily} onChange={event => {

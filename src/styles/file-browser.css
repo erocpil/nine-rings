@@ -45,6 +45,16 @@
 .file-browser-pane:not(.is-active) .file-browser-row[aria-selected='true'] { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .file-browser-list:focus .file-browser-row[data-current='true'] { outline: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: -1px; }
 .file-browser-row > span:not(:first-child) { color: var(--text-secondary); font-size: max(11px, calc(var(--browser-font-size, 13px) - 2px)); white-space: nowrap; }
+.file-browser-tree-toggle, .file-browser-tree-toggle-space {
+  flex: 0 0 16px; width: 16px; height: 20px; box-sizing: border-box;
+}
+.file-browser-tree-toggle, .file-browser-tree-more {
+  display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 4px;
+  color: var(--text-secondary); font: inherit; background: transparent; cursor: pointer;
+}
+.file-browser-tree-toggle:is(:hover, :focus-visible), .file-browser-tree-more:is(:hover, :focus-visible) { color: var(--text); background: var(--hover-bg); }
+.file-browser-tree-toggle svg { width: 13px; height: 13px; }
+.file-browser-tree-more { flex: none; padding-inline: 3px; }
 .file-browser-name { display: flex; gap: 7px; align-items: center; min-width: 0; }
 .file-browser-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-browser-name svg { flex-shrink: 0; width: 16px; height: 16px; }
@@ -54,7 +64,8 @@
 .file-browser-pane-badge { white-space: nowrap; color: var(--text-secondary); font-size: 11px; padding: 0 3px; }
 .file-browser-pane.is-active .file-browser-pane-badge { color: var(--accent); font-weight: 600; }
 .file-browser-typeahead { color: var(--accent); white-space: nowrap; }
-.file-browser-pane-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 10px; min-height: 30px; border-top: 1px solid var(--border); font-size: 12px; }
+.file-browser-pane-status { position: relative; display: flex; align-items: center; container-type: inline-size; gap: 6px; padding: 5px 10px; min-height: 30px; border-top: 1px solid var(--border); font-size: 12px; }
+.file-browser-pane-status-details { display: flex; flex: 1; min-width: 0; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 .file-browser-pane-status button { background: transparent; color: var(--accent); border: 0; cursor: pointer; }
 .file-browser-active-filter { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; color: var(--accent); }
 .file-browser-active-filter > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
