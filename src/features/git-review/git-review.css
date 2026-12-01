@@ -15,6 +15,7 @@
   cursor: pointer;
 }
 .git-browser-summary:hover, .git-browser-summary:focus-visible { background: var(--hover-bg); }
+.file-browser-pane-status .git-browser-summary[aria-expanded="true"] { background: var(--active-bg); }
 .editor-stats .git-editor-summary { max-width: 100%; }
 .git-editor-summary .toolbar-icon { flex: none; width: 12px; height: 12px; }
 .git-browser-branch {

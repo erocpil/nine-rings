@@ -146,13 +146,13 @@ Markdown 渲染视图可用块右上方的复制按钮复制引用、表格、�
 
 桌面版在「外观设置」或「编辑器设置」勾选 **Enable Git Review**。此设置默认关闭，浏览窗口和 Editor 共用。需要安装本机 Git，并授权包含仓库根的目录。关联工作树还需要同一授权覆盖公共 Git 元数据。
 
-- 浏览窗口可从文件右键 **View Git Diff in Other Pane** 或 **View File History in Other Pane** 在对侧查看选中文件。也可用 **View Git Diff** 或 **View File History** 在 Editor 打开，继续查看同一工作树的其他文件。
-- 每栏底部的 Git 摘要跟随当前目录及子目录。点击可在对侧栏打开当前目录的 **Changes**。审阅工具栏上的 **Open Git Review in Editor** 会在 Editor 打开同一目录的当前视图。Editor 的 Git 按钮位于状态栏右侧，在块号和折叠设置左边。两处状态栏均可悬停查看分支、完整 HEAD 和可用的上游信息。
+- 在文件或目录的右键菜单中选择 **Git Review**，可在对侧栏查看该项目。默认显示 **Changes**。文件直接显示差异，目录列出该路径下的变更。可在审阅工具栏切换到 **History**。
+- 每栏底部的 Git 摘要跟随当前目录及子目录。点击会在对侧栏打开当前目录的 **Changes**，再次点击会关闭该栏发起的审阅。审阅工具栏上的 **Open Git Review in Editor** 会在 Editor 打开对应文件或目录的当前视图。Editor 的 Git 按钮位于状态栏右侧，在块号和折叠设置左边。两处状态栏均可悬停查看分支、完整 HEAD 和可用的上游信息。
 - **Staged** 比较 HEAD 与暂存区，**Unstaged** 比较暂存区与工作树。Git Review 随各编辑标签独立开关，切换后恢复目标标签的正文或 Git 界面。切回时保留原标签已选的提交、文件和查找条件。历史可按分支筛选，单文件历史可追踪改名。
 - **Changes** 和 **History** 在 **Refresh Git** 左侧。**File history** 勾选时仅列出影响当前文件的提交，并追踪改名前的历史。取消勾选后显示所选分支的完整提交历史。展开 **Changed Files** 可切换文件，补丁正文独立滚动。Editor 的文件名与目录路径同排显示，长路径可悬停查看完整内容。
-- 补丁、命令、提交标题、短 ID、作者和日期可选中复制。点击短提交 ID 会复制完整 ID。**Wrap Lines** 切换长行换行，**Copy Patch** 复制原始补丁。
+- 补丁、命令、提交标题、短 ID、作者和日期可选中复制。从补丁正文开始拖选时，选区保留在正文内。点击短提交 ID 会复制完整 ID。**Wrap Lines** 切换长行换行，**Copy Patch** 复制原始补丁。
 - 差异标题栏上的 **Git command** 位于 **Wrap Lines** 左侧。展开后可复制命令，切换文件或提交时会更新命令并保持展开。状态和提交列表也各有对应的命令。**Refresh Git** 重新核对状态，**Return to File Browser** 回到浏览窗口。
-- 从文件浏览窗口把某个文件的审阅送到 Editor 时，Editor 优先激活该文件的现有标签，文件尚未打开时新建文件标签。目录右键菜单的 **View Directory Git Changes** 和对侧栏的 **Open Git Review in Editor** 均使用独立的 `Git: 目录名` 标签。再次打开同一授权目录时复用该标签，目录审阅标签随 Editor 窗口关闭。
+- 从对侧栏把文件审阅送到 Editor 时，Editor 优先激活该文件的现有标签，文件尚未打开时新建文件标签。目录使用独立的 `Git: 目录名` 标签。再次打开同一授权目录时复用该标签，目录审阅标签随 Editor 窗口关闭。
 
 ## 8. Markdown 链接与交付
 

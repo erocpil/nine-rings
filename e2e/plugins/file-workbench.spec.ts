@@ -10367,11 +10367,11 @@ test("Workbench Git 底栏在同一工作树切换目录时持续显示，统计
   const settings = page.getByRole("dialog", { name: "外观设置", exact: true });
   await settings.getByRole("checkbox", { name: "Enable Git Review" }).check();
   await settings.getByRole("button", { name: "关闭外观设置" }).click();
-  const status = left.locator(".file-browser-pane-status").getByRole("button", { name: "Open Git Review in Other Pane" });
+  const status = left.locator(".file-browser-pane-status").getByRole("button", { name: "Git Review", exact: true });
   await expect(status).toHaveAttribute("aria-description", /main · 2 changed · 1 conflict/);
   await status.hover();
   await expect(page.getByRole("tooltip")).toContainText("HEAD: " + "a".repeat(40));
-  await expect(right.getByRole("button", { name: "Open Git Review in Other Pane" })).toHaveCount(0);
+  await expect(right.getByRole("button", { name: "Git Review", exact: true })).toHaveCount(0);
   await expect(status.locator('[data-git-state="conflict"]')).toBeVisible();
   const colors = () => status.locator("[data-git-state]").evaluateAll(items => items.map(item => getComputedStyle(item).color));
   for (const palette of ["light", "dark", "yugen"]) {
@@ -10509,7 +10509,7 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
   const right = page.getByRole("region", { name: "右侧目录", exact: true });
   await expect(right.getByRole("option", { name: /same\.c/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Open Git Review in Other Pane" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Git Review", exact: true })).toHaveCount(0);
   expect(calls).toEqual([]);
   const settings = async () => {
     await page.getByRole("button", { name: "外观设置", exact: true }).click();
@@ -10518,10 +10518,10 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   const appearance = await settings();
   await appearance.getByRole("checkbox", { name: "Enable Git Review" }).check();
   await appearance.getByRole("button", { name: "关闭外观设置" }).click();
-  await expect(left.getByRole("button", { name: "Open Git Review in Other Pane" })).toHaveText(/main/);
-  await expect(right.getByRole("button", { name: "Open Git Review in Other Pane" })).toHaveText(/feature/);
+  await expect(left.getByRole("button", { name: "Git Review", exact: true })).toHaveText(/main/);
+  await expect(right.getByRole("button", { name: "Git Review", exact: true })).toHaveText(/feature/);
   const browserStatus = right.locator(".file-browser-pane-status");
-  const browserGit = browserStatus.getByRole("button", { name: "Open Git Review in Other Pane" });
+  const browserGit = browserStatus.getByRole("button", { name: "Git Review", exact: true });
   await expect(browserGit).toBeVisible();
   const browserStatusSize = await browserStatus.evaluate(element => getComputedStyle(element).fontSize);
   await expect(browserGit).toHaveCSS("font-size", browserStatusSize);
@@ -10548,8 +10548,13 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await expect(editor.getByRole("button", { name: "Git Review", exact: true })).toBeVisible();
   await displayWorkbenchPalette(editor, "calm");
   await checkStatusPlacement("行号与折叠设置");
-  await right.getByRole("option", { name: /same\.c/ }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "View Git Diff in Other Pane", exact: true }).click();
+  const openGitItem = async (item: Locator) => {
+    await item.click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: /Git|File History/ })).toHaveCount(1);
+    await page.getByRole("menuitem", { name: "Git Review", exact: true }).click();
+  };
+  const rightFile = right.getByRole("option", { name: /same\.c/ });
+  await openGitItem(rightFile);
   const sideReview = page.getByRole("region", { name: "File Git Review", exact: true });
   const checkDiffScrollbars = async (patch: Locator) => {
     await expect.poll(() => patch.evaluate(element => {
@@ -10562,8 +10567,14 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
       };
     })).toEqual({ bothAxesScrollable: true, equalThickness: true });
   };
+  const expectSelectionInPatch = (patch: Locator) => expect.poll(() => patch.evaluate(element => {
+    const selection = element.ownerDocument.getSelection();
+    return !!selection && !selection.isCollapsed && element.contains(selection.anchorNode) && element.contains(selection.focusNode);
+  })).toBe(true);
   const sidePatch = sideReview.getByRole("region", { name: "Git Patch", exact: true });
   await expect(sidePatch).toContainText("+to working");
+  await expect(sideReview.getByRole("button", { name: "Changes", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(browserGit).toHaveAttribute("aria-expanded", "true");
   await checkDiffScrollbars(sidePatch);
   expect((await sideReview.boundingBox())!.x).toBeLessThan((await right.boundingBox())!.x);
   const splitter = page.getByRole("separator", { name: "双栏宽度", exact: true });
@@ -10594,18 +10605,35 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await sideDiff.getByRole("button", { name: "Copy Git Command" }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__gitCommandClipboard)).toBe(await sideDiff.locator(".git-review-command code").textContent());
   expect(request).toBeNull();
-  await right.getByRole("option", { name: /same\.c/ }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "View File History in Other Pane", exact: true }).click();
+  await sideReview.getByRole("button", { name: "History", exact: true }).click();
   await sideReview.getByRole("region", { name: "Commit History" }).getByRole("button", { name: /^Commit in to/ }).click();
-  await expect(sideReview.getByRole("region", { name: "Git Patch", exact: true })).toContainText("+to commit");
+  await expect(sidePatch).toContainText("+to commit");
+  const start = (await sidePatch.locator("code").first().boundingBox())!;
+  const end = (await rightFile.boundingBox())!;
+  await page.mouse.move(start.x + 24, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + 24, end.y + end.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expectSelectionInPatch(sidePatch);
+  await sidePatch.evaluate(element => {
+    const selection = element.ownerDocument.getSelection()!;
+    const otherPane = element.ownerDocument.querySelector(".file-browser-pane-status")!;
+    selection.setBaseAndExtent(element.querySelector("code")!.firstChild!, 4, otherPane, 0);
+  });
+  await expectSelectionInPatch(sidePatch);
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
   await expect(sideReview.getByText("Changed Files", { exact: true })).toHaveCount(0);
-  await sideReview.getByRole("button", { name: "Close Git Review" }).click();
+  await browserGit.click();
+  await expect(browserGit).toHaveAttribute("aria-expanded", "false");
+  await expect(sideReview).toHaveCount(0);
   await expect(left.getByRole("listbox")).toBeVisible();
   await editor.getByRole("button", { name: "允许编辑", exact: true }).click();
   await checkStatusPlacement("行号与折叠设置");
   await replaceSource(editor.locator(".cm-content:visible"), "int unsaved;\n");
-  await right.getByRole("option", { name: /same\.c/ }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "View Git Diff", exact: true }).click();
+  await openGitItem(rightFile);
+  await expect(sideReview.getByRole("button", { name: "Changes", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await sideReview.getByRole("button", { name: "Open Git Review in Editor" }).click();
+  await sideReview.getByRole("button", { name: "Close Git Review" }).click();
   await expect.poll(() => request).toMatchObject({ location: { rootId: "root", node: "to/same.c" }, view: "diff" });
   await editor.evaluate(() => (window as any).__editorEmit("workbench:git-open"));
   const git = editor.getByRole("region", { name: "Git Review", exact: true });
@@ -10616,6 +10644,12 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await expect(patch).toContainText("+to working");
   await checkDiffScrollbars(patch);
   await checkReviewButtons(git);
+  await patch.evaluate(element => {
+    const selection = element.ownerDocument.getSelection()!;
+    const diffTitle = element.closest(".git-review-diff")!.querySelector(".git-review-diff-title")!;
+    selection.setBaseAndExtent(element.querySelector("code")!.firstChild!, 4, diffTitle, 0);
+  });
+  await expectSelectionInPatch(patch);
   await patch.focus();
   await editor.keyboard.press("ControlOrMeta+a");
   await expect.poll(() => editor.evaluate(() => window.getSelection()?.toString())).toContain("+to working");
@@ -10867,9 +10901,8 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
     await expect(treeButton).toBeEnabled();
     await expect(outline).toBeVisible();
   }
-  await left.getByRole("option", { name: /same\.c/ }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "View File History in Other Pane", exact: true }).click();
-  await expect(sideReview.getByRole("navigation", { name: "Git Views" })).toBeVisible();
+  await openGitItem(left.getByRole("option", { name: /same\.c/ }));
+  await sideReview.getByRole("button", { name: "History", exact: true }).click();
   await splitter.dblclick();
   await expect(splitter).toHaveAttribute("aria-valuenow", "25");
   await splitter.dblclick();
@@ -10896,12 +10929,18 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   const priorRequest = request;
   await browserGit.click();
   await expect(oppositeReview.getByText("to", { exact: true })).toBeVisible();
+  await expect(browserGit).toHaveAttribute("aria-expanded", "true");
   await expect(left).toBeHidden();
   await expect(right).toBeVisible();
   expect((await oppositeReview.boundingBox())!.x).toBeLessThan((await right.boundingBox())!.x);
   expect(request).toBe(priorRequest);
-  await oppositeReview.getByRole("button", { name: "Close Git Review" }).click();
-  await left.getByRole("button", { name: "Open Git Review in Other Pane", exact: true }).click();
+  await browserGit.press("Enter");
+  await expect(browserGit).toHaveAttribute("aria-expanded", "false");
+  await expect(oppositeReview).toHaveCount(0);
+  await expect(left.getByRole("listbox")).toBeVisible();
+  const leftGit = left.getByRole("button", { name: "Git Review", exact: true });
+  await leftGit.click();
+  await expect(leftGit).toHaveAttribute("aria-expanded", "true");
   await expect(oppositeReview.getByText("from", { exact: true })).toBeVisible();
   await expect(right).toBeHidden();
   await expect(left).toBeVisible();
@@ -10928,9 +10967,17 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await editor.evaluate(() => (window as any).__editorEmit("workbench:git-open"));
   await expect(git.getByRole("button", { name: "History", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(editor.getByRole("tab")).toHaveCount(originalTabs + 1);
-  await oppositeReview.getByRole("button", { name: "Close Git Review" }).click();
-  await left.getByRole("option", { name: /^docs 文件夹/ }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "View Directory Git Changes", exact: true }).click();
+  await leftGit.click();
+  await expect(leftGit).toHaveAttribute("aria-expanded", "false");
+  await expect(oppositeReview).toHaveCount(0);
+  const rootRequest = request;
+  await openGitItem(left.getByRole("option", { name: /^docs 文件夹/ }));
+  await expect(right).toBeHidden();
+  await expect(oppositeReview.getByRole("checkbox", { name: "Only this path" })).toBeChecked();
+  await expect(oppositeReview.getByRole("button", { name: "Modified: docs/chapter-0.md", exact: true })).toBeVisible();
+  await expect(oppositeReview.getByRole("button", { name: "Modified: same.c", exact: true })).toHaveCount(0);
+  expect(request).toBe(rootRequest);
+  await oppositeReview.getByRole("button", { name: "Open Git Review in Editor" }).click();
   await expect.poll(() => request).toMatchObject({ location: { node: "from/docs" }, directory: true, view: "changes" });
   await editor.evaluate(() => (window as any).__editorEmit("workbench:git-open"));
   const nestedDirectoryTab = editor.getByRole("tab", { name: "Git: docs", exact: true });
@@ -10954,8 +11001,8 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await editor.getByRole("button", { name: "Dismiss Git Review error" }).click();
   await expect(alert).toHaveCount(0);
   await page.reload();
-  await expect(right.getByRole("button", { name: "Open Git Review in Other Pane" })).toBeVisible();
+  await expect(right.getByRole("button", { name: "Git Review", exact: true })).toBeVisible();
   await (await settings()).getByRole("checkbox", { name: "Enable Git Review" }).uncheck();
-  await expect(page.getByRole("button", { name: "Open Git Review in Other Pane" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Git Review", exact: true })).toHaveCount(0);
   await expect(editor.getByRole("button", { name: "Git Review", exact: true })).toHaveCount(0);
 });

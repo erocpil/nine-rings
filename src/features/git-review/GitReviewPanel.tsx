@@ -335,6 +335,26 @@ export function GitReviewPanel({ port, location, initialView, visible, hasUnsave
     if (!panel.current?.closest("[hidden]")) panel.current?.focus({ preventScroll: true });
   }, []);
   useEffect(() => {
+    const root = panel.current;
+    if (!visible || !root) return;
+    const { ownerDocument } = root;
+    const keepSelectionInPatch = () => {
+      const selection = ownerDocument.getSelection();
+      const anchor = selection?.anchorNode;
+      const focus = selection?.focusNode;
+      if (!selection || !anchor || !focus || !root.contains(anchor)) return;
+      const patch = (anchor instanceof Element ? anchor : anchor.parentElement)?.closest(".git-review-patch");
+      if (!patch || patch.contains(focus)) return;
+      const bounds = ownerDocument.createRange();
+      bounds.selectNodeContents(patch);
+      // Compare boundary points to handle both drag directions and focus on an ancestor.
+      const direction = bounds.comparePoint(focus, selection.focusOffset);
+      if (direction) selection.extend(patch, direction < 0 ? 0 : patch.childNodes.length);
+    };
+    ownerDocument.addEventListener("selectionchange", keepSelectionInPatch);
+    return () => ownerDocument.removeEventListener("selectionchange", keepSelectionInPatch);
+  }, [visible]);
+  useEffect(() => {
     if (!visible || active !== "changes") return;
     const onFocus = () => refresh("changes");
     window.addEventListener("focus", onFocus);
