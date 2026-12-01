@@ -4,7 +4,8 @@ import { expect, test } from "../helpers/reader-test";
 
 test.use({ hasTouch: true });
 
-import { createEpubFixture } from "../helpers/reader-fixtures";
+import { expectOfflineEpubResources } from "../helpers/epub-resources";
+import { createEpubFixture, createEpubResourceFixture } from "../helpers/reader-fixtures";
 import { openMobileReadingLibrary } from "../helpers/mobile-reading";
 
 async function openFocusReader(page: Page) {
@@ -60,6 +61,25 @@ test("EPUB 专注模式 pointer 手势后的兼容 click 不重复切换，快�
   await expect(page.locator(".epub-bottom-navigation")).toBeHidden();
   await tap();
   await expect(page.locator(".epub-bottom-navigation")).toBeVisible();
+});
+
+
+test("资料库 EPUB 保留离线图片、书内字体和音频，阻止外部资源", async ({ page }) => {
+  const externalRequests: string[] = [];
+  await page.route("https://reader-test.invalid/**", route => {
+    externalRequests.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto("/");
+  await openReadingLibrary(page);
+  await page.getByRole("region", { name: "阅读资料库", exact: true }).locator('input[type="file"][accept="application/epub+zip,.epub"]').setInputFiles({
+    name: "offline-resources.epub", mimeType: "application/epub+zip", buffer: createEpubResourceFixture(),
+  });
+  const chapter = page.locator(".epub-chapter-frame").contentFrame();
+  await expectOfflineEpubResources(chapter);
+  await chapter.getByRole("link", { name: "正文下一章" }).click();
+  await expect(chapter.getByRole("heading", { name: "第二章" })).toBeVisible();
+  expect(externalRequests).toEqual([]);
 });
 
 test("本地 EPUB 可导入、阅读目录章节并恢复进度", async ({ page, browserName }) => {

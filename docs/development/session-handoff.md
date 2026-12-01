@@ -21,8 +21,8 @@
 
 ## 安全边界与数据完整性审查（2026-12-01）
 
-- `40d4c700`、`d4ef9029` 和 `84bca95b` 收紧两款应用的 PDF／EPUB 阅读边界。Chromium、Firefox、WebKit 生产预览定向回归和两套 Tauri 自定义协议构建检查通过。独立 macOS WKWebView 探针确认自定义协议上的桥接和来源限制。安装版 Tauri、Windows WebView2、Linux WebKitGTK 仍需实机验收。
-- `11d891c2` 建立[磁盘保存协议](../decisions/006-disk-text-save.md)，加入多硬链接文件的覆盖保护。`6eb050c5` 在两个磁盘 Markdown 宿主试点单段落或单标题的原文保留。`8bbf989f` 加入路径规范等价和多硬链接身份比较，并验证状态锁外的租约释放。已有定向浏览器及原生 Rust 回归，保存失败注入、迁移中断恢复和受阻草稿入口仍待推进。
+- `40d4c700`、`d4ef9029` 和 `84bca95b` 收紧两款应用的 PDF／EPUB 阅读边界。Chromium、Firefox、WebKit 生产预览定向回归和两套 Tauri 自定义协议构建检查通过。macOS 原生 EPUB 测试包已验证资料库与磁盘快速预览的来源限制、书内图片／字体、WAV 元数据和换章。Windows WebView2、Linux WebKitGTK 与正式安装版交互仍待验收。
+- `11d891c2` 建立[磁盘保存协议](../decisions/006-disk-text-save.md)，加入多硬链接文件的覆盖保护。`6eb050c5` 在两个磁盘 Markdown 宿主试点单段落或单标题的原文保留。`8bbf989f` 加入路径规范等价和多硬链接身份比较，并验证状态锁外的租约释放。`fada6424` 补齐 macOS 磁盘保存故障测试及源码编辑区保留。迁移中断恢复和受阻草稿入口仍待推进。
 - `15faeb8d` 将 Git Review 约束在触发它的 Editor 标签。History 与 Changes 的文件列表和差异区可独立滚动，所选文件的信息合并在差异标题行。Chromium、Firefox、WebKit 的 Workbench 生产预览定向回归各通过三项。
 - 余项与验收条件统一跟踪于[审查待办](../planning/file-workbench-followups.md#安全边界与数据完整性审查待办)。
 

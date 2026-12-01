@@ -1,3 +1,4 @@
+import { expectOfflineEpubResources } from "../helpers/epub-resources";
 import { captureBlockClipboard, expectCopiedStructure, expectListBlockCopy, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 import { expectHeadingOutlineContrast, headingOutlineMarkdown } from "../helpers/outline-colors";
 import { clickOutlineRowWithoutCentering, dragDockPanel, dragDockPanelToSide, expectNarrowDocumentDock } from "../helpers/document-dock";
@@ -6677,16 +6678,10 @@ test("源码解锁编辑后恢复焦点与原光标位置，点击正文即时�
 });
 
  test("EPUB 磁盘预览共享章节解析，目录切换、字号和重开恢复且不运行书中脚本", async ({ page }) => {
-  const { createEpubFixture } = await import("../helpers/reader-fixtures");
-  const { unzipSync, zipSync, strToU8, strFromU8 } = await import("fflate");
+  const { createEpubResourceFixture } = await import("../helpers/reader-fixtures");
   const folder = await mkdtemp(join(tmpdir(), "nr-preview-epub-"));
   try {
-    const files = unzipSync(createEpubFixture());
-    files["OEBPS/sample.svg"] = strToU8('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="12"><rect width="16" height="12" fill="blue"/></svg>');
-    files["OEBPS/chapter-1.xhtml"] = strToU8(strFromU8(files["OEBPS/chapter-1.xhtml"])
-      .replace("</head>", '<base href="https://reader-test.invalid/"/><meta http-equiv="refresh" content="60"/></head>')
-      .replace("</body>", '<img src="sample.svg" alt="书内插图" onload="void 0"/><img src="https://reader-test.invalid/image.svg" alt="外部插图"/><object data="sample.svg"></object></body>'));
-    await writeFile(join(folder, "sample.epub"), zipSync(files));
+    await writeFile(join(folder, "sample.epub"), createEpubResourceFixture());
     await writeFile(join(folder, "broken.epub"), "not a ZIP");
     const externalRequests: string[] = [];
     await page.route("https://reader-test.invalid/**", route => {
@@ -6706,10 +6701,7 @@ test("源码解锁编辑后恢复焦点与原光标位置，点击正文即时�
       try { void window.parent.document; return false; }
       catch (error) { return self.origin === "null" && (error as DOMException).name === "SecurityError"; }
     })).toBe(true);
-    const artwork = frame.getByRole("img", { name: "书内插图", exact: true });
-    await expect.poll(() => artwork.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(16);
-    expect(await artwork.getAttribute("onload")).toBeNull();
-    await expect(frame.locator("base, meta[http-equiv='refresh'], object")).toHaveCount(0);
+    await expectOfflineEpubResources(frame);
     expect(externalRequests).toEqual([]);
     expect(await page.evaluate(() => document.body.dataset.epubUnsafe)).toBeUndefined();
     await preview.getByRole("button", { name: "EPUB 下一章", exact: true }).click();
