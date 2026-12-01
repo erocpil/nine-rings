@@ -5,26 +5,32 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-mod macos;
+#[path = "save_io/macos.rs"]
+mod platform;
+#[cfg(target_os = "linux")]
+#[path = "save_io/linux.rs"]
+mod platform;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod unix;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SaveMetadata {
     pub(super) permissions: Permissions,
-    #[cfg(target_os = "macos")]
-    extra: macos::Metadata,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    extra: platform::Metadata,
 }
 
 impl SaveMetadata {
     pub(super) fn read(path: &Path) -> Result<Self, String> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
-            let file = macos::open_regular(path).map_err(metadata_error)?;
+            let file = unix::open_regular(path).map_err(metadata_error)?;
             Ok(Self {
                 permissions: file.metadata().map_err(metadata_error)?.permissions(),
-                extra: macos::Metadata::read(&file).map_err(metadata_error)?,
+                extra: platform::Metadata::read(&file).map_err(metadata_error)?,
             })
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         Ok(Self {
             permissions: fs::symlink_metadata(path)
                 .map_err(metadata_error)?
@@ -33,39 +39,39 @@ impl SaveMetadata {
     }
 
     fn apply(&self, file: &File, _target: &Path) -> Result<(), String> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             #[cfg(test)]
             faults::before_metadata_copy().map_err(metadata_error)?;
-            let source = macos::open_regular(_target).map_err(metadata_error)?;
-            if macos::Metadata::read(&source).map_err(metadata_error)? != self.extra {
+            let source = unix::open_regular(_target).map_err(metadata_error)?;
+            if platform::Metadata::read(&source).map_err(metadata_error)? != self.extra {
                 return Err("保存期间文件元数据发生变化，请核对后重试".into());
             }
             self.extra.copy_to(&source, file).map_err(metadata_error)?;
         }
         super::apply_save_permissions(file, &self.permissions).map_err(metadata_error)?;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if !self.matches_published_file(file).map_err(metadata_error)? {
             return Err("无法验证暂存文件保留了目标元数据，请另存为新文件".into());
         }
         Ok(())
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn matches_published_file(&self, file: &File) -> io::Result<bool> {
         use std::os::unix::fs::PermissionsExt;
         Ok(
             file.metadata()?.permissions().mode() & 0o7777 == self.permissions.mode() & 0o777
-                && macos::Metadata::read(file)? == self.extra,
+                && platform::Metadata::read(file)? == self.extra,
         )
     }
 
     pub(super) fn matches_published(&self, _path: &Path) -> bool {
-        #[cfg(target_os = "macos")]
-        return macos::open_regular(_path)
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        return unix::open_regular(_path)
             .and_then(|file| self.matches_published_file(&file))
             .unwrap_or(false);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         true
     }
 }
@@ -77,7 +83,7 @@ fn metadata_error(error: io::Error) -> String {
 pub(super) fn open_staged(path: &Path, _replacing: bool) -> io::Result<File> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if _replacing {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
@@ -90,9 +96,9 @@ pub(super) fn write_staged(
     bytes: &[u8],
     expected: Option<(&Path, &SaveMetadata)>,
 ) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if expected.is_some() {
-        macos::clear_inherited_acl(file).map_err(metadata_error)?;
+        platform::clear_inherited_acl(file).map_err(metadata_error)?;
     }
     #[cfg(test)]
     faults::write(file, bytes).map_err(|error| error.to_string())?;
@@ -122,7 +128,7 @@ pub(super) mod faults {
         DiskFull,
         Interrupted,
         FileSync,
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         MetadataCopy,
         #[cfg(unix)]
         DirectorySync,
@@ -169,7 +175,7 @@ pub(super) mod faults {
         Ok(())
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) fn before_metadata_copy() -> io::Result<()> {
         if take_if(|fault| matches!(fault, Fault::MetadataCopy)).is_some() {
             return Err(io::Error::other("injected metadata copy failure"));

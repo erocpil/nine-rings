@@ -2991,6 +2991,73 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), replacement);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_save_and_overwrite_preserve_access_acl_and_user_attributes() {
+        use save_io::faults::{injecting, Fault};
+        use std::os::fd::AsRawFd;
+
+        let fixture = TransferFixture::new();
+        let target = fixture.target();
+        fs::write(&target, b"original").unwrap();
+        {
+            let file = fs::File::open(&target).unwrap();
+            let mut acl = 2_u32.to_le_bytes().to_vec();
+            // POSIX ACL xattr format on Linux: version, then tag, permission and ID.
+            for (tag, permissions, id) in [
+                (1_u16, 6_u16, u32::MAX),
+                (2, 4, 12345),
+                (4, 4, u32::MAX),
+                (16, 4, u32::MAX),
+                (32, 0, u32::MAX),
+            ] {
+                acl.extend(tag.to_le_bytes());
+                acl.extend(permissions.to_le_bytes());
+                acl.extend(id.to_le_bytes());
+            }
+            for (name, bytes) in [
+                (c"system.posix_acl_access", acl.as_slice()),
+                (c"user.ninerings-save", b"attribute\0value".as_slice()),
+            ] {
+                assert_eq!(
+                    unsafe {
+                        libc::fsetxattr(
+                            file.as_raw_fd(),
+                            name.as_ptr(),
+                            bytes.as_ptr().cast(),
+                            bytes.len(),
+                            0,
+                        )
+                    },
+                    0,
+                    "{}",
+                    std::io::Error::last_os_error()
+                );
+            }
+        }
+        let metadata = SaveMetadata::read(&target).unwrap();
+        let revision = save_digest(&target).unwrap();
+        let save = || write_selected_file(&target, "normal save", &revision, false, "lf");
+        let error = injecting(Fault::MetadataCopy, save).err().unwrap();
+        assert!(error.contains("injected metadata copy failure"));
+        assert_eq!(SaveMetadata::read(&target).unwrap(), metadata);
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+
+        save().unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"normal save");
+        assert_eq!(SaveMetadata::read(&target).unwrap(), metadata);
+        write_save_as(
+            &target,
+            b"overwrite",
+            save_as_revision(&target).unwrap(),
+            || {},
+        )
+        .unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"overwrite");
+        assert_eq!(SaveMetadata::read(&target).unwrap(), metadata);
+        assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
+    }
+
     #[test]
     fn save_stage_failures_keep_old_bytes_and_allow_retry_with_the_same_revision() {
         use save_io::faults::{disk_full, injecting, Fault};

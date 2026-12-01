@@ -1,12 +1,12 @@
+use super::unix::{libc_result, read_xattr_bytes};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     ffi::{c_void, CStr},
-    fs::{File, OpenOptions},
+    fs::File,
     io,
     mem::MaybeUninit,
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
-    path::Path,
+    os::fd::AsRawFd,
     ptr,
 };
 
@@ -25,17 +25,6 @@ pub(super) struct Metadata {
     owner: (libc::uid_t, libc::gid_t),
     acl: Option<Vec<u8>>,
     attributes: BTreeMap<Vec<u8>, [u8; 32]>,
-}
-
-pub(super) fn open_regular(path: &Path) -> io::Result<File> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other("保存目标已不是普通文件"));
-    }
-    Ok(file)
 }
 
 pub(super) fn clear_inherited_acl(file: &File) -> io::Result<()> {
@@ -92,14 +81,6 @@ impl Metadata {
     }
 }
 
-fn libc_result(result: libc::c_int) -> io::Result<()> {
-    if result == -1 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
-}
-
 fn acl(fd: libc::c_int) -> io::Result<Option<Vec<u8>>> {
     let acl = unsafe { acl_get_fd_np(fd, ACL_TYPE_EXTENDED) };
     if acl.is_null() {
@@ -119,26 +100,6 @@ fn acl(fd: libc::c_int) -> io::Result<Option<Vec<u8>>> {
     };
     unsafe { acl_free(acl) };
     result
-}
-
-fn read_xattr_bytes(mut read: impl FnMut(*mut u8, usize) -> libc::ssize_t) -> io::Result<Vec<u8>> {
-    let length =
-        usize::try_from(read(ptr::null_mut(), 0)).map_err(|_| io::Error::last_os_error())?;
-    if length as u64 > super::super::MAX_DIGEST_BYTES {
-        return Err(io::Error::other("扩展属性超过可核验的大小"));
-    }
-    let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(length.max(1))
-        .map_err(io::Error::other)?;
-    bytes.resize(length.max(1), 0_u8);
-    let written = usize::try_from(read(bytes.as_mut_ptr(), bytes.len()))
-        .map_err(|_| io::Error::last_os_error())?;
-    if written != length {
-        return Err(io::Error::other("核对期间扩展属性发生变化"));
-    }
-    bytes.truncate(written);
-    Ok(bytes)
 }
 
 fn attributes(fd: libc::c_int) -> io::Result<BTreeMap<Vec<u8>, [u8; 32]>> {
