@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { editorShortcutAction, matchesCommandShortcut } from "../lib/editor-shortcuts";
+import { documentJumpOwnsFocus } from "../lib/document-jump-focus";
 import {
   nativeMenuSnapshot,
   runNativeMenuAction,
@@ -29,6 +30,7 @@ export function useEditorCommandShortcuts(onError: (error: unknown) => void, add
       const action = snapshot.find((item) => item.id === id);
       if (!action?.enabled || action.shortcut === false) return;
       const target = event.target instanceof Element ? event.target : null;
+      if (id === "document.jump" && (event.repeat || !documentJumpOwnsFocus(target))) return;
       if (shortcutSpecs.current && (target?.closest('[role="menu"]') || (event.repeat && /^(workbench|browser)\./.test(id)))) return;
       // Reading surfaces own their editing/search keys, even while a retained
       // Markdown session still contributes enabled native-menu commands.

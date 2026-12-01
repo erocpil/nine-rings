@@ -73,6 +73,7 @@ import { editorGutterWidth } from "../lib/editor-gutter";
 import { bindViewportEdgeSwipe, swipeViewport } from "../lib/edge-swipe";
 import { useMobileViewport } from "../hooks/useEdgeDrawer";
 import { isDocumentFindKeyEvent, isEditorLineJumpKeyEvent, isPrimaryShortcutModifier } from "../lib/shortcuts";
+import { canJumpInDocument, documentJumpOwnsFocus } from "../lib/document-jump-focus";
 import { readingBlockSession, type ReadingBlockState as BlockState } from "../lib/reading-block-session";
 import { READING_POSITION_FLUSH_EVENT, patchReadingState, readReadingState } from "../lib/reading-state";
 import { centerSearchMatch } from "../lib/search-scroll";
@@ -909,6 +910,7 @@ export function ReadonlyVirtualNote(
     bodyRef.current?.focus({ preventScroll: true });
   }, []);
   const toggleBlockJump = useCallback(() => {
+    if (!active || !canJumpInDocument(bodyRef.current)) return;
     if (blockJumpValue !== null) {
       closeBlockJump();
       return;
@@ -919,12 +921,13 @@ export function ReadonlyVirtualNote(
     setPanel(null);
     setBlockJumpError("");
     setBlockJumpValue(String(number));
-  }, [blockJumpValue, capture, closeBlockJump, doc]);
+  }, [active, blockJumpValue, capture, closeBlockJump, doc]);
   const openFind = useCallback(() => {
     setBlockJumpValue(null);
     openPanel("search");
   }, [openPanel]);
   const submitBlockJump = () => {
+    if (!active || !canJumpInDocument(bodyRef.current)) { setBlockJumpValue(null); return; }
     const number = Number(blockJumpValue);
     if (!/^\d+$/.test(blockJumpValue?.trim() ?? "") || number < 1 || number > doc.childCount) {
       setBlockJumpError(`请输入 1–${doc.childCount}`);
@@ -941,6 +944,7 @@ export function ReadonlyVirtualNote(
       if (event.isComposing || event.keyCode === 229) return;
       if (event.target instanceof Element && event.target.closest(".settings-overlay, .block-workspace, .pdf-reader")) return;
       if (isEditorLineJumpKeyEvent(event)) {
+        if (event.repeat || !documentJumpOwnsFocus(event.target)) return;
         event.preventDefault();
         event.stopPropagation();
         toggleBlockJump();
@@ -1166,6 +1170,7 @@ export function ReadonlyVirtualNote(
                   >
                     {sections[index + 1]?.level > section.level ? <button
                       type="button"
+                      className="vr-outline-fold"
                       aria-label={`折叠切换 ${outlineLabel(section.text)}`}
                       aria-expanded={!folds.has(section.key)}
                       onClick={() => toggleHeading(section.pos)}

@@ -24,6 +24,7 @@ import {
 } from "./search-matching";
 
 import { isEditorLineJumpKeyEvent } from "./shortcuts";
+import { canJumpInDocument } from "./document-jump-focus";
 
 interface SourceSearch {
   open: boolean;
@@ -156,6 +157,7 @@ export function closeSourcePanels(view: EditorView): boolean {
   return true;
 }
 export function openSourceGoto(view: EditorView): boolean {
+  if (!canJumpInDocument(view.dom)) return false;
   change(view, { open: false, gotoOpen: true });
   const input = view.dom.querySelector<HTMLInputElement>(
     '.cm-goto-line input[name="line"]',
@@ -211,7 +213,7 @@ function createGotoPanel(view: EditorView): Panel {
   error.hidden = true;
   dom.onsubmit = (event) => {
     event.preventDefault();
-    if (view.composing) return;
+    if (view.composing || !canJumpInDocument(view.dom)) return;
     const match = /^([+-])?(\d+)?(:\d+)?(%)?$/.exec(input.value.trim());
     if (!match || (!match[2] && !match[3])) {
       error.textContent = "请输入行号或有效位置，如 12、12:3、+10、50%。";

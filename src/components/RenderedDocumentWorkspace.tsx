@@ -146,6 +146,7 @@ import {
   supportsNativeCjkLatinSpacing,
 } from "../extensions/CjkLatinSpacing";
 import { isDocumentFindKeyEvent, isEditorLineJumpKeyEvent, isMacPlatform } from "../lib/shortcuts";
+import { canJumpInDocument, documentJumpOwnsFocus } from "../lib/document-jump-focus";
 import {
   documentOutlineIndexAtPosition,
   extractDocumentOutline,
@@ -1844,9 +1845,21 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
     setLineJumpError(null);
   }, [setLineJumpOpen]);
 
+  const focusDocumentBody = useCallback(() => {
+    if (!editor || editor.isDestroyed || !canJumpInDocument(editor.view.dom)) return;
+    // ProseMirror does not focus a non-editable DOM node on its own.
+    if (!editor.isEditable) editor.view.dom.focus({ preventScroll: true });
+    editor.view.focus();
+  }, [editor]);
+
+  const dismissLineJump = useCallback(() => {
+    flushSync(() => closeLineJump());
+    focusDocumentBody();
+  }, [closeLineJump, focusDocumentBody]);
+
   const openLineJump = useCallback(() => {
-    if (!editor || editor.isDestroyed) return;
-    if (lineJumpOpen) { flushSync(() => closeLineJump()); editor.view.focus(); return; }
+    if (!documentActive || !editor || editor.isDestroyed || !canJumpInDocument(editor.view.dom)) return;
+    if (lineJumpOpen) { dismissLineJump(); return; }
     setToolAnchor(currentEditorCommandAnchor() ?? null);
     const position = readonly ? activeLinePluginKey.getState(editor.state)?.readingBlockPosition ?? editor.state.selection.from : editor.state.selection.from;
     const currentLine = documentBlockOrdinal(editor.state.doc, position);
@@ -1859,10 +1872,10 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       lineJumpInputRef.current?.focus({ preventScroll: true });
       lineJumpInputRef.current?.select();
     });
-  }, [closeEditorFind, closeLineJump, lineJumpOpen, editor, setOutlineOpen, readonly, setLineJumpOpen]);
+  }, [closeEditorFind, dismissLineJump, documentActive, lineJumpOpen, editor, setOutlineOpen, readonly, setLineJumpOpen]);
 
   const submitLineJump = useCallback(() => {
-    if (!editor || editor.isDestroyed) return;
+    if (!documentActive || !editor || editor.isDestroyed || !canJumpInDocument(editor.view.dom)) { closeLineJump(); return; }
     const target = resolveDocumentBlockJump(editor.state.doc, lineJumpInputRef.current?.value ?? lineJumpValue);
     if (target.position === undefined) { setLineJumpError(target.error); lineJumpInputRef.current?.select(); return; }
     const blockPos = target.position;
@@ -1874,9 +1887,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
     editor.view.dispatch(editor.state.tr.setSelection(selection).setMeta("navigation-jump", true));
     // Synchronize the browser caret with the model when leaving the input.
     // Native DOM focus alone may restore the old caret during selectionchange.
-    // ProseMirror does not focus a non-editable DOM node on its own.
-    if (!editor.isEditable) editor.view.dom.focus({ preventScroll: true });
-    editor.view.focus();
+    focusDocumentBody();
     closeLineJump();
 
     requestAnimationFrame(() => {
@@ -1892,7 +1903,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
         behavior: "smooth",
       });
     });
-  }, [closeLineJump, editor, lineJumpValue]);
+  }, [closeLineJump, documentActive, editor, focusDocumentBody, lineJumpValue]);
 
   const openEditorFind = useCallback(() => {
     if (!editor || editor.isDestroyed) return;
@@ -2024,7 +2035,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
         event.preventDefault();
         event.stopImmediatePropagation();
         closeEditorFind();
-        if (editor.view.dom.getClientRects().length) editor.commands.focus();
+        focusDocumentBody();
         return;
       }
       if (event.target instanceof Element && event.target.closest(".settings-overlay, .block-workspace")) return;
@@ -2047,6 +2058,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
         return;
       }
       if (isEditorLineJumpKeyEvent(event)) {
+        if (event.repeat || !documentJumpOwnsFocus(event.target)) return;
         event.preventDefault();
         event.stopPropagation();
         openLineJump();
@@ -2055,8 +2067,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       if (event.key === "Escape" && lineJumpOpen) {
         event.preventDefault();
         event.stopPropagation();
-        flushSync(() => closeLineJump());
-        editor.commands.focus(undefined, { scrollIntoView: false });
+        dismissLineJump();
         return;
       }
       if (event.key === "Escape" && wikiOpen && editor.view.dom.contains(event.target as Node)) {
@@ -2083,7 +2094,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       window.removeEventListener("nine-rings:main-window-hide", onWindowHidden);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [closeEditorFind, closeLineJump, documentActive, editor, editorFindOpen, lineJumpOpen, openEditorFind, openLineJump, wikiOpen]);
+  }, [closeEditorFind, closeLineJump, dismissLineJump, documentActive, editor, editorFindOpen, focusDocumentBody, lineJumpOpen, openEditorFind, openLineJump, wikiOpen]);
 
   useEffect(() => {
     if (!editor || !editorFindOpen) return;
@@ -4642,13 +4653,12 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       )}
       {editorFindOpen && <DocumentFindPanel viewportRef={scrollRef} anchor={toolAnchor} inputRef={editorFindInputRef} query={editorFindQuery} onQueryChange={setEditorFindQuery}
         options={findControls.options} onOptionsChange={findControls.setOptions} count={searchMatches.length} activeIndex={activeSearchMatch} error={editorFindError}
-        onNavigate={navigateEditorFind} onClose={() => { flushSync(() => closeEditorFind()); editor.commands.focus(undefined, { scrollIntoView: false }); }}
+        onNavigate={navigateEditorFind} onClose={() => { flushSync(() => closeEditorFind()); focusDocumentBody(); }}
         replace={readonly ? undefined : { open: editorReplaceOpen, onToggle: () => setEditorReplaceOpen(open => !open), value: editorReplaceValue,
           onChange: value => { setEditorReplaceValue(value); setEditorReplaceMessage(""); }, inputRef: editorReplaceInputRef,
           onReplace: replaceEditorText, onUndo: () => { editor.commands.undo(); }, message: editorReplaceMessage }} />}
       {lineJumpOpen && <DocumentBlockJumpPanel viewportRef={scrollRef} anchor={toolAnchor} inputRef={lineJumpInputRef} value={lineJumpValue} count={Math.max(gutterBlockCount, editor.state.doc.childCount)} error={lineJumpError}
-        onChange={value => { setLineJumpValue(value); setLineJumpError(null); }} onSubmit={submitLineJump}
-        onClose={() => { flushSync(() => closeLineJump()); editor.commands.focus(undefined, { scrollIntoView: false }); }} />}
+        onChange={value => { setLineJumpValue(value); setLineJumpError(null); }} onSubmit={submitLineJump} onClose={dismissLineJump} />}
       <DocumentPanelDrawer
         enabled={isMobileToolbarViewport}
         presentation={panelPresentation}

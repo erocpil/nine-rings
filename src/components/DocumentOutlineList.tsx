@@ -380,7 +380,7 @@ export const DocumentOutlineList = memo(function DocumentOutlineList({
         style={{
           "--outline-default-color": `var(--${compactSymbols ? "hierarchy-default" : "outline-heading"}-${hierarchyLevel})`,
           "--outline-custom-color": `var(--hierarchy-outline-custom-${hierarchyLevel})`,
-          paddingInlineStart: `calc(var(--document-outline-leading-inset, 10px) + ${(item.level - outlineBaseLevel) * 14}px)`,
+          paddingInlineStart: `max(0px, calc(var(--document-outline-leading-inset, 10px) + ${(item.level - outlineBaseLevel) * 14 - (compactSymbols ? 2 : 0)}px))`,
           // Reserve the complete one/two-line row before it enters the DOM.
           // Use min-height so a title that wraps slightly beyond the estimate
           // expands and can be measured instead of painting over the next row.

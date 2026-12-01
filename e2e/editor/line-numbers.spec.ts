@@ -65,9 +65,13 @@ test.describe("编辑器块级 gutter", () => {
   test("Alt-G 可按稳定块编号跳转且不挤压正文", async ({ page }) => {
     const editor = await createBlankNote(page);
     await seedParagraphs(page, Array.from({ length: 36 }, (_, index) => `第 ${index + 1} 块`));
+    const dialog = page.getByRole("dialog", { name: "跳转块" });
+    const readonlyToggle = page.getByRole("button", { name: "点击设为只读", exact: true });
+    await readonlyToggle.press("Meta+g");
+    await expect(dialog).toHaveCount(0);
+    await editor.locator(":scope > p").first().click();
     const editorTopBefore = await editor.evaluate((element) => element.getBoundingClientRect().top);
     await editor.press("Meta+g");
-    const dialog = page.getByRole("dialog", { name: "跳转块" });
     await expect(dialog).toBeVisible();
     await dialog.getByLabel("跳转到块号").press("Meta+g");
     await expect(dialog).toHaveCount(0);

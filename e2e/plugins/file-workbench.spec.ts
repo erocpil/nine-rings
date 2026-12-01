@@ -4897,7 +4897,7 @@ test("Editor 点击目录标题只跳转正文，保留目录滚动位置", asyn
 
 for (const style of ["classic", "yugen"]) test(`Editor 固定面板快捷提示不受目录滚动影响 ${style}`, async ({ page }) => {
   await page.addInitScript(style => localStorage.setItem("file-workbench:interface-style", style), style);
-  const text = Array.from({ length: 70 }, (_, index) => `# Chapter ${index}\n\nBody ${index}\n`).join("\n");
+  const text = Array.from({ length: 70 }, (_, index) => `${index === 1 ? "##" : "#"} Chapter ${index}\n\nBody ${index}\n`).join("\n");
   await setupIndependentEditor(page, { "chapters.md": text }, "chapters.md");
   const tooltip = page.locator(".quick-tooltip");
   const settings = page.getByRole("button", { name: "编辑器设置", exact: true });
@@ -4909,6 +4909,14 @@ for (const style of ["classic", "yugen"]) test(`Editor 固定面板快捷提示�
   await renderedOutline.click();
   const list = page.locator(".document-panel-dock .document-outline-list:visible");
   await expect(list).toBeVisible();
+  const outlineRow = list.locator(".document-outline-item").filter({ hasText: "Chapter 0" });
+  const disclosure = outlineRow.locator(".document-outline-fold");
+  await expect(disclosure).toHaveCSS("width", "18px");
+  expect(await outlineRow.evaluate(row => {
+    const fold = row.querySelector(".document-outline-fold")!.getBoundingClientRect();
+    const level = row.querySelector(".document-outline-level")!.getBoundingClientRect();
+    return level.left - fold.right;
+  })).toBeCloseTo(1, 1);
 
   const checkPinnedHint = async (name: string) => {
     const outline = page.getByRole("button", { name, exact: true });
@@ -8103,32 +8111,56 @@ test("Editor 快捷键区分源码、渲染和设置弹层", async ({ page }) =>
 });
 
 test("Editor 菜单和备用快捷键只操作活动标签的可见视图", async ({ page }) => {
-  await setupIndependentEditor(page, { "alpha.c": "int alpha;\nint beta;\n", "guide.md": "# Guide\n\nTarget paragraph.\n" }, "alpha.c", {}, true);
+  await setupIndependentEditor(page, { "alpha.c": "int alpha;\nint beta;\n", "guide.md": "# Guide\n\nTarget paragraph.\n\nLast paragraph.\n" }, "alpha.c", {}, true);
   const guide = page.getByRole("tab", { name: "guide.md", exact: true });
   const alpha = page.getByRole("tab", { name: "alpha.c", exact: true });
+  const jumpState = () => page.evaluate(() => (window as any).__editorMenuStates?.find((entry: { id: string }) => entry.id === "document.jump"));
   const menuJump = async () => {
-    await expect.poll(() => page.evaluate(() => (window as any).__editorMenuStates?.find((entry: { id: string }) => entry.id === "document.jump")?.enabled)).toBe(true);
+    await expect.poll(async () => (await jumpState())?.enabled).toBe(true);
     await page.evaluate(() => (window as any).__editorEmit("workbench:editor-menu", "document.jump"));
   };
   await guide.click();
   const rendered = page.locator(".ProseMirror:visible");
   await expect(rendered).toContainText("Target paragraph.");
-  await menuJump();
   const blockJump = page.getByRole("dialog", { name: "跳转块", exact: true });
+  await guide.focus();
+  await expect.poll(jumpState).toMatchObject({ enabled: true, shortcut: false });
+  await guide.press("Meta+g");
+  await expect(blockJump).toHaveCount(0);
+  await menuJump();
   await expect(blockJump).toBeVisible();
   await page.keyboard.press("Alt+g");
   await expect(blockJump).toHaveCount(0);
+  await rendered.focus();
+  await expect(rendered).toBeFocused();
+  await expect.poll(async () => (await jumpState())?.shortcut === false).toBe(false);
+  await rendered.press("Meta+g");
+  const blockNumber = blockJump.getByRole("textbox", { name: "跳转到块号", exact: true });
+  await blockNumber.fill("2");
+  await blockNumber.press("Enter");
+  await expect(blockJump).toHaveCount(0);
+  await expect(rendered.getByText("Target paragraph.", { exact: true })).toHaveClass(/ProseMirror-activeline/);
 
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
   const source = page.locator(".cm-content:visible");
   await expect(source).toContainText("Target paragraph.");
+  await expect.poll(async () => (await sourceInfo(source)).selectionStart).toBe("# Guide\n\n".length);
+  const lineJump = page.locator(".cm-goto-line:visible");
+  await guide.press("Meta+g");
+  await expect(lineJump).toHaveCount(0);
+  await source.press("Meta+g");
+  await expect(lineJump).toBeVisible();
+  const lineNumber = lineJump.getByRole("textbox");
+  await lineNumber.fill("5");
+  await lineNumber.press("Enter");
+  await expect(lineJump).toHaveCount(0);
+  await expect.poll(async () => (await sourceInfo(source)).selectionStart).toBe("# Guide\n\nTarget paragraph.\n\n".length);
   await source.press("Alt+f");
   const sourceFind = page.getByRole("search", { name: "源码查找与替换", exact: true });
   await expect(sourceFind).toBeVisible();
   await expect(page.locator(".workbench-rendered-session [role=search]")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "跳转行", exact: true }).click();
-  const lineJump = page.locator(".cm-goto-line:visible");
   await expect(lineJump).toBeVisible();
   await lineJump.getByRole("textbox").fill("3");
   await page.keyboard.press("Enter");

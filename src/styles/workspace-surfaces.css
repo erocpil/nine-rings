@@ -1568,7 +1568,7 @@
   align-items: flex-start;
   width: 100%;
   min-width: 0;
-  gap: 3px;
+  gap: 1px;
   min-height: 26px;
   padding-block: 3px;
   padding-inline-end: 10px;
@@ -1585,7 +1585,6 @@
 .document-outline-list[data-source-symbols="true"] .document-outline-item[data-compact-symbols="true"] {
   min-height: 22px;
   padding-block: 1px;
-  gap: 2px;
 }
 
 .document-outline-list[data-source-symbols="true"] .document-outline-fold,
@@ -1619,12 +1618,8 @@
   padding: 2px 0;
   color: var(--text-secondary);
   font-size: 10px;
-}
-
-/* Align standard outline disclosure glyphs with the narrower source-symbol
-   gutter, whose 12px control places its chevron slightly farther left. */
-.document-outline-list:not([data-source-symbols="true"]) .document-outline-fold > * {
-  transform: translateX(-2px);
+  display: flex;
+  justify-content: center;
 }
 
 .document-outline-link {

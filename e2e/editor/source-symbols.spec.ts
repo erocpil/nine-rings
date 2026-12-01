@@ -105,7 +105,14 @@ test("C/C++ 源码符号自动定位、支持排序并按源码偏移跳转", as
         .getBoundingClientRect();
       return marker.left - fold.right;
     }),
-  ).toBeCloseTo(2, 1);
+  ).toBeCloseTo(1, 1);
+  expect(
+    await packetFold.evaluate(fold => {
+      const row = fold.closest(".document-outline-item")!;
+      const inset = parseFloat(getComputedStyle(row).getPropertyValue("--document-outline-leading-inset"));
+      return fold.getBoundingClientRect().left - row.getBoundingClientRect().left - inset;
+    }),
+  ).toBeCloseTo(-2, 1);
   await expect(memberRow.locator(".document-outline-level")).toHaveCSS(
     "width",
     "14px",
