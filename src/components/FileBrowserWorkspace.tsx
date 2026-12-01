@@ -495,7 +495,17 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
         aria-controls={`${paneId}-${state.active}`} aria-expanded={!previewWide} onClick={() => setHidePreviewList(value => !value)}>
         <ToolbarIcon name={(state.active === 0) !== previewWide ? "arrowLeft" : "arrowRight"} />
       </button>} />}</div>)}
-      <div className="file-browser-splitter" hidden={previewWide} role="separator" data-file-browser-splitter="true" onMouseDown={event => event.preventDefault()} aria-label="双栏宽度" title="拖动调整双栏宽度；接近中间自动等宽，双击恢复等宽" onDoubleClick={() => setState(current => ({ ...current, ratio: .5 }))} aria-orientation="vertical" tabIndex={0} aria-valuemin={25} aria-valuemax={75} aria-valuenow={Math.round(state.ratio * 100)} onKeyDown={event => {
+      <div className="file-browser-splitter" hidden={previewWide} role="separator" data-file-browser-splitter="true"
+        onMouseDown={event => event.preventDefault()} aria-label="双栏宽度"
+        title={compact && state.ratio === .5
+          ? `拖动调整宽度；双击扩大${oppositePane ? "Git 审阅" : quickPreview ? "快速预览" : "左栏"}`
+          : "拖动调整双栏宽度；接近中间自动等宽，双击恢复等宽"}
+        onDoubleClick={() => setState(current => {
+          const listSide = oppositePane?.source ?? (quickPreview ? current.active : undefined);
+          const ratio = compact && current.ratio === .5 ? (listSide === 0 ? .25 : .75) : .5;
+          return { ...current, ratio };
+        })}
+        aria-orientation="vertical" tabIndex={0} aria-valuemin={25} aria-valuemax={75} aria-valuenow={Math.round(state.ratio * 100)} onKeyDown={event => {
         if (["Home", "Enter"].includes(event.key)) { event.preventDefault(); setState(current => ({ ...current, ratio: .5 })); }
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); const delta = event.key === "ArrowRight" ? .05 : -.05; setState(current => ({ ...current, ratio: Math.max(.25, Math.min(.75, current.ratio + delta)) })); }
       }} onPointerDown={event => { event.preventDefault(); event.currentTarget.focus({ preventScroll: true }); event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={event => {

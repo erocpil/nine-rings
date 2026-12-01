@@ -8199,6 +8199,10 @@ test("双栏中点吸附、双击及键盘恢复等宽并保存比例", async ({
   await splitter.dblclick();
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("");
   await expect(splitter).toHaveAttribute("aria-valuenow", "50");
+  await splitter.dblclick();
+  await expect(splitter).toHaveAttribute("aria-valuenow", "75");
+  await splitter.dblclick();
+  await expect(splitter).toHaveAttribute("aria-valuenow", "50");
   await splitter.focus();
   await page.keyboard.press("ArrowRight");
   await expect(splitter).toHaveAttribute("aria-valuenow", "55");
@@ -8209,6 +8213,26 @@ test("双栏中点吸附、双击及键盘恢复等宽并保存比例", async ({
   await expect(splitter).toHaveAttribute("aria-valuenow", "50");
   const widths = await page.locator(".file-browser-pane-slot").evaluateAll(elements => elements.map(element => element.getBoundingClientRect().width));
   expect(Math.abs(widths[0] - widths[1])).toBeLessThan(1);
+});
+
+test("等宽分隔线双击给另一侧的快速预览更多宽度", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/left.txt": "Left", "to/right.txt": "Right" });
+  const splitter = page.getByRole("separator", { name: "双栏宽度", exact: true });
+  const open = page.getByRole("button", { name: "快速预览", exact: true });
+  const preview = page.getByRole("region", { name: "快速预览", exact: true });
+  for (const [name, file, ratio] of [["左侧目录", /left\.txt/, "25"], ["右侧目录", /right\.txt/, "75"]] as const) {
+    const list = page.getByRole("region", { name, exact: true });
+    await list.getByRole("option", { name: file }).click();
+    await open.click();
+    await expect(preview).toBeVisible();
+    await splitter.dblclick();
+    await expect(splitter).toHaveAttribute("aria-valuenow", ratio);
+    expect((await preview.boundingBox())!.width).toBeGreaterThan((await list.boundingBox())!.width);
+    await splitter.dblclick();
+    await expect(splitter).toHaveAttribute("aria-valuenow", "50");
+    await open.click();
+    await expect(preview).toHaveCount(0);
+  }
 });
 
 for (const palette of ["light", "calm"]) test(`查找跳转浮层在源码和渲染工具栏下方 ${palette}`, async ({ page }) => {
