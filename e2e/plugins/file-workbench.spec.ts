@@ -7138,15 +7138,22 @@ test("PDF 粗体文字按页面坐标拖选，复制保留文字和排版换行"
       if (continuous) {
         await expect(textLayer.getByText(secondLine, { exact: true })).toHaveAttribute("aria-owns", /.+/);
       }
-      const canvas = preview.locator(continuous
-        ? ".reader-pdf-continuous .page canvas" : ".file-browser-pdf-page canvas");
-      const bounds = (await canvas.boundingBox())!;
-      const scale = bounds.width / 500;
-      const lineBounds = (await first.boundingBox())!;
-      const y = lineBounds.y + lineBounds.height / 2;
-      await page.mouse.move(bounds.x + (startX + 1) * scale, y);
+      const geometry: { drag?: { left: number; width: number; y: number } | null } = {};
+      await expect.poll(async () => {
+        geometry.drag = await first.evaluate(line => {
+          const surface = line.closest(".reader-pdf-continuous .page, .file-browser-pdf-page");
+          const canvas = surface?.querySelector("canvas")?.getBoundingClientRect();
+          const text = line.getBoundingClientRect();
+          if (!canvas?.width || !canvas.height || !text.height) return null;
+          return { left: canvas.left, width: canvas.width, y: text.top + text.height / 2 };
+        });
+        return geometry.drag;
+      }).not.toBeNull();
+      const { left, width, y } = geometry.drag!;
+      const scale = width / 500;
+      await page.mouse.move(left + (startX + 1) * scale, y);
       await page.mouse.down();
-      await page.mouse.move(bounds.x + (endX + 1) * scale, y, { steps: 10 });
+      await page.mouse.move(left + (endX + 1) * scale, y, { steps: 10 });
       await page.mouse.up();
       await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("software");
       expect(await copiedSelection()).toBe("software");
