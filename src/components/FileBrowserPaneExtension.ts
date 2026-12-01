@@ -7,10 +7,18 @@ export interface FileBrowserPaneLocation {
   node: string;
 }
 
+export type FileBrowserCurrentItem = Pick<FileNode, "id" | "directory" | "link">;
+
+export interface FileBrowserPreviewSource {
+  tabId: string;
+  directory?: FileBrowserPaneLocation;
+  item?: FileBrowserCurrentItem;
+}
+
 /** Optional presentation supplied by the composing application. */
 export interface FileBrowserPaneExtension {
   directory(location: FileBrowserPaneLocation, revision: string, side: 0 | 1): ReactNode;
   fileBadge?(location: FileBrowserPaneLocation, item: FileNode): ReactNode;
   fileActions?(location: FileBrowserPaneLocation, item: FileNode, side: 0 | 1): FileBrowserMenuAction[];
-  oppositePane?: { source: 0 | 1; content: ReactNode; close: () => void };
+  oppositePane?: { source: 0 | 1; content: (source: FileBrowserPreviewSource) => ReactNode; close: () => void };
 }

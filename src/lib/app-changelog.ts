@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-02",
     title: "File Workbench Git Review",
     changes: [
+      "对侧 Git Review 跟随文件列表中的文件和目录，保留 Changes 或 History 视图。目录历史可按路径查看。",
       "修复 Firefox 打开文件后返回双栏列表时滚动位置跳回顶部的问题。",
       "提交历史显示当前页和总页数，可跳至首页或末页。翻页保留已选差异，点击 Diff 页码可跳回提交所在页。",
       "Git Review 的 Wrap Lines 在浏览窗口和 Editor 间共用，切换提交或重新打开时保留。",

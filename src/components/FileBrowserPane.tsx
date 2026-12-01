@@ -36,7 +36,7 @@ import { isLocalFileTreeReadOnly } from "../lib/local-files/access";
 import { useInlineFileRename } from "../hooks/useInlineFileRename";
 import { useBrowserFileClipboard } from "../hooks/useBrowserFileClipboard";
 import { InlineFileRename } from "./InlineFileRename";
-import type { FileBrowserPaneExtension } from "./FileBrowserPaneExtension";
+import type { FileBrowserCurrentItem, FileBrowserPaneExtension } from "./FileBrowserPaneExtension";
 
 const sizeText = (size: number) => size < 1024 ? `${size} B` : size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
 type Provider = BrowserDirectoryProvider;
@@ -52,7 +52,7 @@ interface Props {
   previewRef: Ref<BrowserPreviewNavigation>;
   side: 0 | 1;
   tabId: string;
-  onCurrentChange: (side: 0 | 1, tabId: string, rootId: string, node: string | null) => void;
+  onCurrentChange: (side: 0 | 1, tabId: string, rootId: string, directory: string, item: FileBrowserCurrentItem | null) => void;
   active: boolean;
   visible: boolean;
   refreshPaused: boolean;
@@ -258,11 +258,11 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     void workspace.displayPath(rootId, menuParent).then(path => { if (live) setMenu(current => current?.target === menuTarget ? { ...current, path } : current); }).catch(() => {});
     return () => { live = false; };
   }, [menuTarget, rootId, menuParent, workspace]);
-  useEffect(() => { anchor.current = null; cursor.current = null; pendingReveal.current = null; setFocused(null); setTypeahead({ query: "", at: 0 }); onCurrentChange(side, tabId, rootId, null); }, [rootId, node, side, tabId, onCurrentChange]);
+  useEffect(() => { anchor.current = null; cursor.current = null; pendingReveal.current = null; setFocused(null); setTypeahead({ query: "", at: 0 }); onCurrentChange(side, tabId, rootId, node, null); }, [rootId, node, side, tabId, onCurrentChange]);
   useEffect(() => { setTypeahead({ query: "", at: 0 }); }, [query, pane.sort, pane.showHidden]);
   useEffect(() => {
-    if (!loading && loadedKey.current === key && focused && !nodes.some(item => item.id === focused)) { cursor.current = null; setFocused(null); onCurrentChange(side, tabId, rootId, null); }
-  }, [loading, key, focused, nodes, onCurrentChange, side, tabId, rootId]);
+    if (!loading && loadedKey.current === key && focused && !nodes.some(item => item.id === focused)) { cursor.current = null; setFocused(null); onCurrentChange(side, tabId, rootId, node, null); }
+  }, [loading, key, focused, nodes, onCurrentChange, side, tabId, rootId, node]);
   useEffect(() => {
     if (!treeView || loading || loadedKey.current !== key) return;
     const ids = new Set(nodes.map(item => item.id));
@@ -315,7 +315,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
         const revealAt = revealNode ? entries.findIndex(item => item.id === revealNode) : -1;
         const restoredTop = sameTree && revealAt < 0 ? top
           : browserRefreshScroll([], entries, revealAt >= 0 ? revealAt * ROW : top, ROW, viewportHeight);
-        if (revealAt >= 0) { cursor.current = revealNode!; setFocused(revealNode!); onCurrentChange(side, tabId, rootId, revealNode!); }
+        if (revealAt >= 0) { cursor.current = revealNode!; setFocused(revealNode!); onCurrentChange(side, tabId, rootId, node, entries[revealAt]); }
         refreshPosition.current = restoredTop;
         listedLocation.current = { rootId, node };
         loadedKey.current = key; setNodes(entries); setNext(nextPage);
@@ -381,7 +381,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     onChange(current => updateBrowserLocation(current, { selected: selectBrowserItems(browserLocation(current)?.selected ?? [], nodes.map(value => value.id), item.id, rangeAnchor, toggle, range).slice(0, 2000) }));
     if (!range) anchor.current = item.id;
     else if (!anchor.current) anchor.current = rangeAnchor;
-    cursor.current = item.id; setFocused(item.id); onCurrentChange(side, tabId, rootId, item.id);
+    cursor.current = item.id; setFocused(item.id); onCurrentChange(side, tabId, rootId, node, item);
   };
   const revealIndex = (index: number) => {
     const list = scrollRef.current;
@@ -423,7 +423,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     if (loading || loadedKey.current !== key || !scrollRef.current) return;
     const selection = selectedSet.has(item.id) ? [...selected] : [item.id];
     if (!selectedSet.has(item.id)) chooseItem(item);
-    else { cursor.current = item.id; setFocused(item.id); onCurrentChange(side, tabId, rootId, item.id); }
+    else { cursor.current = item.id; setFocused(item.id); onCurrentChange(side, tabId, rootId, node, item); }
     setBackgroundMenu(null);
     setMenu({ target: { id: `${rootId}:${item.id}`, title: item.name, x, y, trigger: scrollRef.current }, item, selection, path: null });
   };
@@ -606,7 +606,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
       if (event.target !== event.currentTarget) return;
       if (loading || loadedKey.current !== key) return;
       const item = nodes.find(item => item.id === cursor.current) ?? nodes.find(item => item.id === selected[selected.length - 1]) ?? nodes[0];
-      if (item) { cursor.current = item.id; setFocused(item.id); onCurrentChange(side, tabId, rootId, item.id); if (!selected.length) chooseItem(item); }
+      if (item) { cursor.current = item.id; setFocused(item.id); onCurrentChange(side, tabId, rootId, node, item); if (!selected.length) chooseItem(item); }
     }} onPointerDown={() => { restoring.current = false; }} onWheel={() => { restoring.current = false; }} onScroll={event => {
       if (!visible || !event.currentTarget.clientHeight) return;
       const top = event.currentTarget.scrollTop; setScroll(top); setScrollLeft(event.currentTarget.scrollLeft);

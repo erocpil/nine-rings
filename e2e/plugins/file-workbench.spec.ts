@@ -10456,6 +10456,129 @@ test("Workbench 树形视图按标签保存，按需展开且从实际父目录�
   await expect(tree).toBeVisible();
 });
 
+test("Workbench Git 审阅跟随来源栏并与文件快速预览互斥", async ({ page, context }) => {
+  const head = "a".repeat(40);
+  const change = (path: string) => ({ path, oldPath: null, index: ".", working: "M", conflict: false, addressable: true });
+  const firstChanges = ["a.c", "b.c", "c.c", "docs/guide.md"].map(change);
+  let resolveSlowFile = () => {};
+  let readingSlowFile = false;
+  const slowFile = new Promise<void>(resolve => { resolveSlowFile = resolve; });
+  const historyScopes: { node: string; scopeOnly: boolean }[] = [];
+  let opened: { node: string; view: string } | undefined;
+  await context.exposeFunction("__workbenchGitFixture", async (command, args) => {
+    const node = args.location.node as string;
+    const [repo, ...rest] = node.split("/");
+    if (repo !== "from" && repo !== "to") return null;
+    const scopePath = rest.join("/");
+    if (command === "workbench_git_repository") {
+      if (node === "from/b.c") { readingSlowFile = true; await slowFile; }
+      return { key: `/root/${repo}`, name: repo, repoNode: repo, scopePath,
+        directory: !scopePath || scopePath === "docs" };
+    }
+    if (command === "workbench_git_open") { opened = { node, view: args.view }; return; }
+    const { query, repositoryKey } = args;
+    if (repositoryKey !== `/root/${repo}`) throw new Error("Wrong repository for this target");
+    const changes = repo === "from" ? firstChanges : [change("other.c")];
+    if (query.kind === "status") return { kind: "status", value: {
+      branch: repo === "from" ? "main" : "other-branch", head, ahead: 0, behind: 0, changes,
+    } };
+    if (query.kind === "diff") return { kind: "diff", value: {
+      patch: `diff --git a/${query.path} b/${query.path}\n@@ -1 +1 @@\n-old\n+Patch for ${repo}/${query.path}\n`, text: null,
+    } };
+    if (query.kind === "history") {
+      historyScopes.push({ node, scopeOnly: query.scopeOnly });
+      return { kind: "history", value: {
+        commits: [{ oid: head, short: "aaaaaaa", author: "Fixture Author", date: "2026-12-01",
+          subject: `History for ${query.scopeOnly ? node : repo}` }],
+        references: [{ oid: head, name: repo === "from" ? "main" : "other-branch" }],
+        anchor: head, nextOffset: null, totalCommits: 1,
+      } };
+    }
+    if (query.kind === "commit") return { kind: "commit", value: changes };
+    throw new Error(`Unexpected Git query: ${query.kind}`);
+  });
+  await page.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
+  await setupRoadmapFileBrowser(page, {
+    "from/a.c": "file a", "from/b.c": "file b", "from/c.c": "file c", "from/clean.c": "clean file",
+    "from/docs": null, "from/docs/guide.md": "guide", "to/other.c": "other repo",
+    plain: null, "plain/readme.txt": "ordinary preview",
+  }, "Linux x86_64");
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  const leftList = left.getByRole("listbox");
+  const row = (name: string) => left.locator(`[data-node-id="${name}"]`);
+  const review = page.locator(".file-browser-opposite-pane .git-review");
+  const patch = review.getByRole("region", { name: "Git Patch" });
+  const gitButton = left.getByRole("button", { name: "Git Review", exact: true });
+  const up = left.getByRole("button", { name: "上级目录", exact: true });
+  const history = review.getByRole("button", { name: "History", exact: true });
+  const changes = review.getByRole("button", { name: "Changes", exact: true });
+  const openInEditor = review.getByRole("button", { name: "Open Git Review in Editor" });
+  await displayWorkbenchPalette(page, "calm");
+  await row("from/a.c").click();
+  await gitButton.click();
+  await expect(review).toHaveAttribute("aria-label", "Git Review");
+  await expect(review.getByRole("button", { name: "Modified: b.c" })).toBeVisible();
+  await expect(right).toBeHidden();
+  await row("from/a.c").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Git Review", exact: true }).click();
+  await expect(patch).toContainText("+Patch for from/a.c");
+  try {
+    await row("from/b.c").click();
+    await expect.poll(() => readingSlowFile).toBe(true);
+    await leftList.press("ArrowDown");
+    await expect(patch).toContainText("+Patch for from/c.c");
+  } finally { resolveSlowFile(); }
+  await expect(leftList).toBeFocused();
+  await expect(patch).toContainText("+Patch for from/c.c");
+  await openInEditor.click();
+  await expect.poll(() => opened).toEqual({ node: "from/c.c", view: "diff" });
+  await row("from/clean.c").click();
+  await expect(review.getByText("There are no changes for this file.", { exact: true }).filter({ visible: true })).toBeVisible();
+  await history.click();
+  await expect(review.getByRole("button", { name: "History for from/clean.c" })).toBeVisible();
+  await row("from/docs").click();
+  await expect(history).toHaveAttribute("aria-pressed", "true");
+  await expect(review.getByRole("checkbox", { name: "Directory history" })).toBeChecked();
+  await expect(review.getByRole("button", { name: "History for from/docs" })).toBeVisible();
+  expect(historyScopes).toContainEqual({ node: "from/docs", scopeOnly: true });
+  await review.getByRole("button", { name: "History for from/docs" }).click();
+  await expect(patch).toContainText("+Patch for from/docs/guide.md");
+  await row("from/docs").dblclick();
+  await expect(row("from/docs/guide.md")).toBeVisible();
+  await changes.click();
+  await expect(review.getByRole("checkbox", { name: "Only this path" })).toBeChecked();
+  await row("from/docs/guide.md").click();
+  await expect(patch).toContainText("+Patch for from/docs/guide.md");
+  await up.click();
+  await up.click();
+  await expect(review.getByText("There is no authorized Git working tree for this path.")).toBeVisible();
+  await expect(gitButton).toHaveAttribute("aria-expanded", "true");
+  await expect(openInEditor).toBeDisabled();
+  await row("to").dblclick();
+  await expect(changes).toHaveAttribute("aria-pressed", "true");
+  await expect(review.getByText("other-branch", { exact: true })).toBeVisible();
+  await row("to/other.c").click();
+  await expect(patch).toContainText("+Patch for to/other.c");
+  await up.click();
+  await row("plain").dblclick();
+  await expect(review.getByText("There is no authorized Git working tree for this path.")).toBeVisible();
+  await gitButton.click();
+  await expect(right.getByRole("listbox")).toBeVisible();
+  await up.click();
+  await row("from").dblclick();
+  await gitButton.click();
+  await row("from/a.c").click();
+  await expect(patch).toContainText("+Patch for from/a.c");
+  const quickPreview = page.getByRole("button", { name: "快速预览", exact: true });
+  await quickPreview.click();
+  await expect(review).toHaveCount(0);
+  await expect(page.locator(".file-browser-quick-preview")).toContainText("file a");
+  await gitButton.click();
+  await expect(quickPreview).toHaveAttribute("aria-pressed", "false");
+  await expect(review.getByRole("button", { name: "Modified: a.c" })).toBeVisible();
+});
+
 test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看磁盘差异和历史", async ({ page, context }, testInfo) => {
   let request: { sequence: number; location: { rootId: string; node: string }; view: string; directory: boolean; directoryPath?: string } | null = null;
   let rejectRequest = false;

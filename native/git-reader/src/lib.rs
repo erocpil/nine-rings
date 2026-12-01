@@ -32,11 +32,13 @@ pub enum Query {
     History {
         reference: Option<String>,
         offset: usize,
-        file_only: bool,
+        #[serde(alias = "fileOnly")]
+        scope_only: bool,
     },
     HistoryCount {
         anchor: String,
-        file_only: bool,
+        #[serde(alias = "fileOnly")]
+        scope_only: bool,
     },
     Commit {
         oid: String,
@@ -159,18 +161,18 @@ impl Reader {
             Query::History {
                 reference,
                 offset,
-                file_only,
+                scope_only,
             } => {
                 let anchor = match reference {
                     Some(anchor) => Some(anchor),
                     None => self.status(repo, &git, false, false)?.head,
                 };
-                let file = history_path(repo, scope, file_only)?;
-                history(repo, &git, anchor, offset, file.as_deref()).map(ResultData::History)
+                let path = history_path(repo, scope, scope_only)?;
+                history(repo, &git, anchor, offset, path.as_ref()).map(ResultData::History)
             }
-            Query::HistoryCount { anchor, file_only } => {
-                let file = history_path(repo, scope, file_only)?;
-                history_count(repo, &git, &anchor, file.as_deref()).map(ResultData::HistoryCount)
+            Query::HistoryCount { anchor, scope_only } => {
+                let path = history_path(repo, scope, scope_only)?;
+                history_count(repo, &git, &anchor, path.as_ref()).map(ResultData::HistoryCount)
             }
             Query::Commit { oid } => commit_files(repo, &git, &oid).map(ResultData::Commit),
             Query::Diff {
@@ -338,25 +340,37 @@ fn nul_fields(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
         .split(|byte| *byte == 0)
 }
 
+struct HistoryPath {
+    node: String,
+    follow: bool,
+}
+
 fn history_path(
     repo: &Repository,
     scope: &Path,
-    file_only: bool,
-) -> Result<Option<String>, String> {
-    if file_only && scope.is_file() {
-        return repo.path_id(&repo.worktree, scope).map(Some);
+    scope_only: bool,
+) -> Result<Option<HistoryPath>, String> {
+    if !scope_only || scope == repo.worktree {
+        return Ok(None);
     }
-    Ok(None)
+    Ok(Some(HistoryPath {
+        node: repo.path_id(&repo.worktree, scope)?,
+        follow: scope.is_file(),
+    }))
 }
 
-fn history_scope(argv: &mut Vec<OsString>, anchor: &str, path: Option<&str>) -> Result<(), String> {
-    if path.is_some() {
+fn history_scope(
+    argv: &mut Vec<OsString>,
+    anchor: &str,
+    path: Option<&HistoryPath>,
+) -> Result<(), String> {
+    if path.is_some_and(|path| path.follow) {
         argv.push("--follow".into());
     }
     argv.push(oid(anchor)?.into());
     argv.push("--".into());
     if let Some(path) = path {
-        argv.push(path.into());
+        argv.push(path.node.clone().into());
     }
     Ok(())
 }
@@ -365,7 +379,7 @@ fn history_count(
     repo: &Repository,
     git: &Path,
     anchor: &str,
-    path: Option<&str>,
+    path: Option<&HistoryPath>,
 ) -> Result<Option<usize>, String> {
     let limit = HISTORY_MAX_OFFSET + HISTORY_PAGE + 1;
     let mut argv = args(["log", "--no-notes", "--no-show-signature", "--format=%x2e"]);
@@ -381,7 +395,7 @@ fn history(
     git: &Path,
     anchor: Option<String>,
     offset: usize,
-    path: Option<&str>,
+    path: Option<&HistoryPath>,
 ) -> Result<History, String> {
     if offset > HISTORY_MAX_OFFSET {
         return Err("Git history exceeds the review limit.".into());
@@ -676,7 +690,8 @@ mod tests {
             .unwrap()
             .trim()
             .to_owned();
-        let history = history(&repo, &fixture.git, Some(head.clone()), 0, Some("新.md")).unwrap();
+        let scope = history_path(&repo, &fixture.root.join("新.md"), true).unwrap();
+        let history = history(&repo, &fixture.git, Some(head.clone()), 0, scope.as_ref()).unwrap();
         assert_eq!(
             history
                 .commits
@@ -700,7 +715,7 @@ mod tests {
             Some(2)
         );
         assert_eq!(
-            history_count(&repo, &fixture.git, &new_head, Some("新.md")).unwrap(),
+            history_count(&repo, &fixture.git, &new_head, scope.as_ref()).unwrap(),
             Some(2)
         );
         let files = commit_files(&repo, &fixture.git, &head).unwrap();
@@ -741,6 +756,54 @@ mod tests {
         assert_eq!(end.commits[0].subject, "commit 1");
         assert_eq!(end.next_offset, None);
         assert_eq!(end.total_commits, Some(HISTORY_PAGE + 2));
+    }
+
+    #[test]
+    fn directory_history_and_count_take_the_same_path_without_follow() {
+        let fixture = Fixture::new();
+        fs::create_dir(fixture.root.join("docs")).unwrap();
+        fixture.change("docs/guide.md", "guide\n");
+        fixture.run(&["commit", "-qm", "guide"]);
+        fixture.change("top.txt", "top\n");
+        fixture.run(&["commit", "-qm", "elsewhere"]);
+        fixture.change("docs/guide.md", "guide revised\n");
+        fixture.run(&["commit", "-qm", "guide revised"]);
+        let repo = fixture.repo();
+        let reader = Reader::default();
+        let scope = fixture.root.join("docs");
+        let ResultData::History(page) = reader
+            .read(
+                &repo,
+                &scope,
+                Query::History {
+                    reference: None,
+                    offset: 0,
+                    scope_only: true,
+                },
+            )
+            .unwrap()
+        else {
+            panic!("Expected history");
+        };
+        assert_eq!(page.total_commits, Some(2));
+        assert_eq!(
+            page.commits
+                .iter()
+                .map(|commit| commit.subject.as_str())
+                .collect::<Vec<_>>(),
+            ["guide revised", "guide"]
+        );
+        assert!(matches!(
+            reader.read(
+                &repo,
+                &scope,
+                Query::HistoryCount {
+                    anchor: page.anchor.unwrap(),
+                    scope_only: true
+                }
+            ),
+            Ok(ResultData::HistoryCount(Some(2)))
+        ));
     }
 
     #[test]

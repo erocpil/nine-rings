@@ -23,7 +23,7 @@ import { FileBrowserQueueDialog } from "./FileBrowserQueueDialog";
 import { FileBrowserOperationDialog } from "./FileBrowserOperationDialog";
 import { FileBrowserTabs } from "./FileBrowserTabs";
 import { FileBrowserPane } from "./FileBrowserPane";
-import type { FileBrowserPaneExtension } from "./FileBrowserPaneExtension";
+import type { FileBrowserCurrentItem, FileBrowserPaneExtension, FileBrowserPreviewSource } from "./FileBrowserPaneExtension";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { FileBrowserQuickPreview } from "./FileBrowserQuickPreview";
 import { FileBrowserToolDialog } from "./FileBrowserToolDialog";
@@ -132,13 +132,18 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     return () => document.removeEventListener("keydown", openShell, true);
   }, [active, onShell, quickPreview, shellAuthorized, shellNode, shellRootId]);
   const [previewRevision, setPreviewRevision] = useState(0);
-  const [currentRows, setCurrentRows] = useState<[ { tabId: string; rootId: string; node: string | null } | null, { tabId: string; rootId: string; node: string | null } | null ]>([null, null]);
-  const onCurrentChange = useCallback((side: 0 | 1, tabId: string, rootId: string, node: string | null) => setCurrentRows(current => {
+  const [currentRows, setCurrentRows] = useState<Partial<Record<0 | 1, {
+    tabId: string; rootId: string; directory: string; item: FileBrowserCurrentItem | null;
+  }>>>({});
+  const onCurrentChange = useCallback((side: 0 | 1, tabId: string, rootId: string, directory: string, item: FileBrowserCurrentItem | null) => setCurrentRows(current => {
     const group = latestState.current.groups[side];
-    if (group.tabs[group.active].tabId !== tabId) return current;
+    const tab = group.tabs[group.active];
+    const location = browserLocation(tab);
+    if (tab.tabId !== tabId || location?.rootId !== rootId || location.node !== directory) return current;
     const previous = current[side];
-    if (previous?.tabId === tabId && previous.rootId === rootId && previous.node === node) return current;
-    const next = [...current] as typeof current; next[side] = { tabId, rootId, node }; return next;
+    if (previous?.tabId === tabId && previous.rootId === rootId && previous.directory === directory
+      && previous.item?.id === item?.id && previous.item?.directory === item?.directory && previous.item?.link === item?.link) return current;
+    return { ...current, [side]: { tabId, rootId, directory, item } };
   }), []);
   const [tool, setTool] = useState<{ kind: "search"; scope: BrowserDirectory } | { kind: "compare"; directories: [BrowserDirectory, BrowserDirectory]; names: [string, string] } | null>(null);
   const host = useRef<HTMLElement>(null);
@@ -180,9 +185,16 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
   useEffect(() => { workspace.viewMenu?.update({ enabled: active && roots.some(root => root.id === currentLocation?.rootId), showHidden: panes[state.active].showHidden }); }, [workspace, active, currentLocation, panes, state.active, roots]);
 
   useEffect(() => () => workspace.viewMenu?.update({ enabled: false, showHidden: false }), [workspace]);
-  const currentRow = currentRows[state.active];
-  const activeGroup = state.groups[state.active], activeTabId = activeGroup.tabs[activeGroup.active].tabId;
-  const selectedPreviewNode = currentRow?.tabId === activeTabId && currentRow.rootId === currentLocation?.rootId && currentRow.node !== null ? currentRow.node : currentLocation?.selected[currentLocation.selected.length - 1];
+  const previewSource = (side: 0 | 1): FileBrowserPreviewSource => {
+    const group = state.groups[side];
+    const { tabId } = group.tabs[group.active];
+    const directory = browserLocation(panes[side]) ?? undefined;
+    const row = currentRows[side];
+    const item = row?.tabId === tabId && row.rootId === directory?.rootId && row.directory === directory.node ? row.item ?? undefined : undefined;
+    return { tabId, directory, item };
+  };
+  const { tabId: activeTabId, item: currentItem } = previewSource(state.active);
+  const selectedPreviewNode = currentItem?.id ?? currentLocation?.selected[currentLocation.selected.length - 1];
   const previewScope = compact && quickPreview && currentLocation ? JSON.stringify([state.active, activeTabId, currentLocation.rootId, currentLocation.node]) : "";
   const lastPreview = useRef<{ scope: string; node: string } | null>(null);
   // A removed row can clear the list selection while its last preview is still open.
@@ -320,6 +332,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
       default: startOperation(action);
     }
   };
+  const activeGroup = state.groups[state.active];
   const activeAnchor = browserTabAnchor(activeGroup.tabs[activeGroup.active]);
   const showDirectorySize = () => currentLocation && setSizeScope({ rootId: currentLocation.rootId, node: currentLocation.node, name: roots.find(root => root.id === currentLocation.rootId)?.name ?? currentLocation.rootId });
   const showRoots = () => setRootsOpen(true);
@@ -485,7 +498,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
           setState(current => transferBrowserTab(current, side, row, id, copy));
           setQuickPreview(false);
           focusTab(targetSide);
-        }} onSelect={(index, close, confirmed) => { setState(current => selectBrowserTab(activate(current), side, index, close, confirmed)); focusTab(side); }} onAdd={() => { tabCause.current = "new-tab-button"; setState(current => addBrowserTab(activate(current), side)); focusTab(side); }} onAction={(id, action, confirmed) => { setState(current => modifyBrowserTabs(activate(current), side, id, action, confirmed)); focusTab(side); }} onReorder={(id, target) => setState(current => reorderBrowserTab(activate(current), side, id, target))} />} />; })}</div>{oppositePane && oppositePane.source !== side && <div className="file-browser-opposite-pane">{oppositePane.content}</div>}{quickPreview && state.active !== side && <FileBrowserQuickPreview settings={workspace.settings} rootId={currentLocation?.rootId ?? ""} node={previewNode} provider={provider} active={active} revision={compact ? 0 : listingRevision + previewRevision} onNavigate={direction => previewNavigation.current[state.active]?.step(direction) ?? false} onClose={closePreview}
+        }} onSelect={(index, close, confirmed) => { setState(current => selectBrowserTab(activate(current), side, index, close, confirmed)); focusTab(side); }} onAdd={() => { tabCause.current = "new-tab-button"; setState(current => addBrowserTab(activate(current), side)); focusTab(side); }} onAction={(id, action, confirmed) => { setState(current => modifyBrowserTabs(activate(current), side, id, action, confirmed)); focusTab(side); }} onReorder={(id, target) => setState(current => reorderBrowserTab(activate(current), side, id, target))} />} />; })}</div>{oppositePane && oppositePane.source !== side && <div className="file-browser-opposite-pane">{oppositePane.content(previewSource(oppositePane.source))}</div>}{quickPreview && state.active !== side && <FileBrowserQuickPreview settings={workspace.settings} rootId={currentLocation?.rootId ?? ""} node={previewNode} provider={provider} active={active} revision={compact ? 0 : listingRevision + previewRevision} onNavigate={direction => previewNavigation.current[state.active]?.step(direction) ?? false} onClose={closePreview}
       navigationAfterInfo={compact}
       watchDisk={compact && Boolean(currentLocation && workspace.supportsDirectoryChanges(currentLocation.rootId))}
       panelSide={compact ? side === 0 ? "left" : "right" : undefined}

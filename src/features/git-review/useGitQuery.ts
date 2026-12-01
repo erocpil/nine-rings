@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 
-type QueryResult<T> = { load: () => Promise<T>; revision: number | string; value?: T; error?: string; refreshing?: true };
+type Query<T> = (revision: number | string) => Promise<T>;
+type QueryResult<T> = { load: Query<T>; revision: number | string; value?: T; error?: string; refreshing?: true };
 
-export function useGitQuery<T>(load: (() => Promise<T>) | null, revision: number | string = 0, keepValue = false) {
+export function useGitQuery<T>(load: Query<T> | null, revision: number | string = 0, keepValue = false) {
   const [result, setResult] = useState<QueryResult<T>>();
   useEffect(() => {
     if (!load) return;
     let live = true;
-    void load().then(
+    void load(revision).then(
       value => { if (live) setResult({ load, revision, value }); },
       error => { if (live) setResult({ load, revision, error: String(error) }); },
     );

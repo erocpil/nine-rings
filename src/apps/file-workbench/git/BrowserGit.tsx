@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import type { FileBrowserPaneExtension } from "../../../components/FileBrowserPaneExtension";
+import type { FileBrowserPaneExtension, FileBrowserPreviewSource } from "../../../components/FileBrowserPaneExtension";
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
 import { gitBranch, gitChangeInScope, gitStatusDetails, worktreeNode, type GitChange, type GitLocation, type GitRepository, type GitStatus } from "../../../features/git-review/model";
 import { gitReviewPort, openGitReview } from "./port";
@@ -9,6 +9,7 @@ import "../../../features/git-review/git-review.css";
 
 type Snapshot = { status?: GitStatus; error?: string; byNode: Map<string, GitChange>; readAt: number };
 type Worktree = { rootId: string; repository: GitRepository; snapshot: Snapshot };
+type ReviewTarget = { location: GitLocation; singleFile: boolean };
 const GitReviewPanel = lazy(() => import("../../../features/git-review/GitReviewPanel").then(module => ({ default: module.GitReviewPanel })));
 
 const locationKey = ({ rootId, node }: GitLocation) => JSON.stringify([rootId, node]);
@@ -24,6 +25,40 @@ function remember<T>(current: Map<string, T>, key: string, value: T, limit: numb
     if (!oldest.done) next.delete(oldest.value);
   }
   return next;
+}
+
+function FollowingGitReview({ initial, source, close, wrap, setWrap }: {
+  initial: ReviewTarget;
+  source: FileBrowserPreviewSource;
+  close: () => void;
+  wrap: boolean;
+  setWrap: (value: boolean) => void;
+}) {
+  const [target, setTarget] = useState<ReviewTarget>(initial);
+  const { tabId, directory, item } = source;
+  const rootId = directory?.rootId;
+  const node = item && !item.link ? item.id : directory?.node;
+  const singleFile = Boolean(item && !item.link && !item.directory);
+  const sourceKey = JSON.stringify([tabId, rootId, directory?.node, node, singleFile]);
+  const followed = useRef(sourceKey);
+  useEffect(() => {
+    if (followed.current === sourceKey || rootId === undefined || node === undefined) return;
+    const timer = window.setTimeout(() => {
+      followed.current = sourceKey;
+      setTarget(current => current.location.rootId === rootId && current.location.node === node && current.singleFile === singleFile
+        ? current : { location: { rootId, node }, singleFile });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [sourceKey, rootId, node, singleFile]);
+  if (!directory) return <div className="git-review-message" lang="en">
+    <p role="status">Choose an authorized directory to review Git changes.</p>
+    <button type="button" className="git-review-button" onClick={close}>Close Git Review</button>
+  </div>;
+  return <Suspense fallback={<p role="status">Opening Git Review…</p>}>
+    <GitReviewPanel port={gitReviewPort} location={target.location} initialView="changes" visible singleFile={target.singleFile} followSource
+      wrap={wrap} setWrap={setWrap} hasUnsavedFile={false} openInEditor={view => openGitReview(target.location, view)} onClose={close}
+      openFile={({ rootId, node }) => openWorkbenchEditor({ rootId, rootName: "", node: { id: node, name: node.split("/").pop() ?? node, directory: false, size: 0 } })} />
+  </Suspense>;
 }
 
 function GitDirectory({ location, revision, worktree, load, reviewOpen, toggleReview }: {
@@ -44,7 +79,8 @@ function GitDirectory({ location, revision, worktree, load, reviewOpen, toggleRe
     window.addEventListener("focus", refresh);
     return () => { window.clearInterval(interval); window.removeEventListener("focus", refresh); };
   }, [rootId, node, revision, load]);
-  if (!worktree) return null;
+  if (!worktree) return reviewOpen ? <button type="button" className="git-browser-summary" lang="en"
+    aria-label="Git Review" aria-expanded="true" onClick={toggleReview}>Git Review</button> : null;
   const { snapshot: { status, error, readAt }, repository } = worktree;
   const scope = node === repository.repoNode ? "" : node.slice(repository.repoNode ? repository.repoNode.length + 1 : 0);
   const branch = status ? gitBranch(status) : null;
@@ -82,8 +118,12 @@ export function useBrowserGit(settings: BrowserSettingsStore): FileBrowserPaneEx
   const wrapping = useGitReviewWrapping(settings);
   const [claims, setClaims] = useState(new Map<string, string | null>());
   const [worktrees, setWorktrees] = useState(new Map<string, Worktree>());
-  const [review, setReview] = useState<{ location: GitLocation; source: 0 | 1; singleFile: boolean }>();
+  const [review, setReview] = useState<{ target: ReviewTarget; source: 0 | 1; id: number }>();
+  const nextReviewId = useRef(0);
   const closeReview = useCallback(() => setReview(undefined), []);
+  const openReview = (source: 0 | 1, location: GitLocation, singleFile: boolean) => {
+    setReview({ source, target: { location, singleFile }, id: ++nextReviewId.current });
+  };
   const snapshots = useRef(new Map<string, Snapshot>());
   const pending = useRef(new Map<string, Promise<Snapshot>>());
   const generation = useRef(0);
@@ -142,14 +182,11 @@ export function useBrowserGit(settings: BrowserSettingsStore): FileBrowserPaneEx
     return enclosing;
   };
   return {
-    oppositePane: review && { source: review.source, close: closeReview, content: <Suspense fallback={<p role="status">Opening Git Review…</p>}>
-      <GitReviewPanel key={JSON.stringify(review)} port={gitReviewPort} location={review.location} initialView={review.singleFile ? "diff" : "changes"} visible singleFile={review.singleFile}
-        {...wrapping} hasUnsavedFile={false} openInEditor={view => openGitReview(review.location, view)} onClose={closeReview}
-        openFile={({ rootId, node }) => openWorkbenchEditor({ rootId, rootName: "", node: { id: node, name: node.split("/").pop() ?? node, directory: false, size: 0 } })} />
-    </Suspense> },
+    oppositePane: review && { source: review.source, close: closeReview, content: source =>
+      <FollowingGitReview key={review.id} initial={review.target} source={source} close={closeReview} {...wrapping} /> },
     directory: (location, revision, side) => <GitDirectory {...{ location, revision, load }} worktree={findWorktree(location)}
       reviewOpen={review?.source === side}
-      toggleReview={() => setReview(current => current?.source === side ? undefined : { location, source: side, singleFile: false })} />,
+      toggleReview={() => review?.source === side ? closeReview() : openReview(side, location, false)} />,
     fileBadge: (location, item) => {
       if (item.link) return null;
       const change = findWorktree(location)?.snapshot.byNode.get(item.id);
@@ -163,7 +200,7 @@ export function useBrowserGit(settings: BrowserSettingsStore): FileBrowserPaneEx
     fileActions: (location, item, side) => {
       if (!findWorktree(location) || item.link) return [];
       const target = { rootId: location.rootId, node: item.id };
-      return [{ label: "Git Review", separator: true, run: () => setReview({ location: target, source: side, singleFile: !item.directory }) }];
+      return [{ label: "Git Review", separator: true, run: () => openReview(side, target, !item.directory) }];
     },
   };
 }
