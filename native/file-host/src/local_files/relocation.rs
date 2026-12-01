@@ -123,15 +123,8 @@ fn relocation_stamp(path: &Path) -> Result<RelocationStamp, String> {
     };
     #[cfg(windows)]
     let identity = {
-        use std::os::windows::io::AsRawHandle;
-        use windows::Win32::{
-            Foundation::HANDLE,
-            Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION},
-        };
         let file = fs::File::open(path).map_err(|error| error.to_string())?;
-        let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
-            .map_err(|error| error.to_string())?;
+        let info = windows_file_info(&file)?;
         (
             u64::from(info.dwVolumeSerialNumber),
             u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),

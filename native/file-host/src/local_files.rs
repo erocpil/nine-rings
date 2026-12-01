@@ -1939,6 +1939,61 @@ fn apply_save_permissions(file: &fs::File, permissions: &fs::Permissions) -> std
 }
 
 #[cfg(target_os = "windows")]
+fn windows_file_info(
+    file: &fs::File,
+) -> Result<windows::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION, String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION},
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
+        .map_err(|error| error.to_string())?;
+    Ok(info)
+}
+
+/// Atomic replacement publishes a new inode or file index. An existing
+/// second name would continue referring to the displaced file.
+fn require_single_save_link(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    let links = {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+        if !metadata.is_file() || is_link(&metadata) {
+            return Err("保存目标已不是普通文件".into());
+        }
+        metadata.nlink()
+    };
+    #[cfg(target_os = "windows")]
+    let links = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(path)
+            .map_err(|error| error.to_string())?;
+        let metadata = file.metadata().map_err(|error| error.to_string())?;
+        if !metadata.is_file() || is_link(&metadata) {
+            return Err("保存目标已不是普通文件".into());
+        }
+        windows_file_info(&file)?.nNumberOfLinks
+    };
+    #[cfg(not(any(unix, target_os = "windows")))]
+    let links = {
+        let _ = path;
+        0
+    };
+
+    match links {
+        1 => Ok(()),
+        0 => Err("无法确认保存目标的硬链接数量，请另存为副本".into()),
+        _ => Err("此文件有多个硬链接。覆盖会使其它名称继续指向旧内容，请另存为新文件".into()),
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn replace_save_with_backup(temp: &Path, target: &Path, previous: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::{
@@ -1982,6 +2037,7 @@ fn publish_save(
     let previous = temp.to_owned();
 
     before_exchange();
+    require_single_save_link(target)?;
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     replacement::exchange_save(temp, target)?;
     #[cfg(target_os = "windows")]
@@ -2009,6 +2065,7 @@ fn publish_save(
     };
     let parent = target.parent().ok_or_else(|| pending("无法核对保存目录"))?;
     super::local_file_transfer::sync_directory(parent).map_err(|error| pending(&error))?;
+    require_single_save_link(&previous).map_err(|error| pending(&error))?;
     if !fs::symlink_metadata(&previous).is_ok_and(|metadata| metadata.permissions() == *permissions)
         || save_digest_with_limit(&previous, limit).as_deref() != Ok(expected)
         || save_digest_with_limit(target, limit).as_deref() != Ok(incoming)
@@ -2047,6 +2104,7 @@ fn write(
         return Err("换行格式无效".into());
     }
     let target = checked_path(root, node)?;
+    require_single_save_link(&target)?;
     if save_digest(&target)? != expected_revision {
         return Err("STALE_REVISION: 磁盘文件已被外部修改".into());
     }
@@ -2383,6 +2441,7 @@ fn save_as_revision(target: &Path) -> Result<Option<(String, fs::Permissions)>, 
     if is_link(&metadata) || !metadata.is_file() || metadata.permissions().readonly() {
         return Err("目标必须是可写的普通文件".into());
     }
+    require_single_save_link(target)?;
     Ok(Some((
         save_digest_with_limit(target, MAX_DIGEST_BYTES)?,
         metadata.permissions(),
@@ -2626,6 +2685,82 @@ mod tests {
         .is_err());
         assert_eq!(fs::read(&target).unwrap(), b"external document");
         assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn editor_save_and_save_as_preserve_hard_links_by_refusing_to_replace_them() {
+        let fixture = TransferFixture::new();
+        let target = fixture.target();
+        let alias = fixture.source();
+        fs::write(&target, "confirmed baseline").unwrap();
+        let baseline = save_digest(&target).unwrap();
+        let expected = save_as_revision(&target).unwrap();
+        fs::hard_link(&target, &alias).unwrap();
+        let grants = Arc::new(Mutex::new(HashMap::from([("r".into(), fixture.0.clone())])));
+
+        assert!(write(
+            &fixture.0,
+            "dest/target",
+            "new text",
+            &baseline,
+            false,
+            "lf",
+            (grants.clone(), "r".into())
+        )
+        .err()
+        .unwrap()
+        .contains("硬链接"));
+        assert!(save_as_revision(&target).unwrap_err().contains("硬链接"));
+        assert!(write_save_as(&target, b"replacement", expected, || {})
+            .unwrap_err()
+            .contains("硬链接"));
+        assert_eq!(fs::read(&target).unwrap(), b"confirmed baseline");
+        assert_eq!(fs::read(&alias).unwrap(), b"confirmed baseline");
+        assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
+
+        fs::remove_file(&alias).unwrap();
+        write(
+            &fixture.0,
+            "dest/target",
+            "new text",
+            &baseline,
+            false,
+            "lf",
+            (grants, "r".into()),
+        )
+        .unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new text");
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn an_alias_created_at_the_publish_boundary_keeps_both_names_on_the_old_bytes() {
+        let fixture = TransferFixture::new();
+        let target = fixture.target();
+        let staged = fixture.0.join("dest/staged");
+        let alias = fixture.source();
+        fs::write(&target, "original").unwrap();
+        fs::write(&staged, "replacement").unwrap();
+        let permissions = fs::metadata(&target).unwrap().permissions();
+        let baseline = save_digest(&target).unwrap();
+        let incoming = save_digest(&staged).unwrap();
+        let error = publish_save(
+            &staged,
+            &target,
+            &baseline,
+            &permissions,
+            &incoming,
+            MAX_BYTES,
+            || {
+                fs::hard_link(&target, &alias).unwrap();
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("硬链接"));
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+        assert_eq!(fs::read(&alias).unwrap(), b"original");
+        assert_eq!(fs::read(&staged).unwrap(), b"replacement");
     }
 
     #[test]

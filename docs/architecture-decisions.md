@@ -8,6 +8,7 @@
 
 - [手机右侧导航与应用设置的手势职责](decisions/004-mobile-edge-navigation.md)
 - [EPUB 章节与宿主的隔离边界](decisions/005-epub-frame-isolation.md)
+- [磁盘文本的保存与恢复协议](decisions/006-disk-text-save.md)
 - [磁盘 Markdown 跨文件内容嵌入（设计稿）](planning/markdown-transclusion.md)
 
 ## 2026-12-01 Workbench Git 查询与窗口组合

@@ -1,12 +1,8 @@
 //! Recoverable ordinary-file publication with ReplaceFileW.
 use super::*;
-use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
-use windows::Win32::{
-    Foundation::HANDLE,
-    Storage::FileSystem::{
-        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-    },
+use std::os::windows::fs::OpenOptionsExt;
+use windows::Win32::Storage::FileSystem::{
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
 };
 
 fn open(path: &Path, directory: bool) -> Result<fs::File, String> {
@@ -33,9 +29,7 @@ fn open(path: &Path, directory: bool) -> Result<fs::File, String> {
 }
 
 fn identity(file: &fs::File) -> Result<String, String> {
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
-        .map_err(|error| error.to_string())?;
+    let info = windows_file_info(file)?;
     Ok(format!(
         "{}:{}:{}",
         info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow
