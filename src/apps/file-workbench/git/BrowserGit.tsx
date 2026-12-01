@@ -3,7 +3,7 @@ import type { FileBrowserPaneExtension } from "../../../components/FileBrowserPa
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
 import { gitBranch, gitChangeInScope, gitStatusDetails, worktreeNode, type GitChange, type GitLocation, type GitRepository, type GitStatus } from "../../../features/git-review/model";
 import { gitReviewPort, openGitReview } from "./port";
-import { useGitReviewEnabled } from "./settings";
+import { useGitReviewEnabled, useGitReviewWrapping } from "./settings";
 import { openWorkbenchEditor } from "../editor-window";
 import "../../../features/git-review/git-review.css";
 
@@ -79,6 +79,7 @@ function GitDirectory({ location, revision, worktree, load, reviewOpen, toggleRe
 
 export function useBrowserGit(settings: BrowserSettingsStore): FileBrowserPaneExtension | undefined {
   const enabled = useGitReviewEnabled(settings);
+  const wrapping = useGitReviewWrapping(settings);
   const [claims, setClaims] = useState(new Map<string, string | null>());
   const [worktrees, setWorktrees] = useState(new Map<string, Worktree>());
   const [review, setReview] = useState<{ location: GitLocation; source: 0 | 1; singleFile: boolean }>();
@@ -143,7 +144,7 @@ export function useBrowserGit(settings: BrowserSettingsStore): FileBrowserPaneEx
   return {
     oppositePane: review && { source: review.source, close: closeReview, content: <Suspense fallback={<p role="status">Opening Git Review…</p>}>
       <GitReviewPanel key={JSON.stringify(review)} port={gitReviewPort} location={review.location} initialView={review.singleFile ? "diff" : "changes"} visible singleFile={review.singleFile}
-        hasUnsavedFile={false} openInEditor={view => openGitReview(review.location, view)} onClose={closeReview}
+        {...wrapping} hasUnsavedFile={false} openInEditor={view => openGitReview(review.location, view)} onClose={closeReview}
         openFile={({ rootId, node }) => openWorkbenchEditor({ rootId, rootName: "", node: { id: node, name: node.split("/").pop() ?? node, directory: false, size: 0 } })} />
     </Suspense> },
     directory: (location, revision, side) => <GitDirectory {...{ location, revision, load }} worktree={findWorktree(location)}

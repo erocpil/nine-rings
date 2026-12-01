@@ -4,6 +4,7 @@ import type { BrowserSettingsStore } from "../../../lib/local-files/browser-work
 import { isTauriRuntime } from "../../../lib/runtime";
 
 export const WORKBENCH_GIT_SETTING = "git-review-enabled";
+const wrapLinesSetting = "git-review-wrap-lines";
 const settingsEvent = "workbench:git-review-settings";
 
 function subscribe(notify: () => void) {
@@ -20,6 +21,18 @@ export function useGitReviewEnabled(settings: BrowserSettingsStore) {
     try { return isTauriRuntime() && settings.getItem(WORKBENCH_GIT_SETTING) === "true"; }
     catch { return false; }
   });
+}
+
+export function useGitReviewWrapping(settings: BrowserSettingsStore) {
+  const wrap = useSyncExternalStore(subscribe, () => {
+    try { return settings.getItem(wrapLinesSetting) === "true"; }
+    catch { return false; }
+  });
+  const setWrap = (value: boolean) => {
+    settings.setItem(wrapLinesSetting, String(value));
+    window.dispatchEvent(new Event(settingsEvent));
+  };
+  return { wrap, setWrap };
 }
 
 export function GitSettingsField({ settings, onError }: { settings: BrowserSettingsStore; onError: (error: string) => void }) {

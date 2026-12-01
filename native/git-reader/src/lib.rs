@@ -15,6 +15,7 @@ use std::{
 const STATUS_LIMIT: usize = 2 * 1024 * 1024;
 const PATCH_LIMIT: usize = 256 * 1024;
 const HISTORY_PAGE: usize = 40;
+const HISTORY_MAX_OFFSET: usize = 100_000;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(
@@ -31,6 +32,10 @@ pub enum Query {
     History {
         reference: Option<String>,
         offset: usize,
+        file_only: bool,
+    },
+    HistoryCount {
+        anchor: String,
         file_only: bool,
     },
     Commit {
@@ -57,6 +62,7 @@ pub enum DiffKind {
 pub enum ResultData {
     Status(Status),
     History(History),
+    HistoryCount(Option<usize>),
     Commit(Vec<Change>),
     Diff(Diff),
 }
@@ -103,6 +109,7 @@ pub struct History {
     commits: Vec<Commit>,
     references: Vec<Reference>,
     next_offset: Option<usize>,
+    total_commits: Option<usize>,
     anchor: Option<String>,
 }
 
@@ -154,14 +161,16 @@ impl Reader {
                 offset,
                 file_only,
             } => {
-                let head = self.status(repo, &git, false, false)?.head;
-                let file = if file_only && scope.is_file() {
-                    Some(repo.path_id(&repo.worktree, scope)?)
-                } else {
-                    None
+                let anchor = match reference {
+                    Some(anchor) => Some(anchor),
+                    None => self.status(repo, &git, false, false)?.head,
                 };
-                history(repo, &git, reference.or(head), offset, file.as_deref())
-                    .map(ResultData::History)
+                let file = history_path(repo, scope, file_only)?;
+                history(repo, &git, anchor, offset, file.as_deref()).map(ResultData::History)
+            }
+            Query::HistoryCount { anchor, file_only } => {
+                let file = history_path(repo, scope, file_only)?;
+                history_count(repo, &git, &anchor, file.as_deref()).map(ResultData::HistoryCount)
             }
             Query::Commit { oid } => commit_files(repo, &git, &oid).map(ResultData::Commit),
             Query::Diff {
@@ -329,6 +338,44 @@ fn nul_fields(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
         .split(|byte| *byte == 0)
 }
 
+fn history_path(
+    repo: &Repository,
+    scope: &Path,
+    file_only: bool,
+) -> Result<Option<String>, String> {
+    if file_only && scope.is_file() {
+        return repo.path_id(&repo.worktree, scope).map(Some);
+    }
+    Ok(None)
+}
+
+fn history_scope(argv: &mut Vec<OsString>, anchor: &str, path: Option<&str>) -> Result<(), String> {
+    if path.is_some() {
+        argv.push("--follow".into());
+    }
+    argv.push(oid(anchor)?.into());
+    argv.push("--".into());
+    if let Some(path) = path {
+        argv.push(path.into());
+    }
+    Ok(())
+}
+
+fn history_count(
+    repo: &Repository,
+    git: &Path,
+    anchor: &str,
+    path: Option<&str>,
+) -> Result<Option<usize>, String> {
+    let limit = HISTORY_MAX_OFFSET + HISTORY_PAGE + 1;
+    let mut argv = args(["log", "--no-notes", "--no-show-signature", "--format=%x2e"]);
+    argv.push(format!("--max-count={limit}").into());
+    history_scope(&mut argv, anchor, path)?;
+    let output = repo.run(git, &argv, limit * 3)?;
+    let count = output.iter().filter(|byte| **byte == b'\n').count();
+    Ok((count < limit).then_some(count))
+}
+
 fn history(
     repo: &Repository,
     git: &Path,
@@ -336,7 +383,7 @@ fn history(
     offset: usize,
     path: Option<&str>,
 ) -> Result<History, String> {
-    if offset > 100_000 {
+    if offset > HISTORY_MAX_OFFSET {
         return Err("Git history exceeds the review limit.".into());
     }
     let refs = repo.run(
@@ -367,6 +414,7 @@ fn history(
         commits: Vec::new(),
         references,
         next_offset: None,
+        total_commits: (offset == 0).then_some(0),
         anchor,
     };
     if let Some(anchor) = &history.anchor {
@@ -379,14 +427,7 @@ fn history(
         ]);
         argv.push(format!("--max-count={}", HISTORY_PAGE + 1).into());
         argv.push(format!("--skip={offset}").into());
-        if path.is_some() {
-            argv.push("--follow".into());
-        }
-        argv.push(oid(anchor)?.into());
-        argv.push("--".into());
-        if let Some(path) = path {
-            argv.push(path.into());
-        }
+        history_scope(&mut argv, anchor, path)?;
         let bytes = repo.run(git, &argv, 512 * 1024)?;
         if !bytes.is_empty() {
             let fields: Vec<_> = nul_fields(&bytes).collect();
@@ -406,7 +447,10 @@ fn history(
                     subject: field(4),
                 });
             }
-            history.next_offset = (rows.len() > HISTORY_PAGE).then_some(offset + HISTORY_PAGE);
+            let next = offset + HISTORY_PAGE;
+            history.next_offset =
+                (rows.len() > HISTORY_PAGE && next <= HISTORY_MAX_OFFSET).then_some(next);
+            history.total_commits = (rows.len() <= HISTORY_PAGE).then_some(offset + rows.len());
         }
     }
     Ok(history)
@@ -641,6 +685,24 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["rename", "base"]
         );
+        assert_eq!(history.total_commits, Some(2));
+        fixture.run(&["commit", "--allow-empty", "-qm", "unrelated"]);
+        let new_head = String::from_utf8(fixture.run(&["rev-parse", "HEAD"]))
+            .unwrap()
+            .trim()
+            .to_owned();
+        assert_eq!(
+            history_count(&repo, &fixture.git, &new_head, None).unwrap(),
+            Some(3)
+        );
+        assert_eq!(
+            history_count(&repo, &fixture.git, &head, None).unwrap(),
+            Some(2)
+        );
+        assert_eq!(
+            history_count(&repo, &fixture.git, &new_head, Some("新.md")).unwrap(),
+            Some(2)
+        );
         let files = commit_files(&repo, &fixture.git, &head).unwrap();
         assert_eq!(files[0].old_path.as_deref(), Some("old.md"));
         let patch = diff(
@@ -653,6 +715,32 @@ mod tests {
         )
         .unwrap();
         assert!(patch.patch.contains("rename from old.md"));
+    }
+
+    #[test]
+    fn history_count_and_page_boundaries_use_the_same_anchor() {
+        let fixture = Fixture::new();
+        for index in 0..HISTORY_PAGE + 2 {
+            fixture.run(&["commit", "--allow-empty", "-qm", &format!("commit {index}")]);
+        }
+        let repo = fixture.repo();
+        let head = String::from_utf8(fixture.run(&["rev-parse", "HEAD"]))
+            .unwrap()
+            .trim()
+            .to_owned();
+        let first = history(&repo, &fixture.git, Some(head.clone()), 0, None).unwrap();
+        assert_eq!(first.commits.len(), HISTORY_PAGE);
+        assert_eq!(first.next_offset, Some(HISTORY_PAGE));
+        assert_eq!(first.total_commits, None);
+        assert_eq!(
+            history_count(&repo, &fixture.git, &head, None).unwrap(),
+            Some(HISTORY_PAGE + 2)
+        );
+        fixture.run(&["commit", "--allow-empty", "-qm", "new tip"]);
+        let end = history(&repo, &fixture.git, Some(head), HISTORY_PAGE, None).unwrap();
+        assert_eq!(end.commits[0].subject, "commit 1");
+        assert_eq!(end.next_offset, None);
+        assert_eq!(end.total_commits, Some(HISTORY_PAGE + 2));
     }
 
     #[test]

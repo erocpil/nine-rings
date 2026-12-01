@@ -24,6 +24,7 @@ export const gitReviewPort: GitReviewPort = {
   },
   status: (location, repository, full, refresh) => read<GitStatus>(location, repository, "status", { full, refresh }),
   history: (location, repository, reference, offset, fileOnly) => read<GitHistory>(location, repository, "history", { reference, offset, fileOnly }),
+  historyCount: (location, repository, anchor, fileOnly) => read<number | null>(location, repository, "historyCount", { anchor, fileOnly }),
   commit: (location, repository, oid) => read<GitChange[]>(location, repository, "commit", { oid }),
   diff: (location, repository, kindOfDiff: GitDiffKind, change, oid) => read<GitDiff>(location, repository, "diff", {
     kindOfDiff, path: change.path, oldPath: change.oldPath, oid,

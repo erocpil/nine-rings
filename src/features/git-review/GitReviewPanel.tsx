@@ -245,10 +245,11 @@ function GitHistoryView(view: ReviewLocation) {
   const [fileOnly, setFileOnly] = useState(!repository.directory);
   const [reference, setReference] = useState<GitHistory["references"][number]>();
   const [page, setPage] = useState({ offset: 0, anchor: null as string | null, revision });
-  const [picked, setPicked] = useState<string>();
+  const [picked, setPicked] = useState<{ commit: GitCommit; offset: number; revision: number }>();
   const [showDetails, setShowDetails] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const last = useRef<GitHistory>();
+  const pageLabel = useRef<HTMLSpanElement>(null);
   const offset = page.revision === revision ? page.offset : 0;
   const anchor = page.revision === revision ? page.anchor : null;
   const load = useCallback(async () => {
@@ -264,9 +265,24 @@ function GitHistoryView(view: ReviewLocation) {
   useEffect(() => { if (result?.value) last.current = result.value; }, [result]);
   const history = result?.value;
   const references = history?.references ?? last.current?.references ?? [];
-  const current = history?.commits.find(commit => commit.oid === picked) ?? history?.commits[0];
+  const countAnchor = anchor ?? (history?.totalCommits == null ? history?.anchor : null);
+  const loadCount = useCallback(() => port.historyCount(location, repository, countAnchor!, fileOnly), [port, location, repository, countAnchor, fileOnly]);
+  const count = useGitQuery(countAnchor ? loadCount : null, revision);
+  const totalCommits = history?.totalCommits ?? count?.value;
+  const totalPages = totalCommits == null ? null : Math.ceil(totalCommits / HISTORY_PAGE_SIZE);
+  const pageNumber = Math.floor(offset / HISTORY_PAGE_SIZE) + 1;
+  const lastOffset = totalPages === null ? null : Math.max(0, (totalPages - 1) * HISTORY_PAGE_SIZE);
+  const selected = picked?.revision === revision ? picked : undefined;
+  const current = selected?.commit ?? (!anchor ? history?.commits[0] : undefined);
+  const diffPage = selected && selected.offset !== offset ? Math.floor(selected.offset / HISTORY_PAGE_SIZE) + 1 : undefined;
+  const canNavigate = Boolean(history?.anchor && !result?.refreshing);
+  const goToPage = (nextOffset: number) => {
+    if (!canNavigate || !history || nextOffset === offset) return;
+    setShowDetails(false);
+    setPage({ anchor: history.anchor, offset: nextOffset, revision });
+  };
   const resetPage = () => { setPage({ anchor: null, offset: 0, revision }); setPicked(undefined); setShowDetails(false); };
-  return <ReviewSplit listLabel="Commits" showDetails={showDetails} back={() => setShowDetails(false)}
+  return <ReviewSplit listLabel="Commits" showDetails={showDetails && Boolean(current)} back={() => setShowDetails(false)}
     sidebar={<>
       <div className="git-review-sidebar-tools">
         <label className="git-review-branch-filter">Branch
@@ -290,21 +306,29 @@ function GitHistoryView(view: ReviewLocation) {
         <QueryFeedback result={result} label="history" />
         {history?.commits.length === 0 && <p className="git-review-message">There are no commits in this scope.</p>}
         {history?.commits.map(commit => <GitTextButton key={commit.oid} className="git-review-row git-review-history-row"
-          aria-pressed={current?.oid === commit.oid} onActivate={() => { setPicked(commit.oid); setShowDetails(true); }}>
+          aria-pressed={current?.oid === commit.oid} onActivate={() => { setPicked({ commit, offset, revision }); setShowDetails(true); }}>
           <strong>{commit.subject || "No commit message"}</strong>
           <small>{commit.short} · {commit.author} · {commit.date.slice(0, 10)}</small>
         </GitTextButton>)}
       </div>
-      {history && (offset > 0 || history.nextOffset !== null) && <div className="git-review-history-pages" role="group" aria-label="History Pages">
-        <button type="button" className="btn-icon" aria-label="Previous Page" title="Previous Page" disabled={!offset || result?.refreshing} onClick={() => {
-          setPicked(undefined); setPage({ anchor: history.anchor, offset: Math.max(0, offset - HISTORY_PAGE_SIZE), revision });
-        }}><ToolbarIcon name="chevronLeft" /></button>
-        <span>Page {Math.floor(offset / HISTORY_PAGE_SIZE) + 1}</span>
-        <button type="button" className="btn-icon" aria-label="Next Page" title="Next Page" disabled={history.nextOffset === null || result?.refreshing} onClick={() => {
-          if (history.nextOffset !== null) {
-            setPicked(undefined); setPage({ anchor: history.anchor, offset: history.nextOffset, revision });
-          }
-        }}><ToolbarIcon name="chevronRight" /></button>
+      {(anchor || Boolean(history?.commits.length)) && <div className="git-review-history-pages" role="group" aria-label="History Pages">
+        <button type="button" className="btn-icon" aria-label="First Page" title="First Page" disabled={!canNavigate || !offset}
+          onClick={() => goToPage(0)}><ToolbarIcon name="chevronsLeft" /></button>
+        <button type="button" className="btn-icon" aria-label="Previous Page" title="Previous Page" disabled={!canNavigate || !offset}
+          onClick={() => goToPage(Math.max(0, offset - HISTORY_PAGE_SIZE))}><ToolbarIcon name="chevronLeft" /></button>
+        <div className="git-review-page-summary">
+          <span ref={pageLabel} tabIndex={-1} role="status"
+            aria-label={totalPages === null ? `Page ${pageNumber}, total unknown` : `Page ${pageNumber} of ${totalPages}`}>{pageNumber}/{totalPages ?? "…"}</span>
+          {diffPage !== undefined && selected && <button type="button" className="git-review-button git-review-diff-page" disabled={!canNavigate}
+            aria-label={`Go to the selected commit on page ${diffPage}`} title={`Go to the selected commit on page ${diffPage}`} onClick={() => {
+              pageLabel.current?.focus({ preventScroll: true });
+              goToPage(selected.offset);
+            }}>Diff {diffPage}</button>}
+        </div>
+        <button type="button" className="btn-icon" aria-label="Next Page" title="Next Page" disabled={!canNavigate || history?.nextOffset == null}
+          onClick={() => { if (history?.nextOffset != null) goToPage(history.nextOffset); }}><ToolbarIcon name="chevronRight" /></button>
+        <button type="button" className="btn-icon" aria-label="Last Page" title="Last Page" disabled={!canNavigate || lastOffset === null || lastOffset === offset}
+          onClick={() => { if (lastOffset !== null) goToPage(lastOffset); }}><ToolbarIcon name="chevronsRight" /></button>
       </div>}
     </>}
     details={current ? <CommitDetails key={current.oid} {...view} commit={current} scope={fileOnly ? repository.scopePath : null}
@@ -313,10 +337,11 @@ function GitHistoryView(view: ReviewLocation) {
   />;
 }
 
-export function GitReviewPanel({ port, location, initialView, visible, hasUnsavedFile, openFile, returnToBrowser, openInEditor, onClose, singleFile = false }: {
+export function GitReviewPanel({ port, location, initialView, visible, hasUnsavedFile, openFile, returnToBrowser, openInEditor, onClose, wrap, setWrap, singleFile = false }: {
   port: GitReviewPort; location: GitLocation; initialView: GitReviewView; visible: boolean; hasUnsavedFile: boolean;
   openFile: (location: GitLocation) => Promise<void>; returnToBrowser?: () => Promise<void>; onClose: () => void;
   openInEditor?: (view: GitReviewView) => Promise<void>;
+  wrap: boolean; setWrap: (value: boolean) => void;
   singleFile?: boolean;
 }) {
   const [active, setActive] = useState<"changes" | "history">(initialView === "history" ? "history" : "changes");
@@ -324,8 +349,10 @@ export function GitReviewPanel({ port, location, initialView, visible, hasUnsave
   const [revision, setRevision] = useState({ changes: 0, history: 0 });
   const [identityRevision, rediscover] = useState(0);
   const [navigationError, setNavigationError] = useState("");
-  const [wrap, setWrap] = useState(false);
-  const toggleWrap = () => setWrap(value => !value);
+  const toggleWrap = () => {
+    try { setWrap(!wrap); setNavigationError(""); }
+    catch { setNavigationError("Could not save the Wrap Lines preference."); }
+  };
   const panel = useRef<HTMLElement>(null);
   const load = useCallback(() => port.repository(location), [port, location]);
   const result = useGitQuery(load, identityRevision);

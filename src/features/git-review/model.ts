@@ -42,6 +42,7 @@ export interface GitHistory {
   references: { oid: string; name: string }[];
   nextOffset: number | null;
   anchor: string | null;
+  totalCommits: number | null;
 }
 
 export interface GitDiff {
@@ -56,6 +57,7 @@ export interface GitReviewPort {
   repository(location: GitLocation): Promise<GitRepository | null>;
   status(location: GitLocation, repository: GitRepository, full: boolean, refresh?: boolean): Promise<GitStatus>;
   history(location: GitLocation, repository: GitRepository, reference: string | null, offset: number, fileOnly: boolean): Promise<GitHistory>;
+  historyCount(location: GitLocation, repository: GitRepository, anchor: string, fileOnly: boolean): Promise<number | null>;
   commit(location: GitLocation, repository: GitRepository, oid: string): Promise<GitChange[]>;
   diff(location: GitLocation, repository: GitRepository, mode: GitDiffKind, change: GitChange, oid?: string): Promise<GitDiff>;
 }

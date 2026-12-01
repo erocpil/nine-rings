@@ -10460,14 +10460,17 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   let request: { sequence: number; location: { rootId: string; node: string }; view: string; directory: boolean; directoryPath?: string } | null = null;
   let rejectRequest = false;
   const calls: string[] = [];
-  const before = "1".repeat(40), after = "2".repeat(40);
+  const before = "1".repeat(40), after = "2".repeat(40), topic = "3".repeat(40);
+  let topicCountReads = 0;
+  let releaseTopicCount = () => {};
+  const topicCount = new Promise<void>(resolve => { releaseTopicCount = resolve; });
   const item = { path: "same.c", oldPath: null, index: "M", working: "M", conflict: false, addressable: true };
   const changedDoc = { ...item, path: "docs/chapter-0.md", working: "." };
   const untracked = { ...item, path: "untracked.txt", index: ".", working: "?" };
   const renamed = { ...item, index: "R", oldPath: `src/${"old".repeat(30)}.c`, path: `src/${"new".repeat(35)}.c` };
   const commitFiles = [item, renamed, ...Array.from({ length: 20 }, (_, index) => ({ ...item, path: `docs/chapter-${index}.md` }))];
   const samplePatch = (kind: string) => `diff --git a/same.c b/same.c\n--- a/same.c\n+++ b/same.c\n@@ -4,122 +9,122 @@\n-old\n+to ${kind}\n ${"long context ".repeat(30)}\n${" context line\n".repeat(120)}`;
-  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+  await context.exposeFunction("__workbenchGitFixture", async (command, args) => {
     calls.push(command);
     if (command === "workbench_git_request") {
       if (rejectRequest) throw new Error("Request unavailable");
@@ -10491,13 +10494,23 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
     if (query.kind === "diff") return { kind: "diff", value: query.kindOfDiff === "untracked"
       ? { patch: null, text: "new on disk\n" }
       : { patch: samplePatch(query.kindOfDiff), text: null } };
+    if (query.kind === "historyCount") {
+      if (query.anchor === topic) { topicCountReads++; await topicCount; }
+      return { kind: "historyCount", value: 121 };
+    }
     if (query.kind === "history") return { kind: "history", value: {
-      commits: query.offset ? [{ oid: "a".repeat(40), short: "aaaaaaa", author: "Test Author", date: "2026-10-30", subject: "Older history page" }] : [
+      commits: query.offset ? Array.from({ length: Math.min(40, 121 - query.offset) }, (_, index) => {
+        const oid = (query.offset + index).toString(16).padStart(40, "a");
+        return { oid, short: oid.slice(-7), author: "Test Author", date: "2026-10-30",
+          subject: query.offset === 40 && index === 0 ? "Older history page" : `History entry ${query.offset + index}` };
+      }) : [
         { oid: before, short: "1111111", author: "Test Author", date: "2026-12-01", subject: `Commit in ${repository} with a long title ${"review".repeat(24)}` },
         { oid: after, short: "2222222", author: "Second Author", date: "2026-11-30", subject: "Previous commit" },
         ...Array.from({ length: 38 }, (_, index) => ({ oid: index.toString(16).padStart(40, "0"), short: String(index), author: "Test Author", date: "2026-11-29", subject: `History entry ${index}` })),
       ],
-      references: [{ oid: after, name: "feature" }, { oid: after, name: "topic" }], nextOffset: query.offset ? null : 40, anchor: after,
+      references: [{ oid: after, name: "feature" }, { oid: topic, name: "topic" }],
+      nextOffset: query.offset < 120 ? query.offset + 40 : null,
+      anchor: query.reference ?? after, totalCommits: query.offset === 120 ? 121 : null,
     } };
     if (query.kind === "commit") return { kind: "commit", value: commitFiles };
     throw new Error(`Unexpected Git query: ${query.kind}`);
@@ -10633,7 +10646,6 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await openGitItem(rightFile);
   await expect(sideReview.getByRole("button", { name: "Changes", exact: true })).toHaveAttribute("aria-pressed", "true");
   await sideReview.getByRole("button", { name: "Open Git Review in Editor" }).click();
-  await sideReview.getByRole("button", { name: "Close Git Review" }).click();
   await expect.poll(() => request).toMatchObject({ location: { rootId: "root", node: "to/same.c" }, view: "diff" });
   await editor.evaluate(() => (window as any).__editorEmit("workbench:git-open"));
   const git = editor.getByRole("region", { name: "Git Review", exact: true });
@@ -10665,9 +10677,12 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await expect(git.getByRole("heading", { name: /^Staged/ })).toBeInViewport();
   await expect(git.getByText("Index ↔ Working tree", { exact: true })).toBeInViewport();
   const wrap = git.getByRole("button", { name: "Wrap Lines" });
+  await expect(wrap).toHaveAttribute("aria-pressed", "false");
   await wrap.click();
   await expect(wrap).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => patch.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await expect(sideReview.getByRole("button", { name: "Wrap Lines" })).toHaveAttribute("aria-pressed", "true");
+  await sideReview.getByRole("button", { name: "Close Git Review" }).click();
   await editor.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => {
       (window as any).__gitClipboard = text;
@@ -10759,14 +10774,53 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await dragText(commandText, "git");
   await previousCommit.click();
   await expect(commitCommand).toHaveAttribute("aria-expanded", "true");
+  await expect(wrap).toHaveAttribute("aria-pressed", "true");
+  await expect(patch).toHaveAttribute("data-wrap", "true");
   await expect(commandText).toBeVisible();
   await expect(commandText).toContainText(after);
   await commitCommand.click();
   const branch = git.getByRole("combobox", { name: "Git Branch" });
   await branch.selectOption("topic");
   await expect(branch).toHaveValue("topic");
-  await git.getByRole("button", { name: "Next Page" }).click();
+  const pages = git.getByRole("group", { name: "History Pages" });
+  const pageNumber = pages.getByRole("status");
+  const firstPage = pages.getByRole("button", { name: "First Page" });
+  const previousPage = pages.getByRole("button", { name: "Previous Page" });
+  const nextPage = pages.getByRole("button", { name: "Next Page" });
+  const lastPage = pages.getByRole("button", { name: "Last Page" });
+  const olderCommit = git.getByRole("button", { name: /^Older history page/ });
+  await expect(pageNumber).toHaveText("1/…");
+  await expect(firstPage).toBeDisabled();
+  await expect(previousPage).toBeDisabled();
+  await expect(lastPage).toBeDisabled();
+  await nextPage.click();
+  await expect(olderCommit).toBeVisible();
+  await expect(details).toHaveCount(0);
+  await expect(pageNumber).toHaveText("2/…");
+  releaseTopicCount();
+  await expect(pageNumber).toHaveText("2/4");
+  await olderCommit.click();
   await expect(details.getByRole("heading")).toHaveText("Older history page");
+  await expect(wrap).toHaveAttribute("aria-pressed", "true");
+  await nextPage.click();
+  await expect(pageNumber).toHaveText("3/4");
+  const diffSource = pages.getByRole("button", { name: "Go to the selected commit on page 2" });
+  await expect(diffSource).toHaveText("Diff 2");
+  await expect(details.getByRole("heading")).toHaveText("Older history page");
+  await lastPage.click();
+  await expect(pageNumber).toHaveText("4/4");
+  await expect(nextPage).toBeDisabled();
+  await expect(lastPage).toBeDisabled();
+  await firstPage.click();
+  await expect(pageNumber).toHaveText("1/4");
+  await diffSource.click();
+  await expect(pageNumber).toHaveText("2/4");
+  await expect(olderCommit).toHaveAttribute("aria-pressed", "true");
+  await expect(diffSource).toHaveCount(0);
+  await expect(details.getByRole("heading")).toHaveText("Older history page");
+  await previousPage.click();
+  await expect(pageNumber).toHaveText("1/4");
+  expect(topicCountReads).toBe(1);
   await git.getByRole("button", { name: "Refresh Git" }).click();
   await expect(details.getByRole("heading")).toHaveText(/^Commit in to/);
   await expect(branch).toHaveValue("topic");
@@ -10802,6 +10856,10 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await expect(git.getByRole("region", { name: "Untracked File Contents" })).toBeVisible();
   await git.getByRole("button", { name: "Close Git Review" }).click();
   await expect(editor.locator(".cm-content:visible")).toContainText("right");
+  await tabReview.click();
+  await expect(wrap).toHaveAttribute("aria-pressed", "true");
+  await expect(patch).toHaveAttribute("data-wrap", "true");
+  await git.getByRole("button", { name: "Close Git Review" }).click();
   await alphaTab.click();
   await expect(editor.locator(".cm-content:visible")).toContainText("int unsaved;");
   expect(await editor.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
@@ -11002,6 +11060,15 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await expect(alert).toHaveCount(0);
   await page.reload();
   await expect(right.getByRole("button", { name: "Git Review", exact: true })).toBeVisible();
+  await openGitItem(rightFile);
+  const browserWrap = sideReview.getByRole("button", { name: "Wrap Lines" });
+  await expect(browserWrap).toHaveAttribute("aria-pressed", "true");
+  await browserWrap.click();
+  await expect(browserWrap).toHaveAttribute("aria-pressed", "false");
+  await browserGit.click();
+  await openGitItem(rightFile);
+  await expect(browserWrap).toHaveAttribute("aria-pressed", "false");
+  await browserGit.click();
   await (await settings()).getByRole("checkbox", { name: "Enable Git Review" }).uncheck();
   await expect(page.getByRole("button", { name: "Git Review", exact: true })).toHaveCount(0);
   await expect(editor.getByRole("button", { name: "Git Review", exact: true })).toHaveCount(0);

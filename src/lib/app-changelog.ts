@@ -4,6 +4,8 @@ export const APP_CHANGELOG = [
     date: "2026-12-02",
     title: "File Workbench Git Review",
     changes: [
+      "提交历史显示当前页和总页数，可跳至首页或末页。翻页保留已选差异，点击 Diff 页码可跳回提交所在页。",
+      "Git Review 的 Wrap Lines 在浏览窗口和 Editor 间共用，切换提交或重新打开时保留。",
       "文件和目录右键统一为 Git Review，底栏 Git 状态可开关对侧审阅。从差异正文开始拖选时，选区保留在正文内。",
       "Editor 仅在点击文件名时打开文档属性。File Workbench 的排序表头沿用激活目录标签的底色，Git 差异的横向和纵向滚动条等厚。",
       "点击 File Workbench 底栏的 Git 状态可在对侧审阅当前目录，并从工具栏将当前视图打开到 Editor。",

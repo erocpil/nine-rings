@@ -4,7 +4,7 @@ import { gitBranch, gitStatusDetails, type GitLocation } from "../../../features
 import { useGitQuery } from "../../../features/git-review/useGitQuery";
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
 import { gitOpenRequest, gitReviewPort, listenGitOpen, type GitOpenRequest } from "./port";
-import { useGitReviewEnabled } from "./settings";
+import { useGitReviewEnabled, useGitReviewWrapping } from "./settings";
 
 const GitReviewPanel = lazy(() => import("../../../features/git-review/GitReviewPanel").then(module => ({ default: module.GitReviewPanel })));
 const directoryReviewKey = ({ rootId, node }: GitLocation) => `git-directory:${JSON.stringify([rootId, node])}`;
@@ -20,6 +20,7 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
   returnToBrowser: () => Promise<void>;
 }) {
   const enabled = useGitReviewEnabled(settings);
+  const wrapping = useGitReviewWrapping(settings);
   const [{ requests, selectedDirectory }, setReviews] = useState<{ requests: Map<string, GitOpenRequest>; selectedDirectory?: string }>(() => ({ requests: new Map() }));
   const setRequests = useCallback((update: (current: Map<string, GitOpenRequest>) => Map<string, GitOpenRequest>) => {
     setReviews(current => {
@@ -183,7 +184,7 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
     panel: enabled && [...requests].map(([key, review]) => <div key={key} hidden={!reviewing || key !== owner} className="git-review-editor-slot" lang="en">
       <Suspense fallback={<p role="status">Opening Git Review…</p>}>
         <GitReviewPanel key={`${review.sequence}:${review.location.rootId}:${review.location.node}`} port={gitReviewPort} location={review.location} initialView={review.view}
-          visible={reviewing && key === owner} hasUnsavedFile={key === owner && !review.directory && hasUnsavedFile}
+          {...wrapping} visible={reviewing && key === owner} hasUnsavedFile={key === owner && !review.directory && hasUnsavedFile}
           openFile={async location => { const destination = await openFile(location); close(key, review, destination); }}
           returnToBrowser={async () => { await returnToBrowser(); close(key, review); }} onClose={() => {
             close(key, review);

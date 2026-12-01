@@ -290,11 +290,24 @@
 
 .git-review-history-pages {
   flex: none;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  gap: 3px;
   padding: 4px 8px;
   border-top: 1px solid var(--git-divider);
   color: var(--text-secondary);
 }
+.git-review-history-pages > .btn-icon { width: 24px; height: 24px; padding: 3px; }
+.git-review-page-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.git-review-page-summary .git-review-diff-page { padding: 1px 3px; color: var(--accent); }
 
 .git-review-detail {
   display: flex;
