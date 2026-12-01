@@ -224,6 +224,17 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     // The virtual window must use the actual position, not that stale request.
     setScroll(element?.scrollTop ?? top); restoring.current = false;
   }, [nodes]);
+  const wasVisible = useRef(visible);
+  useLayoutEffect(() => {
+    const resumed = visible && !wasVisible.current;
+    wasVisible.current = visible;
+    const list = scrollRef.current;
+    if (!resumed || !list?.clientHeight || loadedKey.current !== key) return;
+    // Some engines reset a scroller when its containing browser is hidden.
+    list.scrollTop = location?.scrollTop ?? 0;
+    list.scrollLeft = scrollLeft;
+    setScroll(list.scrollTop);
+  }, [visible, key, location?.scrollTop, scrollLeft]);
   useEffect(() => {
     if (!typeahead.query) return;
     const timer = window.setTimeout(() => setTypeahead({ query: "", at: 0 }), 950);
