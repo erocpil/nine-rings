@@ -13,7 +13,8 @@ use std::{
 };
 
 const STATUS_LIMIT: usize = 2 * 1024 * 1024;
-const PATCH_LIMIT: usize = 256 * 1024;
+const PATCH_PREVIEW_LIMIT: usize = 256 * 1024;
+const PATCH_EXPANDED_LIMIT: usize = 1024 * 1024;
 const HISTORY_PAGE: usize = 40;
 const HISTORY_MAX_OFFSET: usize = 100_000;
 
@@ -48,9 +49,11 @@ pub enum Query {
         path: String,
         old_path: Option<String>,
         oid: Option<String>,
+        #[serde(default)]
+        expanded: bool,
     },
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DiffKind {
     Staged,
@@ -122,6 +125,8 @@ struct Commit {
     author: String,
     date: String,
     subject: String,
+    #[serde(rename = "filePath", skip_serializing_if = "Option::is_none")]
+    file_path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -135,6 +140,10 @@ struct Reference {
 pub struct Diff {
     patch: String,
     text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit_bytes: Option<usize>,
 }
 
 type CachedStatus = Arc<Mutex<Option<(Instant, Status)>>>;
@@ -165,7 +174,7 @@ impl Reader {
             } => {
                 let anchor = match reference {
                     Some(anchor) => Some(anchor),
-                    None => self.status(repo, &git, false, false)?.head,
+                    None => current_head(repo, &git)?,
                 };
                 let path = history_path(repo, scope, scope_only)?;
                 history(repo, &git, anchor, offset, path.as_ref()).map(ResultData::History)
@@ -180,6 +189,7 @@ impl Reader {
                 path,
                 old_path,
                 oid,
+                expanded,
             } => diff(
                 repo,
                 &git,
@@ -187,6 +197,11 @@ impl Reader {
                 &path,
                 old_path.as_deref(),
                 oid.as_deref(),
+                if expanded {
+                    PATCH_EXPANDED_LIMIT
+                } else {
+                    PATCH_PREVIEW_LIMIT
+                },
             )
             .map(ResultData::Diff),
             Query::Status { .. } => unreachable!(),
@@ -345,6 +360,21 @@ struct HistoryPath {
     follow: bool,
 }
 
+fn current_head(repo: &Repository, git: &Path) -> Result<Option<String>, String> {
+    let bytes = repo.run(
+        git,
+        &args(["rev-parse", "--revs-only", "HEAD^{commit}"]),
+        128,
+    )?;
+    let head = std::str::from_utf8(&bytes)
+        .map_err(|_| "Could not read the Git HEAD.")?
+        .trim();
+    if head.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(oid(head)?.to_owned()))
+}
+
 fn history_path(
     repo: &Repository,
     scope: &Path,
@@ -390,6 +420,56 @@ fn history_count(
     Ok((count < limit).then_some(count))
 }
 
+fn history_commit(row: &[&[u8]; 5], file_path: Option<&[u8]>) -> Result<Commit, String> {
+    let field = |index: usize| String::from_utf8_lossy(row[index]).into_owned();
+    let id = field(0);
+    oid(&id)?;
+    Ok(Commit {
+        oid: id,
+        short: field(1),
+        author: field(2),
+        date: field(3),
+        subject: field(4),
+        file_path: file_path
+            .and_then(|path| std::str::from_utf8(path).ok())
+            .map(str::to_owned),
+    })
+}
+
+fn followed_commits(
+    bytes: &[u8],
+    offset: usize,
+    commits: &mut Vec<Commit>,
+) -> Result<usize, String> {
+    let invalid = "Could not read the renamed file's Git history.";
+    let mut fields = nul_fields(bytes).peekable();
+    let mut count = 0;
+    while let Some(marker) = fields.next() {
+        if !marker.is_empty() {
+            return Err(invalid.into());
+        }
+        let mut row = [&[][..]; 5];
+        for field in &mut row {
+            *field = fields.next().ok_or(invalid)?;
+        }
+        let mut file_path = None;
+        while fields.peek().is_some_and(|field| !field.is_empty()) {
+            let action = fields.next().ok_or(invalid)?;
+            let action = action.strip_prefix(b"\n").unwrap_or(action);
+            let mut path = fields.next().ok_or(invalid)?;
+            if matches!(action.first(), Some(b'R' | b'C')) {
+                path = fields.next().ok_or(invalid)?;
+            }
+            file_path.get_or_insert(path);
+        }
+        if count >= offset && commits.len() < HISTORY_PAGE {
+            commits.push(history_commit(&row, file_path)?);
+        }
+        count += 1;
+    }
+    Ok(count.saturating_sub(offset))
+}
+
 fn history(
     repo: &Repository,
     git: &Path,
@@ -432,40 +512,46 @@ fn history(
         anchor,
     };
     if let Some(anchor) = &history.anchor {
-        let mut argv = args([
-            "log",
-            "-z",
-            "--no-notes",
-            "--no-show-signature",
-            "--format=%H%x00%h%x00%an%x00%aI%x00%s",
-        ]);
-        argv.push(format!("--max-count={}", HISTORY_PAGE + 1).into());
-        argv.push(format!("--skip={offset}").into());
+        let follows_rename = path.is_some_and(|path| path.follow);
+        let mut argv = args(["log", "-z", "--no-notes", "--no-show-signature"]);
+        // --skip prevents Git from discovering some renames in earlier pages.
+        // Walk the prefix for a file history, keeping only the requested page.
+        let cap = if follows_rename {
+            argv.extend(args([
+                "--root",
+                "--name-status",
+                "--format=%x00%H%x00%h%x00%an%x00%aI%x00%s",
+            ]));
+            argv.push(format!("--max-count={}", offset + HISTORY_PAGE + 1).into());
+            8 * 1024 * 1024
+        } else {
+            argv.push("--format=%H%x00%h%x00%an%x00%aI%x00%s".into());
+            argv.push(format!("--max-count={}", HISTORY_PAGE + 1).into());
+            argv.push(format!("--skip={offset}").into());
+            512 * 1024
+        };
         history_scope(&mut argv, anchor, path)?;
-        let bytes = repo.run(git, &argv, 512 * 1024)?;
-        if !bytes.is_empty() {
+        let bytes = repo.run(git, &argv, cap)?;
+        let rows = if bytes.is_empty() {
+            0
+        } else if follows_rename {
+            followed_commits(&bytes, offset, &mut history.commits)?
+        } else {
             let fields: Vec<_> = nul_fields(&bytes).collect();
             let (rows, remainder) = fields.as_chunks::<5>();
             if !remainder.is_empty() {
                 return Err("Could not read the Git commit history.".into());
             }
             for row in rows.iter().take(HISTORY_PAGE) {
-                let field = |index: usize| String::from_utf8_lossy(row[index]).into_owned();
-                let id = field(0);
-                oid(&id)?;
-                history.commits.push(Commit {
-                    oid: id,
-                    short: field(1),
-                    author: field(2),
-                    date: field(3),
-                    subject: field(4),
-                });
+                history.commits.push(history_commit(row, None)?);
             }
-            let next = offset + HISTORY_PAGE;
-            history.next_offset =
-                (rows.len() > HISTORY_PAGE && next <= HISTORY_MAX_OFFSET).then_some(next);
-            history.total_commits = (rows.len() <= HISTORY_PAGE).then_some(offset + rows.len());
-        }
+            rows.len()
+        };
+        let next = offset + HISTORY_PAGE;
+        history.next_offset = (rows > HISTORY_PAGE && next <= HISTORY_MAX_OFFSET).then_some(next);
+        // An arbitrary offset can be past the end; use the separate anchored count.
+        history.total_commits =
+            (rows <= HISTORY_PAGE && (rows > 0 || offset == 0)).then_some(offset + rows);
     }
     Ok(history)
 }
@@ -524,6 +610,7 @@ fn diff(
     path: &str,
     old: Option<&str>,
     commit: Option<&str>,
+    limit: usize,
 ) -> Result<Diff, String> {
     let work_path = repo.validate_path(path)?;
     if let Some(old) = old {
@@ -531,14 +618,22 @@ fn diff(
     }
     let mut argv = match mode {
         DiffKind::Untracked => {
-            let bytes = repository::read_file(&work_path, PATCH_LIMIT as u64)?;
-            let text = String::from_utf8(bytes)
-                .ok()
-                .filter(|text| !text.contains('\0'));
-            return Ok(Diff {
-                patch: String::new(),
-                text,
-            });
+            return match repository::read_file_limited(&work_path, limit as u64)? {
+                Some(bytes) => Ok(Diff {
+                    patch: String::new(),
+                    text: String::from_utf8(bytes)
+                        .ok()
+                        .filter(|text| !text.contains('\0')),
+                    summary: None,
+                    limit_bytes: None,
+                }),
+                None => Ok(Diff {
+                    patch: String::new(),
+                    text: None,
+                    summary: Some("New untracked file.".into()),
+                    limit_bytes: Some(limit),
+                }),
+            };
         }
         DiffKind::Commit => args([
             "show",
@@ -552,20 +647,42 @@ fn diff(
         DiffKind::Staged => args(["diff", "--cached"]),
         DiffKind::Working => args(["diff"]),
     };
-    argv.extend(args([
+    let options = args([
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
         "--ignore-submodules=all",
         "-M",
-        "--",
-        path,
-    ]));
+    ]);
+    argv.extend(options);
+    let paths_at = argv.len();
+    argv.extend(args(["--", path]));
     if let Some(old) = old {
         argv.push(old.into());
     }
-    let patch = String::from_utf8_lossy(&repo.run(git, &argv, PATCH_LIMIT)?).into_owned();
-    Ok(Diff { patch, text: None })
+    let Some(patch) = repo.run_limited(git, &argv, limit)? else {
+        argv.splice(paths_at..paths_at, args(["--shortstat", "--summary"]));
+        let summary = repo.run_limited(git, &argv, 16 * 1024)?;
+        return Ok(Diff {
+            patch: String::new(),
+            text: None,
+            summary: Some(
+                summary
+                    .as_deref()
+                    .map(String::from_utf8_lossy)
+                    .map(|summary| summary.trim().to_owned())
+                    .filter(|summary| !summary.is_empty())
+                    .unwrap_or_else(|| "The selected file has a large Git change.".into()),
+            ),
+            limit_bytes: Some(limit),
+        });
+    };
+    Ok(Diff {
+        patch: String::from_utf8_lossy(&patch).into_owned(),
+        text: None,
+        summary: None,
+        limit_bytes: None,
+    })
 }
 
 #[cfg(test)]
@@ -652,7 +769,16 @@ mod tests {
             .iter()
             .any(|change| change.path == "未跟踪 [x].txt" && change.working == '?'));
         for (kind, expected) in [(DiffKind::Staged, "+index"), (DiffKind::Working, "+disk")] {
-            let diff = diff(&repo, &fixture.git, kind, "tracked.txt", None, None).unwrap();
+            let diff = diff(
+                &repo,
+                &fixture.git,
+                kind,
+                "tracked.txt",
+                None,
+                None,
+                PATCH_PREVIEW_LIMIT,
+            )
+            .unwrap();
             assert!(diff.patch.contains(expected));
         }
         assert_eq!(fs::read(fixture.root.join(".git/index")).unwrap(), before);
@@ -666,7 +792,8 @@ mod tests {
             DiffKind::Working,
             "../outside",
             None,
-            None
+            None,
+            PATCH_PREVIEW_LIMIT
         )
         .is_err());
     }
@@ -701,6 +828,8 @@ mod tests {
             ["rename", "base"]
         );
         assert_eq!(history.total_commits, Some(2));
+        assert_eq!(history.commits[0].file_path.as_deref(), Some("新.md"));
+        assert_eq!(history.commits[1].file_path.as_deref(), Some("old.md"));
         fixture.run(&["commit", "--allow-empty", "-qm", "unrelated"]);
         let new_head = String::from_utf8(fixture.run(&["rev-parse", "HEAD"]))
             .unwrap()
@@ -727,9 +856,34 @@ mod tests {
             "新.md",
             Some("old.md"),
             Some(&head),
+            PATCH_PREVIEW_LIMIT,
         )
         .unwrap();
         assert!(patch.patch.contains("rename from old.md"));
+    }
+
+    #[test]
+    fn scoped_pagination_keeps_changes_before_a_rename() {
+        let fixture = Fixture::new();
+        for index in 0..HISTORY_PAGE + 2 {
+            fixture.change("old.md", &format!("version {index}\n"));
+            fixture.run(&["commit", "-qm", &format!("edit {index}")]);
+        }
+        fixture.run(&["mv", "--", "old.md", "新.md"]);
+        fixture.run(&["commit", "-qm", "rename"]);
+        fixture.change("新.md", "after the rename\n");
+        fixture.run(&["commit", "-qm", "new name edit"]);
+        let repo = fixture.repo();
+        let scope = history_path(&repo, &fixture.root.join("新.md"), true).unwrap();
+        let anchor = current_head(&repo, &fixture.git).unwrap();
+        let first = history(&repo, &fixture.git, anchor.clone(), 0, scope.as_ref()).unwrap();
+        assert_eq!(first.next_offset, Some(HISTORY_PAGE));
+        let second = history(&repo, &fixture.git, anchor, HISTORY_PAGE, scope.as_ref()).unwrap();
+        assert_eq!(second.total_commits, Some(HISTORY_PAGE + 4));
+        assert_eq!(second.commits[0].subject, "edit 3");
+        for commit in second.commits {
+            assert_eq!(commit.file_path.as_deref(), Some("old.md"));
+        }
     }
 
     #[test]
@@ -804,6 +958,122 @@ mod tests {
             ),
             Ok(ResultData::HistoryCount(Some(2)))
         ));
+    }
+
+    #[test]
+    fn oversized_git_diffs_keep_a_bounded_summary_and_can_be_expanded() {
+        let fixture = Fixture::new();
+        fixture.write("large.txt", &"old line\n".repeat(30_000));
+        fixture.run(&["add", "."]);
+        fixture.run(&["commit", "-qm", "base"]);
+        fixture.write("large.txt", &"new line\n".repeat(30_000));
+        fixture.write("untracked.txt", &"new line\n".repeat(30_000));
+        let repo = fixture.repo();
+        for mode in [DiffKind::Working, DiffKind::Staged, DiffKind::Commit] {
+            if matches!(mode, DiffKind::Staged) {
+                fixture.run(&["add", "large.txt"]);
+            }
+            let commit = if matches!(mode, DiffKind::Commit) {
+                fixture.run(&["commit", "-qm", "large change"]);
+                Some(
+                    String::from_utf8(fixture.run(&["rev-parse", "HEAD"]))
+                        .unwrap()
+                        .trim()
+                        .to_owned(),
+                )
+            } else {
+                None
+            };
+            let result = diff(
+                &repo,
+                &fixture.git,
+                mode.clone(),
+                "large.txt",
+                None,
+                commit.as_deref(),
+                PATCH_PREVIEW_LIMIT,
+            )
+            .unwrap();
+            let summary = result.summary.unwrap();
+            assert_eq!(result.limit_bytes, Some(PATCH_PREVIEW_LIMIT));
+            assert!(result.patch.is_empty() && result.text.is_none());
+            assert!(
+                summary.contains("30000 insertions") && summary.contains("30000 deletions"),
+                "{summary}"
+            );
+            let expanded = diff(
+                &repo,
+                &fixture.git,
+                mode,
+                "large.txt",
+                None,
+                commit.as_deref(),
+                PATCH_EXPANDED_LIMIT,
+            )
+            .unwrap();
+            assert!(expanded.summary.is_none() && expanded.limit_bytes.is_none());
+            assert_eq!(
+                expanded
+                    .patch
+                    .lines()
+                    .filter(|line| *line == "+new line")
+                    .count(),
+                30_000
+            );
+        }
+        let untracked = diff(
+            &repo,
+            &fixture.git,
+            DiffKind::Untracked,
+            "untracked.txt",
+            None,
+            None,
+            PATCH_PREVIEW_LIMIT,
+        )
+        .unwrap();
+        assert!(untracked.summary.is_some() && untracked.text.is_none());
+    }
+
+    #[test]
+    fn expanded_query_still_has_a_hard_limit() {
+        let fixture = Fixture::new();
+        fixture.change("long-line.txt", &format!("{}\n", "a".repeat(600_000)));
+        fixture.run(&["commit", "-qm", "base"]);
+        fixture.write("long-line.txt", &format!("{}\n", "b".repeat(600_000)));
+        fixture.write("new.txt", &"x".repeat(PATCH_EXPANDED_LIMIT));
+        let repo = fixture.repo();
+        let reader = Reader::default();
+        let query = |kind_of_diff, path: &str, expanded| {
+            let ResultData::Diff(result) = reader
+                .read(
+                    &repo,
+                    &fixture.root,
+                    Query::Diff {
+                        kind_of_diff,
+                        path: path.to_owned(),
+                        old_path: None,
+                        oid: None,
+                        expanded,
+                    },
+                )
+                .unwrap()
+            else {
+                panic!("expected a diff");
+            };
+            result
+        };
+        let preview = query(DiffKind::Untracked, "new.txt", false);
+        assert_eq!(preview.limit_bytes, Some(PATCH_PREVIEW_LIMIT));
+        let full = query(DiffKind::Untracked, "new.txt", true);
+        assert_eq!(full.text.unwrap().len(), PATCH_EXPANDED_LIMIT);
+        fixture.write("new.txt", &"x".repeat(PATCH_EXPANDED_LIMIT + 1));
+        let over = query(DiffKind::Untracked, "new.txt", true);
+        assert!(over.text.is_none() && over.patch.is_empty());
+        assert_eq!(over.limit_bytes, Some(PATCH_EXPANDED_LIMIT));
+        let over = query(DiffKind::Working, "long-line.txt", true);
+        assert!(over.patch.is_empty() && over.text.is_none());
+        assert_eq!(over.limit_bytes, Some(PATCH_EXPANDED_LIMIT));
+        assert!(over.summary.unwrap().contains("1 insertion"));
     }
 
     #[test]

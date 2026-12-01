@@ -31,8 +31,7 @@ struct Notice {
 struct Subscription {
     window: WebviewWindow,
     root: Option<String>,
-    subject: PathBuf,
-    file: bool,
+    subject: Option<(PathBuf, bool)>,
     directories: Vec<PathBuf>,
     pending: Option<Change>,
 }
@@ -132,7 +131,15 @@ fn collect_events(
         if route.pending == Some(Change::Rebind) {
             continue;
         }
-        if let Some(change) = classify(&route.subject, route.file, &route.directories, &event) {
+        let change = match &route.subject {
+            Some((subject, file)) => classify(subject, *file, &route.directories, &event),
+            None => route
+                .directories
+                .iter()
+                .filter_map(|dir| classify(dir, false, &route.directories, &event))
+                .max_by_key(|change| *change == Change::Rebind),
+        };
+        if let Some(change) = change {
             route.pending = Some(change);
             changed = true;
         }
@@ -311,15 +318,44 @@ impl FileWatches {
         subject: PathBuf,
         file: bool,
     ) -> Result<(), String> {
-        if uuid::Uuid::parse_str(&id).is_err() {
-            return Err("无效的文件监听标识".into());
-        }
         let directory = if file {
             subject.parent().ok_or("文件没有可监听目录")?.to_owned()
         } else {
             subject.clone()
         };
+        let (root_id, boundary) = root.map_or((None, None), |(id, path)| (Some(id), Some(path)));
+        self.add(
+            window,
+            id,
+            root_id,
+            Some((subject, file)),
+            vec![directory],
+            boundary,
+        )
+    }
 
+    pub(crate) fn subscribe_directories(
+        &self,
+        window: WebviewWindow,
+        id: String,
+        root: String,
+        directories: Vec<PathBuf>,
+    ) -> Result<(), String> {
+        self.add(window, id, Some(root), None, directories, None)
+    }
+
+    fn add(
+        &self,
+        window: WebviewWindow,
+        id: String,
+        root: Option<String>,
+        subject: Option<(PathBuf, bool)>,
+        paths: Vec<PathBuf>,
+        parent_boundary: Option<&Path>,
+    ) -> Result<(), String> {
+        if uuid::Uuid::parse_str(&id).is_err() {
+            return Err("无效的文件监听标识".into());
+        }
         let mut backend = self.backend.lock().map_err(|_| "文件监听不可用")?;
         {
             let routes = self.routes.lock().map_err(|_| "文件监听不可用")?;
@@ -331,13 +367,20 @@ impl FileWatches {
             *backend = Some(Backend::new(&self.routes, &self.backend)?);
         }
         let backend = backend.as_mut().expect("watcher initialized");
-        backend.retain(&directory)?;
-        let mut directories = vec![directory.clone()];
+        let mut directories = Vec::with_capacity(paths.len());
+        for path in paths {
+            if let Err(error) = backend.retain(&path) {
+                backend.release_paths(directories);
+                return Err(error);
+            }
+            directories.push(path);
+        }
         // Detect rename/removal of a displayed directory even on backends that
         // only report changes inside the watched path. Never watch above a grant.
-        if let Some((_, root_path)) = &root {
-            if let Some(parent) = directory
-                .parent()
+        if let Some(root_path) = parent_boundary {
+            if let Some(parent) = directories
+                .first()
+                .and_then(|dir| dir.parent())
                 .filter(|path| path.starts_with(root_path))
             {
                 if backend.retain(parent).is_ok() {
@@ -350,9 +393,8 @@ impl FileWatches {
             id,
             Subscription {
                 window,
-                root: root.map(|(id, _)| id),
+                root,
                 subject,
-                file,
                 directories,
                 pending: None,
             },

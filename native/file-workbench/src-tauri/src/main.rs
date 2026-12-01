@@ -361,6 +361,7 @@ fn main() {
             editor_window::workbench_show_editor,
             git_review::workbench_git_repository,
             git_review::workbench_git_read,
+            git_review::workbench_git_watch,
             git_review::workbench_git_open,
             git_review::workbench_git_request,
             workbench_show_manual,

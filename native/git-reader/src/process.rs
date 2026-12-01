@@ -42,6 +42,17 @@ pub fn executable(worktree: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn command(git: &Path, cwd: &Path, args: &[OsString], limit: usize) -> Result<Vec<u8>, String> {
+    command_limited(git, cwd, args, limit)?.ok_or_else(|| {
+        "Git output exceeds the review limit. Try a smaller scope or use an external Git client.".into()
+    })
+}
+
+pub fn command_limited(
+    git: &Path,
+    cwd: &Path,
+    args: &[OsString],
+    limit: usize,
+) -> Result<Option<Vec<u8>>, String> {
     let mut command = Command::new(git);
     command.current_dir(cwd).env_clear();
     for key in ["SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR"] {
@@ -98,13 +109,13 @@ pub fn command(git: &Path, cwd: &Path, args: &[OsString], limit: usize) -> Resul
         .map_err(|_| "Could not read Git diagnostics")??;
     let status = status?;
     if output.len() > limit {
-        return Err("Git output exceeds the review limit. Try a smaller scope or use an external Git client.".into());
+        return Ok(None);
     }
     if !status.success() {
         let reason = String::from_utf8_lossy(&errors);
         return Err(format!("Git query failed ({})\n{}", status, reason.trim()));
     }
-    Ok(output)
+    Ok(Some(output))
 }
 
 fn capture(pipe: impl Read, limit: usize) -> Result<Vec<u8>, String> {

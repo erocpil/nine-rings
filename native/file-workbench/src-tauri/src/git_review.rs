@@ -2,6 +2,8 @@
 use nine_rings_file_host::local_files::LocalFiles;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
+    fs,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -33,6 +35,43 @@ pub enum ReviewView {
     History,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewFile {
+    path: String,
+    old_path: Option<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct ReviewReference {
+    name: String,
+    oid: String,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ReviewSelection {
+    Changes {
+        scope_only: bool,
+        mode: workbench_git_reader::DiffKind,
+        file: ReviewFile,
+    },
+    History {
+        scope_only: bool,
+        anchor: String,
+        offset: usize,
+        oid: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reference: Option<ReviewReference>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        file: Option<ReviewFile>,
+    },
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenRequest {
@@ -42,6 +81,8 @@ pub struct OpenRequest {
     directory: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     directory_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selection: Option<ReviewSelection>,
 }
 
 #[derive(Serialize)]
@@ -72,6 +113,72 @@ fn resolve(file_host: &LocalFiles, location: &Location) -> Result<Option<Resolve
         })?;
     let repo = Repository::discover(&grant, &path)?;
     Ok(repo.map(|repo| (grant, path, repo)))
+}
+
+fn watch_directories(scope: &Path, repo: &Repository) -> Vec<PathBuf> {
+    let mut directories = BTreeSet::from([
+        repo.worktree.clone(),
+        repo.metadata.clone(),
+        repo.common.clone(),
+    ]);
+    if let Some(directory) = if scope.is_dir() {
+        Some(scope)
+    } else {
+        scope.parent()
+    } {
+        directories.insert(directory.to_owned());
+    }
+    // Watch metadata entries and loose refs without walking the object store
+    // or allocating a kernel watch for every directory in the checkout.
+    let mut pending = vec![repo.common.join("refs"), repo.metadata.join("refs")];
+    while let Some(directory) = pending.pop() {
+        if directories.len() >= 48 {
+            break;
+        }
+        if fs::canonicalize(&directory).ok().as_deref() != Some(directory.as_path())
+            || !directory.is_dir()
+            || !directories.insert(directory.clone())
+        {
+            continue;
+        }
+        if let Ok(entries) = fs::read_dir(directory) {
+            // Bound discovery even for namespaces containing many loose refs.
+            pending.extend(entries.take(48).flatten().filter_map(|entry| {
+                entry
+                    .file_type()
+                    .ok()
+                    .filter(|kind| kind.is_dir())
+                    .map(|_| entry.path())
+            }));
+        }
+    }
+    directories.into_iter().collect()
+}
+
+#[tauri::command]
+pub async fn workbench_git_watch(
+    window: WebviewWindow,
+    location: Location,
+    watch_id: String,
+) -> Result<bool, String> {
+    caller(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        caller(&window)?;
+        let files = window.state::<LocalFiles>();
+        let Some((grant, scope, repo)) = resolve(&files, &location)? else {
+            return Ok(false);
+        };
+        files.watch_granted_directories(
+            window.clone(),
+            watch_id,
+            location.root_id,
+            &grant,
+            watch_directories(&scope, &repo),
+        )?;
+        Ok(true)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn repository_view(grant: &Path, path: &Path, repo: &Repository) -> Result<RepositoryView, String> {
@@ -140,6 +247,7 @@ pub async fn workbench_git_open(
     window: WebviewWindow,
     location: Location,
     view: ReviewView,
+    selection: Option<ReviewSelection>,
 ) -> Result<(), String> {
     super::main_window(&window)
         .map_err(|_| "Open Git Review from the File Workbench browser window.")?;
@@ -168,6 +276,7 @@ pub async fn workbench_git_open(
                 view,
                 directory,
                 directory_path: directory.then(|| path.to_string_lossy().into_owned()),
+                selection,
             },
         ));
         drop(slot);

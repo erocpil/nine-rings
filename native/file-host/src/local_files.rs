@@ -592,6 +592,45 @@ impl LocalFiles {
         self.watches.release_window(window);
     }
 
+    /// Register bounded, already selected directories using the existing grant and window lifecycle.
+    pub fn watch_granted_directories(
+        &self,
+        window: tauri::WebviewWindow,
+        watch_id: String,
+        root_id: String,
+        grant: &Path,
+        directories: Vec<PathBuf>,
+    ) -> Result<(), String> {
+        file_caller(&window)?;
+        if directories.is_empty() || directories.len() > 48 {
+            return Err("Invalid directory watch scope.".into());
+        }
+        for path in &directories {
+            if !path.starts_with(grant)
+                || !path.is_dir()
+                || fs::canonicalize(path).ok().as_deref() != Some(path)
+                || !crate::file_watch::native_watch_reliable(path)
+            {
+                return Err("This directory uses periodic checks.".into());
+            }
+        }
+        let roots = self.roots.lock().map_err(|_| "目录状态不可用")?;
+        if roots.get(&root_id).map(PathBuf::as_path) != Some(grant) {
+            return Err("目录授权已撤销".into());
+        }
+        self.watches.subscribe_directories(
+            window.clone(),
+            watch_id.clone(),
+            root_id,
+            directories,
+        )?;
+        if window.get_webview_window(window.label()).is_none() || file_caller(&window).is_err() {
+            self.watches.unsubscribe(window.label(), &watch_id);
+            return Err("文件窗口已关闭".into());
+        }
+        Ok(())
+    }
+
     /// Used by the editor only after resolving an exact file from its saved session.
     pub fn watch_open_file(
         &self,

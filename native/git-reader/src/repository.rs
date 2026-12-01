@@ -24,9 +24,17 @@ fn is_link(meta: &fs::Metadata) -> bool {
 }
 
 pub fn read_file(path: &Path, cap: u64) -> Result<Vec<u8>, String> {
+    read_file_limited(path, cap)?
+        .ok_or_else(|| "The file exceeds the Git Review size limit.".into())
+}
+
+pub fn read_file_limited(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, String> {
     let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
     if !metadata.is_file() || is_link(&metadata) {
         return Err("Git Review can read regular files only.".into());
+    }
+    if metadata.len() > cap {
+        return Ok(None);
     }
     let mut result = Vec::new();
     fs::File::open(path)
@@ -34,10 +42,7 @@ pub fn read_file(path: &Path, cap: u64) -> Result<Vec<u8>, String> {
         .take(cap + 1)
         .read_to_end(&mut result)
         .map_err(|error| error.to_string())?;
-    if result.len() as u64 > cap {
-        return Err("The file exceeds the Git Review size limit.".into());
-    }
-    Ok(result)
+    Ok((result.len() as u64 <= cap).then_some(result))
 }
 
 fn path_pointer(file: &Path, prefix: &str, grant: &Path) -> Result<PathBuf, String> {
@@ -276,7 +281,7 @@ impl Repository {
         Ok(())
     }
 
-    pub fn run(&self, git: &Path, args: &[OsString], cap: usize) -> Result<Vec<u8>, String> {
+    fn command_args(&self, args: &[OsString]) -> Vec<OsString> {
         let mut prefix: Vec<OsString> = [
             "--no-optional-locks",
             "--literal-pathspecs",
@@ -298,7 +303,20 @@ impl Repository {
         prefix.push(process::option("--git-dir=", &git_path(&self.metadata)));
         prefix.push(process::option("--work-tree=", &git_path(&self.worktree)));
         prefix.extend_from_slice(args);
-        process::command(git, &self.worktree, &prefix, cap)
+        prefix
+    }
+
+    pub fn run(&self, git: &Path, args: &[OsString], cap: usize) -> Result<Vec<u8>, String> {
+        process::command(git, &self.worktree, &self.command_args(args), cap)
+    }
+
+    pub fn run_limited(
+        &self,
+        git: &Path,
+        args: &[OsString],
+        cap: usize,
+    ) -> Result<Option<Vec<u8>>, String> {
+        process::command_limited(git, &self.worktree, &self.command_args(args), cap)
     }
 }
 
