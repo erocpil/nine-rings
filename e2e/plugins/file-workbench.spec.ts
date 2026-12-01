@@ -2,6 +2,7 @@ import { captureBlockClipboard, expectCopiedStructure, expectListBlockCopy, stru
 import { expectHeadingOutlineContrast, headingOutlineMarkdown } from "../helpers/outline-colors";
 import { clickOutlineRowWithoutCentering, dragDockPanel, dragDockPanelToSide, expectNarrowDocumentDock } from "../helpers/document-dock";
 import { documentRailScrollbar, expectCodeCopyBeforeLineNumbers, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
+import { readFileRecoveryDrafts } from "../helpers/local-files";
 import { expectFoldContextSubmenu } from "../helpers/context-submenu";
 import { settingsBackdropFilter } from "../helpers/settings";
 import { replaceSource, sourceInfo, selectDocumentLanguage, selectSource } from "../helpers/source-editor";
@@ -8202,8 +8203,12 @@ test("编辑器未保存标记、保存反馈和关闭当前文件不挤压正�
   const content = page.locator(".cm-content:visible");
   await page.getByRole("button", { name: "允许编辑", exact: true }).click();
   const before = (await content.boundingBox())!;
+  const original: string = await page.evaluate(() => (window as any).__editorFixture.sources["alpha.c"]);
+  const storedDrafts = () => readFileRecoveryDrafts(page, "file-workbench-local-recovery");
   await content.click(); await page.keyboard.press("Meta+End"); await page.keyboard.type(" // edited");
   await expect(page.getByLabel("未保存修改", { exact: true })).toBeVisible();
+  const edited = (await sourceInfo(content)).value;
+  await expect.poll(storedDrafts).toEqual([expect.objectContaining({ source: edited, baseSource: original })]);
   await expect(page.locator(".workbench-source-notice")).toHaveCount(0);
   await page.evaluate(() => (window as any).__editorEmit("workbench:close-file"));
   const leave = page.getByRole("dialog", { name: "未保存的文件编辑", exact: true });
@@ -8211,16 +8216,21 @@ test("编辑器未保存标记、保存反馈和关闭当前文件不挤压正�
   await page.evaluate(() => {
     const internal = (window as any).__TAURI_INTERNALS__, original = internal.invoke;
     (window as any).__restoreWrite = () => { internal.invoke = original; };
-    internal.invoke = (command: string, args: any) => command === "local_files_write" ? Promise.reject(new Error("SAVE_DENIED_FIXTURE")) : original(command, args);
+    internal.invoke = (command: string, args: any) => command === "local_files_write" ? Promise.reject(new Error("ENOSPC: save disk full fixture")) : original(command, args);
   });
   await page.getByRole("button", { name: "保存文件", exact: true }).click();
   const error = page.getByRole("dialog", { name: "文件操作异常", exact: true });
-  await expect(error).toContainText("SAVE_DENIED_FIXTURE");
+  await expect(error).toContainText("ENOSPC: save disk full fixture");
+  expect(await page.evaluate(() => (window as any).__editorFixture.sources["alpha.c"])).toBe(original);
+  expect((await sourceInfo(content)).value).toBe(edited);
+  await expect.poll(storedDrafts).toEqual([expect.objectContaining({ source: edited, baseSource: original })]);
   expect((await content.boundingBox())!.y).toBeCloseTo(before.y, 0);
   await error.getByRole("button", { name: "关闭文件操作异常", exact: true }).click();
   await page.evaluate(() => (window as any).__restoreWrite());
   await page.getByRole("button", { name: "保存文件", exact: true }).click();
   await expect(page.getByLabel("未保存修改", { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__editorFixture.sources["alpha.c"])).toBe(edited);
+  await expect.poll(storedDrafts).toEqual([]);
   expect((await content.boundingBox())!.y).toBeCloseTo(before.y, 0);
   await expect(page.getByText("文件已保存到磁盘。", { exact: true })).toHaveCount(0);
   // The disk receipt clears dirty first; draft cleanup must also finish.

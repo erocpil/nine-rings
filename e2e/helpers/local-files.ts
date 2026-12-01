@@ -47,3 +47,24 @@ export async function openWritableLocalDirectory(page: Page, files: Record<strin
   await expect(workspace.locator(".cm-content")).toBeVisible();
   return { tree, workspace };
 }
+
+/** Inspect the persisted recovery record in development and production builds. */
+export async function readFileRecoveryDrafts(page: Page, database: string) {
+  return page.evaluate(async name => {
+    if (!(await indexedDB.databases()).some(database => database.name === name)) return [];
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise<unknown[]>((resolve, reject) => {
+        const request = db.transaction("drafts").objectStore("drafts").getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    } finally {
+      db.close();
+    }
+  }, database);
+}

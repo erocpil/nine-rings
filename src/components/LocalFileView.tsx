@@ -816,8 +816,9 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
     />
     {propertiesPanel}
   </section>;
+  const hasLoadedDocument = !loading && baseSnapshot !== null;
   return <section ref={localViewRef} className="local-file-view" aria-label="本地文件工作区" data-properties-open={propertiesOpen || undefined} data-tools-hidden={!moreTools || undefined}>
-    <DocumentNavigationWorkspace key={identity} origin="local" active={active && !preview && !loading && !error} className="local-file-workspace"
+    <DocumentNavigationWorkspace key={identity} origin="local" active={active && !preview && hasLoadedDocument} className="local-file-workspace"
       revision={navigationRevision} sourceHandle={preview ? null : editorHandle} currentOffset={activeOffset} bookmarkItems={navigationBookmarks}
       symbolFoldIds={foldedSymbols} onSymbolFoldIdsChange={setFoldedSymbols} onScrollDocument={scrollLocalDocumentTo}
       onJump={jump} onToggleBookmark={toggleBookmark}
@@ -825,7 +826,7 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
       onRenameBookmark={(id, label) => setBookmarks(current => current.map(item => item.id === id ? { ...item, label: label.trim() || source.split("\n")[item.line - 1]?.trim() || `第 ${item.line} 行` } : item))}>
       {controls => <>
     <DocumentTitleBar className="local-files-toolbar local-file-titlebar"><DocumentAccessToggle readonly={readOnly} disabled={operationLocked} title={operationLocked ? "正在执行文件操作，暂时只读" : editing ? "设为只读" : "允许编辑"} aria-label={editing ? "设为只读" : "允许编辑"} onClick={() => setLocalFileReadOnly(data.rootId, data.nodeId, !readOnly)} /><DocumentTitleField title={data.name} value={titleDraft.draft} inputRef={titleInput} preview={readOnly || !canRename} readonly={readOnly}
-      onValueChange={titleDraft.setDraft} onFinish={titleDraft.finish} onCommit={rename} onEnter={() => sourceHandle.current?.focus()} onOpenProperties={() => setPropertiesOpen(value => !value)} info={fileInfo} /><span>{saveState === "saving" ? "正在保存…" : saveState === "dirty" ? "未保存" : saveState === "saved" ? "已保存" : "本地文件 · 不参与备份"}</span>
+      onValueChange={titleDraft.setDraft} onFinish={titleDraft.finish} onCommit={rename} onEnter={() => sourceHandle.current?.focus()} onOpenProperties={() => setPropertiesOpen(value => !value)} info={fileInfo} /><span>{saveState === "saving" ? "正在保存…" : saveState === "dirty" ? "未保存" : saveState === "saved" ? "已保存" : saveState === "error" ? "保存失败" : "本地文件 · 不参与备份"}</span>
       {editing && <button type="button" className="btn-icon" title={localFileService.canSaveOriginal(data.rootId) ? "保存到原文件（⌘S / Ctrl+S）" : "目录快照不能覆盖原文件，请另存为"} aria-label="保存文件" disabled={!baseSnapshot || !localFileService.canSaveOriginal(data.rootId) || saveState === "saving" || source === baseSnapshot.source} onClick={() => void save()}><ToolbarIcon name="save" /></button>}
       <button type="button" className="btn-icon" title="另存为副本" aria-label="另存为副本" onClick={saveCopy}><ToolbarIcon name="download" /></button>
       {(isMarkdown || isMermaid || isFlow) && <button type="button" className="btn-icon" title={preview ? "切换到源码模式" : "切换到渲染模式（编辑请使用源码）"} aria-label={preview ? "显示源码" : "渲染"} aria-pressed={preview} onClick={isMarkdown ? changeView : () => setPreview(value => !value)}><ToolbarIcon name={preview ? "code" : "eye"} /></button>}
@@ -837,7 +838,7 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
     </DocumentTitleBar>
     {diskNoticeSlot}
     {fileNotices}
-    {!loading && !error && <>
+    {hasLoadedDocument && <>
       <div className="local-file-editor-shell" data-workspace-panel-start>{preview ? isMermaid || isFlow ? <SourceDocumentPreview language={language} source={source} fontSize={fontSize} className="local-file-preview" /> : <div className="editor-content local-file-preview"><p role="alert">暂时无法渲染，源码已保留，可切回源码模式。</p><pre>{source}</pre></div> : <DocumentSourceSurface editor={{
         value: source, readonly: !editing, contextMenuEnabled: true, onToggleLineBookmark: toggleBookmark, onOpenLink: href => void openMarkdownLink(href), canOpenLink: canOpenFileLink,
         areaRef: sourceHandle, onReady: bindHandle, session: editorSession,

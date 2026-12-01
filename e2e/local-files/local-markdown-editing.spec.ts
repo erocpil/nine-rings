@@ -2,7 +2,7 @@ import { captureBlockClipboard, expectCopiedStructure, expectListBlockCopy, stru
 import { readFile } from "node:fs/promises";
 import { test, expect, type Locator } from "@playwright/test";
 import { createBlankDocument, documentRailScrollbar, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
-import { openWritableLocalDirectory } from "../helpers/local-files";
+import { openWritableLocalDirectory, readFileRecoveryDrafts } from "../helpers/local-files";
 import { replaceSource, selectSource, sourceInfo } from "../helpers/source-editor";
 
 test("磁盘书签多处源码修改后跳转到原内容并保存新位置", async ({ page }) => {
@@ -289,6 +289,51 @@ test("九环后台磁盘标签合并通知并仅载入选中的干净版本", as
   await expect(first).toHaveCSS("background-color", "rgb(245, 216, 159)");
   await first.click();
   await expect(source).toContainText("first local draft");
+});
+
+test("浏览器磁盘保存遇到空间不足时取消写入流，保留草稿并可重试", async ({ page }) => {
+  const original = "# Version\n\nOn disk\n";
+  const draft = "# Version\n\nUnsaved draft\n";
+  await createBlankDocument(page);
+  const { workspace } = await openWritableLocalDirectory(page, { "space.md": original }, "space.md");
+  const area = workspace.locator(".cm-content:visible");
+  await replaceSource(area, draft);
+  await selectSource(area, draft.indexOf("Unsaved"));
+  const selection = await sourceInfo(area);
+  const drafts = () => readFileRecoveryDrafts(page, "nine-rings-local-file-recovery");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ source: draft, baseSource: original })]);
+  await page.evaluate(() => {
+    const node = (window as any).__localWorkspaceFixture.nodes.get("space.md");
+    const create = node.createWritable.bind(node);
+    node.aborts = 0;
+    node.createWritable = async () => {
+      const writer = await create();
+      node.createWritable = create;
+      return {
+        ...writer,
+        write: async (text: string) => {
+          await writer.write(text.slice(0, 3));
+          throw new DOMException("save disk full fixture", "QuotaExceededError");
+        },
+        abort: async () => { node.aborts++; await writer.abort(); },
+      };
+    };
+  });
+  const readFixture = () => page.evaluate(() => {
+    const node = (window as any).__localWorkspaceFixture.nodes.get("space.md");
+    return { content: node.read(), writes: node.writes, aborts: node.aborts };
+  });
+  const save = workspace.getByRole("button", { name: "保存文件", exact: true });
+  await save.click();
+  await expect(workspace.getByText(/save disk full fixture/)).toBeVisible();
+  expect(await readFixture()).toEqual({ content: original, writes: 0, aborts: 1 });
+  await expect.poll(drafts).toEqual([expect.objectContaining({ source: draft, baseSource: original })]);
+  expect(await sourceInfo(area)).toMatchObject({
+    value: draft, selectionStart: selection.selectionStart, selectionEnd: selection.selectionEnd,
+  });
+  await save.click();
+  await expect.poll(readFixture).toEqual({ content: draft, writes: 1, aborts: 1 });
+  await expect.poll(drafts).toEqual([]);
 });
 
 test("浏览器磁盘保存暂存期间的外部写入会取消已打开的写入流", async ({ page }) => {

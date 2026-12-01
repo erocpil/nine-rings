@@ -87,6 +87,41 @@ it("leaves the baseline and recovery draft untouched when revision validation fa
   expect(ports.keepDraft).not.toHaveBeenCalled();
 });
 
+it("keeps recovery data pending across a failed disk write and settles it on retry", async () => {
+  const { ports, saved } = fixture();
+  ports.write.mockRejectedValueOnce(new Error("ENOSPC"));
+  await expect(saveLocalSource(ports)).rejects.toThrow("ENOSPC");
+  expect(ports.committed).not.toHaveBeenCalled();
+  expect(ports.clearDraft).not.toHaveBeenCalled();
+  expect(ports.keepDraft).not.toHaveBeenCalled();
+
+  expect(await saveLocalSource(ports)).toEqual({
+    saved,
+    clean: true,
+    recoveryIssue: "",
+  });
+  expect(ports.write.mock.calls).toEqual([
+    ["new", base],
+    ["new", base],
+  ]);
+  expect(ports.committed).toHaveBeenCalledExactlyOnceWith(saved);
+  expect(ports.clearDraft).toHaveBeenCalledOnce();
+});
+
+it("keeps the unconfirmed publication error and leaves draft settlement pending", async () => {
+  const { ports, edit } = fixture();
+  const error = new Error("SAVE_PUBLISHED: directory sync failed");
+  ports.write.mockImplementationOnce(async () => {
+    edit("newer");
+    throw error;
+  });
+  await expect(saveLocalSource(ports)).rejects.toBe(error);
+  expect(ports.currentSource()).toBe("newer");
+  expect(ports.committed).not.toHaveBeenCalled();
+  expect(ports.clearDraft).not.toHaveBeenCalled();
+  expect(ports.keepDraft).not.toHaveBeenCalled();
+});
+
 it("returns the confirmed disk receipt when a later rendered edit cannot be read", async () => {
   const { ports, saved } = fixture();
   ports.currentSource = () => {

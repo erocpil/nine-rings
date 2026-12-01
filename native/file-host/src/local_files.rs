@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
-    io::{Read, Seek, SeekFrom, Write},
+    io::{Read, Seek, SeekFrom},
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -12,6 +12,7 @@ use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 mod relocation;
 pub mod replacement;
+mod save_io;
 pub use relocation::{sync_relocation_paths, RelocationStamp};
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 #[derive(Serialize)]
@@ -2101,7 +2102,7 @@ fn publish_save(
         )
     };
     let parent = target.parent().ok_or_else(|| pending("无法核对保存目录"))?;
-    super::local_file_transfer::sync_directory(parent).map_err(|error| pending(&error))?;
+    save_io::sync_publication(parent).map_err(|error| pending(&error))?;
     require_single_save_link(&previous).map_err(|error| pending(&error))?;
     if !fs::symlink_metadata(&previous).is_ok_and(|metadata| metadata.permissions() == *permissions)
         || save_digest_with_limit(&previous, limit).as_deref() != Ok(expected)
@@ -2167,15 +2168,14 @@ fn write(
     }
     let parent = target.parent().ok_or("文件路径无效")?;
     let temp = parent.join(format!(".nr-save-{}.tmp", uuid::Uuid::new_v4()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .map_err(|error| error.to_string())?;
     let result: Result<(), String> = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)
+        save_io::write_staged(&mut file, &bytes, Some(&target_permissions))
             .map_err(|error| error.to_string())?;
-        file.write_all(&bytes).map_err(|error| error.to_string())?;
-        apply_save_permissions(&file, &target_permissions).map_err(|error| error.to_string())?;
-        file.sync_all().map_err(|error| error.to_string())?;
         // ReplaceFileW opens the staged file without sharing; release this handle.
         drop(file);
         // Revalidate the authorized root immediately before replacing the file.
@@ -2502,11 +2502,12 @@ fn write_save_as(
         .open(&temp)
         .map_err(|error| error.to_string())?;
     let result: Result<u128, String> = (|| {
-        file.write_all(bytes).map_err(|error| error.to_string())?;
-        if let Some((_, permissions)) = &expected {
-            apply_save_permissions(&file, permissions).map_err(|error| error.to_string())?;
-        }
-        file.sync_all().map_err(|error| error.to_string())?;
+        save_io::write_staged(
+            &mut file,
+            bytes,
+            expected.as_ref().map(|(_, permissions)| permissions),
+        )
+        .map_err(|error| error.to_string())?;
         let modified_ms = modified_millis(&file.metadata().map_err(|error| error.to_string())?);
         drop(file);
         before_publish();
@@ -2526,7 +2527,7 @@ fn write_save_as(
             )?;
         } else {
             move_exclusive(&temp, target).map_err(|error| error.to_string())?;
-            super::local_file_transfer::sync_directory(parent).map_err(|error| {
+            save_io::sync_publication(parent).map_err(|error| {
                 format!("SAVE_PUBLISHED: 文件已写入，但目录同步失败，请核对：{error}")
             })?;
         }
@@ -2836,6 +2837,147 @@ mod tests {
         assert_eq!(committed.line_ending, "crlf");
         assert!(committed.bom);
         assert_ne!(committed.revision, save_digest(&target).unwrap());
+    }
+
+    #[test]
+    fn save_stage_failures_keep_old_bytes_and_allow_retry_with_the_same_revision() {
+        use save_io::faults::{disk_full, injecting, Fault};
+
+        for (fault, expected_error) in [
+            (Fault::DiskFull, disk_full().to_string()),
+            (Fault::FileSync, "injected staged file sync failure".into()),
+        ] {
+            let fixture = TransferFixture::new();
+            let target = fixture.target();
+            let sibling = target.with_file_name("keep");
+            let old = b"\xef\xbb\xbforiginal\r\n";
+            fs::write(&target, old).unwrap();
+            fs::write(&sibling, b"unrelated").unwrap();
+            let baseline = save_digest(&target).unwrap();
+            let write = || write_selected_file(&target, "new\nline\n", &baseline, true, "crlf");
+            assert_eq!(injecting(fault, write).err().unwrap(), expected_error);
+            assert_eq!(fs::read(&target).unwrap(), old);
+            assert_eq!(fs::read(&sibling).unwrap(), b"unrelated");
+            assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 2);
+
+            let saved = write().unwrap();
+            assert_eq!(fs::read(&target).unwrap(), b"\xef\xbb\xbfnew\r\nline\r\n");
+            assert_eq!(saved.revision, save_digest(&target).unwrap());
+            assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 2);
+        }
+    }
+
+    #[test]
+    fn save_as_stage_failures_never_publish_an_incomplete_copy() {
+        use save_io::faults::{disk_full, injecting, Fault};
+
+        for existing in [false, true] {
+            let fixture = TransferFixture::new();
+            let target = fixture.target();
+            if existing {
+                fs::write(&target, b"confirmed destination").unwrap();
+            }
+            let baseline = save_as_revision(&target).unwrap();
+            let write = || write_save_as(&target, b"new copy", baseline.clone(), || {});
+
+            for (fault, expected_error) in [
+                (Fault::DiskFull, disk_full().to_string()),
+                (Fault::FileSync, "injected staged file sync failure".into()),
+            ] {
+                assert_eq!(injecting(fault, write).unwrap_err(), expected_error);
+                if existing {
+                    assert_eq!(fs::read(&target).unwrap(), b"confirmed destination");
+                } else {
+                    assert!(!target.exists());
+                }
+                assert_eq!(
+                    fs::read_dir(target.parent().unwrap()).unwrap().count(),
+                    usize::from(existing)
+                );
+            }
+
+            write().unwrap();
+            assert_eq!(fs::read(&target).unwrap(), b"new copy");
+            assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
+    fn interrupted_save_resumes_after_the_partial_write_without_repeating_bytes() {
+        use save_io::faults::{injecting, Fault};
+
+        let fixture = TransferFixture::new();
+        let target = fixture.target();
+        fs::write(&target, b"original").unwrap();
+        let baseline = save_digest(&target).unwrap();
+        let committed = injecting(Fault::Interrupted, || {
+            write_selected_file(&target, "replacement\n", &baseline, false, "lf")
+        })
+        .unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"replacement\n");
+        assert_eq!(committed.revision, save_digest(&target).unwrap());
+        assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_directory_sync_failure_keeps_the_displaced_version_and_refuses_a_stale_retry() {
+        use save_io::faults::{injecting, Fault};
+
+        for save_as in [false, true] {
+            let fixture = TransferFixture::new();
+            let target = fixture.target();
+            fs::write(&target, b"confirmed original").unwrap();
+            let baseline = save_digest(&target).unwrap();
+            let expected = save_as_revision(&target).unwrap();
+
+            let error = injecting(Fault::DirectorySync, || {
+                if save_as {
+                    write_save_as(&target, b"incoming text", expected, || {}).map(|_| ())
+                } else {
+                    write_selected_file(&target, "incoming text", &baseline, false, "lf")
+                        .map(|_| ())
+                }
+            })
+            .unwrap_err();
+            assert!(error.starts_with("SAVE_PUBLISHED:"));
+            let backups = fs::read_dir(target.parent().unwrap())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path != &target)
+                .collect::<Vec<_>>();
+            let [backup] = &backups[..] else {
+                panic!("expected one recovery copy: {backups:?}")
+            };
+            assert!(error.contains(&backup.display().to_string()));
+            assert_eq!(fs::read(backup).unwrap(), b"confirmed original");
+            assert_eq!(fs::read(&target).unwrap(), b"incoming text");
+
+            let retry = write_selected_file(&target, "retry", &baseline, false, "lf");
+            assert!(retry.err().unwrap().starts_with("STALE_REVISION:"));
+            assert_eq!(fs::read(backup).unwrap(), b"confirmed original");
+            assert_eq!(fs::read(&target).unwrap(), b"incoming text");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_save_as_directory_sync_failure_preserves_the_published_copy() {
+        use save_io::faults::{injecting, Fault};
+
+        let fixture = TransferFixture::new();
+        let target = fixture.target();
+        let error = injecting(Fault::DirectorySync, || {
+            write_save_as(&target, b"new copy", None, || {})
+        })
+        .unwrap_err();
+        assert!(error.starts_with("SAVE_PUBLISHED:"));
+        assert_eq!(fs::read(&target).unwrap(), b"new copy");
+        assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
+
+        assert!(write_save_as(&target, b"unexpected replacement", None, || {}).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"new copy");
+        assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
     }
 
     #[test]
@@ -3719,6 +3861,7 @@ mod tests {
 #[cfg(test)]
 mod preview_properties_tests {
     use super::*;
+    use std::io::Write;
     #[test]
     fn large_image_ranges_and_properties_remain_scoped() {
         let temp =
