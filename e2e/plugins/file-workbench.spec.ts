@@ -3988,14 +3988,18 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
 
     const fixture = { state, sources, writes: [] as string[], relocations: [] as { revision?: string; reason?: string }[], finished: [] as unknown[], revealed: [] as string[], quit: 0, records, cancelSave: true, rejectSelection: false, rejectBufferRead: false, rejectCheckpoint: "", staleWrite: "", rejectTreeTarget: "", failedDirectory: "", additionalGrant: false, targetFiles: {} as Record<string, string>, directories: new Set<string>(), treeWrites: [] as string[], saves: [] as string[], assetReads: [] as string[], stats: [] as string[], directoryReads: [] as Array<{ node: string; offset: number }>, bufferFiles: {} as Record<string, string> };
     const watches = new Map<string, { node: string; file: boolean }>();
+    const fileVersions: Record<string, { fileIdentity: string; changeStamp?: string }> = {};
+    const fileReads: string[] = [];
     Object.assign(fixture, { watches });
+    Object.assign(fixture, { fileVersions, fileReads });
     const emit = (event: string, payload: unknown = null) => callbacks.get(handlers.get(event)!)?.({ event, id: 1, payload });
     const requestRelocation = (targetNode: string) => { state.relocation = { id: state.current, token: ++state.revision, targetNode }; emit("workbench:editor-changed"); };
     Object.assign(window, { __editorFixture: fixture, __editorEmit: emit, __editorRequestRelocation: requestRelocation, __editorClose: (quit = false) => { state.revision++; state.closing = { token: state.revision, quit }; emit("workbench:editor-changed"); } });
     const textSnapshot = (text: string) => ({ source: text, revision: text, size: text.length, modifiedMs: 1, lineEnding: "lf", bom: false });
     const snapshot = (node: string) => {
       if (sources[node] === undefined) throw new Error("文件不存在");
-      return textSnapshot(sources[node]);
+      fileReads.push(node);
+      return { ...textSnapshot(sources[node]), ...fileVersions[node] };
     };
     (window as any).__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "workbench-editor-test" }, currentWebview: { label: "workbench-editor-test" } },
@@ -4151,7 +4155,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           const image = images[args.node];
           if (args.node.endsWith(".svg") && image === undefined) throw new Error("image unavailable");
           if (image === undefined && sources[args.node] === undefined) throw new Error("文件不存在");
-          return { size: image === undefined ? sources[args.node]?.length ?? 0 : new TextEncoder().encode(image).length, modifiedMs: 1 };
+          return { size: image === undefined ? sources[args.node]?.length ?? 0 : new TextEncoder().encode(image).length, modifiedMs: 1, ...fileVersions[args.node] };
         }
         if (command === "local_files_read_asset") {
           fixture.assetReads.push(args.node);
@@ -5406,6 +5410,46 @@ test("独立编辑器发现同长度的外部修改，确认后保留源码光�
   await expect(page.getByRole("button", { name: "允许编辑", exact: true })).toBeEnabled();
   await expect.poll(() => sourceInfo(content)).toMatchObject({ selectionStart: 4, selectionEnd: 9 });
   expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+});
+
+test("同尺寸同修改时间的原子替换通过文件身份触发轮询复核", async ({ page }) => {
+  await page.clock.install();
+  await setupIndependentEditor(page, { "alpha.c": "int value = 1;" });
+  const content = page.locator(".cm-content:visible");
+  await expect(content).toHaveText("int value = 1;");
+  const reads = () => page.evaluate(() => (window as any).__editorFixture.fileReads.length as number);
+  const initial = await reads();
+  await page.evaluate(() => {
+    const fixture = (window as any).__editorFixture;
+    fixture.fileVersions["alpha.c"] = { fileIdentity: "volume:original", changeStamp: "1:0" };
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect.poll(reads).toBeGreaterThan(initial);
+  await page.clock.runFor(3300);
+  const seeded = await reads();
+  await page.evaluate(() => {
+    const fixture = (window as any).__editorFixture;
+    fixture.sources["alpha.c"] = "int value = 2;";
+    fixture.fileVersions["alpha.c"] = { fileIdentity: "volume:replacement", changeStamp: "1:0" };
+  });
+  await page.clock.runFor(3300);
+  const prompt = page.getByRole("dialog", { name: "磁盘文件变更", exact: true });
+  await expect(prompt).toBeVisible();
+  await expect.poll(reads).toBeGreaterThan(seeded);
+  await expect(content).toHaveText("int value = 1;");
+  await prompt.getByRole("button", { name: "载入磁盘版本", exact: true }).click();
+  await expect(content).toHaveText("int value = 2;");
+
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await replaceSource(content, "int value = 3;");
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.writes)).toEqual(["alpha.c"]);
+  await expect(page.locator(".editor-save-state-clean:visible")).toBeVisible();
+  const afterSave = await reads();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(reads).toBeGreaterThan(afterSave);
+  await expect(prompt).toHaveCount(0);
+  await expect(content).toHaveText("int value = 3;");
 });
 
 test("独立编辑器磁盘变更仅提示当前标签，稍后处理时锁定旧版并保留编辑", async ({ page }) => {

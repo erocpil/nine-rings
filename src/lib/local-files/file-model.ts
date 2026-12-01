@@ -24,17 +24,22 @@ export interface FilePage {
   nodes: FileNode[];
   next: number | null;
 }
-export interface LocalFileSnapshot {
+export interface LocalFileSnapshot extends LocalFileFingerprint {
   source: string;
   revision: string;
   bom: boolean;
   lineEnding: "lf" | "crlf" | "cr" | "mixed";
-  modifiedMs: number;
-  size: number;
 }
 export interface LocalFileFingerprint {
   modifiedMs: number;
   size: number;
+  fileIdentity?: string;
+  changeStamp?: string;
+}
+export function sameLocalFileFingerprint(a: LocalFileFingerprint, b: LocalFileFingerprint) {
+  const matches = (left?: string, right?: string) => left === undefined || right === undefined || left === right;
+  return a.size === b.size && a.modifiedMs === b.modifiedMs &&
+    matches(a.fileIdentity, b.fileIdentity) && matches(a.changeStamp, b.changeStamp);
 }
 export interface LocalFileDigest extends LocalFileFingerprint { digest: string }
 export type SaveAsResult = "saved" | "cancelled" | "unsupported";

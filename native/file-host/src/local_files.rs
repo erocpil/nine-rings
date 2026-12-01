@@ -25,12 +25,24 @@ pub struct Snapshot {
     line_ending: String,
     modified_ms: u128,
     size: u64,
+    #[serde(flatten)]
+    version_hint: FileVersionHint,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Fingerprint {
     modified_ms: u128,
     size: u64,
+    #[serde(flatten)]
+    version_hint: FileVersionHint,
+}
+#[derive(Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileVersionHint {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_identity: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change_stamp: Option<String>,
 }
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -153,7 +165,10 @@ fn same_digest_identity(a: &fs::Metadata, b: &fs::Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if a.dev() != b.dev() || a.ino() != b.ino() {
+        if a.dev() != b.dev()
+            || a.ino() != b.ino()
+            || (a.ctime(), a.ctime_nsec()) != (b.ctime(), b.ctime_nsec())
+        {
             return false;
         }
     }
@@ -1790,19 +1805,35 @@ fn read(root: &Path, node: &str) -> Result<Snapshot, String> {
         return Err("请选择文件".into());
     }
     let path = checked_path(root, node)?;
-    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let file = open_save_source(&path).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
-    if !meta.is_file() || meta.len() > MAX_BYTES {
+    if !meta.is_file() || is_link(&meta) || meta.len() > MAX_BYTES {
         return Err("只读源码入口最多打开 4 MiB 普通文件".into());
     }
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1)
+    let version_hint = file_version_hint(&meta, Some(&file));
+    (&file)
+        .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bytes.len() as u64 > MAX_BYTES {
         return Err("文件超过 4 MiB".into());
     }
-    snapshot_from_bytes(&bytes, modified_millis(&meta))
+    let opened = file.metadata().map_err(|error| error.to_string())?;
+    let current = checked_path(root, node)?;
+    let on_disk = fs::symlink_metadata(&current).map_err(|error| error.to_string())?;
+    if path != current
+        || bytes.len() as u64 != meta.len()
+        || !same_digest_identity(&meta, &opened)
+        || !same_digest_identity(&meta, &on_disk)
+        || file_version_hint(&opened, Some(&file)) != version_hint
+        || !matches_file_version_hint(&version_hint, &stat_version_hint(&current, &on_disk))
+    {
+        return Err("读取期间磁盘文件已变化，请重试".into());
+    }
+    let mut snapshot = snapshot_from_bytes(&bytes, modified_millis(&meta))?;
+    snapshot.version_hint = version_hint;
+    Ok(snapshot)
 }
 
 fn modified_millis(meta: &fs::Metadata) -> u128 {
@@ -1810,6 +1841,50 @@ fn modified_millis(meta: &fs::Metadata) -> u128 {
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |duration| duration.as_millis())
+}
+
+fn file_version_hint(_meta: &fs::Metadata, _file: Option<&fs::File>) -> FileVersionHint {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        FileVersionHint {
+            file_identity: Some(format!("{:x}:{:x}", _meta.dev(), _meta.ino())),
+            change_stamp: Some(format!("{}:{}", _meta.ctime(), _meta.ctime_nsec())),
+        }
+    }
+    #[cfg(windows)]
+    {
+        let identity = _file
+            .and_then(|file| windows_file_info(file).ok())
+            .map(|info| {
+                format!(
+                    "{:x}:{:08x}{:08x}",
+                    info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow
+                )
+            });
+        FileVersionHint {
+            file_identity: identity,
+            change_stamp: None,
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    FileVersionHint::default()
+}
+
+fn stat_version_hint(_path: &Path, meta: &fs::Metadata) -> FileVersionHint {
+    #[cfg(windows)]
+    {
+        let file = open_windows_metadata(_path).ok();
+        return file_version_hint(meta, file.as_ref());
+    }
+    #[cfg(not(windows))]
+    file_version_hint(meta, None)
+}
+
+fn matches_file_version_hint(left: &FileVersionHint, right: &FileVersionHint) -> bool {
+    let matches = |a: &Option<String>, b: &Option<String>| a.is_none() || b.is_none() || a == b;
+    matches(&left.file_identity, &right.file_identity)
+        && matches(&left.change_stamp, &right.change_stamp)
 }
 
 fn snapshot_from_bytes(bytes: &[u8], modified_ms: u128) -> Result<Snapshot, String> {
@@ -1844,12 +1919,13 @@ fn snapshot_from_bytes(bytes: &[u8], modified_ms: u128) -> Result<Snapshot, Stri
         line_ending: line_ending.into(),
         modified_ms,
         size: bytes.len() as u64,
+        version_hint: FileVersionHint::default(),
     })
 }
 fn stat(root: &Path, node: &str) -> Result<Fingerprint, String> {
     let path = checked_path(root, node)?;
-    let meta = fs::metadata(path).map_err(|error| error.to_string())?;
-    if !meta.is_file() {
+    let meta = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+    if !meta.is_file() || is_link(&meta) {
         return Err("节点不是普通文件".into());
     }
     let modified_ms = meta
@@ -1861,6 +1937,7 @@ fn stat(root: &Path, node: &str) -> Result<Fingerprint, String> {
     Ok(Fingerprint {
         modified_ms,
         size: meta.len(),
+        version_hint: stat_version_hint(&path, &meta),
     })
 }
 #[tauri::command]
@@ -1898,6 +1975,23 @@ fn save_digest(path: &Path) -> Result<String, String> {
     save_digest_with_limit(path, MAX_BYTES)
 }
 
+fn open_save_source(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
+    }
+    options.open(path)
+}
+
 fn save_digest_with_limit(path: &Path, limit: u64) -> Result<String, String> {
     let before = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
     if !before.is_file() || is_link(&before) || before.len() > limit {
@@ -1906,14 +2000,7 @@ fn save_digest_with_limit(path: &Path, limit: u64) -> Result<String, String> {
             limit / (1024 * 1024)
         ));
     }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    let file = options.open(path).map_err(|error| error.to_string())?;
+    let file = open_save_source(path).map_err(|error| error.to_string())?;
     if !same_digest_identity(
         &before,
         &file.metadata().map_err(|error| error.to_string())?,
@@ -1938,6 +2025,18 @@ fn apply_save_permissions(file: &fs::File, permissions: &fs::Permissions) -> std
     }
     #[cfg(not(unix))]
     file.set_permissions(permissions.clone())
+}
+
+#[cfg(target_os = "windows")]
+fn open_windows_metadata(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags((FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL).0)
+        .open(path)
 }
 
 #[cfg(target_os = "windows")]
@@ -1969,13 +2068,7 @@ pub(crate) fn hard_link_identity(path: &Path) -> Option<(u64, u64)> {
     }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-        let file = fs::OpenOptions::new()
-            .access_mode(0)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
-            .open(path)
-            .ok()?;
+        let file = open_windows_metadata(path).ok()?;
         let opened = file.metadata().ok()?;
         if !opened.is_file() || is_link(&opened) {
             return None;
@@ -3274,6 +3367,48 @@ mod tests {
         assert_eq!(fs::read(&file).unwrap(), b"\xef\xbb\xbfnew\r\n");
         assert!(write_selected_file(&file, "stale", &original.revision, false, "lf").is_err());
         assert_eq!(read_selected_file(&file).unwrap().revision, saved.revision);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn version_hint_distinguishes_replacements_with_the_same_size_and_mtime() {
+        let fixture = TransferFixture::new();
+        let file = fixture.0.join("selected.txt");
+        let pending = fixture.0.join("replacement");
+        let time = fs::FileTimes::new()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000));
+        let put = |path: &Path, bytes: &[u8]| {
+            fs::write(path, bytes).unwrap();
+            fs::File::open(path).unwrap().set_times(time).unwrap();
+        };
+        put(&file, b"original");
+        let before = stat(&fixture.0, "selected.txt").unwrap();
+        assert!(before.version_hint.file_identity.is_some());
+        assert!(before.version_hint == read_selected_file(&file).unwrap().version_hint);
+        put(&pending, b"replaced");
+        fs::rename(&pending, &file).unwrap();
+        let replaced = stat(&fixture.0, "selected.txt").unwrap();
+        assert_eq!(
+            (replaced.size, replaced.modified_ms),
+            (before.size, before.modified_ms)
+        );
+        assert_ne!(
+            before.version_hint.file_identity,
+            replaced.version_hint.file_identity
+        );
+        assert!(replaced.version_hint == read_selected_file(&file).unwrap().version_hint);
+
+        // Keep an open handle so the filesystem cannot immediately reuse its inode.
+        let retained = fs::File::open(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        assert!(stat(&fixture.0, "selected.txt").is_err());
+        put(&file, b"recreate");
+        let rebuilt = stat(&fixture.0, "selected.txt").unwrap();
+        assert_ne!(
+            replaced.version_hint.file_identity,
+            rebuilt.version_hint.file_identity
+        );
+        drop(retained);
     }
     #[cfg(unix)]
     #[test]

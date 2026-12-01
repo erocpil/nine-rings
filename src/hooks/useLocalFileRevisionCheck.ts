@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { FILE_WATCH_SAFETY_MS, observeFileChanges, type SubscribeFileChanges } from "../lib/local-files/file-watch";
-import type {
-  LocalFileFingerprint,
-  LocalFileSnapshot,
+import {
+  sameLocalFileFingerprint,
+  type LocalFileFingerprint,
+  type LocalFileSnapshot,
 } from "../lib/local-files/file-model";
 
 interface RevisionCheck<Snapshot extends LocalFileFingerprint & { revision: string }> {
@@ -60,7 +61,7 @@ export function useLocalFileRevisionCheck<Snapshot extends LocalFileFingerprint 
     let wakePending = false;
     let retry: number | undefined;
     let lastRead = 0;
-    let observed: LocalFileFingerprint | undefined;
+    let observed: { baselineRevision: string; fingerprint: LocalFileFingerprint } | undefined;
 
     const canCheck = () =>
       live &&
@@ -90,15 +91,13 @@ export function useLocalFileRevisionCheck<Snapshot extends LocalFileFingerprint 
       try {
         const fingerprint = await latest.current.stat?.();
         if (!applicable() || fingerprint === null) return;
-        const previous = observed ?? baseline;
-        const metadataChanged =
-          fingerprint &&
-          (fingerprint.size !== previous.size ||
-            fingerprint.modifiedMs !== previous.modifiedMs);
+        const previous = observed?.baselineRevision === baseline.revision ? observed.fingerprint : baseline;
+        const metadataChanged = fingerprint && !sameLocalFileFingerprint(fingerprint, previous);
         if (!full && !metadataChanged && Date.now() - lastRead < 15_000) return;
         const next = await latest.current.read();
         if (!applicable()) return;
-        observed = { size: next.size, modifiedMs: next.modifiedMs };
+        const { size, modifiedMs, fileIdentity, changeStamp } = next;
+        observed = { baselineRevision: baseline.revision, fingerprint: { size, modifiedMs, fileIdentity, changeStamp } };
         lastRead = Date.now();
         latest.current.onChecked(
           next.revision === baseline.revision ? null : next,
