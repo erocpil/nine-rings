@@ -58,6 +58,7 @@ export interface NavigationBookmark extends Pick<DocumentBookmark, "id" | "posit
   offset: number;
   blockNumber: number;
   createdAt?: string;
+  unresolved?: boolean;
 }
 
 export function DocumentNavigationWorkspace({
@@ -262,13 +263,13 @@ export function DocumentNavigationWorkspace({
     () => !navigationNeeded ? [] : symbolOutline ? visibleSourceSymbols : headingRevision.outline.map((item) => ({ ...item, kind: undefined })),
     [headingRevision, navigationNeeded, visibleSourceSymbols, symbolOutline],
   );
-  const bookmarks = useMemo(() => (!navigationNeeded ? [] : bookmarkItems ?? revision.bookmarks), [revision, navigationNeeded, bookmarkItems]);
+  const bookmarks = useMemo<NavigationBookmark[]>(() => (!navigationNeeded ? [] : bookmarkItems ?? revision.bookmarks), [revision, navigationNeeded, bookmarkItems]);
   const nearestBookmark = bookmarks.reduce<(typeof bookmarks)[number] | undefined>((current, item) => !current || Math.abs(item.offset - offset) < Math.abs(current.offset - offset) ? item : current, undefined);
   // A disk source file needs a line anchor, not a second ProseMirror model.
   // Keep plain source parsing lazy and avoid scanning its prefix per bookmark.
   const currentSourceBlock = local ? undefined : revision.blockAt(offset);
   const currentLineStart = offset > 0 ? revision.source.lastIndexOf("\n", offset - 1) + 1 : 0;
-  const currentBookmark = local ? bookmarks.find(bookmark => bookmark.offset === currentLineStart) : bookmarks.find(bookmark => bookmark.position === (currentSourceBlock?.position ?? -2) + 1);
+  const currentBookmark = local ? bookmarks.find(bookmark => !bookmark.unresolved && bookmark.offset === currentLineStart) : bookmarks.find(bookmark => bookmark.position === (currentSourceBlock?.position ?? -2) + 1);
   const port = usePanelPreferences();
   const controller = useDesktopDocumentPanels(!mobile, outline, bookmarks, [], symbolOutline ? 35 : undefined, origin, local && narrow, outlineEnabled, sourceWordEnabled, documentActive, panelSide);
   const matchesOpen = controller.dock
@@ -504,6 +505,7 @@ export function DocumentNavigationWorkspace({
                   blockNumber={bookmark.blockNumber}
                   indexKind={local ? "line" : "block"}
                   current={currentBookmark?.id === bookmark.id}
+                  unresolved={bookmark.unresolved}
                   mobile={mobile}
                   open={openBookmarkActionsId === bookmark.id}
                   onOpenChange={setOpenBookmarkActionsId}

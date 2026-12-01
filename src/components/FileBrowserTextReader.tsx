@@ -28,8 +28,10 @@ import type { BrowserSettingsStore } from "../lib/local-files/browser-workspace-
 import {
   readTextReaderOptions,
   readTextReaderPosition,
+  saveTextReaderBookmarks,
   saveTextReaderPosition,
   TEXT_READER_OPTIONS_KEY,
+  type TextReaderBookmark,
   type TextReaderPosition,
 } from "../lib/local-files/text-preview-state";
 
@@ -63,7 +65,7 @@ export function FileBrowserTextReader({
   const [options, setOptions] = useState(() => readTextReaderOptions(settings));
   const [bookmarks, setBookmarks] = useState(initial.bookmarks);
   const [handle, setHandle] = useState<SourceEditorHandle | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState(initial.sourceChanged ? "文件已变化，已恢复大致阅读位置。" : "");
   const area = useRef<SourceEditorHandle | null>(null),
     session = useRef<EditorState | null>(null);
   const [navTarget, setNavTarget] = useState<HTMLSpanElement | null>(null);
@@ -268,24 +270,20 @@ export function FileBrowserTextReader({
     updateHistory();
     editor.focus();
   };
-  const toggleBookmark = (offset: number) =>
-    setBookmarks((items) =>
-      items.some((item) => item.position === offset)
-        ? items.filter((item) => item.position !== offset)
-        : [
-            ...items.slice(-99),
-            {
-              id: crypto.randomUUID(),
-              position: offset,
-              label: "",
-              preview: source.slice(offset, offset + 80),
-            },
-          ],
-    );
-  // Persist bookmark mutations even if the cursor does not move afterwards.
-  useEffect(() => {
-    if (area.current) save(area.current);
-  }, [bookmarks, save]);
+  const commitBookmarks = (next: TextReaderBookmark[]) => {
+    try {
+      saveTextReaderBookmarks(settings, identity, source, next);
+      setBookmarks(next);
+    } catch (cause) {
+      setNotice(`无法保存书签。${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  };
+  const toggleBookmark = (offset: number) => {
+    const current = bookmarks.find(item => !item.unresolved && item.position === offset);
+    commitBookmarks(current
+      ? bookmarks.filter(item => item.id !== current.id)
+      : [...bookmarks, { id: crypto.randomUUID(), position: offset, label: "", preview: source.slice(offset, offset + 80) }]);
+  };
   const language = documentLanguageFromFilename(name, source);
   const revision = useMemo(
     () =>
@@ -373,14 +371,10 @@ export function FileBrowserTextReader({
             onJump={jump}
             onToggleBookmark={toggleBookmark}
             onRemoveBookmark={(id) =>
-              setBookmarks((items) => items.filter((item) => item.id !== id))
+              commitBookmarks(bookmarks.filter((item) => item.id !== id))
             }
             onRenameBookmark={(id, label) =>
-              setBookmarks((items) =>
-                items.map((item) =>
-                  item.id === id ? { ...item, label } : item,
-                ),
-              )
+              commitBookmarks(bookmarks.map(item => item.id === id ? { ...item, label } : item))
             }
           >
             {(controls) => (

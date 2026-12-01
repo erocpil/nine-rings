@@ -14,6 +14,7 @@ interface Props {
   blockNumber: number;
   indexKind?: "line" | "block";
   current: boolean;
+  unresolved?: boolean;
   mobile: boolean;
   open: boolean;
   onOpenChange: (bookmarkId: string | null) => void;
@@ -37,6 +38,7 @@ export function DocumentBookmarkRow({
   blockNumber,
   indexKind = "block",
   current,
+  unresolved,
   mobile,
   open,
   onOpenChange,
@@ -115,21 +117,22 @@ export function DocumentBookmarkRow({
       <button
         className="document-bookmark-jump"
         type="button"
-        aria-current={current ? "location" : undefined}
+        aria-current={current && !unresolved ? "location" : undefined}
+        aria-disabled={unresolved || undefined}
         onClick={() => {
           if (Date.now() < suppressClickUntilRef.current) return;
           if (open) {
             onOpenChange(null);
             return;
           }
-          onJump();
+          if (!unresolved) onJump();
         }}
         title={bookmarkTooltip(bookmark, display)}
       >
-        {display?.showMetadata !== false && <span className="document-bookmark-index" title={`第 ${blockNumber} ${indexKind === "line" ? "行" : "块"}${current ? "（当前书签）" : ""}`}>
-          {blockNumber}
+        {display?.showMetadata !== false && <span className="document-bookmark-index" title={unresolved ? "原位置待确认" : `第 ${blockNumber} ${indexKind === "line" ? "行" : "块"}${current ? "（当前书签）" : ""}`}>
+          {unresolved ? "–" : blockNumber}
         </span>}
-        <span>{label}</span>
+        <span>{label}{unresolved && "（位置待确认）"}</span>
       </button>
       <span className="document-bookmark-actions">
         <button

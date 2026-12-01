@@ -2009,6 +2009,46 @@ test("快速预览标题显示只读和外部变化，刷新前保留旧内容",
   await expect(refresh).toBeEnabled();
 });
 
+test("纯文本快速预览书签随唯一上下文重新定位，歧义时保留书签", async ({ page }) => {
+  const markText = "Unique bookmark text\n";
+  const original = "First line\n" + markText;
+  await setupRoadmapFileBrowser(page, { "from/anchors.txt": original });
+  await page.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /^anchors\.txt/ }).click();
+  await page.getByRole("button", { name: "快速预览", exact: true }).click();
+  const preview = page.getByRole("region", { name: "快速预览", exact: true });
+  const content = preview.locator(".cm-content");
+  await expect(content).toContainText("Unique bookmark text");
+  await selectSource(content, original.indexOf(markText));
+  const bookmarks = preview.getByRole("complementary", { name: "本地文件书签", exact: true });
+  const showBookmarks = async () => {
+    if (!(await bookmarks.isVisible())) await preview.getByRole("button", { name: "书签", exact: true }).click();
+    await expect(bookmarks).toBeVisible();
+  };
+  await showBookmarks();
+  await bookmarks.getByRole("button", { name: "添加或移除当前行书签", exact: true }).click();
+  await expect(bookmarks.locator(".document-bookmark-jump")).toHaveCount(1);
+
+  const refresh = async (source: string) => {
+    await page.evaluate(value => {
+      (window as any).__roadmapFiles["from/anchors.txt"] = value;
+      window.dispatchEvent(new Event("focus"));
+    }, source);
+    await preview.getByRole("button", { name: "刷新预览", exact: true }).click();
+    await expect.poll(async () => (await sourceInfo(content)).value).toBe(source);
+    await showBookmarks();
+  };
+  const shifted = "New first line\n" + original;
+  await refresh(shifted);
+  const bookmark = bookmarks.locator(".document-bookmark-jump");
+  await bookmark.click();
+  await expect.poll(async () => (await sourceInfo(content)).selectionStart).toBe(shifted.indexOf(markText));
+
+  await refresh(shifted + markText);
+  await expect(bookmark).toContainText("位置待确认");
+  await expect(bookmark).toHaveAttribute("aria-disabled", "true");
+  await expect(bookmarks.getByRole("button", { name: /删除书签.*Unique bookmark text/ })).toHaveCount(1);
+});
+
 test("两栏目录工具并入单个下拉菜单，给长路径留出宽度", async ({ page }) => {
   await setupRoadmapFileBrowser(page, { "from/Very long directory name in the left column": null, "to/Very long directory name in the right column": null });
   const left = page.getByRole("region", { name: "左侧目录", exact: true });

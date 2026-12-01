@@ -7,11 +7,15 @@ import {
 
 export const TEXT_READER_STATE_KEY = "nr:file-browser-text-reading";
 export const TEXT_READER_OPTIONS_KEY = "nr:file-browser-text-options";
+export const TEXT_READER_BOOKMARKS_KEY = "nr:file-browser-text-bookmarks";
+const TEXT_READER_STATE_BUDGET = 512 * 1024;
+const MAX_TEXT_READER_BOOKMARKS = 100;
 export interface TextReaderBookmark {
   id: string;
   position: number;
   label: string;
   preview: string;
+  unresolved?: true;
 }
 export interface TextReaderPosition {
   offset: number;
@@ -20,6 +24,7 @@ export interface TextReaderPosition {
   to: number;
   folds: Array<{ from: number; to: number }>;
   bookmarks: TextReaderBookmark[];
+  sourceChanged?: true;
 }
 export interface TextReaderOptions extends EditorFoldIconConfig {
   fontSize: number;
@@ -59,7 +64,7 @@ export function normalizeTextReaderPosition(
       : [],
     bookmarks: Array.isArray(item.bookmarks)
       ? item.bookmarks
-          .slice(0, 100)
+          .slice(0, MAX_TEXT_READER_BOOKMARKS)
           .filter(
             (mark) =>
               mark &&
@@ -82,7 +87,7 @@ function readRecords(
   store: BrowserSettingsStore,
 ): Array<{ identity: string; fingerprint: string; position: unknown }> {
   const raw = store.getItem(TEXT_READER_STATE_KEY);
-  if (!raw || raw.length > 512 * 1024) return [];
+  if (!raw || raw.length > TEXT_READER_STATE_BUDGET) return [];
   try {
     const items = JSON.parse(raw);
     return Array.isArray(items)
@@ -101,21 +106,151 @@ function readRecords(
     return [];
   }
 }
+
+interface StoredBookmark extends TextReaderBookmark {
+  fingerprint: string;
+}
+interface BookmarkRecord {
+  identity: string;
+  bookmarks: StoredBookmark[];
+}
+
+function bookmarkRecords(store: BrowserSettingsStore): BookmarkRecord[] {
+  const raw = store.getItem(TEXT_READER_BOOKMARKS_KEY);
+  if (raw === null) {
+    return readRecords(store).flatMap(({ identity, fingerprint, position }) => {
+      const { bookmarks } = normalizeTextReaderPosition(
+        position,
+        Number.MAX_SAFE_INTEGER,
+      );
+      return bookmarks.length
+        ? [
+            {
+              identity,
+              bookmarks: bookmarks.map((mark) => ({ ...mark, fingerprint })),
+            },
+          ]
+        : [];
+    });
+  }
+  if (raw.length > TEXT_READER_STATE_BUDGET)
+    throw new Error("书签记录超出存储预算");
+  const value: unknown = JSON.parse(raw);
+  if (!Array.isArray(value)) throw new Error("无法读取书签记录");
+  return value.flatMap((record) => {
+    if (
+      typeof record?.identity !== "string" ||
+      record.identity.length > 8192 ||
+      !Array.isArray(record.bookmarks)
+    )
+      return [];
+    const bookmarks = record.bookmarks
+      .slice(0, MAX_TEXT_READER_BOOKMARKS)
+      .flatMap((item: StoredBookmark | null) => {
+        if (
+          typeof item?.fingerprint !== "string" ||
+          item.fingerprint.length > 128
+        )
+          return [];
+        const [bookmark] = normalizeTextReaderPosition(
+          { bookmarks: [item] },
+          Number.MAX_SAFE_INTEGER,
+        ).bookmarks;
+        return bookmark ? [{ ...bookmark, fingerprint: item.fingerprint }] : [];
+      });
+    return bookmarks.length
+      ? [{ identity: record.identity as string, bookmarks }]
+      : [];
+  });
+}
+
+function writeBookmarkRecords(
+  store: BrowserSettingsStore,
+  records: BookmarkRecord[],
+) {
+  const json = JSON.stringify(records);
+  if (json.length > TEXT_READER_STATE_BUDGET)
+    throw new Error("书签已达存储预算");
+  store.setItem(TEXT_READER_BOOKMARKS_KEY, json);
+}
+
+export function saveTextReaderBookmarks(
+  store: BrowserSettingsStore,
+  identity: string,
+  source: string,
+  bookmarks: TextReaderBookmark[],
+) {
+  if (identity.length > 8192 || bookmarks.length > MAX_TEXT_READER_BOOKMARKS)
+    throw new Error("书签已达存储上限");
+  const records = bookmarkRecords(store);
+  const previous = records.find(
+    (record) => record.identity === identity,
+  )?.bookmarks;
+  const fingerprint = markdownContentFingerprint(source);
+  const next = bookmarks.flatMap((mark) => {
+    const stored =
+      mark.unresolved && previous?.find((item) => item.id === mark.id);
+    if (mark.unresolved)
+      return stored ? [{ ...stored, label: mark.label.slice(0, 120) }] : [];
+    const [bookmark] = normalizeTextReaderPosition(
+      { bookmarks: [mark] },
+      source.length,
+    ).bookmarks;
+    return bookmark ? [{ ...bookmark, fingerprint }] : [];
+  });
+  const other = records.filter((record) => record.identity !== identity);
+  writeBookmarkRecords(
+    store,
+    next.length ? [...other, { identity, bookmarks: next }] : other,
+  );
+}
+
 export function readTextReaderPosition(
   store: BrowserSettingsStore,
   identity: string,
   source: string,
 ) {
+  let position = normalizeTextReaderPosition(null, source.length);
+  const fingerprint = markdownContentFingerprint(source);
   try {
-    const item = readRecords(store).find(
-      (item) =>
-        item.identity === identity &&
-        item.fingerprint === markdownContentFingerprint(source),
-    );
-    return normalizeTextReaderPosition(item?.position, source.length);
+    const item = readRecords(store).find((item) => item.identity === identity);
+    if (item?.fingerprint === fingerprint)
+      position = normalizeTextReaderPosition(item.position, source.length);
+    else if (item) {
+      const previous = normalizeTextReaderPosition(
+        item.position,
+        Number.MAX_SAFE_INTEGER,
+      );
+      position = {
+        ...position,
+        offset: Math.min(previous.offset, source.length),
+        left: previous.left,
+        sourceChanged: true,
+      };
+    }
   } catch {
-    return normalizeTextReaderPosition(null, source.length);
+    // Positions and bookmarks remain independently recoverable.
   }
+  try {
+    const bookmarks =
+      bookmarkRecords(store).find((record) => record.identity === identity)
+        ?.bookmarks ?? [];
+    position.bookmarks = bookmarks.map(({ fingerprint: saved, ...mark }) => {
+      if (saved === fingerprint && mark.position <= source.length) return mark;
+      const offset =
+        mark.preview.trim().length >= 3 ? source.indexOf(mark.preview) : -1;
+      if (offset >= 0 && source.indexOf(mark.preview, offset + 1) < 0)
+        return { ...mark, position: offset };
+      return {
+        ...mark,
+        position: Math.min(mark.position, source.length),
+        unresolved: true,
+      };
+    });
+  } catch {
+    // A damaged bookmark record must not prevent opening the preview.
+  }
+  return position;
 }
 export function saveTextReaderPosition(
   store: BrowserSettingsStore,
@@ -123,17 +258,24 @@ export function saveTextReaderPosition(
   source: string,
   position: TextReaderPosition,
 ) {
+  // Move explicit bookmarks out before the LRU can evict legacy records.
+  if (store.getItem(TEXT_READER_BOOKMARKS_KEY) === null)
+    writeBookmarkRecords(store, bookmarkRecords(store));
+  const { bookmarks: _bookmarks, ...view } = normalizeTextReaderPosition(
+    position,
+    source.length,
+  );
   const record = {
     identity,
     fingerprint: markdownContentFingerprint(source),
-    position: normalizeTextReaderPosition(position, source.length),
+    position: view,
   };
   const items = [
     record,
     ...readRecords(store).filter((item) => item.identity !== identity),
   ].slice(0, 16);
   const json = JSON.stringify(items);
-  if (identity.length > 8192 || json.length > 512 * 1024)
+  if (identity.length > 8192 || json.length > TEXT_READER_STATE_BUDGET)
     throw new Error("阅读状态已达存储预算");
   store.setItem(TEXT_READER_STATE_KEY, json);
 }
