@@ -2542,6 +2542,7 @@ dependencies = [
 name = "nine-rings-file-host"
 version = "0.1.0"
 dependencies = [
+ "icu_normalizer",
  "libc",
  "notify",
  "objc2",

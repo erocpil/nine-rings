@@ -1,4 +1,5 @@
 //! Explicit trusted-window grants. Nine Rings does not install this optional state.
+use icu_normalizer::ComposingNormalizer;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -13,12 +14,36 @@ struct Access {
 #[derive(Default)]
 pub struct FileWindowAccess(Arc<Mutex<Access>>);
 pub struct FileMutationLease(Arc<Mutex<Access>>, u64);
+fn comparison_path(path: &Path) -> PathBuf {
+    let Some(raw) = path.to_str() else {
+        return path.to_owned();
+    };
+    let nfc = ComposingNormalizer::new_nfc();
+    let folded = nfc.normalize(raw).to_lowercase();
+    let key = nfc.normalize(&folded);
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(unc) = key.strip_prefix(r"\\?\unc\") {
+            return PathBuf::from(format!(r"\\{unc}"));
+        }
+        if let Some(drive) = key.strip_prefix(r"\\?\") {
+            if drive.as_bytes().get(1) == Some(&b':') {
+                return PathBuf::from(drive);
+            }
+        }
+    }
+    PathBuf::from(key.into_owned())
+}
+
 fn overlaps(left: &Path, right: &Path) -> bool {
-    // Conservative on case-sensitive volumes; never miss aliases on the
-    // default case-insensitive macOS/Windows filesystems.
-    let left = PathBuf::from(left.to_string_lossy().to_lowercase());
-    let right = PathBuf::from(right.to_string_lossy().to_lowercase());
-    left.starts_with(&right) || right.starts_with(&left)
+    // Normalization is conservative on case-sensitive volumes and never used
+    // for an actual filesystem lookup. File identities cover hard links.
+    let left_key = comparison_path(left);
+    let right_key = comparison_path(right);
+    left_key.starts_with(&right_key)
+        || right_key.starts_with(&left_key)
+        || crate::local_files::hard_link_identity(left)
+            .is_some_and(|identity| crate::local_files::hard_link_identity(right) == Some(identity))
 }
 impl FileWindowAccess {
     pub fn grant_editor(&self, label: &str) -> Result<(), String> {
@@ -209,6 +234,84 @@ impl Drop for FileMutationLease {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn canonical_unicode_equivalence_preserves_component_boundaries() {
+        assert!(overlaps(
+            Path::new("/caf\u{e9}"),
+            Path::new("/cafe\u{301}/notes.md")
+        ));
+        assert!(overlaps(
+            Path::new("/\u{f43}.md"),
+            Path::new("/\u{f42}\u{fb7}.md")
+        ));
+        assert!(!overlaps(Path::new("/office"), Path::new("/o\u{fb03}ce")));
+        assert!(!overlaps(
+            Path::new("/café"),
+            Path::new("/cafe\u{301}-other.md")
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_names_are_not_collapsed_to_the_replacement_character() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        let left = Path::new(OsStr::from_bytes(b"/files/\x80"));
+        let right = Path::new(OsStr::from_bytes(b"/files/\x81"));
+        assert!(!overlaps(left, right));
+        assert!(overlaps(left, &left.join("notes.md")));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn extended_windows_paths_compare_with_standard_paths() {
+        assert!(overlaps(
+            Path::new(r"\\?\C:\code"),
+            Path::new(r"c:\CODE\a.c")
+        ));
+        assert!(overlaps(
+            Path::new(r"\\?\UNC\server\share\code"),
+            Path::new(r"\\server\share\code\a.c")
+        ));
+    }
+
+    #[cfg(any(unix, target_os = "windows"))]
+    #[test]
+    fn editor_reservation_protects_other_hard_link_names() {
+        let directory = std::env::temp_dir().join(format!("nr-hard-link-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let original = directory.join("original");
+        let alias = directory.join("alias");
+        std::fs::write(&original, b"original").unwrap();
+        std::fs::hard_link(&original, &alias).unwrap();
+        let access = FileWindowAccess::default();
+        let editor = "workbench-editor-1";
+        access.grant_editor(editor).unwrap();
+        access.protect_editor_path(editor, &original).unwrap();
+        assert!(access
+            .begin_paths("main", true, vec![alias.clone()])
+            .is_err());
+        access.release_editor_path(editor, &original);
+        let lease = access.begin_paths("main", true, vec![alias]).unwrap();
+        assert!(access.protect_editor_path(editor, &original).is_err());
+        drop(lease);
+        assert!(access.protect_editor_path(editor, &original).unwrap());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_worker_unwind_outside_the_state_lock_releases_its_lease() {
+        let access = FileWindowAccess::default();
+        let path = std::env::temp_dir().join("nr-lease-unwind");
+        let failure = std::panic::catch_unwind(|| {
+            let _lease = access
+                .begin_paths("main", true, vec![path.clone()])
+                .unwrap();
+            panic!("worker failed after taking its lease");
+        });
+        assert!(failure.is_err());
+        assert!(access.begin_paths("main", true, vec![path]).is_ok());
+    }
+
     #[test]
     fn grants_are_explicit_and_mutations_cannot_race_editor_creation() {
         let access = FileWindowAccess::default();

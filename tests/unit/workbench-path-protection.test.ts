@@ -10,6 +10,17 @@ it("compares canonical paths with component boundaries and conservative case fol
   expect(protectedPathsOverlap("/root/src", "/root/src-other")).toBe(false);
   expect(protectedPathsOverlap("C:\\root\\a.c", "c:/ROOT")).toBe(true);
   expect(protectedPathsOverlap("/", "/root/a.c")).toBe(true);
+  expect(protectedPathsOverlap("/root/café", "/root/cafe\u0301/a.c")).toBe(
+    true,
+  );
+  expect(
+    protectedPathsOverlap("/root/\u0f43.md", "/root/\u0f42\u0fb7.md"),
+  ).toBe(true);
+  expect(protectedPathsOverlap("/root/office", "/root/o\ufb03ce")).toBe(false);
+  expect(
+    protectedPathsOverlap("\\\\?\\UNC\\server\\share", "//server/share/a.c"),
+  ).toBe(true);
+  expect(protectedPathsOverlap("\\\\?\\C:\\root", "c:/root/a.c")).toBe(true);
   expect(canonicalChildPath("/root/", "src/a.c")).toBe("/root/src/a.c");
   expect(canonicalChildPath("C:\\root", "src/a.c")).toBe("C:\\root/src/a.c");
   expect(canonicalChildPath("\\\\server\\share", "src/a.c")).toBe(

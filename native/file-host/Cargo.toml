@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 tauri = { version = "~2.11" }
 tauri-plugin-dialog = "~2.7"
 serde = { version = "1", features = ["derive"] }

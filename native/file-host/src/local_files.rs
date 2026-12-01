@@ -1953,6 +1953,43 @@ fn windows_file_info(
     Ok(info)
 }
 
+/// Only multi-linked regular files need a second comparison beyond their
+/// resolved paths. Looking up identity does not read file contents.
+pub(crate) fn hard_link_identity(path: &Path) -> Option<(u64, u64)> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (metadata.nlink() > 1).then(|| (metadata.dev(), metadata.ino()))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        let file = fs::OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(path)
+            .ok()?;
+        let opened = file.metadata().ok()?;
+        if !opened.is_file() || is_link(&opened) {
+            return None;
+        }
+        let info = windows_file_info(&file).ok()?;
+        (info.nNumberOfLinks > 1).then(|| {
+            (
+                u64::from(info.dwVolumeSerialNumber),
+                u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
+            )
+        })
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
+    None
+}
+
 /// Atomic replacement publishes a new inode or file index. An existing
 /// second name would continue referring to the displaced file.
 fn require_single_save_link(path: &Path) -> Result<(), String> {

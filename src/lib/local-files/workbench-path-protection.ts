@@ -2,7 +2,9 @@ import { fileSegments } from "./file-model";
 /** Canonical root paths come only from the host. Case-fold conservatively to
  * avoid missing aliases on case-insensitive volumes; do not resolve symlinks. */
 export function protectedPathsOverlap(left: string, right: string) {
-  const normalize = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "").toLocaleLowerCase("en-US");
+  const normalize = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "")
+    .normalize("NFC").toLocaleLowerCase("en-US").normalize("NFC")
+    .replace(/^\/\/\?\/unc\//, "//").replace(/^\/\/\?\/(?=[a-z]:\/)/, "");
   const a = normalize(left), b = normalize(right);
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
