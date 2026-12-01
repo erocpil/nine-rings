@@ -4007,6 +4007,10 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
       unregisterCallback(id: number) { callbacks.delete(id); },
       async invoke(command: string, args: any) {
         if (command.startsWith("workbench_git_") && (window as any).__workbenchGitFixture) return (window as any).__workbenchGitFixture(command, args);
+        if (command === "open_pdf_print_preview") {
+          (window as any).__editorFixture.printedHtml = args.html;
+          return;
+        }
         if (command === "local_files_watch" || command === "workbench_buffer_watch") {
           if (!nativeWatches) throw new Error("原生通知不可用");
           if (command === "workbench_buffer_watch") {
@@ -5940,6 +5944,12 @@ test("Workbench 磁盘长 Markdown 局部只读保留链接历史和磁盘变更
   await expect(virtual.getByRole("heading", { name: /Long document/ })).toBeVisible();
   expect(await virtual.locator("[data-reading-row]").count()).toBeLessThan(45);
   await expect(virtual.getByRole("img", { name: "figure" })).toBeVisible();
+  await expect(virtual.getByText("Reading paragraph 200", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "导出 PDF", exact: true }).click();
+  const printed = () => page.evaluate(() => (window as any).__editorFixture.printedHtml as string | undefined);
+  await expect.poll(printed).toContain(">Old last content<");
+  expect((await printed())?.match(/>Reading paragraph \d+</g)).toHaveLength(430);
+  await expect(virtual).toBeVisible();
   await virtual.getByRole("link", { name: "Jump to end" }).click();
   await expect(virtual.getByRole("heading", { name: /Last section/ })).toBeInViewport();
   await page.getByRole("button", { name: "链接后退", exact: true }).click();
@@ -5958,6 +5968,12 @@ test("Workbench 磁盘长 Markdown 局部只读保留链接历史和磁盘变更
   await expect(virtual.getByText("Old last content", { exact: true })).toBeVisible();
   await prompt.getByRole("button", { name: "载入磁盘版本", exact: true }).click();
   await expect(virtual.getByText("New last content", { exact: true })).toBeInViewport();
+  await virtual.focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(virtual).toHaveCount(0);
+  const selectedText = () => page.evaluate(() => window.getSelection()?.toString() ?? "");
+  await expect.poll(async () => (await selectedText()).match(/Reading paragraph \d+/g)?.length).toBe(430);
+  expect(await selectedText()).toContain("New last content");
   await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
   await expect(page.locator(".ProseMirror:visible")).toBeEditable();
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();

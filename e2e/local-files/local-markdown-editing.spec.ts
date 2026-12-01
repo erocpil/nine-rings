@@ -178,6 +178,12 @@ test("九环磁盘长 Markdown 局部只读保留图片、章节跳转和完整�
   expect(mounted).toBeLessThan(45);
   await expect(virtual.getByRole("img", { name: "figure" })).toBeVisible();
   await expect(virtual.getByText("Reading paragraph 200", { exact: true })).toHaveCount(0);
+  const htmlDownload = page.waitForEvent("download");
+  await workspace.getByRole("button", { name: "导出 HTML", exact: true }).click();
+  const html = await readFile((await (await htmlDownload).path())!, "utf8");
+  expect(html.match(/>Reading paragraph \d+</g)).toHaveLength(430);
+  expect(html).toContain(">Last content<");
+  await expect(virtual).toBeVisible();
   await workspace.locator(".vr-actions").getByRole("button", { name: "搜索", exact: true }).click();
   await workspace.getByLabel("搜索正文").fill("Reading paragraph 200");
   await expect(virtual.locator("mark")).toHaveText("Reading paragraph 200");

@@ -70,7 +70,7 @@ import { deltaToMarkdown } from "../lib/markdown-serializer";
 import { editorGutterWidth } from "../lib/editor-gutter";
 import { bindViewportEdgeSwipe, swipeViewport } from "../lib/edge-swipe";
 import { useMobileViewport } from "../hooks/useEdgeDrawer";
-import { isPrimaryShortcutModifier } from "../lib/shortcuts";
+import { isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../lib/shortcuts";
 import { canJumpInDocument } from "../lib/document-jump-focus";
 import { readingBlockSession, type ReadingBlockState as BlockState } from "../lib/reading-block-session";
 import { READING_POSITION_FLUSH_EVENT, patchReadingState, readReadingState } from "../lib/reading-state";
@@ -936,6 +936,18 @@ export function ReadonlyVirtualNote(
     });
     closeBlockJump();
   };
+  const selectAll = useCallback(() => {
+    if (!active || !canJumpInDocument(bodyRef.current)) return;
+    // Only the complete renderer can select rows outside the mounted window.
+    handoffReadingAnchor(noteId, capture());
+    onFallback(true);
+  }, [active, capture, noteId, onFallback]);
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!active || !body) return;
+    body.addEventListener(SELECT_FOCUSED_CONTENT_EVENT, selectAll);
+    return () => body.removeEventListener(SELECT_FOCUSED_CONTENT_EVENT, selectAll);
+  }, [active, selectAll]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (!active || event.defaultPrevented || rootRef.current?.closest("[inert]")) return;
@@ -966,15 +978,12 @@ export function ReadonlyVirtualNote(
       ) {
         event.preventDefault();
         event.stopPropagation();
-        // Unmounted rows cannot participate in native selection. Switch to the
-        // complete renderer before selecting the whole document.
-        handoffReadingAnchor(noteId, capture());
-        onFallback(true);
+        selectAll();
       }
     };
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
-  }, [active, query, closeBlockJump, capture, noteId, onFallback, blockJumpValue]);
+  }, [active, query, closeBlockJump, selectAll, blockJumpValue]);
   const lastDoubleFold = useRef<{ time: number; number: number } | null>(null);
   const tap = useRef<{
     pos: number;
