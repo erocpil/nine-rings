@@ -372,6 +372,12 @@
   tab-size: 4;
 }
 
+.git-review :is(.git-review-diff-body, .git-review-patch) { scrollbar-width: thin; }
+@supports selector(::-webkit-scrollbar) {
+  .git-review :is(.git-review-diff-body, .git-review-patch) { scrollbar-width: auto; }
+  .git-review :is(.git-review-diff-body, .git-review-patch)::-webkit-scrollbar { width: 6px; height: 6px; }
+}
+
 .git-review-patch-lines { min-width: 100%; width: max-content; }
 .git-review-patch-line {
   display: grid;

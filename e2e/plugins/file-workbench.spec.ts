@@ -2852,9 +2852,19 @@ test("点击列头空白可排序，拖动列边界只调整宽度", async ({ pa
   await page.goto("/file-workbench.html");
   await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  const expectSortHighlight = async (pane: Locator, sorted: Locator) => {
+    const activeTab = pane.locator('.file-browser-tab [role="tab"][aria-selected="true"]');
+    await expect(activeTab).toBeVisible();
+    const color = await activeTab.evaluate(tab => getComputedStyle(tab).backgroundColor);
+    expect(color).not.toBe("rgba(0, 0, 0, 0)");
+    await expect(sorted).toHaveCSS("background-color", color);
+    await expect(sorted).toHaveCSS("box-shadow", "none");
+  };
   await expect(left.getByRole("option", { name: /^alpha\.c/ })).toBeVisible();
-  for (const palette of ["light", "calm"]) {
+  for (const palette of ["light", "dark", "calm"]) {
     await displayWorkbenchPalette(page, palette);
+    await expectSortHighlight(right, right.locator('.file-browser-column > button[aria-pressed="true"]'));
     for (const label of ["类型", "大小", "修改时间", "名称"]) {
       const button = left.getByRole("button", { name: `按${label}排序`, exact: true });
       for (const arrow of ["↑", "↓"]) {
@@ -2868,6 +2878,7 @@ test("点击列头空白可排序，拖动列边界只调整宽度", async ({ pa
         await page.mouse.click(spot.x, spot.y);
         await expect(button).toHaveText(`${label} ${arrow}`);
         await expect(button).toHaveAttribute("aria-pressed", "true");
+        await expectSortHighlight(left, button);
         const backgrounds = await left.locator(".file-browser-column > button").evaluateAll(buttons =>
           buttons.map(button => [button.getAttribute("aria-pressed"), getComputedStyle(button).backgroundColor]));
         expect(backgrounds.filter(([pressed, color]) => pressed === "true" && color !== "rgba(0, 0, 0, 0)")).toHaveLength(1);
@@ -7767,6 +7778,20 @@ for (const markdown of [false, true]) test(`内置编辑器标题和标签共用
   await setupIndependentEditor(page, { [name]: markdown ? "# Guide\n" : "int alpha;\n" }, name);
   const title = page.getByRole("button", { name: `${name}的文档属性`, exact: true });
   const info = page.getByRole("dialog", { name: `${name} 的文档属性`, exact: true });
+  const clickTitleBlank = async () => {
+    const blank = await title.evaluate(element => {
+      const text = document.createRange();
+      text.selectNodeContents(element);
+      const name = text.getBoundingClientRect();
+      const field = element.closest(".note-title-field")!.getBoundingClientRect();
+      return { x: (name.right + field.right) / 2, y: name.top + name.height / 2, available: field.right - name.right };
+    });
+    expect(blank.available).toBeGreaterThan(16);
+    await page.mouse.click(blank.x, blank.y);
+    await expect(info).toHaveCount(0);
+    await expect(title).toHaveAttribute("aria-expanded", "false");
+  };
+  await clickTitleBlank();
   await title.click();
   await expect(title).toHaveAttribute("aria-expanded", "true");
   const times = await page.evaluate(() => {
@@ -7785,8 +7810,7 @@ for (const markdown of [false, true]) test(`内置编辑器标题和标签共用
   await expect(info).toHaveCount(0);
   await title.click();
   await expect(info).toBeVisible();
-  await page.locator(".workbench-editor-tabbar").click({ position: { x: 450, y: 12 } });
-  await expect(info).toHaveCount(0);
+  await clickTitleBlank();
 
   await page.evaluate(() => {
     Object.defineProperty(navigator.clipboard, "writeText", { configurable: true, value: async (text: string) => {
@@ -7814,6 +7838,18 @@ for (const markdown of [false, true]) test(`内置编辑器标题和标签共用
   await expect(page.locator("html")).toHaveAttribute("data-copied-properties", `/root/${name}`);
   await page.keyboard.press("Escape");
   await expect(hover).toHaveCount(0);
+  await displayWorkbenchPalette(page, "calm");
+  await page.getByRole("button", { name: markdown ? "点击设为可编辑" : "允许编辑", exact: true }).click();
+  await clickTitleBlank();
+  await title.press("Enter");
+  await expect(info).toBeVisible();
+  await clickTitleBlank();
+  if (markdown) {
+    await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+    await clickTitleBlank();
+    await title.click();
+    await expect(info).toBeVisible();
+  }
 });
 
 for (const rendered of [false, true]) test(`Editor 只读正文输入与粘贴闪亮标题而不修改文件 rendered=${rendered}`, async ({ page }) => {
@@ -10515,7 +10551,20 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await right.getByRole("option", { name: /same\.c/ }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "View Git Diff in Other Pane", exact: true }).click();
   const sideReview = page.getByRole("region", { name: "File Git Review", exact: true });
-  await expect(sideReview.getByRole("region", { name: "Git Patch", exact: true })).toContainText("+to working");
+  const checkDiffScrollbars = async (patch: Locator) => {
+    await expect.poll(() => patch.evaluate(element => {
+      const body = element.closest<HTMLElement>(".git-review-diff-body")!;
+      const vertical = body.offsetWidth - body.clientWidth;
+      const horizontal = element.offsetHeight - element.clientHeight - 2 * element.clientTop;
+      return {
+        bothAxesScrollable: body.scrollHeight > body.clientHeight && element.scrollWidth > element.clientWidth,
+        equalThickness: Math.abs(vertical - horizontal) <= 1,
+      };
+    })).toEqual({ bothAxesScrollable: true, equalThickness: true });
+  };
+  const sidePatch = sideReview.getByRole("region", { name: "Git Patch", exact: true });
+  await expect(sidePatch).toContainText("+to working");
+  await checkDiffScrollbars(sidePatch);
   expect((await sideReview.boundingBox())!.x).toBeLessThan((await right.boundingBox())!.x);
   const splitter = page.getByRole("separator", { name: "双栏宽度", exact: true });
   await splitter.dblclick();
@@ -10565,6 +10614,7 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await expect(git.getByText("The editor has unsaved changes. Git diffs use the working tree and index.")).toHaveCount(0);
   const patch = git.getByRole("region", { name: "Git Patch", exact: true });
   await expect(patch).toContainText("+to working");
+  await checkDiffScrollbars(patch);
   await checkReviewButtons(git);
   await patch.focus();
   await editor.keyboard.press("ControlOrMeta+a");
