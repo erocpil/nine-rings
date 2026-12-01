@@ -70,8 +70,7 @@ export async function expectNoStandaloneCopyButtons(surface: Locator) {
   })).toHaveCount(0);
 }
 
-export async function expectBlockMenuCopy(page: Page, surface: Locator, block: Locator, value: RegExp, previewMenu?: { label: string; input: "pointer" | "keyboard" }) {
-  await page.evaluate(() => { (window as any).__structuredClipboard.text = ""; });
+export async function openStructureMenu(surface: Locator, block: Locator, previewMenu?: { label: string; input: "pointer" | "keyboard" }) {
   await block.scrollIntoViewIfNeeded();
   let label: string;
   if (previewMenu) {
@@ -91,7 +90,13 @@ export async function expectBlockMenuCopy(page: Page, surface: Locator, block: L
     await surface.getByRole("button", { name: `第 ${number} 块操作`, exact: true }).click();
     label = `第 ${number} 块`;
   }
-  await page.getByRole("menu", { name: label, exact: true }).getByRole("menuitem", { name: "复制 Markdown", exact: true }).click();
+  return surface.page().getByRole("menu", { name: label, exact: true });
+}
+
+export async function expectBlockMenuCopy(page: Page, surface: Locator, block: Locator, value: RegExp, previewMenu?: { label: string; input: "pointer" | "keyboard" }) {
+  await page.evaluate(() => { (window as any).__structuredClipboard.text = ""; });
+  const menu = await openStructureMenu(surface, block, previewMenu);
+  await menu.getByRole("menuitem", { name: "复制 Markdown", exact: true }).click();
   await expect.poll(() => copiedBlock(page)).toMatch(value);
 }
 

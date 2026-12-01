@@ -7,6 +7,26 @@ import {
   unfoldEffect,
 } from "@codemirror/language";
 
+const headingNode = /^(?:ATX|Setext)Heading([1-6])$/;
+
+/** Return the first line of the heading, including when a Setext underline is clicked. */
+export function sourceHeadingLine(state: EditorState, number: number): number | undefined {
+  const line = state.doc.line(number);
+  const tree = ensureSyntaxTree(state, line.to, 30);
+  let start: number | undefined;
+  tree?.iterate({
+    from: line.from,
+    to: line.to,
+    enter(node) {
+      if (node.from < line.to && node.to > line.from && headingNode.test(node.name)) {
+        start = state.doc.lineAt(node.from).number;
+        return false;
+      }
+    },
+  });
+  return start;
+}
+
 /** Use Markdown syntax and native section ranges, excluding headings in fenced code. */
 export function sourceHeadingFoldEffects(
   state: EditorState,
@@ -18,7 +38,7 @@ export function sourceHeadingFoldEffects(
   const effects: StateEffect<unknown>[] = [];
   tree.iterate({
     enter(node) {
-      const match = /^(?:ATX|Setext)Heading([1-6])$/.exec(node.name);
+      const match = headingNode.exec(node.name);
       if (!match) return;
       const depth = Number(match[1]);
       const line = state.doc.lineAt(node.to);

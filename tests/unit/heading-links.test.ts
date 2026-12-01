@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { getSchema } from "@tiptap/core";
 import {
+  headingHrefAt,
   headingLinkMap,
   headingSlug,
   outlineLabel,
+  resolveHeadingFragment,
   tocLevels,
 } from "../../src/lib/heading-links";
+import { documentRenderingExtensions } from "../../src/extensions/document-rendering";
+import { markdownHeadingHrefAtLine } from "../../src/lib/local-files/markdown-link-anchors";
 import {
   editorAppearanceVariables,
   blockFontFamily,
@@ -51,6 +56,39 @@ describe("heading navigation and automatic TOC", () => {
     const item = { text, pos: 90, level: 1 };
     expect([...headingLinkMap([item]).values()][0].text).toBe(text);
     expect(outlineLabel("短标题")).toBe("短标题");
+  });
+  it("copies only fragments that resolve to the matching heading", () => {
+    const source = [
+      "## 教育",
+      "## **教育**",
+      "## Custom",
+      '<a id="custom"></a>',
+      "## nr-heading-1",
+      "## ???",
+    ].join("\n\n");
+    const doc = getSchema(documentRenderingExtensions()).nodeFromJSON(
+      deltaToProseMirror(mdToDelta(source)),
+    );
+    const hrefs: (string | undefined)[] = [];
+    doc.forEach((node, pos) => {
+      if (node.type.name !== "heading") return;
+      const href = headingHrefAt(doc, pos);
+      if (href)
+        expect(resolveHeadingFragment(href.slice(1), [], doc)?.pos).toBe(pos);
+      hrefs.push(href);
+    });
+    expect(hrefs).toEqual([
+      "#教育",
+      "#教育-1",
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    const sourceHrefs = [...source.matchAll(/^## .+$/gm)].map(
+      ({ 0: line, index }) =>
+        markdownHeadingHrefAtLine(source, index, index + line.length),
+    );
+    expect(sourceHrefs).toEqual(hrefs);
   });
   it("defaults to H1–H3 and parses independent level selections safely", () => {
     expect(tocLevels("")).toEqual([1, 2, 3]);

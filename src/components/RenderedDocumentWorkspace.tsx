@@ -53,7 +53,7 @@ import { useBlockSelectionGestures } from "../hooks/useBlockSelectionGestures";
 import { MOBILE_VIEWPORT_QUERY } from "../hooks/useEdgeDrawer";
 import { useEditor } from "@tiptap/react";
 import { DocumentOutlineContext } from "./TableOfContentsBlock";
-import { headingLinkTarget, resolveHeadingFragment } from "../lib/heading-links";
+import { headingHrefAt, headingLinkTarget, resolveHeadingFragment } from "../lib/heading-links";
 import { ReferenceAnchors, createReferenceAnchor, referenceAnchorPluginKey } from "../extensions/ReferenceAnchors";
 import { deltaToMarkdown } from "../lib/markdown-serializer";
 import { exportDocumentPlainText } from "../lib/markdown-export";
@@ -4158,6 +4158,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
     const { position, trigger } = blockMenu;
     const node = editor.state.doc.nodeAt(position);
     if (!node) return [];
+    const headingHref = node.type.name === "heading" ? headingHrefAt(blockMenu.doc, position) : undefined;
     const end = position + node.nodeSize;
     const target = () => node.isLeaf ? editor.commands.setNodeSelection(position) : editor.commands.setTextSelection(TextSelection.near(editor.state.doc.resolve(position + 1)).from);
     const bookmark = bookmarks.find(item => item.position >= position && item.position < end);
@@ -4165,6 +4166,9 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       ...(["formatted", "markdown", "text"] as const).map((mode, index) => ({ label: ["复制内容", "复制 Markdown", "复制纯文本"][index], run: () => {
         void copyDocumentBlock(editor.state.doc, position, mode).then(() => setCopyBlockNotice("已复制此块"), () => setCopyBlockNotice("复制块失败，请重试"));
       } })),
+      ...(headingHref ? [{ label: "复制标题锚点", run: () => {
+        void copyToClipboard(headingHref, { reportFailure: true }).then(() => setCopyBlockNotice("已复制标题锚点"), () => setCopyBlockNotice("复制标题锚点失败，请重试"));
+      } }] : []),
       ...(workspaceHost?.references === false ? [] : [{ label: "复制块引用", run: () => { void copyReference("block", position); } }]),
       { label: bookmark ? "取消块书签" : "添加块书签", disabled: !bookmark && node.isLeaf, run: () => { if (bookmark) removeBookmark(editor, bookmark.id); else { target(); toggleBookmark(editor); } } },
       { label: "打开块模式", run: () => openBlockWorkspace(editor, position, trigger) },

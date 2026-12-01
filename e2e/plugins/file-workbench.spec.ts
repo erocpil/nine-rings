@@ -1,5 +1,5 @@
 import { expectOfflineEpubResources } from "../helpers/epub-resources";
-import { captureBlockClipboard, expectBlockMenuCopy, expectCompactTable, expectCopiedStructure, expectListBlockCopy, expectNoStandaloneCopyButtons, expectStripedTable, structuredCopyMarkdown } from "../helpers/structured-block-copy";
+import { captureBlockClipboard, copiedBlock, expectBlockMenuCopy, expectCompactTable, expectCopiedStructure, expectListBlockCopy, expectNoStandaloneCopyButtons, expectStripedTable, openStructureMenu, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 import { expectHeadingOutlineContrast, headingOutlineMarkdown } from "../helpers/outline-colors";
 import { clickOutlineRowWithoutCentering, dragDockPanel, dragDockPanelToSide, expectNarrowDocumentDock } from "../helpers/document-dock";
 import { documentRailScrollbar, expectCodeCopyBeforeLineNumbers, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
@@ -9967,7 +9967,34 @@ test("Workbench 快速预览表格通过块菜单复制且不增加顶部留白"
   await expectStripedTable(preview.getByRole("table"));
   await captureBlockClipboard(page);
   await expectBlockMenuCopy(page, preview, await expectCompactTable(preview), /第一格/, { label: "表格块菜单", input: "keyboard" });
+  const heading = await openStructureMenu(preview, preview.getByRole("heading", { name: "表格前的标题", exact: true }), { label: "标题块菜单", input: "pointer" });
+  await heading.getByRole("menuitem", { name: "复制标题锚点", exact: true }).click();
+  await expect.poll(() => copiedBlock(page)).toBe("#表格前的标题");
   await expectNoStandaloneCopyButtons(preview);
+});
+
+test("Workbench 重复 Markdown 标题在渲染、源码和预览中复制同一锚点", async ({ page }) => {
+  const markdown = "## 教育\n\n教育\n----\n\n[跳转](#教育-1)\n";
+  await setupIndependentEditor(page, { "headings.md": markdown }, "headings.md");
+  await captureBlockClipboard(page);
+  const workspace = page.getByRole("region", { name: "文件源码工作区", exact: true });
+  const copyAnchor = async (menu: Locator) => {
+    await page.evaluate(() => { (window as any).__structuredClipboard.text = ""; });
+    await menu.getByRole("menuitem", { name: "复制标题锚点", exact: true }).click();
+    await expect.poll(() => copiedBlock(page)).toBe("#教育-1");
+  };
+  await copyAnchor(await openStructureMenu(workspace, workspace.locator(".tiptap h2").last()));
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await copyAnchor(await openStructureMenu(workspace, workspace.locator(".tiptap h2").last()));
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  const source = workspace.locator(".cm-content:visible");
+  await expect.poll(() => sourceInfo(source)).toMatchObject({ value: markdown });
+  await clickSourceLineNumber(source, 4);
+  await copyAnchor(page.getByRole("menu", { name: "源码行菜单", exact: true }));
+  await page.getByRole("button", { name: "并排预览", exact: true }).click();
+  const preview = workspace.locator(".markdown-preview-scroll");
+  await copyAnchor(await openStructureMenu(preview, preview.getByRole("heading", { name: "教育", exact: true }).last(), { label: "标题块菜单", input: "keyboard" }));
+  expect((await sourceInfo(source)).value).toBe(markdown);
 });
 
 test("Workbench Markdown 源码可 Shift 点击行号选择整行范围", async ({ page }) => {

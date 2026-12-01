@@ -78,7 +78,7 @@ import { centerSearchMatch } from "../lib/search-scroll";
 import { findFootnoteElement, footnoteBlockPosition, footnoteLinkTarget, scrollToFootnote } from "../lib/footnote-navigation";
 import { DocumentOutlineContext } from "./TableOfContentsBlock";
 import { extractDocumentOutline } from "../lib/document-outline";
-import { headingLinkTarget, outlineLabel, resolveHeadingFragment } from "../lib/heading-links";
+import { headingHrefAt, headingLinkTarget, outlineLabel, resolveHeadingFragment } from "../lib/heading-links";
 import { useDocumentHoverPreview } from "./FootnoteHoverPreview";
 import { createReadingAnnotation, deleteReadingAnnotation, deleteReadingAnnotations, listReadingAnnotations, putReadingAnnotation, reanchorReadingAnnotations, READING_ANNOTATIONS_ENABLED, type ReadingAnnotation } from "../lib/reading-annotations";
 import { ReadingAnnotationBubble } from "./ReadingAnnotationBubble";
@@ -1008,9 +1008,13 @@ export function ReadonlyVirtualNote(
     if (!blockMenu || blockMenu.doc !== doc) return [];
     const pos = blockMenu.position, node = doc.nodeAt(pos);
     if (!node) return [];
+    const headingHref = node.type.name === "heading" ? headingHrefAt(doc, pos) : undefined;
     const bookmark = bookmarks.find(item => item.position >= pos && item.position < pos + node.nodeSize);
     const actions: BlockMenuAction[] = [
       ...(["formatted", "markdown", "text"] as const).map((mode, index) => ({ label: ["复制内容", "复制 Markdown", "复制纯文本"][index], run: () => { void copyDocumentBlock(doc, pos, mode).then(() => setNotice("已复制此块"), () => setNotice("复制块失败，请重试")); } })),
+      ...(headingHref ? [{ label: "复制标题锚点", run: () => {
+        void copyToClipboard(headingHref, { reportFailure: true }).then(() => setNotice("已复制标题锚点"), () => setNotice("复制标题锚点失败，请重试"));
+      } }] : []),
       ...(workspaceHost?.references === false ? [] : [{ label: "复制块引用", run: () => {
         const anchor = referenceAnchorAt(doc, "block", pos);
         const existing = props.content.metadata?.referenceAnchors ?? [];

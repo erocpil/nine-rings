@@ -1,6 +1,6 @@
 import type { Nodes } from "mdast";
 import { markdownAST } from "../gfm-parser";
-import { headingLinkMap } from "../heading-links";
+import { headingFragmentHref, headingLinkMap } from "../heading-links";
 import { fromHtml } from "hast-util-from-html";
 import type { DocumentOutlineItem } from "../document-outline";
 
@@ -10,8 +10,7 @@ function headingText(node: Nodes): string {
   return "children" in node ? node.children.map(headingText).join("") : "";
 }
 
-/** Use source positions from the Markdown AST; rendered views use PM positions. */
-export function markdownAnchorOffsets(source: string): Map<string, number> {
+function markdownSourceAnchors(source: string) {
   const headings: DocumentOutlineItem[] = [];
   const anchors = new Map<string, number>();
   const visit = (node: Nodes) => {
@@ -33,8 +32,22 @@ export function markdownAnchorOffsets(source: string): Map<string, number> {
     if ("children" in node) node.children.forEach(visit);
   };
   visit(markdownAST(source));
-  for (const [id, heading] of headingLinkMap(headings)) {
+  const headingLinks = headingLinkMap(headings);
+  for (const [id, heading] of headingLinks) {
     if (!anchors.has(id)) anchors.set(id, heading.pos);
   }
-  return anchors;
+  return { anchors, headingLinks };
+}
+
+/** Use source positions from the Markdown AST; rendered views use PM positions. */
+export function markdownAnchorOffsets(source: string): Map<string, number> {
+  return markdownSourceAnchors(source).anchors;
+}
+
+export function markdownHeadingHrefAtLine(source: string, from: number, to: number): string | undefined {
+  const { anchors, headingLinks } = markdownSourceAnchors(source);
+  for (const [fragment, heading] of headingLinks) {
+    if (heading.pos >= from && heading.pos < to && anchors.get(fragment) === heading.pos)
+      return headingFragmentHref(fragment);
+  }
 }

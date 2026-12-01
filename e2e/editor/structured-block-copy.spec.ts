@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createBlankDocument, setRenderedFixture } from "../helpers/document";
 import { closeDocumentSidebar } from "../helpers/workspace";
-import { captureBlockClipboard, expectBlockMenuCopy, expectCompactTable, expectCopiedStructure, expectListBlockCopy, expectNoStandaloneCopyButtons, fullWidthList, structuredCopyMarkdown } from "../helpers/structured-block-copy";
+import { captureBlockClipboard, copiedBlock, expectBlockMenuCopy, expectCompactTable, expectCopiedStructure, expectListBlockCopy, expectNoStandaloneCopyButtons, fullWidthList, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 
 for (const virtual of [false, true]) test(`块结构复制保留 Markdown 语义且不改正文 virtual=${virtual}`, async ({ page }) => {
   if (virtual) await page.addInitScript(() => localStorage.setItem("nr:experimentalReadonlyRendering", "true"));
@@ -23,6 +23,10 @@ for (const virtual of [false, true]) test(`块结构复制保留 Markdown 语义
   await captureBlockClipboard(page);
   const readModel = () => surface.locator(".tiptap.ProseMirror").evaluate(element => (element as any).editor.getJSON());
   const before = virtual ? null : await readModel();
+  // The heading fold control shares the gutter when block numbers are hidden.
+  await surface.getByRole("button", { name: "第 4 块操作", exact: true }).press("Enter");
+  await page.getByRole("menu", { name: "第 4 块", exact: true }).getByRole("menuitem", { name: "复制标题锚点", exact: true }).click();
+  await expect.poll(() => copiedBlock(page)).toBe("#表格前的标题");
   await expectNoStandaloneCopyButtons(surface);
   await expectCopiedStructure(page, surface, "引用块", /> \*\*引用内容\*\*[\s\S]*> 引用第二段/);
   await expectBlockMenuCopy(page, surface, await expectCompactTable(surface), /\| 表头\s*\|[\s\S]*第一格/);

@@ -56,7 +56,7 @@ import { editorCommandTrigger } from "../lib/editor-command-surface";
 import { createPortal } from "react-dom";
 import { relativeLineNumbers } from "../lib/source-relative-line-numbers";
 import { BlockActionMenu } from "./BlockActionMenu";
-import { sourceHeadingFoldEffects } from "../lib/source-heading-fold";
+import { sourceHeadingFoldEffects, sourceHeadingLine } from "../lib/source-heading-fold";
 import { mobileSourceInput } from "../lib/mobile-source-input";
 import {
   sourceMicroHighlighting,
@@ -1917,6 +1917,9 @@ export function MarkdownSourceEditor({
                 readonly: currentView.state.readOnly,
                 trigger: currentView.contentDOM,
                 lineNumber: line.number,
+                headingLine: documentLanguage === "markdown"
+                  ? sourceHeadingLine(currentView.state, line.number)
+                  : undefined,
                 onToggleBookmark: onToggleLineBookmark
                   ? () => onToggleLineBookmark(line.from)
                   : undefined,

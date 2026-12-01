@@ -6,6 +6,7 @@ import { selectAll, redo, undo, undoDepth, redoDepth, indentMore, indentLess, to
 import type { EditorView } from "@codemirror/view";
 import { copyToClipboard } from "../lib/clipboard";
 import { readClipboardContent } from "../lib/clipboard-content";
+import { markdownHeadingHrefAtLine } from "../lib/local-files/markdown-link-anchors";
 import { sourceLineChange, sourceLineRange, type SourceLineAction } from "../lib/source-line-actions";
 import { foldSourceRange, jumpToSourceFoldBoundary, sourceFoldRangesAtLine } from "../lib/source-fold-ranges";
 
@@ -16,6 +17,7 @@ export interface SourceContextTarget {
   readonly: boolean;
   trigger: HTMLElement;
   lineNumber?: number;
+  headingLine?: number;
   linkHref?: string;
   openLink?: () => void;
   onToggleBookmark?: () => void;
@@ -95,12 +97,17 @@ export function SourceEditorContextMenu({ target, close }: {
     try { assertCurrent(); action(); finish(); }
     catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
   };
-  const clipboard = async (kind: "copy-link" | "copy" | "cut" | "paste" | "paste-before" | "paste-after") => {
+  const clipboard = async (kind: "copy-heading" | "copy-link" | "copy" | "cut" | "paste" | "paste-before" | "paste-after") => {
     setBusy(true); setMessage("");
     try {
-      assertCurrent(kind !== "copy" && kind !== "copy-link");
+      assertCurrent(kind === "cut" || kind.startsWith("paste"));
       if (kind === "copy-link") {
         if (target.linkHref) await copyToClipboard(target.linkHref, { reportFailure: true });
+      } else if (kind === "copy-heading") {
+        const heading = snapshot.doc.line(target.headingLine!);
+        const href = markdownHeadingHrefAtLine(snapshot.doc.toString(), heading.from, heading.to);
+        if (!href) throw new Error("此标题没有可用的 Markdown 锚点。");
+        await copyToClipboard(href, { reportFailure: true });
       } else if (kind === "copy" || kind === "cut") {
         await copyToClipboard(line ? `${line.text}\n` : snapshot.doc.sliceString(selection.from, selection.to), { reportFailure: true });
         assertCurrent(kind === "cut");
@@ -134,6 +141,7 @@ export function SourceEditorContextMenu({ target, close }: {
     { label: "跳到最外层末尾", disabled: !outermostFold, run: () => run(() => jumpToSourceFoldBoundary(target.view, outermostFold!, "end")) },
     { label: "选择本行", group: true, run: () => run(() => { const range = sourceLineRange(target.view.state, lineNumber!); target.view.dispatch({ selection: { anchor: range.from, head: range.to } }); }) },
     { label: "复制行", run: () => { void clipboard("copy"); } },
+    ...(target.headingLine === undefined ? [] : [{ label: "复制标题锚点", run: () => { void clipboard("copy-heading"); } }]),
     { label: "剪切行", disabled: !canEdit, run: () => { void clipboard("cut"); } },
     { label: "删除行", disabled: !canEdit, run: () => run(() => changeLine("delete")) },
     { label: "复制到下一行", disabled: !canEdit, run: () => run(() => changeLine("duplicate")) },

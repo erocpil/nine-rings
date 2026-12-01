@@ -1,6 +1,7 @@
 import { CopyBlockNotice } from "./CopyBlockNotice";
 import { NotesContextMenu, type NotesMenuTarget } from "./NotesContextMenu";
 import { copyBlockMarkdown } from "../lib/block-clipboard";
+import { copyToClipboard } from "../lib/clipboard";
 import { documentRenderingExtensions } from "../extensions/document-rendering";
 import { mapScrollPosition, type ScrollAnchor } from "../lib/scroll-position-map";
 import { DocumentOutlineContext } from "./TableOfContentsBlock";
@@ -8,7 +9,7 @@ import { useBlockDisplayPreferences } from "../hooks/useBlockDisplayPreferences"
 import { useTransientMessage } from "../hooks/useTransientMessage";
 import { isMacPlatform } from "../lib/shortcuts";
 import { extractDocumentOutline } from "../lib/document-outline";
-import { headingLinkTarget } from "../lib/heading-links";
+import { headingHrefAt, headingLinkTarget } from "../lib/heading-links";
 import { flowBlockAttributes } from "../lib/flow-presentation";
 import {
   useEffect,
@@ -40,6 +41,7 @@ function previewDocument(revision: SourceNavigationDocument, prepared?: Markdown
 
 function previewBlockMenuTitle(node: PMNode) {
   switch (node.type.name) {
+    case "heading": return "标题块";
     case "bulletList":
     case "orderedList":
     case "taskList": return "列表块";
@@ -89,7 +91,7 @@ export function MarkdownSplitPreview({
   const flowAttributes = useMemo(() => snapshot ? flowBlockAttributes(snapshot.doc, flowLevel) : new Map<number, Record<string, string>>(), [snapshot, flowLevel]);
   const [error, setError] = useState("");
   const [states, setStates] = useState(new Map<number, ReadingBlockState>());
-  const [blockMenu, setBlockMenu] = useState<{ target: NotesMenuTarget; node: PMNode; doc: PMNode }>();
+  const [blockMenu, setBlockMenu] = useState<{ target: NotesMenuTarget; node: PMNode; doc: PMNode; headingHref?: string }>();
   const { message, showMessage, clearMessage } = useTransientMessage();
   const preview = useRef<HTMLDivElement>(null),
     source = useRef<HTMLDivElement>(null);
@@ -272,7 +274,9 @@ export function MarkdownSplitPreview({
                 const menuTitle = previewBlockMenuTitle(node);
                 const openBlockMenu = (trigger: HTMLElement, x: number, y: number) => {
                   if (!snapshot || !menuTitle) return;
-                  setBlockMenu({ target: { id: String(pos), title: menuTitle, trigger, x, y }, node, doc: snapshot.doc });
+                  const fullDocument = !quickSourceLimit || snapshot.revision.source.length <= quickSourceLimit;
+                  const headingHref = node.type.name === "heading" && fullDocument ? headingHrefAt(snapshot.doc, pos) : undefined;
+                  setBlockMenu({ target: { id: String(pos), title: menuTitle, trigger, x, y }, node, doc: snapshot.doc, headingHref });
                 };
                 const nextHeading = blocks[index + 1]?.node;
                 const nextHeadingLevel = nextHeading?.type.name === "heading" ? nextHeading.attrs.level : undefined;
@@ -337,9 +341,14 @@ export function MarkdownSplitPreview({
             {documentHover.preview}
           </div>
           {blockMenu && snapshot?.doc === blockMenu.doc && <NotesContextMenu label={`${blockMenu.target.title}菜单`} target={blockMenu.target}
-            close={() => setBlockMenu(undefined)} actions={[{ label: "复制 Markdown", run: () => {
-              void copyBlockMarkdown(blockMenu.node).then(() => showMessage("已复制此块"), () => showMessage("复制块失败，请重试"));
-            } }]} />}
+            close={() => setBlockMenu(undefined)} actions={[
+              ...(blockMenu.headingHref ? [{ label: "复制标题锚点", run: () => {
+                void copyToClipboard(blockMenu.headingHref!, { reportFailure: true }).then(() => showMessage("已复制标题锚点"), () => showMessage("复制标题锚点失败，请重试"));
+              } }] : []),
+              { label: "复制 Markdown", run: () => {
+                void copyBlockMarkdown(blockMenu.node).then(() => showMessage("已复制此块"), () => showMessage("复制块失败，请重试"));
+              } },
+            ]} />}
           {message && <CopyBlockNotice message={message} onClose={clearMessage} />}
         </section>
       )}
