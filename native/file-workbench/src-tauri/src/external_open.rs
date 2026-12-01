@@ -151,17 +151,20 @@ mod tests {
         let absolute = cwd.join("absolute.md");
         let args = vec![
             OsString::from("-psn_0_42"),
+            OsString::from("--webkit-renderer=shm"),
             OsString::from("note with spaces.md"),
             absolute.clone().into_os_string(),
             OsString::from("--"),
             OsString::from("-draft.md"),
+            OsString::from("--webkit-renderer=shm"),
         ];
         assert_eq!(
             argument_paths(args, &cwd),
             [
                 cwd.join("note with spaces.md"),
                 absolute,
-                cwd.join("-draft.md")
+                cwd.join("-draft.md"),
+                cwd.join("--webkit-renderer=shm")
             ],
         );
         assert!(argument_paths([OsString::from("relative.md")], Path::new("")).is_empty());

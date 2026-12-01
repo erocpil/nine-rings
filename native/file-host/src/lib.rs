@@ -8,3 +8,6 @@ pub mod local_files;
 pub mod window_access;
 
 pub mod pdf_print;
+
+#[cfg(any(target_os = "linux", test))]
+pub mod webkit_renderer;

@@ -189,6 +189,11 @@ fn toggle_workbench(app: &tauri::AppHandle) {
     }
 }
 fn main() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: this runs before the Tauri runtime and WebKitGTK initialization.
+    unsafe {
+        nine_rings_file_host::webkit_renderer::configure_at_startup();
+    }
     let (open_requests, requests) = tauri::async_runtime::channel(32);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {

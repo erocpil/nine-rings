@@ -90,15 +90,16 @@ Workbench 已有模板式批量重命名和逐项预览、可配置快捷键、�
 
 适用 Nine Rings 和 File Workbench。2026-11-24 在 Gentoo 的 X11 会话实测，GTX 1080 Ti 使用 NVIDIA 官方驱动 `580.196.07`，WebKitGTK 为 `2.54.2`。默认启动两款应用都会记录 `DRM_IOCTL_MODE_CREATE_DUMB failed: Permission denied` 和 `Failed to create GBM buffer`。同一图形会话中，WebKitGTK 最小程序能复现报错；强制共享内存后，最小程序仍能渲染，两个应用的启动日志均不再出现 GBM 或 KMS 权限错误。验证范围为渲染探针和应用启动。 [WebKitGTK 共享内存渲染实现](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/gtk/AcceleratedBackingStore.cpp)
 
-当前可在完全退出应用后，用单次启动环境变量启用共享内存。需要从桌面启动时，可把同一变量写入应用各自的启动器。
+完全退出应用后，可用启动选项启用共享内存。桌面启动器也能在启动命令中加入这个选项。已有环境变量方式仍可使用。
 
 ```sh
-WEBKIT_DMABUF_RENDERER_FORCE_SHM=1 nine-rings
-WEBKIT_DMABUF_RENDERER_FORCE_SHM=1 file-workbench
+nine-rings --webkit-renderer=shm
+file-workbench --webkit-renderer=shm -- /path/to/document.md
 ```
 
-- [ ] 给两款应用增加统一的 Linux 启动选项 `--webkit-renderer=shm`，在创建首个 WebView 前应用。省略选项时沿用 WebKitGTK 的默认选择。
-- [ ] 核对 File Workbench 的首次启动和单实例转发。解析启动选项后再交给文件路径处理，并保留 `--` 后的路径。运行中的进程继续使用启动时的渲染方式。
+- [x] 两款应用在 Linux 进程入口解析 `--webkit-renderer=shm`，在 Tauri 和 WebKitGTK 初始化前设置共享内存模式。省略选项时沿用已有环境及 WebKitGTK 默认选择。
+- [x] 参数回归核对 Workbench 首次启动和单实例转发共用的路径解析。启动选项不进入路径列表，`--` 后按文件名处理。运行中的进程继续使用启动时的渲染方式。
+- [x] Gentoo 的原生工作区 release 测试通过 122 项，Nine Rings 的 Linux release 编译检查通过。两类测试均使用独立目录。
 - [ ] 在 NVIDIA Gentoo 会话验收默认与共享内存两种启动方式、文件参数和单实例转发，并检查实际界面显示。
 
 ## 2026-11-18 编辑连续性与边界
