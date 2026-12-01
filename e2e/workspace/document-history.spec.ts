@@ -215,10 +215,15 @@ for (const virtual of [false, true]) {
     await expect.poll(async () => (await history(page)).index).toBeGreaterThan(beforeJump);
     const destinationState = await history(page);
     const destination = destinationState.entries[destinationState.index];
+    const root = activeSession(page).locator(".note-editor-scroll");
+    if (virtual) {
+      await expect.poll(() => root.evaluate(element => element.scrollTop)).toBeGreaterThan(300);
+      // Go back while the virtual reader still has an earlier scroll to settle.
+      await root.dispatchEvent("wheel", { deltaY: 1 });
+    }
     await page.getByRole("button", { name: "后退", exact: true }).click();
     await expect.poll(async () => (await history(page)).index).toBe(destinationState.index - 1);
     await expect.poll(async () => (await history(page)).target).toBeNull();
-    const root = activeSession(page).locator(".note-editor-scroll");
     await expect.poll(async () => {
       const state = await history(page);
       return state.entries[state.index]?.noteId;

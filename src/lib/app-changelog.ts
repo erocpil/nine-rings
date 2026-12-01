@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-01",
     title: "File Workbench Git 查看与编辑器预览",
     changes: [
+      "修复局部只读长文档在滚动尚未结束时，后退或前进可能无法恢复阅读位置的问题。",
       "未保存编辑提示及共用的工作区和文件操作弹层默认居中偏上。源码和渲染的查找面板可从标题行拖动。",
       "File Workbench 高亮当前排序列。Editor 标签超出宽度时通过右侧更多菜单切换，保留活动标签及原有顺序。",
       "Editor 将 Git 入口放在状态栏，悬停显示当前文件的 Git 状态及完整 HEAD。Workbench 的悬停提示显示仓库摘要和完整 HEAD。",

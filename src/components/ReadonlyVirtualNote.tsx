@@ -184,7 +184,7 @@ export function ReadonlyVirtualNote(
   }, []);
   const heights = useRef(new Map<number, number>());
   const pendingAnchor = useRef<ReadingAnchor | null>(null);
-  const pendingNavigationRequest = useRef<number | null>(null);
+  const pendingJump = useRef<(ReadingAnchor & { requestId?: number }) | null>(null);
   const pendingMatch = useRef<SearchMatch | null>(null);
   const pendingBlockJump = useRef<number | null>(null);
   const pendingFootnote = useRef<string | null>(null);
@@ -367,14 +367,19 @@ export function ReadonlyVirtualNote(
     preserve,
   ]);
   const jump = useCallback(
-    (position: number, offset = 0, match?: SearchMatch) => {
-      if (documentNavigation) useNavigationStore.getState().record({ noteId, from: position, to: position }, true);
-      setCurrentNumber(Math.min(doc.childCount, doc.resolve(position).index(0) + 1));
-      // Explicit navigation supersedes an earlier scroll-settle timer. Native
-      // inertia tracking must not swallow search/bookmark/button requests.
+    (position: number, offset = 0, match?: SearchMatch, requestId?: number) => {
+      if (documentNavigation) {
+        const history = useNavigationStore.getState();
+        const superseded = pendingJump.current?.requestId;
+        if (requestId === undefined && superseded !== undefined) history.consumed(superseded);
+        history.record({ noteId, from: position, to: position }, true);
+      }
+      // Scroll settlement and remeasurement manage the layout anchor only.
+      // An explicit destination remains pending until the next layout applies it.
+      pendingJump.current = { position, offset, requestId };
       scrollBusy.current = false;
-      pendingAnchor.current = { position, offset };
       pendingMatch.current = match ?? null;
+      setCurrentNumber(Math.min(doc.childCount, doc.resolve(position).index(0) + 1));
       doc.descendants((node, pos) => {
         if (position < pos || position >= pos + node.nodeSize) return false;
         if (
@@ -478,8 +483,9 @@ export function ReadonlyVirtualNote(
   }, [noteId, capture, active, documentNavigation]);
   useEffect(() => {
     if (!navigationTarget || !active) return;
-    pendingNavigationRequest.current = navigationTarget.requestId;
-    jump(Math.max(0, Math.min(navigationTarget.from, doc.content.size)));
+    pendingBlockJump.current = null;
+    pendingFootnote.current = null;
+    jump(Math.max(0, Math.min(navigationTarget.from, doc.content.size)), 0, undefined, navigationTarget.requestId);
   }, [navigationTarget, jump, doc, active]);
   const fallback = useCallback(() => {
     handoffReadingAnchor(noteId, capture());
@@ -546,17 +552,15 @@ export function ReadonlyVirtualNote(
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    if (pendingAnchor.current && !scrollBusy.current) {
-      const anchor = pendingAnchor.current;
+    const destination = pendingJump.current;
+    const anchor = destination ?? (scrollBusy.current ? null : pendingAnchor.current);
+    if (anchor) {
       const index = layout.atPosition(anchor.position);
       const inset = bodyRef.current ? Number.parseFloat(getComputedStyle(bodyRef.current).paddingTop) || 0 : 0;
       root.scrollTop = Math.max(0, inset + layout.offsets[index] + anchor.offset);
       pendingAnchor.current = null;
-      const requestId = pendingNavigationRequest.current;
-      if (requestId !== null) {
-        pendingNavigationRequest.current = null;
-        useNavigationStore.getState().consumed(requestId);
-      }
+      pendingJump.current = null;
+      if (destination?.requestId !== undefined) useNavigationStore.getState().consumed(destination.requestId);
     }
     setViewport((current) =>
       current.top === root.scrollTop && current.height === root.clientHeight
@@ -585,7 +589,7 @@ export function ReadonlyVirtualNote(
       }
     };
     const captureAndPersist = () => {
-      if (root.isConnected && !root.closest("[inert]") && root.clientHeight > 0 && !pendingAnchor.current)
+      if (root.isConnected && !root.closest("[inert]") && root.clientHeight > 0 && !pendingAnchor.current && !pendingJump.current)
         savedAnchor.current = capture();
       persist();
     };
@@ -594,6 +598,7 @@ export function ReadonlyVirtualNote(
       scrollBusy.current = false;
       // User scrolling wins over a deferred geometry correction.
       pendingAnchor.current = null;
+      if (pendingJump.current) return;
       savedAnchor.current = capture();
       persist();
     };
