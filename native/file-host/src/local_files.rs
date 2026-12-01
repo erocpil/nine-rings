@@ -14,6 +14,7 @@ mod relocation;
 pub mod replacement;
 mod save_io;
 pub use relocation::{sync_relocation_paths, RelocationStamp};
+use save_io::SaveMetadata;
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2064,7 +2065,7 @@ fn publish_save(
     temp: &Path,
     target: &Path,
     expected: &str,
-    permissions: &fs::Permissions,
+    metadata: &SaveMetadata,
     incoming: &str,
     limit: u64,
     before_exchange: impl FnOnce(),
@@ -2104,7 +2105,8 @@ fn publish_save(
     let parent = target.parent().ok_or_else(|| pending("无法核对保存目录"))?;
     save_io::sync_publication(parent).map_err(|error| pending(&error))?;
     require_single_save_link(&previous).map_err(|error| pending(&error))?;
-    if !fs::symlink_metadata(&previous).is_ok_and(|metadata| metadata.permissions() == *permissions)
+    if SaveMetadata::read(&previous).as_ref() != Ok(metadata)
+        || !metadata.matches_published(target)
         || save_digest_with_limit(&previous, limit).as_deref() != Ok(expected)
         || save_digest_with_limit(target, limit).as_deref() != Ok(incoming)
     {
@@ -2146,10 +2148,8 @@ fn write(
     if save_digest(&target)? != expected_revision {
         return Err("STALE_REVISION: 磁盘文件已被外部修改".into());
     }
-    let target_permissions = fs::metadata(&target)
-        .map_err(|error| error.to_string())?
-        .permissions();
-    if target_permissions.readonly() {
+    let target_metadata = SaveMetadata::read(&target)?;
+    if target_metadata.permissions.readonly() {
         return Err("文件为只读权限，无法保存".into());
     }
     let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
@@ -2168,14 +2168,9 @@ fn write(
     }
     let parent = target.parent().ok_or("文件路径无效")?;
     let temp = parent.join(format!(".nr-save-{}.tmp", uuid::Uuid::new_v4()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .map_err(|error| error.to_string())?;
+    let mut file = save_io::open_staged(&temp, true).map_err(|error| error.to_string())?;
     let result: Result<(), String> = (|| {
-        save_io::write_staged(&mut file, &bytes, Some(&target_permissions))
-            .map_err(|error| error.to_string())?;
+        save_io::write_staged(&mut file, &bytes, Some((&target, &target_metadata)))?;
         // ReplaceFileW opens the staged file without sharing; release this handle.
         drop(file);
         // Revalidate the authorized root immediately before replacing the file.
@@ -2185,12 +2180,8 @@ fn write(
         if save_digest(&target)? != expected_revision {
             return Err("STALE_REVISION: 磁盘文件在保存期间被外部修改".into());
         }
-        if fs::symlink_metadata(&target)
-            .map_err(|error| error.to_string())?
-            .permissions()
-            != target_permissions
-        {
-            return Err("保存期间文件权限发生变化，请核对后重试".into());
+        if SaveMetadata::read(&target)? != target_metadata {
+            return Err("保存期间文件元数据发生变化，请核对后重试".into());
         }
         let grants = roots.lock().map_err(|_| "目录状态不可用")?;
         if grants.get(&root_id).map(PathBuf::as_path) != Some(root) {
@@ -2201,7 +2192,7 @@ fn write(
             &temp,
             &target,
             expected_revision,
-            &target_permissions,
+            &target_metadata,
             &incoming,
             MAX_BYTES,
             || {},
@@ -2469,7 +2460,7 @@ async fn choose_save_bytes_with_collision_policy(
     .map_err(|error| error.to_string())?
 }
 
-fn save_as_revision(target: &Path) -> Result<Option<(String, fs::Permissions)>, String> {
+fn save_as_revision(target: &Path) -> Result<Option<(String, SaveMetadata)>, String> {
     let metadata = match fs::symlink_metadata(target) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -2481,14 +2472,14 @@ fn save_as_revision(target: &Path) -> Result<Option<(String, fs::Permissions)>, 
     require_single_save_link(target)?;
     Ok(Some((
         save_digest_with_limit(target, MAX_DIGEST_BYTES)?,
-        metadata.permissions(),
+        SaveMetadata::read(target)?,
     )))
 }
 
 fn write_save_as(
     target: &Path,
     bytes: &[u8],
-    expected: Option<(String, fs::Permissions)>,
+    expected: Option<(String, SaveMetadata)>,
     before_publish: impl FnOnce(),
 ) -> Result<u128, String> {
     if expected.is_some() && bytes.len() as u64 > MAX_DIGEST_BYTES {
@@ -2496,22 +2487,18 @@ fn write_save_as(
     }
     let parent = target.parent().ok_or("保存路径无效")?;
     let temp = parent.join(format!(".nr-save-as-{}.tmp", uuid::Uuid::new_v4()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .map_err(|error| error.to_string())?;
+    let mut file =
+        save_io::open_staged(&temp, expected.is_some()).map_err(|error| error.to_string())?;
     let result: Result<u128, String> = (|| {
         save_io::write_staged(
             &mut file,
             bytes,
-            expected.as_ref().map(|(_, permissions)| permissions),
-        )
-        .map_err(|error| error.to_string())?;
+            expected.as_ref().map(|(_, metadata)| (target, metadata)),
+        )?;
         let modified_ms = modified_millis(&file.metadata().map_err(|error| error.to_string())?);
         drop(file);
         before_publish();
-        if let Some((revision, permissions)) = &expected {
+        if let Some((revision, metadata)) = &expected {
             if save_as_revision(target)? != expected {
                 return Err("保存目标已变化，请重新确认文件名".into());
             }
@@ -2520,7 +2507,7 @@ fn write_save_as(
                 &temp,
                 target,
                 revision,
-                permissions,
+                metadata,
                 &incoming,
                 MAX_DIGEST_BYTES,
                 || {},
@@ -2780,14 +2767,14 @@ mod tests {
         let alias = fixture.source();
         fs::write(&target, "original").unwrap();
         fs::write(&staged, "replacement").unwrap();
-        let permissions = fs::metadata(&target).unwrap().permissions();
+        let metadata = SaveMetadata::read(&target).unwrap();
         let baseline = save_digest(&target).unwrap();
         let incoming = save_digest(&staged).unwrap();
         let error = publish_save(
             &staged,
             &target,
             &baseline,
-            &permissions,
+            &metadata,
             &incoming,
             MAX_BYTES,
             || {
@@ -2837,6 +2824,171 @@ mod tests {
         assert_eq!(committed.line_ending, "crlf");
         assert!(committed.bom);
         assert_ne!(committed.revision, save_digest(&target).unwrap());
+    }
+
+    #[cfg(target_os = "macos")]
+    fn set_save_test_attribute(path: &Path, value: &[u8]) {
+        use std::os::fd::AsRawFd;
+
+        let file = fs::File::open(path).unwrap();
+        assert_eq!(
+            unsafe {
+                libc::fsetxattr(
+                    file.as_raw_fd(),
+                    c"com.ninerings.save-test".as_ptr(),
+                    value.as_ptr().cast(),
+                    value.len(),
+                    0,
+                    0,
+                )
+            },
+            0,
+            "{}",
+            std::io::Error::last_os_error()
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_save_and_overwrite_preserve_owner_group_acl_and_xattrs() {
+        use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
+        use std::process::Command;
+
+        let fixture = TransferFixture::new();
+        let target = fixture.target();
+        fs::write(&target, b"original").unwrap();
+        let groups = Command::new("/usr/bin/id").arg("-G").output().unwrap();
+        assert!(groups.status.success());
+        let original = fs::metadata(&target).unwrap();
+        if let Some(group) = String::from_utf8(groups.stdout)
+            .unwrap()
+            .split_whitespace()
+            .filter_map(|name| name.parse::<libc::gid_t>().ok())
+            .find(|group| *group != original.gid())
+        {
+            let file = fs::File::open(&target).unwrap();
+            assert_eq!(
+                unsafe { libc::fchown(file.as_raw_fd(), original.uid(), group) },
+                0
+            );
+            assert_eq!(file.metadata().unwrap().gid(), group);
+        }
+        assert!(Command::new("/bin/chmod")
+            .args(["+a", "everyone allow readattr"])
+            .arg(&target)
+            .status()
+            .unwrap()
+            .success());
+        set_save_test_attribute(&target, b"value\0with null");
+        let metadata = SaveMetadata::read(&target).unwrap();
+
+        let revision = save_digest(&target).unwrap();
+        write_selected_file(&target, "normal save", &revision, false, "lf").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"normal save");
+        assert_eq!(SaveMetadata::read(&target).unwrap(), metadata);
+
+        let expected = save_as_revision(&target).unwrap();
+        write_save_as(&target, b"overwrite", expected, || {}).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"overwrite");
+        assert_eq!(SaveMetadata::read(&target).unwrap(), metadata);
+        assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_metadata_failure_or_change_before_publication_keeps_old_file() {
+        use save_io::faults::{injecting, Fault};
+
+        let fixture = TransferFixture::new();
+        let target = fixture.target();
+        fs::write(&target, b"original").unwrap();
+        set_save_test_attribute(&target, b"first");
+        let original = SaveMetadata::read(&target).unwrap();
+        let expected = save_as_revision(&target).unwrap();
+        let baseline = save_digest(&target).unwrap();
+        let error = injecting(Fault::MetadataCopy, || {
+            write_selected_file(&target, "normal save", &baseline, false, "lf")
+        })
+        .err()
+        .unwrap();
+        assert!(error.contains("injected metadata copy failure"));
+        assert_eq!(SaveMetadata::read(&target).unwrap(), original);
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+
+        let error = write_save_as(&target, b"overwrite", expected, || {
+            set_save_test_attribute(&target, b"external change");
+        })
+        .unwrap_err();
+        assert!(!error.starts_with("SAVE_PUBLISHED:"));
+        assert_ne!(SaveMetadata::read(&target).unwrap(), original);
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+        assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_save_keeps_original_acl_when_directory_has_a_new_inheritable_acl() {
+        let fixture = TransferFixture::new();
+        let target = fixture.target();
+        fs::write(&target, b"original").unwrap();
+        let metadata = SaveMetadata::read(&target).unwrap();
+        let parent = target.parent().unwrap();
+        assert!(std::process::Command::new("/bin/chmod")
+            .args(["+a", "everyone allow read,file_inherit"])
+            .arg(parent)
+            .status()
+            .unwrap()
+            .success());
+        let probe = parent.join("inherited");
+        fs::write(&probe, b"probe").unwrap();
+        assert_ne!(SaveMetadata::read(&probe).unwrap(), metadata);
+        fs::remove_file(probe).unwrap();
+
+        let revision = save_digest(&target).unwrap();
+        write_selected_file(&target, "updated", &revision, false, "lf").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"updated");
+        assert_eq!(SaveMetadata::read(&target).unwrap(), metadata);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_metadata_race_at_exchange_keeps_displaced_file_with_its_attributes() {
+        use std::cell::RefCell;
+
+        let fixture = TransferFixture::new();
+        let target = fixture.target();
+        let staged = target.with_file_name("staged");
+        fs::write(&target, b"original").unwrap();
+        set_save_test_attribute(&target, b"baseline");
+        let metadata = SaveMetadata::read(&target).unwrap();
+        let baseline = save_digest(&target).unwrap();
+        let replacement = b"updated";
+        let mut file = save_io::open_staged(&staged, true).unwrap();
+        save_io::write_staged(&mut file, replacement, Some((&target, &metadata))).unwrap();
+        drop(file);
+
+        let displaced = RefCell::new(None);
+        let error = publish_save(
+            &staged,
+            &target,
+            &baseline,
+            &metadata,
+            &format!("{:x}", Sha256::digest(replacement)),
+            MAX_BYTES,
+            || {
+                set_save_test_attribute(&target, b"external change");
+                *displaced.borrow_mut() = Some(SaveMetadata::read(&target).unwrap());
+            },
+        )
+        .unwrap_err();
+        assert!(error.starts_with("SAVE_PUBLISHED:"));
+        assert_eq!(fs::read(&staged).unwrap(), b"original");
+        assert_eq!(
+            Some(SaveMetadata::read(&staged).unwrap()),
+            displaced.into_inner()
+        );
+        assert_eq!(SaveMetadata::read(&target).unwrap(), metadata);
+        assert_eq!(fs::read(&target).unwrap(), replacement);
     }
 
     #[test]
@@ -2989,12 +3141,12 @@ mod tests {
         fs::write(&temp, "my edit").unwrap();
         let baseline = save_digest(&target).unwrap();
         let incoming = save_digest(&temp).unwrap();
-        let permissions = fs::metadata(&target).unwrap().permissions();
+        let metadata = SaveMetadata::read(&target).unwrap();
         let error = publish_save(
             &temp,
             &target,
             &baseline,
-            &permissions,
+            &metadata,
             &incoming,
             MAX_BYTES,
             || {
@@ -3020,7 +3172,7 @@ mod tests {
         let temp = target.with_file_name(".nr-save-pending.tmp");
         fs::write(&target, "baseline").unwrap();
         fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
-        let permissions = fs::metadata(&target).unwrap().permissions();
+        let metadata = SaveMetadata::read(&target).unwrap();
         fs::write(&temp, "my edit").unwrap();
         let baseline = save_digest(&target).unwrap();
         let incoming = save_digest(&temp).unwrap();
@@ -3028,7 +3180,7 @@ mod tests {
             &temp,
             &target,
             &baseline,
-            &permissions,
+            &metadata,
             &incoming,
             MAX_BYTES,
             || {

@@ -1,24 +1,109 @@
 use std::{
-    fs::{File, Permissions},
+    fs::{self, File, Permissions},
     io::{self, Write},
     path::Path,
 };
 
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SaveMetadata {
+    pub(super) permissions: Permissions,
+    #[cfg(target_os = "macos")]
+    extra: macos::Metadata,
+}
+
+impl SaveMetadata {
+    pub(super) fn read(path: &Path) -> Result<Self, String> {
+        #[cfg(target_os = "macos")]
+        {
+            let file = macos::open_regular(path).map_err(metadata_error)?;
+            Ok(Self {
+                permissions: file.metadata().map_err(metadata_error)?.permissions(),
+                extra: macos::Metadata::read(&file).map_err(metadata_error)?,
+            })
+        }
+        #[cfg(not(target_os = "macos"))]
+        Ok(Self {
+            permissions: fs::symlink_metadata(path)
+                .map_err(metadata_error)?
+                .permissions(),
+        })
+    }
+
+    fn apply(&self, file: &File, _target: &Path) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        {
+            #[cfg(test)]
+            faults::before_metadata_copy().map_err(metadata_error)?;
+            let source = macos::open_regular(_target).map_err(metadata_error)?;
+            if macos::Metadata::read(&source).map_err(metadata_error)? != self.extra {
+                return Err("保存期间文件元数据发生变化，请核对后重试".into());
+            }
+            self.extra.copy_to(&source, file).map_err(metadata_error)?;
+        }
+        super::apply_save_permissions(file, &self.permissions).map_err(metadata_error)?;
+        #[cfg(target_os = "macos")]
+        if !self.matches_published_file(file).map_err(metadata_error)? {
+            return Err("无法验证暂存文件保留了目标元数据，请另存为新文件".into());
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn matches_published_file(&self, file: &File) -> io::Result<bool> {
+        use std::os::unix::fs::PermissionsExt;
+        Ok(
+            file.metadata()?.permissions().mode() & 0o7777 == self.permissions.mode() & 0o777
+                && macos::Metadata::read(file)? == self.extra,
+        )
+    }
+
+    pub(super) fn matches_published(&self, _path: &Path) -> bool {
+        #[cfg(target_os = "macos")]
+        return macos::open_regular(_path)
+            .and_then(|file| self.matches_published_file(&file))
+            .unwrap_or(false);
+        #[cfg(not(target_os = "macos"))]
+        true
+    }
+}
+
+fn metadata_error(error: io::Error) -> String {
+    format!("无法保留文件元数据，请另存为新文件（{error}）")
+}
+
+pub(super) fn open_staged(path: &Path, _replacing: bool) -> io::Result<File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(target_os = "macos")]
+    if _replacing {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
 pub(super) fn write_staged(
     file: &mut File,
     bytes: &[u8],
-    permissions: Option<&Permissions>,
-) -> io::Result<()> {
-    #[cfg(test)]
-    faults::write(file, bytes)?;
-    #[cfg(not(test))]
-    file.write_all(bytes)?;
-    if let Some(permissions) = permissions {
-        super::apply_save_permissions(file, permissions)?;
+    expected: Option<(&Path, &SaveMetadata)>,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if expected.is_some() {
+        macos::clear_inherited_acl(file).map_err(metadata_error)?;
     }
     #[cfg(test)]
-    faults::before_file_sync()?;
-    file.sync_all()
+    faults::write(file, bytes).map_err(|error| error.to_string())?;
+    #[cfg(not(test))]
+    file.write_all(bytes).map_err(|error| error.to_string())?;
+    if let Some((target, metadata)) = expected {
+        metadata.apply(file, target)?;
+    }
+    #[cfg(test)]
+    faults::before_file_sync().map_err(|error| error.to_string())?;
+    file.sync_all().map_err(|error| error.to_string())
 }
 
 pub(super) fn sync_publication(parent: &Path) -> Result<(), String> {
@@ -37,6 +122,8 @@ pub(super) mod faults {
         DiskFull,
         Interrupted,
         FileSync,
+        #[cfg(target_os = "macos")]
+        MetadataCopy,
         #[cfg(unix)]
         DirectorySync,
     }
@@ -78,6 +165,14 @@ pub(super) mod faults {
     pub(super) fn before_file_sync() -> io::Result<()> {
         if take_if(|fault| matches!(fault, Fault::FileSync)).is_some() {
             return Err(io::Error::other("injected staged file sync failure"));
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn before_metadata_copy() -> io::Result<()> {
+        if take_if(|fault| matches!(fault, Fault::MetadataCopy)).is_some() {
+            return Err(io::Error::other("injected metadata copy failure"));
         }
         Ok(())
     }
