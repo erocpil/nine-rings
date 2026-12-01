@@ -1,5 +1,3 @@
-import { BlockCopyButton } from "./BlockCopyButton";
-import { copyRenderedBlock, structuredCopySubject } from "../lib/structured-block-copy";
 import { firstLineTextCenter } from "../lib/block-gutter-geometry";
 import { fencedBlockLabel } from "../lib/block-format-label";
 import { EditorFoldIcon } from "./EditorFoldIcon";
@@ -29,7 +27,6 @@ interface GutterBlock {
   pos: number;
   endPos: number;
   format: string;
-  copy?: { subject: string; dom: HTMLElement };
   top: number;
   firstLineCenter: number;
   bottom: number;
@@ -185,14 +182,12 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
         : null;
       let id = blockIds.get(dom);
       if (id === undefined) { id = ++nextBlockId; blockIds.set(dom, id); }
-      const subject = structuredCopySubject(node);
       return {
         id,
         index,
         pos,
         endPos: pos + node.nodeSize,
         format: blockFormat(node.type.name, node.attrs),
-        copy: subject ? { subject, dom } : undefined,
         top: rect.top - rootTop,
         firstLineCenter: firstLineTextCenter(
           dom,
@@ -407,7 +402,7 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
         if (!(dom instanceof HTMLElement)) continue;
         nextLayoutElements.add(dom);
         if (!layoutElements.has(dom)) blockResizeObserver?.observe(dom, { box: "border-box" });
-        if (!needsAllBlocks && !block.heading && !structuredCopySubject(block.node)) continue;
+        if (!needsAllBlocks && !block.heading) continue;
         nextObservedIndexes.set(dom, block.index);
         if (intersectionObserver) {
           if (!observedIndexes.has(dom)) intersectionObserver.observe(dom);
@@ -771,8 +766,10 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
         </button>
       ))}
       {!selectingBlocks && !showNumbers && onBlockMenu && blocks.map(block => (
-        <button key={`menu-${block.id}`} type="button" className="editor-block-menu-target"
-          style={{ top: block.top, height: Math.max(24, block.bottom - block.top) }}
+        <button key={`menu-${block.id}`} type="button" className={`editor-block-menu-target${block.format === "HR" ? " divider" : ""}`}
+          style={block.format === "HR"
+            ? { top: block.firstLineCenter - 4, height: 8 }
+            : { top: block.top, height: Math.max(24, block.bottom - block.top) }}
           data-block-index={block.index} aria-label={`第 ${block.index} 块操作`} aria-haspopup="menu"
           onMouseDown={event => event.preventDefault()}
           onTouchStart={startGutterTouch} onTouchMove={moveGutterTouch} onTouchCancel={cancelGutterTouch}
@@ -844,10 +841,5 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
         </button>
       ))}
     </div>
-    {blocks.map(block => {
-      const target = block.copy;
-      return target ? <BlockCopyButton key={block.id} subject={target.subject} className="block-copy-anchor"
-        style={{ top: block.top + 2 }} copy={() => copyRenderedBlock(editor, target.dom, target.subject)} /> : null;
-    })}
   </>);
 }

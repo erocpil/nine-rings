@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ToolbarIcon } from "./ToolbarIcon";
 
-export function BlockCopyButton({ subject, label = `复制${subject}`, copy, className, style }: {
+export function BlockCopyButton({ subject, label = `复制${subject}`, copy, className }: {
   subject: string;
   label?: string;
   copy(): Promise<void>;
   className?: string;
-  style?: CSSProperties;
 }) {
   const [feedback, setFeedback] = useState<"copied" | "failed">();
   const timer = useRef<number>();
@@ -25,7 +24,7 @@ export function BlockCopyButton({ subject, label = `复制${subject}`, copy, cla
     setFeedback(result);
     timer.current = window.setTimeout(() => setFeedback(undefined), 2200);
   };
-  return <button type="button" className={`block-copy-button${className ? ` ${className}` : ""}`} style={style}
+  return <button type="button" className={`block-copy-button${className ? ` ${className}` : ""}`}
     data-pdf-exclude contentEditable={false} title={label}
     aria-label={feedback === "copied" ? `${subject}已复制` : feedback === "failed" ? `复制${subject}失败` : label}
     onMouseDown={event => event.preventDefault()}

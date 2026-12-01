@@ -1,5 +1,3 @@
-import { BlockCopyButton } from "./BlockCopyButton";
-import { structuredCopySubject } from "../lib/structured-block-copy";
 import { RenderedGutterSettings } from "./RenderedGutterSettings";
 import { DocumentBlockJumpPanel } from "./DocumentToolPanels";
 import { renderReadonlyBlock, decorateFlowBlock } from "./DocumentBlockContent";
@@ -16,7 +14,7 @@ import { useRelativeNumbering } from "../hooks/useRelativeNumbering";
 import { relativeNumber } from "../lib/relative-numbering";
 import { BlockActionMenu, type BlockMenuAction } from "./BlockActionMenu";
 import { blockReadingActions, blockSpecificMenu } from "./block-specific-actions";
-import { copyBlockMarkdown, copyDocumentBlock } from "../lib/block-clipboard";
+import { copyDocumentBlock } from "../lib/block-clipboard";
 import { flowBlockAttributes, flowHeadingLevel } from "../lib/flow-presentation";
 import { useDocumentActive } from "./RetainedDocument";
 import { READING_TYPOGRAPHY_WILL_CHANGE } from "../lib/reading-position";
@@ -1570,7 +1568,6 @@ export function ReadonlyVirtualNote(
           <div aria-hidden="true" style={{ height: layout.offsets[start] }} />
           {blocks.slice(start, end).map((block, visibleIndex) => {
             const section = sectionByPos.get(block.pos);
-            const copy = structuredCopySubject(block.node);
             return (
               <div
                 className="vr-row"
@@ -1587,7 +1584,7 @@ export function ReadonlyVirtualNote(
                   active={block.number === currentNumber} showFolds={renderedFoldGutter} showNumbers={props.showLineNumbers} relative={relativeBlockNumbers} alignment={relativeBlockNumberAlignment}
                   section={section} folded={!!section && folds.has(section.key)} onToggleFold={() => toggleHeading(block.pos)}
                   onOpen={trigger => setBlockMenu(current => current?.position === block.pos && current.doc === doc ? null : { position: block.pos, number: block.number, trigger, doc })} />
-                <div className={`ProseMirror vr-block${copy ? " structured-block-copy-space" : ""}${block.number === currentNumber ? " ProseMirror-activeline" : ""}`} contentEditable={false}>
+                <div className={`ProseMirror vr-block${block.number === currentNumber ? " ProseMirror-activeline" : ""}`} contentEditable={false}>
                   {decorateFlowBlock(renderReadonlyBlock(
                     block.node,
                     block.pos,
@@ -1601,7 +1598,6 @@ export function ReadonlyVirtualNote(
                     annotations,
                   ), flowAttributes.get(block.pos))}
                 </div>
-                {copy && <BlockCopyButton subject={copy} className="block-copy-anchor" copy={() => copyBlockMarkdown(block.node)} />}
               </div>
             );
           })}

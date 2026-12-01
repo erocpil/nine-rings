@@ -1,5 +1,5 @@
 import { expectOfflineEpubResources } from "../helpers/epub-resources";
-import { captureBlockClipboard, expectCopiedStructure, expectListBlockCopy, structuredCopyMarkdown } from "../helpers/structured-block-copy";
+import { captureBlockClipboard, expectBlockMenuCopy, expectCompactTable, expectCopiedStructure, expectListBlockCopy, expectNoStandaloneCopyButtons, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 import { expectHeadingOutlineContrast, headingOutlineMarkdown } from "../helpers/outline-colors";
 import { clickOutlineRowWithoutCentering, dragDockPanel, dragDockPanelToSide, expectNarrowDocumentDock } from "../helpers/document-dock";
 import { documentRailScrollbar, expectCodeCopyBeforeLineNumbers, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
@@ -9935,20 +9935,34 @@ test("Workbench Editor 块结构复制在只读与渲染编辑中保留 Markdown
   await captureBlockClipboard(page);
   await expectListBlockCopy(page, workspace, "有序一", /^3\. 有序一[^\n]*\n4\. 有序二/);
   await expectCopiedStructure(page, workspace, "引用块", /> \*\*引用内容\*\*[\s\S]*> 引用第二段/);
-  await expectCopiedStructure(page, workspace, "表格", /\| 表头\s*\|[\s\S]*第一格/);
+  await expectNoStandaloneCopyButtons(workspace);
+  await expectBlockMenuCopy(page, workspace, await expectCompactTable(workspace), /\| 表头\s*\|[\s\S]*第一格/);
   await displayWorkbenchPalette(page, "calm");
   await page.setViewportSize({ width: 820, height: 800 });
   await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
   await expectListBlockCopy(page, workspace, "有序一", /^3\. 有序一[^\n]*\n4\. 有序二/);
   await expectListBlockCopy(page, workspace, "已完成任务", /\[x\] 已完成任务\n[-*] \[ \] 待办任务/);
-  await expectCopiedStructure(page, workspace, "公式块", /x\^2\+y\^2/);
+  await expectNoStandaloneCopyButtons(workspace);
+  await expectBlockMenuCopy(page, workspace, await expectCompactTable(workspace), /第一格/);
+  await expectBlockMenuCopy(page, workspace, workspace.locator(".nr-math.mathBlock"), /x\^2\+y\^2/);
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
   await expect(workspace.getByRole("button", { name: "复制引用块", exact: true })).toHaveCount(0);
   await expect.poll(async () => (await sourceInfo(workspace.locator(".cm-content:visible"))).value).toBe(markdown);
   await workspace.getByRole("button", { name: "并排预览", exact: true }).click();
   const preview = workspace.locator(".markdown-preview-scroll");
   await expectListBlockCopy(page, preview, "有序一", /^3\. 有序一[^\n]*\n4\. 有序二/, "keyboard");
-  await expectCopiedStructure(page, preview, "表格", /第一格/);
+  await expectNoStandaloneCopyButtons(preview);
+  await expectBlockMenuCopy(page, preview, await expectCompactTable(preview), /第一格/, { label: "表格块菜单", input: "pointer" });
+});
+
+test("Workbench 快速预览表格通过块菜单复制且不增加顶部留白", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/blocks.md": structuredCopyMarkdown });
+  await page.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /^blocks\.md/ }).click();
+  await page.getByRole("button", { name: "快速预览", exact: true }).click();
+  const preview = page.getByRole("region", { name: "快速预览", exact: true });
+  await captureBlockClipboard(page);
+  await expectBlockMenuCopy(page, preview, await expectCompactTable(preview), /第一格/, { label: "表格块菜单", input: "keyboard" });
+  await expectNoStandaloneCopyButtons(preview);
 });
 
 test("Workbench Editor 可直接输入待办标记并保存为 Markdown", async ({ page }) => {

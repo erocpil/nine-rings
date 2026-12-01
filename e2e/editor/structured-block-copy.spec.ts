@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createBlankDocument, setRenderedFixture } from "../helpers/document";
 import { closeDocumentSidebar } from "../helpers/workspace";
-import { captureBlockClipboard, expectCopiedStructure, expectListBlockCopy, fullWidthList, structuredCopyMarkdown } from "../helpers/structured-block-copy";
+import { captureBlockClipboard, expectBlockMenuCopy, expectCompactTable, expectCopiedStructure, expectListBlockCopy, expectNoStandaloneCopyButtons, fullWidthList, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 
 for (const virtual of [false, true]) test(`块结构复制保留 Markdown 语义且不改正文 virtual=${virtual}`, async ({ page }) => {
   if (virtual) await page.addInitScript(() => localStorage.setItem("nr:experimentalReadonlyRendering", "true"));
@@ -23,19 +23,24 @@ for (const virtual of [false, true]) test(`块结构复制保留 Markdown 语义
   await captureBlockClipboard(page);
   const readModel = () => surface.locator(".tiptap.ProseMirror").evaluate(element => (element as any).editor.getJSON());
   const before = virtual ? null : await readModel();
+  await expectNoStandaloneCopyButtons(surface);
   await expectCopiedStructure(page, surface, "引用块", /> \*\*引用内容\*\*[\s\S]*> 引用第二段/);
-  await expectCopiedStructure(page, surface, "表格", /\| 表头\s*\|[\s\S]*第一格/);
+  await expectBlockMenuCopy(page, surface, await expectCompactTable(surface), /\| 表头\s*\|[\s\S]*第一格/);
   await expectListBlockCopy(page, surface, "无序一", /^[-*] 无序一\n[-*] 无序二/);
   await expectListBlockCopy(page, surface, "有序一", /^3\. 有序一\n4\. 有序二/);
   await expectListBlockCopy(page, surface, "已完成任务", /\[x\] 已完成任务\n[-*] \[ \] 待办任务/);
-  await expectCopiedStructure(page, surface, "公式块", /\$\$\s*x\^2\+y\^2\s*\$\$/);
+  await expectBlockMenuCopy(page, surface, surface.locator(".nr-math.mathBlock"), /\$\$\s*x\^2\+y\^2\s*\$\$/);
   await expectCopiedStructure(page, surface, "折叠区块", /<summary>折叠标题<\/summary>[\s\S]*折叠正文/);
   await expectCopiedStructure(page, surface, "目录块", /(?:`{3}|~{3})toc\s+levels: 1,2/);
   await expectCopiedStructure(page, surface, "代码", "const raw = 7;");
-  if (!virtual) await expectCopiedStructure(page, surface, "图片块", /!\[图片说明\]\(image\.png\)/);
-  await expectCopiedStructure(page, surface, "HTML 块", /<section><p>原始 HTML<\/p><\/section>/);
-  await expectCopiedStructure(page, surface, "脚注块", /\[\^note\]: 脚注正文/);
-  await expectCopiedStructure(page, surface, "分隔线", /^[-*_]{3}$/m);
+  await expectCopiedStructure(page, surface, "流程", "开始\n完成", "复制流程源码");
+  const mermaid = surface.locator(".code-block-wrap").filter({ has: page.getByRole("button", { name: /^显示 Mermaid/ }) });
+  await expectCopiedStructure(page, mermaid, "代码", "flowchart TD\n  A --> B");
+  if (!virtual) await expectBlockMenuCopy(page, surface, surface.locator('img[alt="图片说明"]'), /!\[图片说明\]\(image\.png\)/);
+  await expectBlockMenuCopy(page, surface, surface.locator(".nr-raw-html"), /<section><p>原始 HTML<\/p><\/section>/);
+  await expectBlockMenuCopy(page, surface, surface.locator("hr").first(), /^[-*_]{3}$/m);
+  await expectBlockMenuCopy(page, surface, surface.locator(".nr-footnotes"), /\[\^note\]: 脚注正文/);
+  await expectNoStandaloneCopyButtons(surface);
   if (!virtual) expect(await readModel()).toEqual(before);
 });
 

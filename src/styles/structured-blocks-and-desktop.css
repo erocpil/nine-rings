@@ -160,26 +160,6 @@
   border-color: var(--accent);
 }
 
-/* Keep the controls out of the ProseMirror content DOM. */
-.editor-content-shell > .editor-content .ProseMirror > .structured-block-copy-space,
-:is(.vr-note .vr-block, .markdown-preview-block).structured-block-copy-space {
-  padding-block-start: 26px;
-}
-
-.editor-content-shell > .editor-content .ProseMirror > hr.structured-block-copy-space {
-  border-block-start: 0;
-  border-block-end: 1px solid var(--border);
-}
-
-.markdown-preview-block.structured-block-copy-space { position: relative; }
-
-.block-copy-button.block-copy-anchor {
-  position: absolute;
-  inset-inline-end: 5px;
-  inset-block-start: 2px;
-  z-index: 2;
-}
-
 .code-block-inner {
   display: flex;
   background: var(--code-bg);
