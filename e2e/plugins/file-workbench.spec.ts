@@ -861,6 +861,14 @@ test("桌面目录复制、重命名和移动走确认队列，运行中不退�
   await expect(right.getByRole("alert")).toContainText("关联恢复草稿");
   await expect(rename).toHaveValue("protected");
   expect(await page.evaluate(() => (window as any).__workbenchOps.calls.length)).toBe(5);
+  await expect(page.getByRole("status").filter({ hasText: "恢复草稿阻止文件操作" })).toContainText("/fixture/target/renamed/a.c");
+  await page.getByRole("button", { name: "处理受阻草稿", exact: true }).click();
+  const recovery = page.getByRole("dialog", { name: "恢复草稿", exact: true });
+  await expect(recovery.locator("article")).toHaveCount(1);
+  await expect(recovery.locator("article")).toContainText("/fixture/target/renamed/a.c");
+  await expect(recovery.locator("article")).toContainText("int unsaved;");
+  await expect(recovery.getByRole("button", { name: "下载草稿", exact: true })).toBeEnabled();
+  await expect(recovery.getByRole("button", { name: "查看全部草稿", exact: true })).toBeEnabled();
 });
 
 test("工作台全选只作用于焦点所在的文件栏或文本框", async ({ page }) => {

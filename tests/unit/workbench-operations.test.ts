@@ -107,6 +107,60 @@ it("unresolved drafts or unavailable draft storage block filesystem mutations", 
     host.dispose();
   }
 });
+
+it("reports the specific canonical draft in the affected directory, even if the file was removed", async () => {
+  const host = setup(async (root, node) => `/fixture/${root}/${node}`);
+  const draftIdentities = ["other:folder/same.md", "root:folder/same.md"];
+  vi.mocked(host.drafts.list).mockResolvedValue(
+    draftIdentities.map((identity) => ({ identity })) as Awaited<
+      ReturnType<LocalDraftStore["list"]>
+    >,
+  );
+  const listener = vi.fn();
+  const unsubscribe = host.subscribeDraftBlocks(listener);
+  await expect(host.assertPathClean("root", "folder")).rejects.toThrow(
+    "关联恢复草稿",
+  );
+  expect(listener).toHaveBeenCalledExactlyOnceWith({
+    identity: "root:folder/same.md",
+    path: "/fixture/root/folder/same.md",
+    unresolved: false,
+  });
+  unsubscribe();
+  await expect(host.assertPathClean("other", "folder")).rejects.toThrow(
+    "关联恢复草稿",
+  );
+  expect(listener).toHaveBeenCalledOnce();
+  host.dispose();
+});
+
+it.each([
+  ["revoked:folder/same.md", "folder/same.md"],
+  ["legacy-draft-name", "legacy-draft-name"],
+  ["root:../lost.md", "root:../lost.md"],
+])(
+  "provides a recovery target for unresolved draft %s",
+  async (identity, path) => {
+    const host = setup(async (root, node) => {
+      if (root === "revoked") throw new Error("root authorization expired");
+      return `/fixture/${root}/${node}`;
+    });
+    vi.mocked(host.drafts.list).mockResolvedValue([{ identity }] as Awaited<
+      ReturnType<LocalDraftStore["list"]>
+    >);
+    const listener = vi.fn();
+    host.subscribeDraftBlocks(listener);
+    await expect(host.assertPathClean("root", "folder")).rejects.toThrow(
+      "无法核验恢复草稿",
+    );
+    expect(listener).toHaveBeenCalledExactlyOnceWith({
+      identity,
+      path,
+      unresolved: true,
+    });
+    host.dispose();
+  },
+);
 it("a single protected file can use the open-editor move handshake within the same root", async () => {
   const host = setup();
   host.files.move.mockRejectedValueOnce(new Error("PATH_IN_USE: open"));

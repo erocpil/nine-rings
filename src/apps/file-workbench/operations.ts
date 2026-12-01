@@ -5,21 +5,47 @@ import { lockLocalOperation } from "../../lib/local-files/operation-lock";
 import type { BrowserOperationHost, BrowserOperationLease } from "../../lib/local-files/browser-operation-contract";
 import type { LocalDraftStore } from "../../lib/local-files/recovery";
 
+export interface WorkbenchDraftBlock {
+  identity: string;
+  path: string;
+  unresolved: boolean;
+}
+
 /** Open editor paths are protected natively. Recovery drafts are checked by
  * canonical path here and never silently moved or discarded. */
 export function createWorkbenchOperations(host: Pick<BrowserOperationHost<BrowserOperationLease>, "assertActive" | "files" | "notify"> & Partial<Pick<BrowserOperationHost<BrowserOperationLease>, "reconcileMove">> & { resolvePath?: (rootId: string, node: string) => Promise<string> }, drafts: LocalDraftStore) {
   let disposed = false;
+  const draftBlockListeners = new Set<(block: WorkbenchDraftBlock) => void>();
+  const blockDraft = (block: WorkbenchDraftBlock, message: string): never => {
+    for (const listener of draftBlockListeners) {
+      try { listener(block); } catch { /* A diagnostic listener cannot change the protection result. */ }
+    }
+    throw new Error(`PATH_IN_USE: ${message}`);
+  };
   const assertActive = () => { if (disposed) throw new Error("工作台已关闭"); host.assertActive(); };
   const clean = async (rootId: string, node: string) => {
     assertActive();
     const unresolved = await drafts.list();
     if (unresolved.length) {
-      if (!host.resolvePath) throw new Error("存在未处理的恢复草稿；请先通过“恢复草稿”处理，再执行目录操作。");
-      const target = await host.resolvePath(rootId, node);
+      const resolvePath = host.resolvePath;
+      if (!resolvePath) return blockDraft({ identity: unresolved[0].identity, path: unresolved[0].identity, unresolved: true },
+        "存在未处理的恢复草稿；请先通过“恢复草稿”处理，再执行目录操作。");
+      const target = await resolvePath(rootId, node);
       for (const draft of unresolved) {
-        const path = parseDraftPath(draft.identity);
-        const protectedPath = await host.resolvePath(path.rootId, path.node);
-        if (protectedPathsOverlap(target, protectedPath)) throw new Error(`PATH_IN_USE: 此路径关联恢复草稿“${path.node}”；请先保存或处理相关草稿。`);
+        let protectedPath: string;
+        let name = draft.identity;
+        try {
+          const path = parseDraftPath(draft.identity);
+          name = path.node;
+          protectedPath = await resolvePath(path.rootId, path.node);
+        } catch {
+          return blockDraft({ identity: draft.identity, path: name, unresolved: true },
+            `无法核验恢复草稿“${name}”的授权路径；请先处理该草稿。`);
+        }
+        if (protectedPathsOverlap(target, protectedPath)) {
+          return blockDraft({ identity: draft.identity, path: protectedPath, unresolved: false },
+            `此路径关联恢复草稿“${name}”；请先保存或处理相关草稿。`);
+        }
       }
     }
     assertActive();
@@ -64,5 +90,12 @@ export function createWorkbenchOperations(host: Pick<BrowserOperationHost<Browse
   const queue = new BrowserOperationQueueCore({ assertActive, execute: runner });
   const busy = () => queue.getSnapshot().some(job => !browserJobSettled(job));
   const assertIdle = () => { if (disposed) throw new Error("工作台已关闭"); if (busy()) throw new Error("目录操作尚未结束，请在操作队列中等待完成或停止，再打开文件或退出。"); };
-  return { queue, busy, assertIdle, assertPathClean: clean, dispose() { disposed = true; queue.dispose(); } };
+  return {
+    queue, busy, assertIdle, assertPathClean: clean,
+    subscribeDraftBlocks(listener: (block: WorkbenchDraftBlock) => void) {
+      draftBlockListeners.add(listener);
+      return () => { draftBlockListeners.delete(listener); };
+    },
+    dispose() { disposed = true; draftBlockListeners.clear(); queue.dispose(); },
+  };
 }
