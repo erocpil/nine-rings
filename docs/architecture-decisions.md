@@ -7,6 +7,7 @@
 - [共享双栏核心与独立应用宿主](decisions/003-shared-file-workbench.md)
 
 - [手机右侧导航与应用设置的手势职责](decisions/004-mobile-edge-navigation.md)
+- [EPUB 章节与宿主的隔离边界](decisions/005-epub-frame-isolation.md)
 - [磁盘 Markdown 跨文件内容嵌入（设计稿）](planning/markdown-transclusion.md)
 
 ## 2026-12-01 Workbench Git 查询与窗口组合
@@ -109,6 +110,8 @@ PDF保留现有单页投影，新增按需加载的PDF.js PDFViewer适配组件�
 EPUB沿用章节呈现与搜索标记代码，新增逐章、可取消的全文文本查找（最多1000项）、行距／页边距／三种配色、章节各自位置和脚注弹层。标准noteref/doc-noteref及footnote/endnote目标显示脚注内容；可以复制、关闭或前往脚注，再通过历史返回。普通章节链接仍跳转，外部链接仍拦截。
 
 WebKit验证发现，仅使用allow-same-origin而禁用iframe脚本，会同时阻止宿主绑定的子文档点击回调。当前磁盘适配器允许宿主事件执行，但章节继续移除脚本／事件属性，首个CSP声明script-src 'none'及default-src 'none'，不加载资料库桥接脚本，不开放顶层导航／弹窗／表单。章节在事件绑定完成前隐藏，避免用户在未就绪内容上触发浏览器默认导航。资料库原有安全呈现默认参数保持兼容。
+
+该段记录的是此前的磁盘阅读实现，现由[EPUB 章节与宿主的隔离边界](decisions/005-epub-frame-isolation.md)取代。
 
 影响分析：ReaderPreviewState及文件读取端口未改签名；ReaderExtras为新增可选元数据。检查两个宿主的共享预览入口、解析函数调用方、位置保存／取消／销毁路径及Vite分块。连续阅读模块改为懒加载，避免独立工作台PDF块超过500KiB；开发服务器预优化viewer依赖，避免首次进入时重载授权会话。
 

@@ -114,6 +114,7 @@
     "@types/semver": "^7.8.0",
     "@vitejs/plugin-react": "^4",
     "@vitest/coverage-v8": "4.1.11",
+    "esbuild": "^0.25.12",
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^7.1.1",
     "fake-indexeddb": "^6.2.5",

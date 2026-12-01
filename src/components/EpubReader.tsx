@@ -1,4 +1,5 @@
-import { browserPreviewMatches } from "../lib/local-files/browser-preview";
+import { markFrameSearch } from "../lib/epub-frame-search";
+import type { EpubFrameResource } from "../lib/epub-frame-protocol";
 import { EditorFoldIcon } from "./EditorFoldIcon";
 import { ReaderToolbar, type ReaderToolPanel } from "./ReaderToolbar";
 import { normalizeEpubWidth } from "../lib/reader-width";
@@ -207,34 +208,6 @@ function restoreViewportTextAnchor(document: Document, window: Window, anchor: V
   return false;
 }
 
-export function markFrameSearch(document: Document, query: string, activeOccurrence: number, options?: { matchCase?: boolean; wholeWord?: boolean }): HTMLElement | null {
-  document.querySelectorAll("mark.epub-search-hit").forEach((mark) => mark.replaceWith(document.createTextNode(mark.textContent ?? "")));
-  if (!query) return null;
-  const body = document.body;
-  if (!body) return null;
-  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) => node.parentElement?.closest("script, style") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-  });
-  const textNodes: Text[] = [];
-  while (walker.nextNode()) textNodes.push(walker.currentNode as Text);
-  const matches = browserPreviewMatches(textNodes.map(node => node.data).join(""), query, options?.matchCase, options?.wholeWord).matches;
-  let offset = 0;
-  let activeMark: HTMLElement | null = null;
-  textNodes.forEach(textNode => {
-    const length = textNode.data.length;
-    const ranges = matches.map((match, occurrence) => ({ start: Math.max(0, match.from-offset), end: Math.min(length,match.to-offset), occurrence })).filter(range => range.start < range.end);
-    offset += length;
-    for (const range of ranges.reverse()) {
-      const matched=textNode.splitText(range.start); matched.splitText(range.end-range.start);
-      const mark=document.createElement("mark");mark.className=`epub-search-hit${range.occurrence===activeOccurrence?" epub-search-current":""}`;
-      matched.replaceWith(mark);mark.append(matched);
-      if(range.occurrence===activeOccurrence && !activeMark)activeMark=mark;
-    }
-  });
-  body.normalize();
-  return activeMark;
-}
-
 function resolveAnchor(text: string, anchor: EpubTextAnchor): { start: number; end: number } | null {
   if (text.slice(anchor.start, anchor.end) === anchor.exact) return { start: anchor.start, end: anchor.end };
   const candidates: number[] = [];
@@ -319,6 +292,29 @@ export function createResourceRegistry(book: ParsedEpub) {
     resourceUrl,
     destroy() { urls.forEach((url) => URL.revokeObjectURL(url)); urls.clear(); },
   };
+}
+
+/** Return references and structured-cloneable bytes. Object URLs are created
+ * by the opaque frame, whose origin cannot read URLs made by the host. */
+export function createIsolatedChapterResources(book: ParsedEpub) {
+  const resources: EpubFrameResource[] = [];
+  const identifiers = new Map<string, string>();
+  const resourceUrl = (path: string): string | null => {
+    const known = identifiers.get(path);
+    if (known) return known;
+    const bytes = book.files[path];
+    if (!bytes) return null;
+    const index = resources.length;
+    const identifier = `nr-epub-resource:${index}`;
+    identifiers.set(path, identifier);
+    resources.push("");
+    const mime = mimeForPath(path);
+    resources[index] = mime === "text/css"
+      ? rewriteCssResources(new TextDecoder().decode(bytes), path, resourceUrl)
+      : new Blob([bytes], { type: mime });
+    return identifier;
+  };
+  return { resources, resourceUrl };
 }
 
 export function safeChapterDocument(

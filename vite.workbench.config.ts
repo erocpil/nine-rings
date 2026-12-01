@@ -3,10 +3,11 @@ import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import pdfjsCMapAssets from "./build-plugins/vite-pdfjs-cmaps-plugin";
 import pcre2Assets from "./build-plugins/vite-pcre2-assets";
+import epubFrame from "./build-plugins/vite-epub-frame";
 
 // Separate origin, output, and optimizer cache. Never installs Nine Rings' SW.
 export default defineConfig({
-  plugins: [react(), pcre2Assets(), pdfjsCMapAssets(), {
+  plugins: [react(), pcre2Assets(), pdfjsCMapAssets(), epubFrame(), {
     name: "workbench-host-boundary",
     generateBundle(_options, bundle) {
       for (const output of Object.values(bundle)) {

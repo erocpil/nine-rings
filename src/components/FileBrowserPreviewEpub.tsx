@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -13,9 +14,8 @@ import {
   type EpubTocItem,
 } from "../lib/epub-library";
 import {
-  createResourceRegistry,
+  createIsolatedChapterResources,
   safeChapterDocument,
-  markFrameSearch,
   EPUB_THEME_DEFAULT_BACKGROUNDS,
   EPUB_UNSAFE_ELEMENTS,
 } from "./EpubReader";
@@ -43,41 +43,8 @@ import {
   usePreviewReaderPanels,
 } from "./FileBrowserReaderChrome";
 import { FileBrowserReaderSearch } from "./FileBrowserReaderSearch";
-
-/** Device-local archive projection: no import, library identity or writable book. */
-function revealEpubFragment(doc: Document, fragment: string) {
-  let decoded = fragment;
-  try {
-    decoded = decodeURIComponent(fragment);
-  } catch {
-    // A literal percent sign may be part of an EPUB anchor.
-  }
-  const target =
-    doc.getElementById(decoded) ??
-    doc.getElementById(fragment) ??
-    Array.from(doc.getElementsByName(decoded)).find(
-      (element) => element.localName === "a",
-    );
-  target?.scrollIntoView({ block: "start", inline: "nearest" });
-}
-
-function captureEpubReflowAnchor(doc: Document, win: Window) {
-  for (const bias of [0.35, 0.5, 0.65]) {
-    const x = win.innerWidth * bias;
-    const y = 18;
-    const range = doc.caretRangeFromPoint?.(x, y);
-    if (range?.startContainer.nodeType === 3) {
-      const top = range.getBoundingClientRect().top;
-      return { target: range, top };
-    }
-    const element = doc
-      .elementFromPoint(x, y)
-      ?.closest("p, li, pre, h1, h2, h3, h4, h5, h6, figure, img");
-    if (element)
-      return { target: element, top: element.getBoundingClientRect().top };
-  }
-  return null;
-}
+import { useIsolatedEpubFrame } from "../hooks/useIsolatedEpubFrame";
+import type { EpubFrameEvent, EpubFramePosition } from "../lib/epub-frame-protocol";
 
 export function FileBrowserPreviewEpub({
   blob,
@@ -109,11 +76,10 @@ export function FileBrowserPreviewEpub({
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(true),
     [notice, setNotice] = useState("");
-  const frame = useRef<HTMLIFrameElement>(null),
-    controller = useRef<AbortController | null>(null),
+  const controller = useRef<AbortController | null>(null),
     fingerprint = useRef("");
   const top = useRef(0),
-    binding = useRef<() => void>(() => {}),
+    scrollTimer = useRef<ReturnType<typeof setTimeout>>(),
     restored = useRef(false);
   const live = useRef({ chapter, font, settings, identity, book });
   live.current = { chapter, font, settings, identity, book };
@@ -161,8 +127,7 @@ export function FileBrowserPreviewEpub({
     setActiveHit(-1);
     setResults([]);
     selectedSearch.current = null;
-    if (frame.current?.contentDocument)
-      markFrameSearch(frame.current.contentDocument, "", 0);
+    bridge.send({ type: "search", search: { query: "", occurrence: 0 } });
   };
   const find = async () => {
     const epoch = ++searchEpoch.current,
@@ -261,52 +226,36 @@ export function FileBrowserPreviewEpub({
       }
     });
     return () => {
-      binding.current();
+      clearTimeout(scrollTimer.current);
       searches.current++;
       persistRef.current();
       abort.abort();
     };
   }, [blob, identity]);
-  const resources = useMemo(
-    () => (book ? createResourceRegistry(book) : null),
-    [book],
-  );
-  useEffect(() => () => resources?.destroy(), [resources]);
-  const customBackground =
-    reading.extras.themeBackgrounds[reading.extras.theme];
-  const html = useMemo(() => {
-    if (!book || !resources) return "";
-    // Reuse the reader sanitizer; sandbox excludes archive scripts and network access.
+  const customBackground = reading.extras.themeBackgrounds[reading.extras.theme];
+  const chapterContent = useMemo(() => {
+    if (!book) return null;
+    const { resourceUrl, resources } = createIsolatedChapterResources(book);
     const source = safeChapterDocument(
-      book,
-      book.chapters[chapter].path,
-      resources.resourceUrl,
-      font,
-      100,
-      reading.extras.theme,
-      customBackground,
-      false,
-      [],
-      false,
+      book, book.chapters[chapter].path, resourceUrl, font, 100,
+      reading.extras.theme, customBackground,
+      false, [], false,
     );
     const layout = `<style>body{line-height:${reading.extras.lineHeight}!important;padding-left:${reading.extras.margin}vw!important;padding-right:${reading.extras.margin}vw!important}</style>`;
-    return source
-      .replace("</head>", `${layout}</head>`)
-      .replace(
-        /<head([^>]*)>/i,
-        "<head$1><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'none'; img-src blob: data:; style-src blob: 'unsafe-inline'; font-src blob: data:; media-src blob:;\">",
-      );
+    return { html: source.replace("</head>", `${layout}</head>`), resources };
   }, [
-    book,
-    resources,
-    chapter,
-    font,
-    reading.extras.theme,
-    reading.extras.lineHeight,
-    reading.extras.margin,
-    customBackground,
+    book, chapter, font, reading.extras.theme, reading.extras.lineHeight,
+    reading.extras.margin, customBackground,
   ]);
-  useLayoutEffect(() => setFrameReady(false), [html]);
+  const fragmentRef = useRef("");
+  const pendingSeek = useRef(false);
+  const takePosition = useCallback((): EpubFramePosition => {
+    const position = { top: top.current, fragment: fragmentRef.current || undefined, search: selectedSearch.current ?? undefined };
+    fragmentRef.current = "";
+    selectedSearch.current = null;
+    pendingSeek.current = false;
+    return position;
+  }, []);
   const go = (
     index: number,
     fragment?: string,
@@ -314,33 +263,18 @@ export function FileBrowserPreviewEpub({
     track = true,
   ) => {
     if (!book || index < 0 || index >= book.chapters.length) return;
-    const canScrollCurrent = index === chapter && restored.current;
+    clearTimeout(scrollTimer.current);
     if (track) reading.record();
     persist();
-    restored.current = false;
     top.current =
       destinationTop ??
       (fragment ? 0 : (reading.extras.chapters[String(index)] ?? 0));
     fragmentRef.current = fragment ?? "";
-    if (canScrollCurrent) {
-      const win = frame.current?.contentWindow;
-      const doc = frame.current?.contentDocument;
-      win?.scrollTo(0, top.current);
-      if (fragment && doc) revealEpubFragment(doc, fragment);
-      fragmentRef.current = "";
-      restored.current = true;
-      if (selectedSearch.current) {
-        const selected = selectedSearch.current;
-        markFrameSearch(
-          frame.current!.contentDocument!,
-          selected.query,
-          selected.occurrence,
-          selected.options,
-        )?.scrollIntoView({ block: "center" });
-        selectedSearch.current = null;
-      }
-      if (win) top.current = win.scrollY;
-    } else if (index !== chapter) setChapter(index);
+    if (index !== chapter) {
+      restored.current = false;
+      setChapter(index);
+    } else if (restored.current) bridge.send({ type: "seek", position: takePosition() });
+    else pendingSeek.current = true;
   };
   const selectHit = (index: number) => {
     const item = results[index];
@@ -363,166 +297,69 @@ export function FileBrowserPreviewEpub({
           : (activeHit + direction + results.length) % results.length,
       );
   };
-  const fragmentRef = useRef("");
-  const loaded = () => {
-    binding.current();
-    const doc = frame.current?.contentDocument,
-      win = frame.current?.contentWindow;
-    if (!doc || !win) return;
-    let timer: ReturnType<typeof setTimeout>,
-      closed = false;
-    let lastWidth = win.innerWidth;
-    let anchor: ReturnType<typeof captureEpubReflowAnchor> = null;
-    const trackReflow = Boolean(dockSettings);
-    const capture = () => {
-      if (trackReflow) anchor = captureEpubReflowAnchor(doc, win);
-    };
-    const restore = async () => {
-      await doc.fonts.ready;
-      await Promise.all(
-        Array.from(doc.images).map((img) => img.decode?.().catch(() => {})),
-      );
-      if (
-        closed ||
-        live.current.chapter !== chapter ||
-        frame.current?.contentDocument !== doc
-      )
-        return;
-      win.scrollTo(0, top.current);
-      if (fragmentRef.current) revealEpubFragment(doc, fragmentRef.current);
-      fragmentRef.current = "";
+  const receiveFrameEvent = (event: EpubFrameEvent) => {
+    if (event.type === "ready") {
       restored.current = true;
-      if (selectedSearch.current) {
-        const selected = selectedSearch.current;
-        markFrameSearch(
-          doc,
-          selected.query,
-          selected.occurrence,
-          selected.options,
-        )?.scrollIntoView({ block: "center" });
-        selectedSearch.current = null;
-      }
-      top.current = win.scrollY;
-      capture();
-    };
-    void restore();
-    const scroll = () => {
+      setFrameReady(true);
+      if (pendingSeek.current) bridge.send({ type: "seek", position: takePosition() });
+      else top.current = event.top;
+      return;
+    }
+    if (event.type === "scroll") {
       if (!restored.current) return;
-      top.current = win.scrollY;
-      if (lastWidth === win.innerWidth) capture();
-      clearTimeout(timer);
-      timer = setTimeout(() => persistRef.current(), 250);
-    };
-    const resize = () => {
-      if (lastWidth === win.innerWidth || closed) return;
-      lastWidth = win.innerWidth;
-      if (!restored.current || live.current.chapter !== chapter) return;
-      if (anchor)
-        win.scrollBy(0, anchor.target.getBoundingClientRect().top - anchor.top);
-      top.current = win.scrollY;
-      capture();
-      clearTimeout(timer);
-      timer = setTimeout(() => persistRef.current(), 250);
-    };
-    const click = (event: MouseEvent) => {
-      const link = (event.target as Element)?.closest?.("a[href]");
-      if (!link || !book) return;
-      event.preventDefault();
-      const href = link.getAttribute("href")!;
-      if (/^(?:[a-z]+:|\/\/)/i.test(href)) return;
-      const target = resolveEpubPath(book.chapters[chapter].path, href);
-      const index = book.chapters.findIndex(
-        (item) => item.path === target.path,
-      );
+      top.current = event.top;
+      clearTimeout(scrollTimer.current);
+      scrollTimer.current = setTimeout(() => persistRef.current(), 250);
+      return;
+    }
+    if (event.type === "link") {
+      if (!book || /^(?:[a-z][a-z\d+.-]*:|[\\/]{2})/i.test(event.href.trim())) return;
+      const target = resolveEpubPath(book.chapters[chapter].path, event.href);
+      const index = book.chapters.findIndex(item => item.path === target.path);
       if (target.fragment) {
         const source = book.files[target.path];
-        const noteDoc = source
-          ? new DOMParser().parseFromString(
-              new TextDecoder().decode(source),
-              "text/html",
-            )
+        const note = source
+          ? new DOMParser().parseFromString(new TextDecoder().decode(source), "text/html").getElementById(target.fragment)
           : null;
-        const note = noteDoc?.getElementById(target.fragment);
-        if (
-          note &&
-          (/noteref/.test(link.getAttribute("epub:type") ?? "") ||
-            link.getAttribute("role") === "doc-noteref" ||
-            /footnote|endnote/.test(
-              note.getAttribute("epub:type") ?? note.getAttribute("role") ?? "",
-            ))
-        ) {
-          setFootnote({
-            text: note.textContent ?? "",
-            chapter: index,
-            fragment: target.fragment,
-          });
+        if (note && (event.note || /footnote|endnote/.test(note.getAttribute("epub:type") ?? note.getAttribute("role") ?? ""))) {
+          setFootnote({ text: note.textContent ?? "", chapter: index, fragment: target.fragment });
           return;
         }
       }
       if (index >= 0) go(index, target.fragment);
-    };
-    const key = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
-        event.preventDefault();
+      return;
+    }
+    switch (event.action) {
+      case "find":
         controls.current.showTools?.();
         panels.change("search");
         requestAnimationFrame(() => searchInput.current?.focus());
-        return;
-      }
-      if (
-        event.key === "F3" ||
-        ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "g")
-      ) {
-        event.preventDefault();
-        if (event.key === "F3") stepSearch.current(event.shiftKey ? -1 : 1);
-        else {
-          controls.current.showTools?.();
-          requestAnimationFrame(() => chapterInput.current?.select());
-        }
-        return;
-      }
-      if (event.key === "Escape" && footnoteRef.current) {
-        event.preventDefault();
-        setFootnote(null);
-        return;
-      }
-      if (
-        event.key === "Escape" &&
-        panels.live.current &&
-        !controls.current.toolsHidden
-      ) {
-        event.preventDefault();
-        panels.change(null);
-        return;
-      }
-      if (event.key === "Escape" && controls.current.onEscape) {
-        event.preventDefault();
-        controls.current.onEscape();
-        return;
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key === "ArrowRight") {
-        event.preventDefault();
-        go(chapter + 1);
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key === "ArrowLeft") {
-        event.preventDefault();
-        go(chapter - 1);
-      }
-    };
-    win.addEventListener("scroll", scroll);
-    if (trackReflow) win.addEventListener("resize", resize);
-    doc.addEventListener("click", click);
-    doc.addEventListener("keydown", key);
-    setFrameReady(true);
-    binding.current = () => {
-      closed = true;
-      clearTimeout(timer);
-      win.removeEventListener("scroll", scroll);
-      win.removeEventListener("resize", resize);
-      doc.removeEventListener("click", click);
-      doc.removeEventListener("keydown", key);
-    };
+        break;
+      case "chapter":
+        controls.current.showTools?.();
+        requestAnimationFrame(() => chapterInput.current?.select());
+        break;
+      case "previous-match": stepSearch.current(-1); break;
+      case "next-match": stepSearch.current(1); break;
+      case "previous": go(chapter - 1); break;
+      case "next": go(chapter + 1); break;
+      case "escape":
+        if (footnoteRef.current) setFootnote(null);
+        else if (panels.live.current && !controls.current.toolsHidden) panels.change(null);
+        else controls.current.onEscape?.();
+        break;
+    }
   };
+  const bridge = useIsolatedEpubFrame(Boolean(book), receiveFrameEvent);
+  const { connected, send } = bridge;
+  useLayoutEffect(() => {
+    if (!chapterContent || !connected) return;
+    clearTimeout(scrollTimer.current);
+    setFrameReady(false);
+    restored.current = false;
+    send({ type: "render", chapter: chapterContent,
+      position: takePosition(), reflow: Boolean(dockSettings) });
+  }, [connected, chapterContent, dockSettings, send, takePosition]);
   const goRef = useRef(go);
   goRef.current = go;
   const [selectedOutlineIndex, setSelectedOutlineIndex] = useState(-1);
@@ -897,10 +734,9 @@ export function FileBrowserPreviewEpub({
             style={{ visibility: frameReady ? "visible" : "hidden" }}
             title="EPUB 内容"
             tabIndex={0}
-            ref={frame}
-            sandbox="allow-same-origin allow-scripts"
-            srcDoc={html}
-            onLoad={loaded}
+            ref={bridge.iframe}
+            sandbox="allow-scripts"
+            src={bridge.src}
           />
         )}
       </FileBrowserReaderChrome>

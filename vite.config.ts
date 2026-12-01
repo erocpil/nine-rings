@@ -4,6 +4,7 @@ import importPlugin from "./build-plugins/vite-import-plugin";
 import pwaPlugin from "./build-plugins/vite-pwa-plugin";
 import pdfjsCMapAssets from "./build-plugins/vite-pdfjs-cmaps-plugin";
 import pcre2Assets from "./build-plugins/vite-pcre2-assets";
+import epubFrame from "./build-plugins/vite-epub-frame";
 import { execSync } from "child_process";
 import { readFileSync } from "fs";
 import { fileURLToPath } from "node:url";
@@ -41,7 +42,7 @@ export default defineConfig(async () => {
     normalizePath(id).endsWith(`/src/${suffix}`);
 
   return ({
-  plugins: [react(), importPlugin(), pdfjsCMapAssets(), pcre2Assets(), pwaPlugin(version)],
+  plugins: [react(), importPlugin(), pdfjsCMapAssets(), pcre2Assets(), epubFrame(), pwaPlugin(version)],
   // The clang-format WASM package is reached through a lazy module Worker,
   // which Vite's dependency scan cannot see before the first format action.
   // Prebundle it at server startup so it cannot trigger a mid-suite HMR reload.
