@@ -56,6 +56,13 @@ pub struct EditorSessionStore {
     snapshot: Mutex<Option<Snapshot>>,
     pub restoring: AtomicBool,
 }
+
+enum RelocationJournal {
+    Preserve,
+    Prepare(Relocation),
+    Finish,
+}
+
 impl EditorSessionStore {
     pub fn load(path: &Path, notices: &mut Vec<String>) -> Self {
         let (path, snapshot) = match Self::read_snapshot(path) {
@@ -266,17 +273,21 @@ impl EditorSessionStore {
             .path
             .as_deref()
             .ok_or("标签清单当前无法持久保存，请关闭此标签后再移动")?;
-        if self.read()?.is_some_and(|saved| saved.relocation.is_some()) {
-            return Err("上一次移动仍待核对".into());
-        }
-        self.commit(files, current, Some(relocation))?;
+        self.commit(files, current, RelocationJournal::Prepare(relocation))?;
         nine_rings_file_host::local_files::sync_relocation_paths(path, path)
+    }
+    pub fn finish_relocation(
+        &self,
+        files: &[EditorFile],
+        current: Option<&str>,
+    ) -> Result<(), String> {
+        self.commit(files, current, RelocationJournal::Finish)
     }
     pub fn save(&self, files: &[EditorFile], current: Option<&str>) -> Result<(), String> {
         if self.restoring.load(Ordering::SeqCst) {
             return Ok(());
         }
-        self.commit(files, current, None)
+        self.commit(files, current, RelocationJournal::Preserve)
     }
     pub fn save_history(
         &self,
@@ -284,7 +295,12 @@ impl EditorSessionStore {
         current: Option<&str>,
         recently_closed: Vec<ClosedTab>,
     ) -> Result<(), String> {
-        self.commit_with_history(files, current, None, Some(recently_closed))
+        self.commit_with_history(
+            files,
+            current,
+            RelocationJournal::Preserve,
+            Some(recently_closed),
+        )
     }
     pub fn closed_tabs(&self) -> Result<Vec<ClosedTab>, String> {
         Ok(self
@@ -295,24 +311,41 @@ impl EditorSessionStore {
     // Bootstrap must write the initial (including empty) manifest even while
     // partial UI publications are intentionally excluded from persistence.
     pub fn initialize(&self, files: &[EditorFile], current: Option<&str>) -> Result<(), String> {
-        self.commit(files, current, None)
+        self.commit(files, current, RelocationJournal::Preserve)
     }
     fn commit(
         &self,
         files: &[EditorFile],
         current: Option<&str>,
-        relocation: Option<Relocation>,
+        journal: RelocationJournal,
     ) -> Result<(), String> {
-        self.commit_with_history(files, current, relocation, None)
+        self.commit_with_history(files, current, journal, None)
     }
     fn commit_with_history(
         &self,
         files: &[EditorFile],
         current: Option<&str>,
-        relocation: Option<Relocation>,
+        journal: RelocationJournal,
         recently_closed: Option<Vec<ClosedTab>>,
     ) -> Result<(), String> {
         let mut state = self.snapshot.lock().map_err(|_| "编辑器标签存储不可用")?;
+        let pending = state.as_ref().and_then(|saved| saved.relocation.as_ref());
+        let relocation = match journal {
+            RelocationJournal::Preserve => {
+                if pending.is_some_and(|record| !files.iter().any(|file| file.id == record.source))
+                {
+                    return Err("此文件的移动记录仍待核对，请重启 File Workbench".into());
+                }
+                pending.cloned()
+            }
+            RelocationJournal::Prepare(record) => {
+                if pending.is_some() {
+                    return Err("上一次移动仍待核对".into());
+                }
+                Some(record)
+            }
+            RelocationJournal::Finish => None,
+        };
         let mut retained = files.to_vec();
         for file in &mut retained {
             if let Some(value) = file.file.as_object_mut() {
@@ -422,7 +455,7 @@ mod tests {
     }
     #[test]
     fn process_restart_resolves_open_relocation_from_the_original_file_identity() {
-        for published in [false, true] {
+        for (published, ambiguous) in [(false, false), (true, false), (false, true)] {
             let fixture = Fixture::new();
             let root = fixture.0.canonicalize().unwrap();
             fs::write(
@@ -442,8 +475,9 @@ mod tests {
                 value
             };
             let (source, target) = (entry("source.c"), entry("target.c"));
-            fixture
-                .store()
+            let other = entry("other.md");
+            let store = fixture.store();
+            store
                 .prepare_relocation(
                     std::slice::from_ref(&source),
                     Some(&source.id),
@@ -454,6 +488,20 @@ mod tests {
                     },
                 )
                 .unwrap();
+            assert!(store
+                .save(std::slice::from_ref(&other), Some(&other.id))
+                .is_err());
+            store
+                .save(&[source.clone(), other.clone()], Some(&source.id))
+                .unwrap();
+            assert!(fixture
+                .store()
+                .read()
+                .unwrap()
+                .unwrap()
+                .relocation
+                .is_some());
+            drop(store);
             if published {
                 library
                     .publish_editor_relocation(
@@ -465,6 +513,8 @@ mod tests {
                         &stamp,
                     )
                     .unwrap();
+            } else if ambiguous {
+                fs::hard_link(&source_path, &target_path).unwrap();
             } else {
                 fs::write(&target_path, "other process").unwrap();
                 assert!(library
@@ -484,12 +534,24 @@ mod tests {
                 .store()
                 .recover_relocation(&library, &mut notices)
                 .unwrap();
-            assert!(notices.is_empty());
             let restored = fixture.store().read().unwrap().unwrap();
-            let expected = if published { target.id } else { source.id };
-            assert_eq!(restored.files[0].id, expected);
-            assert_eq!(restored.current.as_deref(), Some(expected.as_str()));
             assert!(restored.relocation.is_none());
+            if ambiguous {
+                assert_eq!(restored.files.len(), 1);
+                assert_eq!(restored.files[0].id, other.id);
+                assert_eq!(restored.current.as_deref(), Some(other.id.as_str()));
+                assert!(notices
+                    .iter()
+                    .any(|notice| notice.contains("无法根据两端文件身份")));
+                assert_eq!(fs::read_to_string(&source_path).unwrap(), "my edit");
+                assert_eq!(fs::read_to_string(&target_path).unwrap(), "my edit");
+            } else {
+                assert!(notices.is_empty());
+                let expected = if published { target.id } else { source.id };
+                assert_eq!(restored.files[0].id, expected);
+                assert_eq!(restored.files[1].id, other.id);
+                assert_eq!(restored.current.as_deref(), Some(expected.as_str()));
+            }
         }
     }
     #[test]

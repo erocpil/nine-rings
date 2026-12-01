@@ -75,6 +75,9 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
                   if (/MOVE_RELOCATION_PUBLISHED:/.test(String(cause))) {
                     const targetNode = [parent, targetName].filter(Boolean).join("/");
                     host.notify({ kind: "move", rootId, node, targetRootId: rootId, targetNode });
+                  } else if (/MOVE_RELOCATION_UNCERTAIN:/.test(String(cause))) {
+                    const targetNode = [parent, targetName].filter(Boolean).join("/");
+                    host.notify({ kind: "refresh", rootId, node, targetRootId: rootId, targetNode });
                   }
                   throw cause;
                 }

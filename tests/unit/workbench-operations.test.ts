@@ -192,6 +192,26 @@ it("a single protected file can use the open-editor move handshake within the sa
   host.dispose();
 });
 
+it("an interrupted editor move refreshes both paths without reporting a move", async () => {
+  const host = setup();
+  host.files.move.mockRejectedValueOnce(new Error("PATH_IN_USE: open"));
+  host.files.relocateOpen.mockRejectedValueOnce(
+    new Error("MOVE_RELOCATION_UNCERTAIN: restart required"),
+  );
+  host.queue.enqueue({ ...host.operation, kind: "rename" }, "renamed");
+  await vi.waitFor(() =>
+    expect(host.queue.getSnapshot()[0].items[0].status).toBe("uncertain"),
+  );
+  expect(host.notify).toHaveBeenCalledExactlyOnceWith({
+    kind: "refresh",
+    rootId: "root",
+    node: "folder",
+    targetRootId: "root",
+    targetNode: "renamed",
+  });
+  host.dispose();
+});
+
 it("confirmed moves carry only the moved subtree's path-scoped preferences and can replay safely", () => {
   const values = new Map([
     ["file-workbench:view:root:old/a.md", '{"readonly":false}'],

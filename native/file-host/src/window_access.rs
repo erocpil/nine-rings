@@ -3,7 +3,10 @@ use icu_normalizer::ComposingNormalizer;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 #[derive(Default)]
 struct Access {
@@ -13,7 +16,11 @@ struct Access {
 }
 #[derive(Default)]
 pub struct FileWindowAccess(Arc<Mutex<Access>>);
-pub struct FileMutationLease(Arc<Mutex<Access>>, u64);
+pub struct FileMutationLease {
+    state: Arc<Mutex<Access>>,
+    id: u64,
+    retain_until_restart: AtomicBool,
+}
 fn comparison_path(path: &Path) -> PathBuf {
     let Some(raw) = path.to_str() else {
         return path.to_owned();
@@ -132,7 +139,7 @@ impl FileWindowAccess {
         state.sequence += 1;
         let id = state.sequence;
         state.mutations.insert(id, paths);
-        Ok(FileMutationLease(self.0.clone(), id))
+        Ok(FileMutationLease::new(&self.0, id))
     }
     /// Only the Workbench editor manager can transfer one exact reservation.
     /// Normal directory commands continue to reject all open paths.
@@ -172,7 +179,7 @@ impl FileWindowAccess {
         state
             .mutations
             .insert(id, vec![source.to_owned(), target.to_owned()]);
-        Ok(FileMutationLease(self.0.clone(), id))
+        Ok(FileMutationLease::new(&self.0, id))
     }
     pub fn begin(
         &self,
@@ -194,10 +201,18 @@ impl FileWindowAccess {
         state.sequence += 1;
         let id = state.sequence;
         state.mutations.insert(id, Vec::new());
-        Ok(FileMutationLease(self.0.clone(), id))
+        Ok(FileMutationLease::new(&self.0, id))
     }
 }
 impl FileMutationLease {
+    fn new(state: &Arc<Mutex<Access>>, id: u64) -> Self {
+        Self {
+            state: state.clone(),
+            id,
+            retain_until_restart: AtomicBool::new(false),
+        }
+    }
+
     pub fn publish_editor_relocation<T>(
         &self,
         label: &str,
@@ -205,10 +220,13 @@ impl FileMutationLease {
         target: &Path,
         publish: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
-        let mut state = self.0.lock().map_err(|_| "文件窗口状态不可用")?;
+        if self.retain_until_restart.load(Ordering::Relaxed) {
+            return Err("此移动仍待重启后核对".into());
+        }
+        let mut state = self.state.lock().map_err(|_| "文件窗口状态不可用")?;
         if !state
             .mutations
-            .get(&self.1)
+            .get(&self.id)
             .is_some_and(|paths| paths.as_slice() == [source, target])
         {
             return Err("文件迁移租约已失效".into());
@@ -218,7 +236,15 @@ impl FileMutationLease {
             .get_mut(label)
             .filter(|paths| paths.contains(source))
             .ok_or("来源标签已关闭")?;
-        let result = publish()?;
+        let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(publish)) {
+            Ok(result) => result?,
+            Err(_) => {
+                // The move may already have changed the filesystem. Keep the
+                // two path reservations and let startup verify the journal.
+                self.retain_until_restart.store(true, Ordering::Relaxed);
+                return Err("MOVE_RELOCATION_UNCERTAIN: 无法确认移动结果，两端路径已保留保护。请重启 File Workbench 核对移动记录。".into());
+            }
+        };
         paths.remove(source);
         paths.insert(target.to_owned());
         Ok(result)
@@ -226,8 +252,11 @@ impl FileMutationLease {
 }
 impl Drop for FileMutationLease {
     fn drop(&mut self) {
-        if let Ok(mut state) = self.0.lock() {
-            state.mutations.remove(&self.1);
+        if self.retain_until_restart.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Ok(mut state) = self.state.lock() {
+            state.mutations.remove(&self.id);
         }
     }
 }
@@ -374,6 +403,35 @@ mod scoped_tests {
         assert!(access.begin_paths("main", true, vec![old]).is_ok());
         assert!(access.begin_paths("main", true, vec![new.clone()]).is_err());
         assert!(access.begin_paths(editor, false, vec![new]).is_ok());
+    }
+    #[test]
+    fn publisher_panic_keeps_both_paths_protected_without_poisoning_other_paths() {
+        let access = FileWindowAccess::default();
+        let editor = "workbench-editor-1";
+        let (old, new) = (path("one.c"), path("dest/two.c"));
+        access.grant_editor(editor).unwrap();
+        access.protect_editor_path(editor, &old).unwrap();
+        let lease = access.begin_editor_relocation(editor, &old, &new).unwrap();
+        let result: Result<(), String> =
+            lease.publish_editor_relocation(editor, &old, &new, || {
+                panic!("interrupted during publication");
+            });
+        assert!(result
+            .unwrap_err()
+            .starts_with("MOVE_RELOCATION_UNCERTAIN:"));
+        drop(lease);
+
+        assert!(access.allows(editor));
+        for endpoint in [old, new] {
+            assert!(access
+                .begin_paths(editor, false, vec![endpoint])
+                .err()
+                .unwrap()
+                .starts_with("PATH_BUSY:"));
+        }
+        assert!(access
+            .begin_paths("main", true, vec![path("elsewhere")])
+            .is_ok());
     }
     fn path(value: &str) -> PathBuf {
         std::env::temp_dir().join("workbench-path-test").join(value)

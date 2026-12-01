@@ -38,7 +38,9 @@ pub async fn workbench_move_open_file(
     .await
     .map_err(|error| error.to_string())?
     .map_err(|error| {
-        if error.starts_with("MOVE_RELOCATION_PUBLISHED:") {
+        if error.starts_with("MOVE_RELOCATION_PUBLISHED:")
+            || error.starts_with("MOVE_RELOCATION_UNCERTAIN:")
+        {
             error
         } else {
             format!("MOVE_RELOCATION_NOT_WRITTEN: {error}")
@@ -193,7 +195,10 @@ fn relocate_open_file(
             )
         });
         if let Err(error) = result {
-            return match state.persist(app) {
+            if error.starts_with("MOVE_RELOCATION_UNCERTAIN:") {
+                return Err(error);
+            }
+            return match store.finish_relocation(&state.files, state.current.as_deref()) {
                 Ok(()) => Err(error),
                 Err(cleanup) => Err(format!("{error}；迁移记录将在重启后核对（{cleanup}）")),
             };
@@ -209,13 +214,9 @@ fn relocate_open_file(
                 *id = journal.target.id.clone();
             }
         }
-        let sync = local_files::sync_relocation_paths(&source, &target);
-        next.unsynced_move = if sync.is_err() {
-            Some((source.clone(), target.clone()))
-        } else {
-            None
-        };
-        let persisted = sync.and_then(|()| next.persist(app));
+        let persisted = local_files::sync_relocation_paths(&source, &target)
+            .and_then(|()| store.finish_relocation(&next.files, next.current.as_deref()));
+        next.unsynced_move = persisted.is_err().then(|| (source.clone(), target.clone()));
         // The file moved and the native reservation follows its new path even
         // if final session publication failed. Startup replays the prepared record.
         *state = next;

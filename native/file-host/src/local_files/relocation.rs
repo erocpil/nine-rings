@@ -89,16 +89,23 @@ impl LocalFiles {
         if target.parent() != Some(&current_parent) {
             return Err("目标目录在迁移期间已变化".into());
         }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        {
-            replacement::rename_editor_file(source, target, stamp)
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        {
-            if relocation_stamp(source)? != *stamp {
-                return Err("来源在迁移期间已变化，请先刷新编辑器".into());
+        let result = std::panic::catch_unwind(|| {
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            {
+                replacement::rename_editor_file(source, target, stamp)
             }
-            move_exclusive(source, target).map_err(|error| error.to_string())
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            {
+                if relocation_stamp(source)? != *stamp {
+                    return Err("来源在迁移期间已变化，请先刷新编辑器".into());
+                }
+                move_exclusive(source, target).map_err(|error| error.to_string())
+            }
+        });
+        drop(roots);
+        match result {
+            Ok(result) => result,
+            Err(panic) => std::panic::resume_unwind(panic),
         }
     }
 }

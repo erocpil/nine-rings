@@ -194,12 +194,15 @@ impl Session {
         }
         Ok(())
     }
-    fn persist(&self, app: &tauri::AppHandle) -> Result<(), String> {
+    fn persist(&mut self, app: &tauri::AppHandle) -> Result<(), String> {
+        let store = app.state::<super::editor_session::EditorSessionStore>();
         if let Some((source, target)) = &self.unsynced_move {
             local_files::sync_relocation_paths(source, target)?;
+            store.finish_relocation(&self.files, self.current.as_deref())?;
+            self.unsynced_move = None;
+            return Ok(());
         }
-        app.state::<super::editor_session::EditorSessionStore>()
-            .save(&self.files, self.current.as_deref())
+        store.save(&self.files, self.current.as_deref())
     }
     fn reorder(&mut self, id: &str, anchor: &str, after: bool) -> Result<bool, String> {
         if self.closing.is_some() || self.relocation.is_some() {
