@@ -3,11 +3,40 @@ import { ToolbarIcon } from "../../../components/ToolbarIcon";
 import { gitBranch, gitStatusDetails, type GitLocation } from "../../../features/git-review/model";
 import { useGitQuery } from "../../../features/git-review/useGitQuery";
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
+import { GitDirectorySummary } from "./GitDirectorySummary";
 import { gitOpenRequest, gitReviewPort, listenGitOpen, type GitOpenRequest } from "./port";
 import { useGitReviewEnabled, useGitReviewWrapping } from "./settings";
 
 const GitReviewPanel = lazy(() => import("../../../features/git-review/GitReviewPanel").then(module => ({ default: module.GitReviewPanel })));
 const directoryReviewKey = ({ rootId, node }: GitLocation) => `git-directory:${JSON.stringify([rootId, node])}`;
+
+function useGitStatus(location?: GitLocation, refreshToken = 0, full = false) {
+  const rootId = location?.rootId, node = location?.node;
+  const [revision, setRevision] = useState(0);
+  const load = useCallback(async () => {
+    const location = { rootId: rootId!, node: node! };
+    const repository = await gitReviewPort.repository(location);
+    if (!repository) return null;
+    const status = await gitReviewPort.status(location, repository, full);
+    return { repository, status, readAt: Date.now() };
+  }, [rootId, node, full]);
+  useEffect(() => {
+    if (!rootId || node === undefined) return;
+    const refresh = () => { if (!document.hidden && document.hasFocus()) setRevision(value => value + 1); };
+    const timer = window.setInterval(refresh, 6000);
+    window.addEventListener("focus", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, [rootId, node]);
+  return useGitQuery(rootId && node !== undefined ? load : null, `${refreshToken}:${revision}`, true);
+}
+
+function EditorDirectoryGit({ location, revision, open }: { location: GitLocation; revision: number; open: () => void }) {
+  const details = useGitStatus(location, revision, true)?.value;
+  if (!details?.repository.directory) return null;
+  return <footer className="file-browser-pane-status workbench-tree-git-status">
+    <GitDirectorySummary {...details} scope={details.repository.scopePath} compact onClick={open} />
+  </footer>;
+}
 
 export function useEditorGit({ settings, activeTab, documentSelection, tabs, suspended, hasUnsavedFile, openFile, returnToBrowser }: {
   settings: BrowserSettingsStore;
@@ -38,23 +67,16 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
   const request = requests.get(owner);
   const directoryReview = request?.directory ? request : undefined;
   const statusLocation = directoryReview?.location ?? activeFile;
-  const rootId = statusLocation?.rootId, node = statusLocation?.node;
-  const [revision, setRevision] = useState(0);
-  const loadStatus = useCallback(async () => {
-    const location = { rootId: rootId!, node: node! };
-    const repository = await gitReviewPort.repository(location);
-    if (!repository) return null;
-    const status = await gitReviewPort.status(location, repository, false);
-    return { repository, status, at: Date.now() };
-  }, [rootId, node]);
-  const summary = useGitQuery(enabled && rootId && node !== undefined ? loadStatus : null, revision, true);
-  useEffect(() => {
-    if (!enabled || !rootId || node === undefined) return;
-    const refresh = () => { if (!document.hidden && document.hasFocus()) setRevision(value => value + 1); };
-    const timer = window.setInterval(refresh, 6000);
-    window.addEventListener("focus", refresh);
-    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
-  }, [enabled, rootId, node]);
+  const summary = useGitStatus(enabled ? statusLocation : undefined);
+  const openDirectory = (location: GitLocation, directoryPath?: string) => {
+    if (!enabled || suspended) return;
+    const key = directoryReviewKey(location);
+    setReviews(current => {
+      if (current.requests.has(key)) return { ...current, selectedDirectory: key };
+      const review: GitOpenRequest = { sequence: 0, location, directoryPath, view: "changes", directory: true };
+      return { requests: new Map(current.requests).set(key, review), selectedDirectory: key };
+    });
+  };
   const previousSelection = useRef(documentSelection);
   const [loadError, setLoadError] = useState(false);
   const seen = useRef(0);
@@ -158,7 +180,7 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
     details.repository.directory ? `Directory: ${details.repository.scopePath || "."}` : `File: ${details.repository.scopePath}`,
     details.repository.directory ? `Repository: ${details.status.changes.length} changed` : fileState,
     !directoryReview && hasUnsavedFile ? "Unsaved edits in this tab" : "",
-  ].filter(Boolean), details.at) : summary?.error ?? (summary?.value === null ? "This path is outside an authorized Git working tree." : statusLocation?.node);
+  ].filter(Boolean), details.readAt) : summary?.error ?? (summary?.value === null ? "This path is outside an authorized Git working tree." : statusLocation?.node);
   const directoryTabs = useMemo(() => enabled ? [...requests].flatMap(([id, review]) => {
     if (!review.directory) return [];
     const path = review.directoryPath ?? review.location.node;
@@ -171,6 +193,8 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
     directoryTabs,
     selectDirectory,
     closeDirectories,
+    directoryFooter: enabled && !reviewing ? (location: GitLocation, path: string | undefined, revision: number) =>
+      <EditorDirectoryGit location={location} revision={revision} open={() => openDirectory(location, path)} /> : undefined,
     button: enabled && (request || activeFile) && <button ref={trigger} type="button" className="git-browser-summary git-editor-summary" lang="en" aria-label="Git Review"
       data-tooltip-label={details?.repository.name ?? "Git Review"} data-tooltip-detail={tooltip} data-tooltip-always="true" aria-expanded={reviewing}
       onClick={() => {

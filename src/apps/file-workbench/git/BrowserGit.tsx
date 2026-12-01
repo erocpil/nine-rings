@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { FileBrowserPaneExtension, FileBrowserPreviewSource } from "../../../components/FileBrowserPaneExtension";
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
-import { gitBranch, gitChangeInScope, gitStatusDetails, worktreeNode, type GitChange, type GitLocation, type GitRepository, type GitStatus } from "../../../features/git-review/model";
+import { worktreeNode, type GitChange, type GitLocation, type GitRepository, type GitStatus } from "../../../features/git-review/model";
+import { GitDirectorySummary } from "./GitDirectorySummary";
 import { gitReviewPort, openGitReview } from "./port";
 import { useGitReviewEnabled, useGitReviewWrapping } from "./settings";
 import { openWorkbenchEditor } from "../editor-window";
@@ -83,34 +84,7 @@ function GitDirectory({ location, revision, worktree, load, reviewOpen, toggleRe
     aria-label="Git Review" aria-expanded="true" onClick={toggleReview}>Git Review</button> : null;
   const { snapshot: { status, error, readAt }, repository } = worktree;
   const scope = node === repository.repoNode ? "" : node.slice(repository.repoNode ? repository.repoNode.length + 1 : 0);
-  const branch = status ? gitBranch(status) : null;
-  const changes = status?.changes.filter(change => gitChangeInScope(change, scope));
-  const counts = { conflict: 0, staged: 0, working: 0, untracked: 0 };
-  for (const change of changes ?? []) {
-    if (change.conflict) counts.conflict++;
-    else if (change.working === "?") counts.untracked++;
-    else {
-      if (change.index !== ".") counts.staged++;
-      if (change.working !== ".") counts.working++;
-    }
-  }
-  const message = changes ? (changes.length ? `${changes.length} changed` : "Clean") : "Status unavailable";
-  const labels = [
-    { kind: "conflict", count: counts.conflict, label: "conflict" },
-    { kind: "staged", count: counts.staged, label: "staged" },
-    { kind: "working", count: counts.working, label: "unstaged" },
-    { kind: "untracked", count: counts.untracked, label: "untracked" },
-  ].filter(item => item.count > 0);
-  const details = [branch, message, ...labels.map(item => `${item.count} ${item.label}`)].filter(Boolean).join(" · ");
-  return <button type="button" className="git-browser-summary" lang="en" aria-label="Git Review" aria-expanded={reviewOpen} aria-description={details}
-    data-tooltip-label={repository.name} data-tooltip-detail={status ? gitStatusDetails(repository, status, [
-      `Repository: ${status.changes.length} changed`, scope ? `Directory: ${scope} · ${message}` : message,
-      ...labels.map(item => `${item.count} ${item.label}`), ...(error ? [error] : []),
-    ], readAt) : error} onClick={toggleReview}>
-    {branch && <span className="git-browser-branch">{branch}</span>}
-    <span className="git-browser-count git-browser-total">{message}</span>
-    {labels.map(({ kind, count, label }) => <span key={kind} className="git-browser-count" data-git-state={kind}>{count} {label}</span>)}
-  </button>;
+  return <GitDirectorySummary {...{ repository, scope, status, error, readAt }} expanded={reviewOpen} onClick={toggleReview} />;
 }
 
 export function useBrowserGit(settings: BrowserSettingsStore): FileBrowserPaneExtension | undefined {

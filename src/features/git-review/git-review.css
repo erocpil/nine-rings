@@ -16,6 +16,9 @@
 }
 .git-browser-summary:hover, .git-browser-summary:focus-visible { background: var(--hover-bg); }
 .file-browser-pane-status .git-browser-summary[aria-expanded="true"] { background: var(--active-bg); }
+.workbench-tree-git-status { flex: none; }
+.workbench-tree-git-status .git-browser-summary { max-width: 100%; }
+.workbench-tree-git-status .git-browser-branch { display: block; }
 .editor-stats .git-editor-summary { max-width: 100%; }
 .git-editor-summary .toolbar-icon { flex: none; width: 12px; height: 12px; }
 .git-browser-branch {

@@ -4684,6 +4684,86 @@ test("Editor 窗口级目录模式跟随新打开的标签，手动浏览有独�
   await expect(scoped).toHaveCount(0);
 });
 
+test("Editor 单目录 Git 摘要跟随浏览位置并复用目录审阅标签", async ({ page, context }) => {
+  const head = "a".repeat(40);
+  const discovery: string[] = [];
+  const changes = [
+    { path: "sub/one.txt", oldPath: null, index: "M", working: ".", conflict: false, addressable: true },
+    { path: "sub/new.txt", oldPath: null, index: ".", working: "?", conflict: false, addressable: true },
+    { path: "guide.txt", oldPath: null, index: ".", working: "M", conflict: false, addressable: true },
+  ];
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (command === "workbench_git_request") return null;
+    const node = args.location.node as string;
+    if (command === "workbench_git_repository") {
+      discovery.push(node);
+      if (node !== "docs" && !node.startsWith("docs/")) return null;
+      return { key: "/root/docs", name: "docs", repoNode: "docs",
+        scopePath: node === "docs" ? "" : node.slice(5), directory: node === "docs" || node === "docs/sub" };
+    }
+    if (args.repositoryKey !== "/root/docs") throw new Error("Unexpected repository");
+    const { query } = args;
+    if (query.kind === "status") return { kind: "status", value: {
+      branch: "main", head, upstream: "origin/main", ahead: 0, behind: 0, changes,
+    } };
+    if (query.kind === "diff") return { kind: "diff", value: { patch: "@@ -1 +1 @@\n-old\n+new\n", text: null } };
+    throw new Error(`Unexpected Git query: ${query.kind}`);
+  });
+  await setupIndependentEditor(page, {
+    "docs/sub/one.txt": "original", "docs/sub/new.txt": "new", "docs/guide.txt": "guide", "plain/notes.txt": "plain",
+  }, "docs/sub/one.txt", {}, false, 50);
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const folder = tree.getByRole("button", { name: "Open Directory Git Review", exact: true });
+  const scoped = tree.getByRole("list", { name: "此目录内容", exact: true });
+  const docTab = page.getByRole("tab", { name: /one\.txt$/ });
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  await expect(folder).toHaveCount(0);
+  await tree.getByRole("button", { name: "浏览此目录", exact: true }).click();
+  await expect(scoped.getByRole("button", { name: "one.txt", exact: true })).toBeVisible();
+  await expect(folder).toHaveCount(0);
+  expect(discovery).toEqual([]);
+  const settings = await openWorkbenchEditorSettings(page);
+  await settings.getByRole("checkbox", { name: "Enable Git Review" }).check();
+  await settings.getByRole("button", { name: "关闭编辑器设置" }).click();
+  for (const palette of ["light", "calm"]) {
+    await displayWorkbenchPalette(page, palette);
+    await expect(folder).toHaveText("main·2 changed");
+    await expect(folder.getByText("main", { exact: true })).toBeVisible();
+    const [listBox, statusBox] = await Promise.all([scoped.boundingBox(), folder.boundingBox()]);
+    expect(listBox!.y + listBox!.height).toBeLessThanOrEqual(statusBox!.y);
+  }
+  await folder.hover();
+  const tooltip = page.getByRole("tooltip");
+  await expect(tooltip).toContainText(`HEAD: ${head}`);
+  await expect(tooltip).toContainText("Directory: sub · 2 changed");
+  await expect(tooltip).toContainText("1 staged");
+  await expect(tooltip).toContainText("1 untracked");
+  await scoped.getByRole("button", { name: ".. 返回上一级", exact: true }).dblclick();
+  await expect(folder).toHaveText("main·3 changed");
+  await expect(docTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".cm-content:visible")).toContainText("original");
+  const repoTab = page.getByRole("tab", { name: "Git: docs", exact: true });
+  const review = page.getByRole("region", { name: "Git Review", exact: true });
+  await folder.click();
+  await expect(repoTab).toHaveAttribute("aria-selected", "true");
+  await expect(review.getByRole("button", { name: "Modified: guide.txt" })).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(2);
+  await docTab.click();
+  await expect(folder).toHaveText("main·3 changed");
+  await folder.click();
+  await expect(repoTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab")).toHaveCount(2);
+  await docTab.click();
+  await scoped.getByRole("button", { name: ".. 返回上一级", exact: true }).dblclick();
+  await expect.poll(() => discovery.includes("")).toBe(true);
+  await expect(folder).toHaveCount(0);
+  await tree.getByRole("button", { name: "后退目录", exact: true }).click();
+  await expect(folder).toHaveText("main·3 changed");
+  await tree.getByRole("button", { name: "返回完整文件树", exact: true }).click();
+  await expect(tree.getByRole("list", { name: "已授权目录", exact: true })).toBeVisible();
+  await expect(folder).toHaveCount(0);
+});
+
 test("Editor 文件树右键菜单按文件、目录和空白处提供操作", async ({ page }) => {
   await setupIndependentEditor(page, { "alpha.c": "int value;", "notes/guide.md": "# Guide" }, "alpha.c", {}, false, 50);
   await page.evaluate(() => {

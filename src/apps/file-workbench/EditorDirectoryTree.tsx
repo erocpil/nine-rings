@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { FileEntryIcon } from "../../components/FileEntryIcon";
 import { NotesContextMenu, type NotesMenuTarget } from "../../components/NotesContextMenu";
 import { FileBrowserOperationDialog } from "../../components/FileBrowserOperationDialog";
@@ -53,7 +53,7 @@ function readExtents(settings: BrowserSettingsStore) {
   return result;
 }
 
-export function EditorDirectoryTree({ active, locating, settings, workspace, activeDocument, selection, directoryPath, reveal, headingActions, onOpen, onShowBrowser }: {
+export function EditorDirectoryTree({ active, locating, settings, workspace, activeDocument, selection, directoryPath, reveal, headingActions, directoryFooter, onOpen, onShowBrowser }: {
   active: boolean;
   locating: boolean;
   settings: BrowserSettingsStore;
@@ -62,6 +62,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
   selection?: TreeLocation;
   directoryPath?: string;
   headingActions?: HTMLElement | null;
+  directoryFooter?(location: TreeLocation, path: string | undefined, revision: number): ReactNode;
   reveal?: TreeLocation & { request: number };
   onOpen(rootId: string, node: FileNode, replace?: boolean): Promise<void>;
   onShowBrowser(): void;
@@ -711,6 +712,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     </ul>}
     {message && <p role="status" className="workbench-tree-note">{message}</p>}
     {rename.entry?.error && <p id={rename.errorId} role="alert" className="workbench-tree-note">{rename.entry.error}</p>}
+    {browsed && active && locating && directoryFooter?.(browsed, absoluteDirectoryPath, rootRefresh)}
     {operation && (operation.kind === "move"
       ? <EditorTreeMoveDialog operation={operation} roots={roots} workspace={workspace} onConfirm={confirmOperation} onClose={() => setOperation(undefined)} />
       : <FileBrowserOperationDialog operation={operation} workspace={workspace} allowOpenAfterCreate onConfirm={confirmOperation} onClose={() => setOperation(undefined)} requireClosed />)}
