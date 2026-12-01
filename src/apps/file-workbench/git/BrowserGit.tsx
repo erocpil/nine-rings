@@ -56,9 +56,9 @@ function GitDirectory({ location: input, revision, publish, report }: {
   }, [id, publish, result]);
   const value = last?.key === id ? last : undefined;
   if (!value) return null;
-  const summary = value.status ? `${gitBranch(value.status)} · ${value.status.changes.length} 项变更` : "状态暂不可用";
-  return <div className="git-browser-summary">
-    <button type="button" className="btn-icon" aria-label="在 Editor 中查看 Git" title={value.error || summary}
+  const summary = value.status ? `${gitBranch(value.status)} · ${value.status.changes.length} changed` : "Status unavailable";
+  return <div className="git-browser-summary" lang="en">
+    <button type="button" className="git-review-button" aria-label="Open Git Review in Editor" title={value.error || summary}
       onClick={() => void openGitReview(location, "changes").catch(cause => report(String(cause)))}>
       <span>Git · {summary}</span>
     </button>
@@ -83,16 +83,16 @@ export function useBrowserGit(settings: BrowserSettingsStore, report: (error: st
     fileBadge: (location, item) => {
       if (item.link) return null;
       const marker = values.get(key(location))?.byNode.get(item.id);
-      const label = marker === "!" ? "冲突" : marker === "?" ? "未跟踪" : marker?.length === 2 ? "已暂存且有未暂存修改" : "有 Git 变更";
+      const label = marker === "!" ? "Conflict" : marker === "?" ? "Untracked" : marker?.length === 2 ? "Staged and unstaged changes" : "Git change";
       return marker && <span className="git-browser-mark" title={label} aria-label={label}>{marker}</span>;
     },
     fileActions: (location, item) => {
       if (!values.get(key(location)) || item.link) return [];
       const target = { rootId: location.rootId, node: item.id };
       const open = (view: "changes" | "diff" | "history") => { void openGitReview(target, view).catch(cause => report(String(cause))); };
-      return item.directory ? [{ label: "查看目录 Git 变更", run: () => open("changes") }] : [
-        { label: "查看 Git 差异", separator: true, run: () => open("diff") },
-        { label: "查看文件历史", run: () => open("history") },
+      return item.directory ? [{ label: "View Directory Git Changes", run: () => open("changes") }] : [
+        { label: "View Git Diff", separator: true, run: () => open("diff") },
+        { label: "View File History", run: () => open("history") },
       ];
     },
   };

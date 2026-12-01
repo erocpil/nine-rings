@@ -25,13 +25,13 @@ export function useGitReviewEnabled(settings: BrowserSettingsStore) {
 export function GitSettingsField({ settings, onError }: { settings: BrowserSettingsStore; onError: (error: string) => void }) {
   const enabled = useGitReviewEnabled(settings);
   if (!isTauriRuntime()) return null;
-  return <Field label="Git 可视化" desc="在授权目录中显示 Git 分支与变更，从 Editor 查看只读差异和历史。需要本机 Git。">
-    <input type="checkbox" aria-label="启用 Git 可视化" checked={enabled} onChange={event => {
+  return <Field label="Git Review" desc="Show Git branches and changes in authorized directories, and review diffs and history in Editor. Requires Git.">
+    <input type="checkbox" aria-label="Enable Git Review" checked={enabled} onChange={event => {
       try {
         settings.setItem(WORKBENCH_GIT_SETTING, String(event.target.checked));
         window.dispatchEvent(new Event(settingsEvent));
         onError("");
-      } catch { onError("无法保存 Git 可视化设置。"); }
+      } catch { onError("Could not save the Git Review setting."); }
     }} />
   </Field>;
 }

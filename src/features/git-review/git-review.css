@@ -24,13 +24,6 @@
   border-radius: 4px;
   padding-inline: 3px;
 }
-.git-review-editor-slot {
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  background: var(--bg);
-  overflow: auto;
-}
 .git-review {
   min-height: 100%;
   box-sizing: border-box;
@@ -42,7 +35,7 @@
   color: var(--text-primary);
 }
 .git-review-heading, .git-review-reviewbar, .git-review-nav, .git-review-history-pages,
-.git-review-diff header, .git-review-commit-files {
+.git-review-diff header {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -56,9 +49,40 @@
   flex: 1 1 6rem;
   min-width: 0;
 }
-.git-review-nav button[aria-pressed=true], .git-review button[aria-pressed=true] {
+.git-review-button {
+  min-block-size: 28px;
+  max-inline-size: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.git-review-button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.git-review-button[aria-pressed=true] {
   color: var(--accent);
-  background: var(--bg-hover, var(--bg-secondary));
+  background: var(--active-bg, var(--bg-secondary));
+}
+.git-review-reviewbar > :is(label, span) {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.git-review-reviewbar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.git-review-reviewbar label > input {
+  flex: none;
+}
+.git-review-reviewbar select {
+  inline-size: auto;
+  max-inline-size: 100%;
 }
 .git-review p {
   margin: 0;
@@ -85,17 +109,19 @@
   font-size: .92em;
   margin: 8px 3px 4px;
 }
-.git-review-list > button, .git-review-list section > button {
+.git-review-row {
   display: flex;
   align-items: start;
-  gap: 6px;
-  width: 100%;
+  gap: 3px 8px;
+  inline-size: 100%;
   justify-content: start;
-  text-align: left;
-  overflow-wrap: anywhere;
+  text-align: start;
   margin-bottom: 3px;
 }
-.git-review-list .git-review-history-row {
+.git-review-row > :is(strong, small, span) {
+  min-inline-size: 0;
+}
+.git-review-history-row {
   flex-direction: column;
 }
 .git-review-list small {
@@ -106,13 +132,18 @@
 }
 .git-review-diff, .git-review-commit {
   min-width: 0;
-  max-height: 75vh;
+}
+.git-review-commit-files {
+  max-block-size: min(28vh, 15rem);
   overflow: auto;
+  margin-block: 8px;
 }
-.git-review-commit h3, .git-review-commit p {
+.git-review-commit h3, .git-review-commit > p {
   margin-block: 4px;
+  overflow-wrap: anywhere;
 }
-.git-review-diff strong {
+.git-review-diff header > strong {
+  min-inline-size: 0;
   overflow-wrap: anywhere;
 }
 .git-review-diff header > span {

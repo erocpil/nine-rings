@@ -3,6 +3,26 @@ import { diffDocumentLines, type DiffLine } from "../lib/document-diff";
 import "../styles/document-comparison.css";
 
 interface DiffRow { kind: "same" | "changed"; same?: DiffLine[]; left?: DiffLine; right?: DiffLine }
+const diffLabels = {
+  zh: {
+    showUnchanged: "显示相同行", identical: "此视图内容相同", columns: "逐行差异",
+    changes: (removed: number, added: number) => `${removed} 行移除 / ${added} 行新增`,
+    expansion: ["。相同行已折叠。", "。部分相同行已展开。", "。相同行已展开。"],
+    coarse: "变更范围较大，变更区域按整段移除／新增展示，内容未省略。",
+    unchanged: (count: number) => `${count} 行相同`,
+    expand: (count: number) => `展开 ${count} 行相同内容`,
+    collapse: (count: number) => `收起 ${count} 行相同内容`,
+  },
+  en: {
+    showUnchanged: "Show Unchanged Lines", identical: "The contents are identical", columns: "Line-by-Line Diff",
+    changes: (removed: number, added: number) => `${removed} removed / ${added} added`,
+    expansion: [". Unchanged lines are collapsed.", ". Some unchanged lines are expanded.", ". Unchanged lines are expanded."],
+    coarse: "Large changes are displayed as blocks of removed and added lines.",
+    unchanged: (count: number) => `${count} unchanged lines`,
+    expand: (count: number) => `Expand ${count} unchanged lines`,
+    collapse: (count: number) => `Collapse ${count} unchanged lines`,
+  },
+};
 function makeRows(lines: DiffLine[]): DiffRow[] {
   const rows: DiffRow[] = [];
   for (let index = 0; index < lines.length;) {
@@ -28,10 +48,11 @@ function DiffLineView({ line, side, showWhitespace = false }: { line?: DiffLine;
 }
 
 /** Shared raw-text diff: never serializes code through Markdown. */
-export function TextDiffView({ left, right, leftLabel, rightLabel, showWhitespace, controls }: {
+export function TextDiffView({ left, right, leftLabel, rightLabel, showWhitespace, controls, language = "zh" }: {
   left: string; right: string; leftLabel: string; rightLabel: string;
-  showWhitespace?: boolean; controls?: ReactNode;
+  showWhitespace?: boolean; controls?: ReactNode; language?: keyof typeof diffLabels;
 }) {
+  const labels = diffLabels[language];
   const diff = useMemo(() => diffDocumentLines(left, right), [left, right]);
   const rows = useMemo(() => makeRows(diff.lines), [diff]);
   const [expansion, setExpansion] = useState({ diff, groups: new Set<number>() });
@@ -98,17 +119,17 @@ export function TextDiffView({ left, right, leftLabel, rightLabel, showWhitespac
   return <>
     <div className="document-compare-controls">{controls}<label><input type="checkbox" checked={allExpanded}
       ref={element => { if (element) element.indeterminate = expandedCount > 0 && !allExpanded; }}
-      disabled={!foldable.length} onChange={event => changeExpansion(new Set(event.target.checked ? foldable : []))} />显示相同行</label></div>
-    <p role="status">{removed || added ? `${removed} 行移除 / ${added} 行新增` : "此视图内容相同"}。{allExpanded ? "相同行已展开。" : expandedCount ? "部分相同行已展开。" : "相同行已折叠。"}</p>
-    {diff.coarse && <p>变更范围较大，变更区域按整段移除／新增展示，内容未省略。</p>}
+      disabled={!foldable.length} onChange={event => changeExpansion(new Set(event.target.checked ? foldable : []))} />{labels.showUnchanged}</label></div>
+    <p role="status">{removed || added ? labels.changes(removed, added) : labels.identical}{labels.expansion[allExpanded ? 2 : expandedCount ? 1 : 0]}</p>
+    {diff.coarse && <p>{labels.coarse}</p>}
     <div className="document-diff-header"><span>{leftLabel}</span><span>{rightLabel}</span></div>
-    <div className="document-diff-columns" aria-label="逐行差异">
+    <div className="document-diff-columns" aria-label={labels.columns}>
       {(["left", "right"] as const).map(side => <div key={side} ref={side === "left" ? leftScroll : rightScroll} className="document-diff-scroll-pane" aria-label={side === "left" ? leftLabel : rightLabel} onScroll={() => syncScroll(side)}>
         {rows.map((row, index) => <div key={index} data-diff-anchor={index} data-diff-kind={row.kind} className={row.same && expanded.has(index) ? "document-diff-same-group" : undefined}>
           {row.same && row.same.length > 1 && !expanded.has(index)
-            ? <button type="button" className="document-diff-collapsed" aria-label={`展开 ${row.same.length} 行相同内容`} onClick={() => changeExpansion(new Set(expanded).add(index), index)}>⋯ {row.same.length} 行相同</button>
+            ? <button type="button" className="document-diff-collapsed" aria-label={labels.expand(row.same.length)} onClick={() => changeExpansion(new Set(expanded).add(index), index)}>⋯ {labels.unchanged(row.same.length)}</button>
             : row.same ? <>
-              {row.same.length > 1 && <button type="button" className="document-diff-same-collapse" aria-label={`收起 ${row.same.length} 行相同内容`} title={`收起 ${row.same.length} 行相同内容`}
+              {row.same.length > 1 && <button type="button" className="document-diff-same-collapse" aria-label={labels.collapse(row.same.length)} title={labels.collapse(row.same.length)}
                 onClick={() => { const next = new Set(expanded); next.delete(index); changeExpansion(next, index); }}><span aria-hidden="true">▾</span></button>}
               {row.same.map(line => <DiffLineView key={line.left} line={line} side={side} showWhitespace={showWhitespace} />)}
             </> : <DiffLineView line={row[side]} side={side} showWhitespace={showWhitespace} />}

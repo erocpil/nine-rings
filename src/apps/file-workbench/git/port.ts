@@ -11,7 +11,7 @@ async function read<T>(location: GitLocation, repository: GitRepository, kind: s
   const result = await invoke<{ kind: string; value: T }>("workbench_git_read", {
     location, repositoryKey: repository.key, query: { kind, ...fields },
   });
-  if (result.kind !== kind) throw new Error("Git 查询返回了错误的结果类型。");
+  if (result.kind !== kind) throw new Error("The Git query returned an unexpected result type.");
   return result.value;
 }
 

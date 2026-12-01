@@ -57,11 +57,16 @@ fn caller(window: &WebviewWindow) -> Result<(), String> {
     } else {
         super::editor_window::editor(window)
     }
+    .map_err(|_| "Git Review is available only in trusted Workbench windows.".into())
 }
 
 type Resolved = (PathBuf, PathBuf, Repository);
 fn resolve(file_host: &LocalFiles, location: &Location) -> Result<Option<Resolved>, String> {
-    let (grant, path) = file_host.authorized_scope(&location.root_id, &location.node)?;
+    let (grant, path) = file_host
+        .authorized_scope(&location.root_id, &location.node)
+        .map_err(|_| {
+            "The file or directory is unavailable. Check the directory grant and try again."
+        })?;
     let repo = Repository::discover(&grant, &path)?;
     Ok(repo.map(|repo| (grant, path, repo)))
 }
@@ -108,10 +113,10 @@ pub async fn workbench_git_read(
     tauri::async_runtime::spawn_blocking(move || {
         caller(&window)?;
         let files = window.state::<LocalFiles>();
-        let (grant, scope, repo) =
-            resolve(&files, &location)?.ok_or("此目录下没有已授权的 Git 工作树。")?;
+        let (grant, scope, repo) = resolve(&files, &location)?
+            .ok_or("There is no authorized Git working tree for this path.")?;
         if repo.worktree.to_string_lossy() != repository_key {
-            return Err("Git 工作树已变化，请重新打开 Git 查看。".into());
+            return Err("The Git working tree changed. Reopen Git Review.".into());
         }
         let data = window
             .state::<GitReview>()
@@ -119,7 +124,7 @@ pub async fn workbench_git_read(
             .read(&repo, &scope, query)?;
         caller(&window)?;
         if resolve(&files, &location)? != Some((grant, scope, repo)) {
-            return Err("Git 工作树或目录授权已变化。".into());
+            return Err("The Git working tree or directory grant changed.".into());
         }
         Ok(data)
     })
@@ -133,17 +138,22 @@ pub async fn workbench_git_open(
     location: Location,
     view: ReviewView,
 ) -> Result<(), String> {
-    super::main_window(&window)?;
+    super::main_window(&window)
+        .map_err(|_| "Open Git Review from the File Workbench browser window.")?;
     let service = window.state::<GitReview>();
     let sequence = service.sequence.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
         let files = window.state::<LocalFiles>();
         if resolve(&files, &location)?.is_none() {
-            return Err("此目录下没有已授权的 Git 工作树。".into());
+            return Err("There is no authorized Git working tree for this path.".into());
         }
-        let editor = super::editor_window::tool_window(window.app_handle())?;
+        let editor = super::editor_window::tool_window(window.app_handle())
+            .map_err(|_| "Could not open the Editor window for Git Review.")?;
         let state = window.state::<GitReview>();
-        let mut slot = state.open.lock().map_err(|_| "Git 窗口状态不可用")?;
+        let mut slot = state
+            .open
+            .lock()
+            .map_err(|_| "The Git Review window state is unavailable")?;
         if state.sequence.load(Ordering::SeqCst) != sequence {
             return Ok(());
         }
@@ -169,9 +179,13 @@ pub async fn workbench_git_open(
 
 #[tauri::command]
 pub fn workbench_git_request(window: WebviewWindow) -> Result<Option<OpenRequest>, String> {
-    super::editor_window::editor(&window)?;
+    super::editor_window::editor(&window)
+        .map_err(|_| "Only a trusted Editor window can receive Git Review requests.")?;
     let state = window.state::<GitReview>();
-    let slot = state.open.lock().map_err(|_| "Git 窗口状态不可用")?;
+    let slot = state
+        .open
+        .lock()
+        .map_err(|_| "The Git Review window state is unavailable")?;
     Ok(slot
         .as_ref()
         .filter(|(label, _)| label == window.label())

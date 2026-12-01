@@ -61,8 +61,8 @@ export interface GitReviewPort {
 }
 
 export function gitBranch(status: GitStatus) {
-  if (!status.head) return status.branch ? `${status.branch}（尚无提交）` : "尚无提交";
-  return status.branch ?? `分离 HEAD · ${status.head.slice(0, 8)}`;
+  if (!status.head) return status.branch ? `${status.branch} (no commits yet)` : "No commits yet";
+  return status.branch ?? `Detached HEAD · ${status.head.slice(0, 8)}`;
 }
 
 export function worktreeNode(repository: GitRepository, path: string) {

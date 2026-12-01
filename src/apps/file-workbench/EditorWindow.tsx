@@ -524,14 +524,23 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     activeFile: activeFile && !activeFile.file.bufferId ? { rootId: activeFile.file.rootId, node: activeFile.file.node.id } : undefined,
     hasUnsavedFile: Object.values(dirty).some(Boolean),
     openFile: async location => {
-      if (!port.openTreeFile) throw new Error("当前编辑器无法打开磁盘文件。");
-      await port.openTreeFile(location.rootId, location.node);
+      if (!port.openTreeFile) throw new Error("This editor cannot open files from disk.");
+      try { await port.openTreeFile(location.rootId, location.node); }
+      catch { throw new Error("Could not open the working copy. Check that the file still exists and is accessible."); }
     },
-    returnToBrowser: () => { void port.showBrowser().catch(report); },
-    report,
+    returnToBrowser: async () => {
+      try { await port.showBrowser(); }
+      catch { throw new Error("Could not open the File Workbench browser window."); }
+    },
   });
   const reviewingGit = Boolean(git.panel);
-  useLayoutEffect(() => { container.current?.toggleAttribute("inert", reviewingGit); }, [reviewingGit]);
+  useLayoutEffect(() => {
+    body.current?.toggleAttribute("inert", reviewingGit);
+    if (reviewingGit) {
+      closeProperties();
+      setFileMenu(null);
+    }
+  }, [closeProperties, reviewingGit]);
   useNativeMenuActions({
     "workbench.manual": { run: () => showWorkbenchManual().catch(report) },
     "workbench.new-file": { run: createDocument },
@@ -542,7 +551,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     "workbench.show-browser": { run: showBrowser },
     "workbench.switch-window": { run: () => port.showBrowser().catch(report) },
     "workbench.external-open": { run: openExternal, enabled: Boolean(activeFile && !activeFile.file.bufferId && host.workspace.externalOpen) },
-    "workbench.file-tree": { run: toggleTree, checked: treeVisible },
+    "workbench.file-tree": { run: toggleTree, checked: treeVisible, enabled: !reviewingGit },
     "workbench.tab-back": { run: () => navigateTabVisit(-1), enabled: Boolean(tabVisit(-1)) && !visitPending },
     "workbench.tab-forward": { run: () => navigateTabVisit(1), enabled: Boolean(tabVisit(1)) && !visitPending },
     "workbench.switch-tab": { run: () => toggleFileMenu(treeToggle.current), enabled: state.files.length > 1 },
@@ -554,7 +563,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     {quitHint && <div className="workbench-quit-overlay"><div className="workbench-quit-card" role="status"><kbd>⌘Q</kbd><strong>{quitHint}</strong><span>继续使用则无需操作</span></div></div>}
     {error && <WorkspaceDialog title="编辑器操作异常" onClose={() => setError("")}><p role="alert">{error}</p></WorkspaceDialog>}
     <div className="workbench-editor-tabbar">
-      <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title="显示或隐藏文件树" data-tooltip-always="true" aria-expanded={treeVisible} aria-controls="workbench-editor-tree" onClick={toggleTree}><ToolbarIcon name="folder" /></button>
+      <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title={reviewingGit ? "Close Git Review to use the file tree" : "显示或隐藏文件树"} data-tooltip-always="true" aria-expanded={treeVisible && !reviewingGit} aria-controls="workbench-editor-tree" disabled={reviewingGit} onClick={toggleTree}><ToolbarIcon name="folder" /></button>
       <EditorFileTabs files={state.files} current={current} previous={state.files.find(file => editorSessionKey(file) === tabAccess.current.previous)?.id} dirty={dirty} changed={pendingDiskChanges} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report}
         onHoverProperties={properties.hover} onLeaveProperties={properties.leave} onDismissProperties={properties.dismissHover} onOpenProperties={properties.toggle} />
       {git.button}
@@ -565,51 +574,54 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           disabled={!tabVisit(1) || visitPending || Boolean(state.closing)} onClick={() => navigateTabVisit(1)}><ToolbarIcon name="chevronRight" /></button>
       </div>
     </div>
+    {git.notice}
     {propertyTarget && propertyFile && <WorkbenchFileProperties key={propertyTarget.id} target={propertyTarget} info={properties.info} title={propertyFile.file.node.name}
       close={closeProperties} leave={properties.leave} keep={properties.cancelTimer} hold={properties.hold} />}
-    <div ref={body} className="workbench-editor-body" data-tree-drawer={mobile || undefined} data-file-tree-side={treeLayout.side} style={{ "--workbench-tree-width": `${treeLayout.width}px` } as CSSProperties}>
-      <div ref={standaloneTreeHost} className="workbench-editor-tree" data-dock-target="files" data-dock-drop={treeDropTarget}
-        hidden={!treeLayout.visible || Boolean(dockedTreeHost)} />
-      {createPortal(<aside id="workbench-editor-tree" className="workbench-tree-panel" aria-label="文件树"
-        onContextMenu={event => event.preventDefault()}
-        onKeyDown={event => {
-          if (event.key !== "Escape" || !mobile || document.querySelector("dialog[open], [role=dialog]")) return;
-          event.preventDefault();
-          closeTree();
-        }}>
-        <div className="workbench-tree-heading"
-          onPointerDown={event => {
-            const button = event.target instanceof Element && event.target.closest("button");
-            if (!button || button.matches(".document-panel-title")) beginTreeDockDrag.current?.(event.nativeEvent);
-          }}
-          onContextMenu={event => {
-            const button = event.target instanceof Element && event.target.closest("button");
-            if (!button || button.matches(".document-panel-title")) openTreeDockMenu.current?.(event.nativeEvent, event.currentTarget.querySelector(".document-panel-title") ?? event.currentTarget);
+    <div className="workbench-editor-stage" data-git-review={reviewingGit || undefined}>
+      <div ref={body} className="workbench-editor-body" data-tree-drawer={mobile || undefined} data-file-tree-side={treeLayout.side} style={{ "--workbench-tree-width": `${treeLayout.width}px` } as CSSProperties}>
+        <div ref={standaloneTreeHost} className="workbench-editor-tree" data-dock-target="files" data-dock-drop={treeDropTarget}
+          hidden={!treeLayout.visible || Boolean(dockedTreeHost)} />
+        {createPortal(<aside id="workbench-editor-tree" className="workbench-tree-panel" aria-label="文件树"
+          onContextMenu={event => event.preventDefault()}
+          onKeyDown={event => {
+            if (event.key !== "Escape" || !mobile || document.querySelector("dialog[open], [role=dialog]")) return;
+            event.preventDefault();
+            closeTree();
           }}>
-          <button type="button" className="document-panel-title" aria-label="收起文件树" title={mobile ? "收起文件树" : "点击收起，拖动或右键调整停靠位置"} onClick={closeTree}><strong>文件树</strong></button>
-          <span className="workbench-tree-heading-actions" ref={setTreeHeadingActions} />
-          <button type="button" className="btn-icon" aria-label="在文件树中显示当前文件" title="在文件树中显示当前文件" disabled={!activeFile || activeFile.file.untitled} onClick={() => { void revealInTree().catch(report); }}><ToolbarIcon name="focus" /></button>
-        </div>
-        <EditorDirectoryTree workspace={host.workspace} headingActions={treeHeadingActions} active={treeLayout.visible} locating={!treeBehindTab} settings={settings} activeDocument={current} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
-      </aside>, treeContent)}
-      {treeLayout.visible && !dockedTreeHost && <div className="workbench-tree-divider" role="separator" aria-label="文件树宽度" aria-orientation="vertical"
-        aria-valuemin={168} aria-valuemax={520} aria-valuenow={treeLayout.width} tabIndex={0}
-        onPointerDown={event => {
-          if (event.button !== 0) return;
-          treeDrag.current = { start: event.clientX, width: treeLayout.width };
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={event => {
-          if (treeDrag.current && event.currentTarget.hasPointerCapture(event.pointerId)) resizeTree(treeDrag.current.width + (event.clientX - treeDrag.current.start) * treeResizeDirection);
-        }}
-        onLostPointerCapture={() => { treeDrag.current = undefined; }}
-        onDoubleClick={() => resizeTree(240)}
-        onKeyDown={event => {
-          if (!["ArrowLeft", "ArrowRight", "Home"].includes(event.key)) return;
-          event.preventDefault();
-          resizeTree(event.key === "Home" ? 240 : treeLayout.width + (event.key === "ArrowLeft" ? -16 : 16) * treeResizeDirection);
-        }} />}
-      <div ref={container} className="file-workbench-content workbench-editor-sessions" />
+          <div className="workbench-tree-heading"
+            onPointerDown={event => {
+              const button = event.target instanceof Element && event.target.closest("button");
+              if (!button || button.matches(".document-panel-title")) beginTreeDockDrag.current?.(event.nativeEvent);
+            }}
+            onContextMenu={event => {
+              const button = event.target instanceof Element && event.target.closest("button");
+              if (!button || button.matches(".document-panel-title")) openTreeDockMenu.current?.(event.nativeEvent, event.currentTarget.querySelector(".document-panel-title") ?? event.currentTarget);
+            }}>
+            <button type="button" className="document-panel-title" aria-label="收起文件树" title={mobile ? "收起文件树" : "点击收起，拖动或右键调整停靠位置"} onClick={closeTree}><strong>文件树</strong></button>
+            <span className="workbench-tree-heading-actions" ref={setTreeHeadingActions} />
+            <button type="button" className="btn-icon" aria-label="在文件树中显示当前文件" title="在文件树中显示当前文件" disabled={!activeFile || activeFile.file.untitled} onClick={() => { void revealInTree().catch(report); }}><ToolbarIcon name="focus" /></button>
+          </div>
+          <EditorDirectoryTree workspace={host.workspace} headingActions={treeHeadingActions} active={treeLayout.visible} locating={!treeBehindTab} settings={settings} activeDocument={current} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
+        </aside>, treeContent)}
+        {treeLayout.visible && !dockedTreeHost && <div className="workbench-tree-divider" role="separator" aria-label="文件树宽度" aria-orientation="vertical"
+          aria-valuemin={168} aria-valuemax={520} aria-valuenow={treeLayout.width} tabIndex={0}
+          onPointerDown={event => {
+            if (event.button !== 0) return;
+            treeDrag.current = { start: event.clientX, width: treeLayout.width };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={event => {
+            if (treeDrag.current && event.currentTarget.hasPointerCapture(event.pointerId)) resizeTree(treeDrag.current.width + (event.clientX - treeDrag.current.start) * treeResizeDirection);
+          }}
+          onLostPointerCapture={() => { treeDrag.current = undefined; }}
+          onDoubleClick={() => resizeTree(240)}
+          onKeyDown={event => {
+            if (!["ArrowLeft", "ArrowRight", "Home"].includes(event.key)) return;
+            event.preventDefault();
+            resizeTree(event.key === "Home" ? 240 : treeLayout.width + (event.key === "ArrowLeft" ? -16 : 16) * treeResizeDirection);
+          }} />}
+        <div ref={container} className="file-workbench-content workbench-editor-sessions" />
+      </div>
       {git.panel}
     </div>
     <DocumentDockFileTreeContext.Provider value={fileTreeDock}>{state.files.map(item => {

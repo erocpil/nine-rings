@@ -38,7 +38,7 @@ pub fn executable(worktree: &Path) -> Result<PathBuf, String> {
             }
         }
     }
-    Err("找不到本机 Git，请安装 Git 后重试。".into())
+    Err("Git was not found. Install Git and try again.".into())
 }
 
 pub fn command(git: &Path, cwd: &Path, args: &[OsString], limit: usize) -> Result<Vec<u8>, String> {
@@ -87,20 +87,22 @@ pub fn command(git: &Path, cwd: &Path, args: &[OsString], limit: usize) -> Resul
                 let _ = child.wait();
                 break Err(match result {
                     Err(error) => error.to_string(),
-                    _ => "Git 查询超时。可缩小范围后重试。".into(),
+                    _ => "The Git query timed out. Try a smaller scope.".into(),
                 });
             }
         }
     };
-    let output = read.join().map_err(|_| "无法读取 Git 输出")??;
-    let errors = errors.join().map_err(|_| "无法读取 Git 错误")??;
+    let output = read.join().map_err(|_| "Could not read Git output")??;
+    let errors = errors
+        .join()
+        .map_err(|_| "Could not read Git diagnostics")??;
     let status = status?;
     if output.len() > limit {
-        return Err("Git 输出超过查看上限。可缩小范围或使用外部 Git 工具。".into());
+        return Err("Git output exceeds the review limit. Try a smaller scope or use an external Git client.".into());
     }
     if !status.success() {
         let reason = String::from_utf8_lossy(&errors);
-        return Err(format!("Git 查询失败（{}）\n{}", status, reason.trim()));
+        return Err(format!("Git query failed ({})\n{}", status, reason.trim()));
     }
     Ok(output)
 }

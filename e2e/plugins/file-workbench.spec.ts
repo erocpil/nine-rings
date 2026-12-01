@@ -9911,14 +9911,21 @@ test("Workbench Editor 可直接输入待办标记并保存为 Markdown", async 
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.sources["tasks.md"])).toMatch(/^- \[x\] 已完成事项\s*$/);
 });
 
-test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看磁盘差异和历史", async ({ page, context }) => {
+test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看磁盘差异和历史", async ({ page, context }, testInfo) => {
   let request: { sequence: number; location: { rootId: string; node: string }; view: string } | null = null;
+  let rejectRequest = false;
   const calls: string[] = [];
   const before = "1".repeat(40), after = "2".repeat(40);
   const item = { path: "same.c", oldPath: null, index: "M", working: "M", conflict: false, addressable: true };
+  const untracked = { ...item, path: "untracked.txt", index: ".", working: "?" };
+  const renamed = { ...item, index: "R", oldPath: `src/${"old".repeat(30)}.c`, path: `src/${"new".repeat(35)}.c` };
+  const commitFiles = [item, renamed, ...Array.from({ length: 20 }, (_, index) => ({ ...item, path: `docs/chapter-${index}.md` }))];
   await context.exposeFunction("__workbenchGitFixture", (command, args) => {
     calls.push(command);
-    if (command === "workbench_git_request") return request;
+    if (command === "workbench_git_request") {
+      if (rejectRequest) throw new Error("Request unavailable");
+      return request;
+    }
     const { location } = args;
     const [repository, scopePath = ""] = location.node.split("/");
     if (!["from", "to"].includes(repository)) return null;
@@ -9930,60 +9937,132 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
     const { query } = args;
     if (args.repositoryKey !== `/root/${repository}`) throw new Error("Wrong worktree");
     if (query.kind === "status") return { kind: "status", value: {
-      branch: repository === "from" ? "main" : "feature", head: after, upstream: null, ahead: 0, behind: 0, changes: [item],
+      branch: repository === "from" ? "main" : "feature", head: after, upstream: null, ahead: 0, behind: 0, changes: [item, untracked],
     } };
-    if (query.kind === "diff") return { kind: "diff", value: { patch: `@@ -1 +1 @@\n-old\n+${repository} ${query.kindOfDiff}\n`, text: null } };
+    if (query.kind === "diff") return { kind: "diff", value: query.kindOfDiff === "untracked"
+      ? { patch: null, text: "new on disk\n" }
+      : { patch: `@@ -1 +1 @@\n-old\n+${repository} ${query.kindOfDiff}\n`, text: null } };
     if (query.kind === "history") return { kind: "history", value: {
-      commits: [{ oid: before, short: "1111111", author: "Test Author", date: "2026-12-16", subject: `Commit in ${repository}` }],
+      commits: [
+        { oid: before, short: "1111111", author: "Test Author", date: "2026-12-01", subject: `Commit in ${repository} with a long title ${"review".repeat(24)}` },
+        { oid: after, short: "2222222", author: "Second Author", date: "2026-11-30", subject: "Previous commit" },
+      ],
       references: [{ oid: after, name: "feature" }], nextOffset: null, anchor: after,
     } };
-    if (query.kind === "commit") return { kind: "commit", value: [item] };
+    if (query.kind === "commit") return { kind: "commit", value: commitFiles };
     throw new Error(`Unexpected Git query: ${query.kind}`);
   });
   await setupRoadmapFileBrowser(page, { "from/same.c": "left", "to/same.c": "right" }, "Linux x86_64");
   const editor = await context.newPage();
-  await setupIndependentEditor(editor, { "alpha.c": "int alpha;\n", "to/same.c": "right", "from/same.c": "left" });
+  await setupIndependentEditor(editor, { "alpha.c": "int alpha;\n", "to/guide.md": "# Guide\n\n## First section\n\nText\n", "to/same.c": "right", "from/same.c": "left" });
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
   const right = page.getByRole("region", { name: "右侧目录", exact: true });
   await expect(right.getByRole("option", { name: /same\.c/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: "在 Editor 中查看 Git" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Open Git Review in Editor" })).toHaveCount(0);
   expect(calls).toEqual([]);
   const settings = async () => {
     await page.getByRole("button", { name: "外观设置", exact: true }).click();
     return page.getByRole("dialog", { name: "外观设置", exact: true });
   };
   const appearance = await settings();
-  await appearance.getByRole("checkbox", { name: "启用 Git 可视化" }).check();
+  await appearance.getByRole("checkbox", { name: "Enable Git Review" }).check();
   await appearance.getByRole("button", { name: "关闭外观设置" }).click();
-  await expect(left.getByRole("button", { name: "在 Editor 中查看 Git" })).toHaveText(/main/);
-  await expect(right.getByRole("button", { name: "在 Editor 中查看 Git" })).toHaveText(/feature/);
+  await expect(left.getByRole("button", { name: "Open Git Review in Editor" })).toHaveText(/main/);
+  await expect(right.getByRole("button", { name: "Open Git Review in Editor" })).toHaveText(/feature/);
   await expect(right.locator(".git-browser-mark")).toHaveText("MM");
-  await expect(editor.getByRole("button", { name: "Git 查看", exact: true })).toBeVisible();
+  await expect(right.locator(".git-browser-mark")).toHaveAttribute("title", "Staged and unstaged changes");
+  await expect(editor.getByRole("button", { name: "Git Review", exact: true })).toBeVisible();
   await displayWorkbenchPalette(editor, "calm");
   await editor.getByRole("button", { name: "允许编辑", exact: true }).click();
   await replaceSource(editor.locator(".cm-content:visible"), "int unsaved;\n");
   await right.getByRole("option", { name: /same\.c/ }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "查看 Git 差异", exact: true }).click();
+  await page.getByRole("menuitem", { name: "View Git Diff", exact: true }).click();
   await expect.poll(() => request).toMatchObject({ location: { rootId: "root", node: "to/same.c" }, view: "diff" });
   await editor.evaluate(() => (window as any).__editorEmit("workbench:git-open"));
-  const git = editor.getByRole("region", { name: "Git 查看", exact: true });
-  await expect(git.getByText("Editor 有未保存的编辑。Git 差异基于磁盘和暂存区。")).toBeVisible();
-  const patch = git.getByLabel("Git 补丁", { exact: true });
+  const git = editor.getByRole("region", { name: "Git Review", exact: true });
+  await expect(git.getByText("The editor has unsaved changes. Git diffs use the working tree and index.")).toBeVisible();
+  const patch = git.getByLabel("Git Patch", { exact: true });
   await expect(patch).toContainText("+to working");
-  await git.getByRole("region", { name: "Git 差异" }).getByText("暂存区 ↔ 磁盘").waitFor();
-  await git.getByRole("heading", { name: /已暂存/ }).locator("..").getByRole("button", { name: /same\.c/ }).click();
+  await git.getByRole("region", { name: "Git Diff" }).getByText("Index ↔ Working tree").waitFor();
+  await git.getByRole("heading", { name: /^Staged/ }).locator("..").getByRole("button", { name: /same\.c/ }).click();
   await expect(patch).toContainText("+to staged");
-  await git.getByRole("button", { name: "历史", exact: true }).click();
-  await expect(git.getByRole("checkbox", { name: /文件历史/ })).toBeChecked();
+  await git.getByRole("checkbox", { name: /Only this path/ }).uncheck();
+  await git.getByRole("button", { name: /untracked\.txt/ }).click();
+  await expect(git.getByRole("checkbox", { name: "Show Unchanged Lines" })).toBeVisible();
+  await expect(git.getByLabel("Line-by-Line Diff")).toContainText("new on disk");
+  await git.getByRole("button", { name: "History", exact: true }).click();
+  await expect(git.getByRole("checkbox", { name: /File history/ })).toBeChecked();
   await git.getByRole("button", { name: /Commit in to/ }).click();
-  await expect(git.getByRole("region", { name: "提交详情" })).toBeVisible();
+  await expect(git.getByRole("region", { name: "Commit Details" })).toBeVisible();
   await expect(patch).toContainText("+to commit");
-  await git.getByRole("button", { name: "关闭 Git 查看" }).click();
+  await git.getByRole("button", { name: "Close Git Review" }).click();
   await expect(editor.locator(".cm-content:visible")).toContainText("int unsaved;");
   expect(await editor.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+
+  await editor.getByRole("tab", { name: "to/guide.md", exact: true }).click();
+  await expect(editor.getByRole("heading", { name: "First section" })).toBeVisible();
+  await editor.getByRole("button", { name: "文档目录", exact: true }).click();
+  const outline = editor.locator(".document-panel-dock .document-outline-list");
+  await expect(outline).toBeVisible();
+  const tree = editor.getByRole("complementary", { name: "文件树", exact: true });
+  const treeButton = editor.getByRole("button", { name: "文件树", exact: true });
+  await treeButton.click();
+  await expect(tree).toBeVisible();
+  const gitButton = editor.getByRole("button", { name: "Git Review", exact: true });
+  for (const [palette, width] of [["light", 1280], ["yugen", 650]] as const) {
+    await displayWorkbenchPalette(editor, palette);
+    await gitButton.click();
+    await expect(treeButton).toBeDisabled();
+    await expect(editor.locator(".workbench-editor-body")).toHaveAttribute("inert", "");
+    await expect(outline).toBeHidden();
+    await expect(tree).toBeHidden();
+    await expect(editor.getByRole("heading", { name: "First section" })).toBeHidden();
+    await editor.setViewportSize({ width, height: 800 });
+    await git.getByRole("button", { name: "History", exact: true }).click();
+    await git.getByRole("button", { name: /^Commit in to/ }).click();
+    const files = git.getByRole("group", { name: "Commit Files" });
+    const file = files.getByRole("button", { name: /oldoldold/ });
+    await file.click();
+    await expect(patch).toContainText("+to commit");
+    const geometry = await git.evaluate(panel => {
+      const viewport = panel.parentElement!;
+      const inside = (outer: DOMRect, inner: DOMRect) => inner.left >= outer.left - 1 && inner.right <= outer.right + 1
+        && inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1;
+      const rows = (selector: string) => Array.from(panel.querySelectorAll(selector)).map(row => {
+        const range = document.createRange();
+        range.selectNodeContents(row);
+        return { box: row.getBoundingClientRect(), text: Array.from(range.getClientRects()) };
+      });
+      const allRowsFit = (selector: string) => rows(selector).every(({ box, text }, index, values) =>
+        text.every(rect => inside(box, rect)) && (index === 0 || values[index - 1].box.bottom <= box.top));
+      const header = panel.querySelector(".git-review-heading")!.getBoundingClientRect();
+      return {
+        historyFits: allRowsFit(".git-review-history-row"),
+        pathsFit: allRowsFit(".git-review-commit-files .git-review-row"),
+        actionsFit: allRowsFit(".git-review-heading .git-review-button"),
+        headerOnTop: panel.contains(document.elementFromPoint(header.left + 5, header.top + 5)),
+        noHorizontalOverflow: viewport.scrollWidth <= viewport.clientWidth + 1,
+      };
+    });
+    expect(geometry).toEqual({ historyFits: true, pathsFit: true, actionsFit: true, headerOnTop: true, noHorizontalOverflow: true });
+    await editor.screenshot({ path: testInfo.outputPath(`git-review-${palette}.png`) });
+    await editor.keyboard.press("Escape");
+    await expect(git).toHaveCount(0);
+    await expect(gitButton).toBeFocused();
+    await editor.setViewportSize({ width: 1280, height: 800 });
+    await expect(tree).toBeVisible();
+    await expect(treeButton).toBeEnabled();
+    await expect(outline).toBeVisible();
+  }
+  rejectRequest = true;
+  await editor.evaluate(() => (window as any).__editorEmit("workbench:git-open"));
+  const alert = editor.getByRole("alert").filter({ hasText: "Could not receive the Git Review request" });
+  await expect(alert).toBeVisible();
+  await editor.getByRole("button", { name: "Dismiss Git Review error" }).click();
+  await expect(alert).toHaveCount(0);
   await page.reload();
-  await expect(right.getByRole("button", { name: "在 Editor 中查看 Git" })).toBeVisible();
-  await (await settings()).getByRole("checkbox", { name: "启用 Git 可视化" }).uncheck();
-  await expect(page.getByRole("button", { name: "在 Editor 中查看 Git" })).toHaveCount(0);
-  await expect(editor.getByRole("button", { name: "Git 查看", exact: true })).toHaveCount(0);
+  await expect(right.getByRole("button", { name: "Open Git Review in Editor" })).toBeVisible();
+  await (await settings()).getByRole("checkbox", { name: "Enable Git Review" }).uncheck();
+  await expect(page.getByRole("button", { name: "Open Git Review in Editor" })).toHaveCount(0);
+  await expect(editor.getByRole("button", { name: "Git Review", exact: true })).toHaveCount(0);
 });

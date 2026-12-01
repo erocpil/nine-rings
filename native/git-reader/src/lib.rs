@@ -190,7 +190,10 @@ impl Reader {
         refresh: bool,
     ) -> Result<Status, String> {
         let entry = {
-            let mut cache = self.status.lock().map_err(|_| "Git 状态暂不可用")?;
+            let mut cache = self
+                .status
+                .lock()
+                .map_err(|_| "Git status is temporarily unavailable")?;
             let key = (repo.clone(), full);
             if cache.len() >= 24 && !cache.contains_key(&key) {
                 if let Some(key) = cache
@@ -200,12 +203,14 @@ impl Reader {
                 {
                     cache.remove(&key);
                 } else {
-                    return Err("Git 查询过多，请稍后重试。".into());
+                    return Err("Too many Git queries are running. Try again shortly.".into());
                 }
             }
             cache.entry(key).or_default().clone()
         };
-        let mut slot = entry.lock().map_err(|_| "Git 状态暂不可用")?;
+        let mut slot = entry
+            .lock()
+            .map_err(|_| "Git status is temporarily unavailable")?;
         if let Some((at, value)) = &*slot {
             if !refresh && at.elapsed() < Duration::from_millis(900) {
                 return Ok(value.clone());
@@ -243,7 +248,7 @@ fn oid(value: &str) -> Result<&str, String> {
     if matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         Ok(value)
     } else {
-        Err("无效的 Git 提交标识。".into())
+        Err("Invalid Git commit ID.".into())
     }
 }
 
@@ -289,16 +294,20 @@ fn parse_status(bytes: &[u8]) -> Result<Status, String> {
             b'1' => 9,
             b'2' => 10,
             b'u' => 11,
-            _ => return Err("无法解析 Git 状态记录。".into()),
+            _ => return Err("Could not parse a Git status record.".into()),
         };
         let fields: Vec<_> = record.splitn(fields, |byte| *byte == b' ').collect();
         let xy = fields
             .get(1)
             .filter(|xy| xy.len() == 2)
-            .ok_or("无法解析 Git 状态。")?;
-        let path = *fields.last().ok_or("无法解析 Git 文件。")?;
+            .ok_or("Could not parse Git status.")?;
+        let path = *fields.last().ok_or("Could not parse the Git file entry.")?;
         let old = if record[0] == b'2' {
-            Some(records.next().ok_or("Git 改名记录不完整。")?)
+            Some(
+                records
+                    .next()
+                    .ok_or("The Git rename record is incomplete.")?,
+            )
         } else {
             None
         };
@@ -328,7 +337,7 @@ fn history(
     path: Option<&str>,
 ) -> Result<History, String> {
     if offset > 100_000 {
-        return Err("Git 历史超过查看上限。".into());
+        return Err("Git history exceeds the review limit.".into());
     }
     let refs = repo.run(
         git,
@@ -383,7 +392,7 @@ fn history(
             let fields: Vec<_> = nul_fields(&bytes).collect();
             let (rows, remainder) = fields.as_chunks::<5>();
             if !remainder.is_empty() {
-                return Err("无法读取 Git 提交历史。".into());
+                return Err("Could not read the Git commit history.".into());
             }
             for row in rows.iter().take(HISTORY_PAGE) {
                 let field = |index: usize| String::from_utf8_lossy(row[index]).into_owned();
@@ -429,10 +438,19 @@ fn commit_files(repo: &Repository, git: &Path, id: &str) -> Result<Vec<Change>, 
     let mut records = nul_fields(&bytes);
     let mut changes = Vec::new();
     while let Some(action) = records.next() {
-        let status = *action.first().ok_or("无法读取提交文件状态。")? as char;
-        let path = records.next().ok_or("提交文件状态不完整。")?;
+        let status = *action
+            .first()
+            .ok_or("Could not read the committed file status.")? as char;
+        let path = records
+            .next()
+            .ok_or("The committed file status is incomplete.")?;
         let (path, old) = if matches!(status, 'R' | 'C') {
-            (records.next().ok_or("Git 改名记录不完整。")?, Some(path))
+            (
+                records
+                    .next()
+                    .ok_or("The Git rename record is incomplete.")?,
+                Some(path),
+            )
         } else {
             (path, None)
         };
@@ -471,7 +489,7 @@ fn diff(
             "--no-show-signature",
             "--root",
             "--diff-merges=first-parent",
-            oid(commit.ok_or("缺少 Git 提交标识。")?)?,
+            oid(commit.ok_or("Missing Git commit ID.")?)?,
         ]),
         DiffKind::Staged => args(["diff", "--cached"]),
         DiffKind::Working => args(["diff"]),
@@ -672,12 +690,12 @@ mod tests {
         assert!(Reader::default()
             .status(&repo, &fixture.git, false, false)
             .unwrap_err()
-            .contains("暂未支持"));
+            .contains("configuration that Git Review does not support"));
         fixture.run(&["config", "--unset", "filter.example.clean"]);
         fixture.write(".git/objects/info/alternates", "outside\n");
         assert!(Reader::default()
             .status(&repo, &fixture.git, false, false)
             .unwrap_err()
-            .contains("外部对象库"));
+            .contains("external object store"));
     }
 }
