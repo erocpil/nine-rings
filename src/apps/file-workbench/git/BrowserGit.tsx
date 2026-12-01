@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { FileBrowserPaneExtension, FileBrowserPreviewSource } from "../../../components/FileBrowserPaneExtension";
-import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
+import type { BrowserWorkspaceHost } from "../../../lib/local-files/browser-workspace-contract";
 import { worktreeNode, type GitChange, type GitLocation, type GitRepository, type GitStatus } from "../../../features/git-review/model";
+import { useGitRefresh } from "../../../features/git-review/useGitRefresh";
 import { GitDirectorySummary } from "./GitDirectorySummary";
 import { gitReviewPort, openGitReview } from "./port";
 import { useGitReviewEnabled, useGitReviewWrapping } from "./settings";
@@ -28,36 +29,38 @@ function remember<T>(current: Map<string, T>, key: string, value: T, limit: numb
   return next;
 }
 
-function FollowingGitReview({ initial, source, close, wrap, setWrap }: {
+function FollowingGitReview({ initial, source, revision, close, wrap, setWrap }: {
   initial: ReviewTarget;
   source: FileBrowserPreviewSource;
+  revision: number;
   close: () => void;
   wrap: boolean;
   setWrap: (value: boolean) => void;
 }) {
-  const [target, setTarget] = useState<ReviewTarget>(initial);
   const { tabId, directory, item } = source;
   const rootId = directory?.rootId;
   const node = item && !item.link ? item.id : directory?.node;
   const singleFile = Boolean(item && !item.link && !item.directory);
   const sourceKey = JSON.stringify([tabId, rootId, directory?.node, node, singleFile]);
-  const followed = useRef(sourceKey);
+  const [followed, setFollowed] = useState({ sourceKey, target: initial });
+  const target = followed.target;
   useEffect(() => {
-    if (followed.current === sourceKey || rootId === undefined || node === undefined) return;
+    if (followed.sourceKey === sourceKey || rootId === undefined || node === undefined) return;
     const timer = window.setTimeout(() => {
-      followed.current = sourceKey;
-      setTarget(current => current.location.rootId === rootId && current.location.node === node && current.singleFile === singleFile
-        ? current : { location: { rootId, node }, singleFile });
+      setFollowed(current => ({ sourceKey, target: current.target.location.rootId === rootId
+        && current.target.location.node === node && current.target.singleFile === singleFile
+        ? current.target : { location: { rootId, node }, singleFile } }));
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [sourceKey, rootId, node, singleFile]);
+  }, [followed.sourceKey, sourceKey, rootId, node, singleFile]);
   if (!directory) return <div className="git-review-message" lang="en">
     <p role="status">Choose an authorized directory to review Git changes.</p>
     <button type="button" className="git-review-button" onClick={close}>Close Git Review</button>
   </div>;
   return <Suspense fallback={<p role="status">Opening Git Review…</p>}>
     <GitReviewPanel port={gitReviewPort} location={target.location} initialView="changes" visible singleFile={target.singleFile} followSource
-      wrap={wrap} setWrap={setWrap} hasUnsavedFile={false} openInEditor={view => openGitReview(target.location, view)} onClose={close}
+      transferPending={followed.sourceKey !== sourceKey} sourceRevision={revision}
+      wrap={wrap} setWrap={setWrap} hasUnsavedFile={false} openInEditor={(view, selection) => openGitReview(target.location, view, selection)} onClose={close}
       openFile={({ rootId, node }) => openWorkbenchEditor({ rootId, rootName: "", node: { id: node, name: node.split("/").pop() ?? node, directory: false, size: 0 } })} />
   </Suspense>;
 }
@@ -66,20 +69,18 @@ function GitDirectory({ location, revision, worktree, load, reviewOpen, toggleRe
   location: GitLocation;
   revision: string;
   worktree?: Worktree;
-  load: (location: GitLocation) => Promise<void>;
+  load: (location: GitLocation, refresh?: boolean) => Promise<void>;
   reviewOpen: boolean;
   toggleReview: () => void;
 }) {
   const { rootId, node } = location;
+  const lastRevision = useRef(revision);
   useEffect(() => {
-    const refresh = () => {
-      if (document.visibilityState !== "hidden") void load({ rootId, node }).catch(() => {});
-    };
-    refresh();
-    const interval = window.setInterval(refresh, 6000);
-    window.addEventListener("focus", refresh);
-    return () => { window.clearInterval(interval); window.removeEventListener("focus", refresh); };
+    const refresh = lastRevision.current !== revision;
+    lastRevision.current = revision;
+    void load({ rootId, node }, refresh).catch(() => {});
   }, [rootId, node, revision, load]);
+  useGitRefresh(gitReviewPort, location, () => { void load({ rootId, node }, true).catch(() => {}); });
   if (!worktree) return reviewOpen ? <button type="button" className="git-browser-summary" lang="en"
     aria-label="Git Review" aria-expanded="true" onClick={toggleReview}>Git Review</button> : null;
   const { snapshot: { status, error, readAt }, repository } = worktree;
@@ -87,20 +88,24 @@ function GitDirectory({ location, revision, worktree, load, reviewOpen, toggleRe
   return <GitDirectorySummary {...{ repository, scope, status, error, readAt }} expanded={reviewOpen} onClick={toggleReview} />;
 }
 
-export function useBrowserGit(settings: BrowserSettingsStore): FileBrowserPaneExtension | undefined {
+export function useBrowserGit({ settings, subscribeMutations }: Pick<BrowserWorkspaceHost, "settings" | "subscribeMutations">): FileBrowserPaneExtension | undefined {
   const enabled = useGitReviewEnabled(settings);
   const wrapping = useGitReviewWrapping(settings);
   const [claims, setClaims] = useState(new Map<string, string | null>());
   const [worktrees, setWorktrees] = useState(new Map<string, Worktree>());
   const [review, setReview] = useState<{ target: ReviewTarget; source: 0 | 1; id: number }>();
+  const [revision, setRevision] = useState(0);
   const nextReviewId = useRef(0);
   const closeReview = useCallback(() => setReview(undefined), []);
   const openReview = (source: 0 | 1, location: GitLocation, singleFile: boolean) => {
     setReview({ source, target: { location, singleFile }, id: ++nextReviewId.current });
   };
   const snapshots = useRef(new Map<string, Snapshot>());
-  const pending = useRef(new Map<string, Promise<Snapshot>>());
+  const pending = useRef(new Map<string, { startedAt: number; snapshot: Promise<Snapshot> }>());
   const generation = useRef(0);
+  useEffect(() => {
+    if (enabled) return subscribeMutations(() => setRevision(value => value + 1));
+  }, [enabled, subscribeMutations]);
   useEffect(() => {
     if (enabled) return;
     generation.current++;
@@ -111,8 +116,9 @@ export function useBrowserGit(settings: BrowserSettingsStore): FileBrowserPaneEx
     setReview(undefined);
   }, [enabled]);
 
-  const load = useCallback(async (location: GitLocation) => {
+  const load = useCallback(async (location: GitLocation, refresh = false) => {
     const epoch = generation.current;
+    const requestedAt = performance.now();
     const repository = await gitReviewPort.repository(location);
     if (generation.current !== epoch) return;
     const id = locationKey(location);
@@ -121,18 +127,23 @@ export function useBrowserGit(settings: BrowserSettingsStore): FileBrowserPaneEx
     if (!key || !repository) return;
 
     let request = pending.current.get(key);
+    if (refresh && request && request.startedAt < requestedAt) {
+      await request.snapshot;
+      if (generation.current !== epoch) return;
+      request = pending.current.get(key);
+    }
     const cached = snapshots.current.get(key);
-    if (!request && (!cached || Date.now() - cached.readAt > 1500)) {
-      const query = gitReviewPort.status(location, repository, false).then(status => ({
+    if (!request && (refresh || !cached || Date.now() - cached.readAt > 1500)) {
+      const query = gitReviewPort.status(location, repository, false, refresh).then(status => ({
         status, readAt: Date.now(),
         byNode: new Map(status.changes.map(change => [worktreeNode(repository, change.path).replace(/\/$/, ""), change])),
       }), error => ({
-        status: cached?.status, error: String(error), byNode: cached?.byNode ?? new Map(), readAt: Date.now(),
+        status: cached?.status, error: String(error), byNode: cached?.byNode ?? new Map(), readAt: cached?.readAt ?? Date.now(),
       }));
-      pending.current.set(key, query);
-      request = query;
+      request = { startedAt: performance.now(), snapshot: query };
+      pending.current.set(key, request);
     }
-    const snapshot = request ? await request : cached;
+    const snapshot = request ? await request.snapshot : cached;
     if (generation.current !== epoch || !snapshot) return;
     if (pending.current.get(key) === request) pending.current.delete(key);
     if (snapshots.current.get(key) !== snapshot) snapshots.current = remember(snapshots.current, key, snapshot, 32);
@@ -157,7 +168,7 @@ export function useBrowserGit(settings: BrowserSettingsStore): FileBrowserPaneEx
   };
   return {
     oppositePane: review && { source: review.source, close: closeReview, content: source =>
-      <FollowingGitReview key={review.id} initial={review.target} source={source} close={closeReview} {...wrapping} /> },
+      <FollowingGitReview key={review.id} initial={review.target} source={source} revision={revision} close={closeReview} {...wrapping} /> },
     directory: (location, revision, side) => <GitDirectory {...{ location, revision, load }} worktree={findWorktree(location)}
       reviewOpen={review?.source === side}
       toggleReview={() => review?.source === side ? closeReview() : openReview(side, location, false)} />,

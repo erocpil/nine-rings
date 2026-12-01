@@ -159,7 +159,7 @@ function Workbench() {
   const [quitHint, setQuitHint] = useState("");
   nativeHint = setQuitHint;
   const [nativeNotice, setNativeNotice] = useState("");
-  const git = useBrowserGit(host.workspace.settings);
+  const git = useBrowserGit(host.workspace);
   const reopenClosedTab = useReopenClosedTab(() => false, cause => setNativeNotice(String(cause)));
   nativeError = cause => setNativeNotice(`桌面窗口操作失败：${String(cause)}`);
   nativeClose = confirm => {

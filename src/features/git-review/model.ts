@@ -1,3 +1,5 @@
+import type { SubscribeFileChanges } from "../../lib/local-files/file-watch";
+
 export interface GitLocation {
   rootId: string;
   node: string;
@@ -35,6 +37,7 @@ export interface GitCommit {
   author: string;
   date: string;
   subject: string;
+  filePath?: string;
 }
 
 export interface GitHistory {
@@ -48,18 +51,26 @@ export interface GitHistory {
 export interface GitDiff {
   patch: string;
   text: string | null;
+  summary?: string;
+  limitBytes?: number;
 }
 
 export type GitReviewView = "changes" | "diff" | "history";
 export type GitDiffKind = "staged" | "working" | "untracked" | "commit";
+export type GitFileSelection = Pick<GitChange, "path" | "oldPath">;
+export type GitReviewSelection =
+  | { kind: "changes"; scopeOnly: boolean; mode: Exclude<GitDiffKind, "commit">; file: GitFileSelection }
+  | { kind: "history"; scopeOnly: boolean; anchor: string; offset: number; oid: string;
+      reference?: GitHistory["references"][number]; file?: GitFileSelection };
 
 export interface GitReviewPort {
+  watch?(location: GitLocation): SubscribeFileChanges;
   repository(location: GitLocation): Promise<GitRepository | null>;
   status(location: GitLocation, repository: GitRepository, full: boolean, refresh?: boolean): Promise<GitStatus>;
   history(location: GitLocation, repository: GitRepository, reference: string | null, offset: number, scopeOnly: boolean): Promise<GitHistory>;
   historyCount(location: GitLocation, repository: GitRepository, anchor: string, scopeOnly: boolean): Promise<number | null>;
   commit(location: GitLocation, repository: GitRepository, oid: string): Promise<GitChange[]>;
-  diff(location: GitLocation, repository: GitRepository, mode: GitDiffKind, change: GitChange, oid?: string): Promise<GitDiff>;
+  diff(location: GitLocation, repository: GitRepository, mode: GitDiffKind, file: GitFileSelection, oid?: string, expanded?: boolean): Promise<GitDiff>;
 }
 
 export function gitBranch(status: GitStatus) {

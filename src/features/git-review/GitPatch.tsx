@@ -15,12 +15,14 @@ export function GitTextButton({ onActivate, ...props }: ComponentPropsWithoutRef
   }} />;
 }
 
-export function CopyGitText({ text, label, display }: { text: string; label: string; display?: string }) {
+export function CopyGitText({ text, label, display, disabled }: { text: string; label: string; display?: string; disabled?: boolean }) {
   const [feedback, setFeedback] = useState("");
-  const copy = () => { void copyToClipboard(text, { reportFailure: true }).then(() => setFeedback("Copied"), () => setFeedback("Copy failed")); };
+  const copy = () => {
+    if (!disabled) void copyToClipboard(text, { reportFailure: true }).then(() => setFeedback("Copied"), () => setFeedback("Copy failed"));
+  };
   return <>
     {display === undefined
-      ? <button type="button" className="btn-icon" aria-label={label} title={label} onBlur={() => setFeedback("")} onClick={copy}><ToolbarIcon name="copy" /></button>
+      ? <button type="button" className="btn-icon" aria-label={label} aria-disabled={disabled || undefined} title={label} onBlur={() => setFeedback("")} onClick={copy}><ToolbarIcon name="copy" /></button>
       : <GitTextButton className="git-review-commit-id" aria-label={label} title={`${label}: ${text}`}
         onBlur={() => setFeedback("")} onActivate={copy}><code>{display}</code></GitTextButton>}
     {feedback && <span className="git-review-copy-feedback" role="status">{feedback}</span>}
@@ -31,7 +33,7 @@ function patchRows(patch: string) {
   const lines = patch.split("\n", 4002);
   if (lines.length > 4001) return null;
   if (lines[lines.length - 1] === "") lines.pop();
-  if (lines.length > 4000) return null;
+  if (lines.length > 4000 || lines.some(line => line.length > 8192)) return null;
   let oldLine = 0, newLine = 0;
   let oldRemaining = 0, newRemaining = 0;
   return lines.map(text => {

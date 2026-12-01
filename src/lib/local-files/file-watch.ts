@@ -24,7 +24,7 @@ function listenForFileChanges() {
 export async function subscribeNativeFileChanges(
   signal: AbortSignal,
   notify: (reset: boolean) => void,
-  register: (watchId: string) => Promise<void>,
+  register: (watchId: string) => Promise<void | boolean>,
   unregister: (watchId: string) => Promise<void>,
 ): Promise<boolean> {
   await listenForFileChanges();
@@ -35,7 +35,7 @@ export async function subscribeNativeFileChanges(
   signal.addEventListener("abort", detach, { once: true });
   let registered = false;
   try {
-    await register(id);
+    if (await register(id) === false) return false;
     registered = true;
     if (signal.aborted) return false;
     signal.addEventListener("abort", () => { void unregister(id).catch(() => {}); }, { once: true });

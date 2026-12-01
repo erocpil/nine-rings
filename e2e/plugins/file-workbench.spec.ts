@@ -1669,9 +1669,14 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
     const transferred: string[] = [], listings: string[] = [];
     Object.assign(window, { __roadmapFiles: tree, __roadmapTransfers: transferred, __roadmapListings: listings });
     let sequence = 1;
-    (window as any).__TAURI_INTERNALS__ = { transformCallback() { return sequence++; }, unregisterCallback() {}, async invoke(command: string, args: any = {}) {
+    const callbacks = new Map<number, (event: unknown) => void>();
+    const handlers = new Map<string, number>();
+    Object.assign(window, { __roadmapEmit: (event: string, payload: unknown) => callbacks.get(handlers.get(event) ?? 0)?.({ event, payload }) });
+    (window as any).__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+      transformCallback(callback: (event: unknown) => void) { callbacks.set(sequence, callback); return sequence++; }, unregisterCallback() {}, async invoke(command: string, args: any = {}) {
       if (command.startsWith("workbench_git_") && (window as any).__workbenchGitFixture) return (window as any).__workbenchGitFixture(command, args);
-      if (command === "plugin:event|listen") return sequence++;
+      if (command === "local_files_unwatch") return (window as any).__workbenchGitFixture?.(command, args);
+      if (command === "plugin:event|listen") { handlers.set(args.event, args.handler); return sequence++; }
       if (["plugin:event|unlisten", "workbench_ready", "workbench_set_view_menu"].includes(command)) return;
       if (command === "workbench_window_role") return "browser";
       if (command === "workbench_editor_presence") return { present: false, revision: 0 };
@@ -10536,6 +10541,62 @@ test("Workbench 树形视图按标签保存，按需展开且从实际父目录�
   await expect(tree).toBeVisible();
 });
 
+test("Workbench Git 通知同步目录摘要和已打开的差异", async ({ page, context }) => {
+  const watches = new Map<string, string>();
+  let version = 1, staged = false;
+  let updatingPatch = false, releasePatch = () => {};
+  const update = new Promise<void>(resolve => { releasePatch = resolve; });
+  await context.exposeFunction("__workbenchGitFixture", async (command, args) => {
+    if (command === "local_files_unwatch") { watches.delete(args.watchId); return; }
+    const node = args.location.node as string;
+    if (command === "workbench_git_watch") {
+      if (node !== "from") return false;
+      watches.set(args.watchId, node);
+      return true;
+    }
+    if (node !== "from") return null;
+    if (command === "workbench_git_repository") return { key: "worktree", name: "Fixture", repoNode: "from", scopePath: "", directory: true };
+    if (args.query.kind === "status") return { kind: "status", value: {
+      branch: "main", head: "a".repeat(40), upstream: null, ahead: 0, behind: 0,
+      changes: [{ path: "a.c", oldPath: null, index: staged ? "M" : ".", working: staged ? "." : "M", conflict: false, addressable: true }],
+    } };
+    if (version === 2 && !staged) { updatingPatch = true; await update; }
+    return { kind: "diff", value: { patch: `@@ -1 +1 @@\n-old\n+version ${version}\n`, text: null } };
+  });
+  await page.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
+  await setupRoadmapFileBrowser(page, { "from/a.c": "a" });
+  const status = page.getByRole("region", { name: "左侧目录" }).getByRole("button", { name: "Git Review", exact: true });
+  await status.click();
+  const review = page.locator(".file-browser-opposite-pane .git-review");
+  const patch = review.getByRole("region", { name: "Git Patch" });
+  await review.getByRole("button", { name: "Modified: a.c" }).click();
+  await expect(patch).toContainText("+version 1");
+  await expect.poll(() => watches.size).toBe(2);
+  const notice = (reset = false) => page.evaluate(notices => {
+    (window as any).__roadmapEmit("nr:local-files-changed", notices);
+  }, Array.from(watches.keys(), id => ({ id, reset })));
+  version = 2;
+  try {
+    await notice();
+    await expect.poll(() => updatingPatch).toBe(true);
+    await expect(patch).toContainText("+version 1");
+    await expect(review.getByRole("button", { name: "Copy Patch" })).toBeDisabled();
+  } finally { releasePatch(); }
+  await expect(patch).toContainText("+version 2", { timeout: 2500 });
+  await expect(review.getByText("Index ↔ Working tree")).toBeVisible();
+  staged = true;
+  await notice(true);
+  await expect(status.locator('[data-git-state="staged"]')).toBeVisible({ timeout: 2500 });
+  await expect(review.getByText("HEAD ↔ Index")).toBeVisible({ timeout: 2500 });
+  await expect.poll(() => watches.size).toBe(2);
+  version = 3;
+  await page.evaluate(() => (window as any).__roadmapEmit("workbench:files-changed", { kind: "refresh", rootId: "root", node: "from/a.c" }));
+  await expect(patch).toContainText("+version 3", { timeout: 2500 });
+  await status.click();
+  await expect(review).toHaveCount(0);
+  await expect.poll(() => watches.size).toBe(1);
+});
+
 test("Workbench Git 审阅跟随来源栏并与文件快速预览互斥", async ({ page, context }) => {
   const head = "a".repeat(40);
   const change = (path: string) => ({ path, oldPath: null, index: ".", working: "M", conflict: false, addressable: true });
@@ -10606,6 +10667,7 @@ test("Workbench Git 审阅跟随来源栏并与文件快速预览互斥", async 
   try {
     await row("from/b.c").click();
     await expect.poll(() => readingSlowFile).toBe(true);
+    await expect(openInEditor).toBeDisabled();
     await leftList.press("ArrowDown");
     await expect(patch).toContainText("+Patch for from/c.c");
   } finally { resolveSlowFile(); }
@@ -10657,6 +10719,157 @@ test("Workbench Git 审阅跟随来源栏并与文件快速预览互斥", async 
   await gitButton.click();
   await expect(quickPreview).toHaveAttribute("aria-pressed", "false");
   await expect(review.getByRole("button", { name: "Modified: a.c" })).toBeVisible();
+});
+
+test("Workbench Git 大差异仅按需加载，切换文件丢弃晚到结果", async ({ page, context }) => {
+  const many = "many.txt", long = "long.txt", over = "over.txt", fresh = "untracked.txt";
+  const changes = [many, long, over, fresh].map(path => ({
+    path, oldPath: null, index: ".", working: path === fresh ? "?" : "M", conflict: false, addressable: true,
+  }));
+  const manyPatch = `@@ -0,0 +1,18001 @@\n${"+short changed line\n".repeat(18_000)}+end of many lines\n`;
+  const longPatch = `@@ -0,0 +1 @@\n+${"x".repeat(650_000)}end of long line\n`;
+  const fileContents = "local text\n".repeat(45_000) + "end of file";
+  const manual: string[] = [];
+  let releaseMany = () => {};
+  const delay = new Promise<void>(resolve => { releaseMany = resolve; });
+  await context.exposeFunction("__workbenchGitFixture", async (command, args) => {
+    if (command === "workbench_git_watch") return false;
+    const node = args.location?.node;
+    if (node !== "from" && !node?.startsWith("from/")) return null;
+    const path = node.slice(5);
+    if (command === "workbench_git_repository") return { key: "worktree", name: "Fixture", repoNode: "from", scopePath: path, directory: !path };
+    if (args.query.kind === "status") return { kind: "status", value: { branch: "main", head: "a".repeat(40), upstream: null, ahead: 0, behind: 0, changes } };
+    const file = args.query.path;
+    if (args.query.expanded) {
+      manual.push(file);
+      if (file === many) await delay;
+      if (file !== over) return { kind: "diff", value: file === fresh
+        ? { patch: "", text: fileContents }
+        : { patch: file === long ? longPatch : manyPatch, text: null } };
+    }
+    return { kind: "diff", value: { patch: "", text: null, summary: "Large change", limitBytes: args.query.expanded ? 1024 * 1024 : 256 * 1024 } };
+  });
+  await page.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
+  await setupRoadmapFileBrowser(page, Object.fromEntries(changes.map(({ path }) => [`from/${path}`, path])));
+  const left = page.getByRole("region", { name: "左侧目录" });
+  const select = (file: string) => left.locator(`[data-node-id="from/${file}"]`).click();
+  const review = page.locator(".file-browser-opposite-pane .git-review");
+  const body = review.getByRole("region", { name: "Diff Content" });
+  const patch = body.getByRole("region", { name: "Git Patch" });
+  const load = body.getByRole("button", { name: "Load Full Diff", exact: true });
+  const copy = review.getByRole("button", { name: "Copy Patch", exact: true });
+  await left.getByRole("button", { name: "Git Review", exact: true }).click();
+  await select(many);
+  await expect(body.getByText(/256 KiB automatic preview limit/)).toBeVisible();
+  await expect(copy).toHaveCount(0);
+  expect(manual).toEqual([]);
+  try {
+    await load.click();
+    await expect.poll(() => manual).toEqual([many]);
+    await expect(body.getByText("Loading full diff…", { exact: true })).toBeVisible();
+    await expect(load).toBeDisabled();
+    await select(long);
+    await expect(load).toBeEnabled();
+  } finally { releaseMany(); }
+  await expect(patch).toHaveCount(0);
+  await load.click();
+  await expect(patch.locator("pre")).toBeVisible();
+  const patchLength = () => patch.locator("pre").evaluate(element => element.textContent?.length);
+  expect(await patchLength()).toBe(longPatch.length);
+  await review.getByRole("button", { name: "Wrap Lines", exact: true }).click();
+  await expect(patch).toHaveAttribute("data-wrap", "true");
+  await expect(copy).toBeEnabled();
+  await review.getByRole("button", { name: "Refresh Git", exact: true }).click();
+  await expect(body.getByText("The working tree or index may have changed.", { exact: true })).toBeVisible();
+  expect(manual).toEqual([many, long]);
+  await select(many);
+  await expect(load).toBeEnabled();
+  await expect(patch).toHaveCount(0);
+  await load.click();
+  await expect(patch.locator("pre")).toBeVisible();
+  expect(await patchLength()).toBe(manyPatch.length);
+  await expect(patch.locator(".git-review-patch-line")).toHaveCount(0);
+  await select(over);
+  await load.click();
+  await expect(body.getByText(/1 MiB display limit/)).toBeVisible();
+  await expect(review.getByRole("button", { name: "Git command", exact: true })).toBeVisible();
+  await expect(patch).toHaveCount(0);
+  await expect(copy).toHaveCount(0);
+  await select(fresh);
+  await body.getByRole("button", { name: "Load File Contents", exact: true }).click();
+  const complete = body.getByRole("region", { name: "Untracked File Contents" }).locator("pre");
+  await expect(complete).toBeVisible();
+  expect(await complete.evaluate(element => element.textContent?.length)).toBe(fileContents.length);
+  await expect(review.getByRole("button", { name: "Copy File Contents", exact: true })).toBeEnabled();
+  expect(manual).toEqual([many, long, many, over, fresh]);
+});
+
+test("Workbench Git 跨窗保留暂存差异、历史提交及选中的文件", async ({ page, context }) => {
+  const head = "a".repeat(40), older = "b".repeat(40), picked = "c".repeat(40);
+  const files = ["a.c", "b.c"].map(path => ({
+    path, oldPath: null, index: "M", working: "M", conflict: false, addressable: true,
+  }));
+  const commit = (oid: string, subject: string) => ({ oid, subject, short: oid.slice(0, 7), author: "Author", date: "2026-12-02" });
+  let request: any;
+  const read = (query: any) => {
+    switch (query.kind) {
+      case "status": return { branch: "main", head, upstream: null, ahead: 0, behind: 0, changes: files };
+      case "history": return { commits: query.offset ? [commit(older, "Older"), commit(picked, "Selected commit")] : [commit(head, "Latest")],
+        references: [], anchor: head, nextOffset: query.offset ? null : 40, totalCommits: 42 };
+      case "historyCount": return 42;
+      case "commit": return files;
+      case "diff": return query.kindOfDiff === "commit" && !query.expanded
+        ? { patch: "", text: null, summary: `Large changes in ${query.path}`, limitBytes: 256 * 1024 }
+        : { patch: `@@ -1 +1 @@\n-old\n+${query.kindOfDiff} ${query.path}\n`, text: null };
+      default: throw new Error(`Unexpected Git query: ${query.kind}`);
+    }
+  };
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (command === "workbench_git_request") return request ?? null;
+    if (command === "workbench_git_watch") return false;
+    if (args.location.node !== "from") return null;
+    if (command === "workbench_git_repository") return { key: "worktree", name: "Fixture", repoNode: "from", scopePath: "", directory: true };
+    if (command === "workbench_git_open") {
+      request = { sequence: (request?.sequence ?? 0) + 1, location: args.location, view: args.view, directory: true, selection: args.selection };
+      return;
+    }
+    return { kind: args.query.kind, value: read(args.query) };
+  });
+  await page.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
+  await setupRoadmapFileBrowser(page, { "from/a.c": "a", "from/b.c": "b" });
+  const editor = await context.newPage();
+  await editor.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
+  await setupIndependentEditor(editor, { "notes.txt": "retained" });
+  const status = page.getByRole("region", { name: "左侧目录" }).getByRole("button", { name: "Git Review", exact: true });
+  await status.click();
+  const review = page.locator(".file-browser-opposite-pane .git-review");
+  const editorReview = editor.getByRole("region", { name: "Git Review", exact: true });
+  const transfer = async () => {
+    const before = request?.sequence ?? 0;
+    await review.getByRole("button", { name: "Open Git Review in Editor" }).click();
+    await expect.poll(() => request?.sequence).toBe(before + 1);
+    await editor.evaluate(() => (window as any).__editorEmit("workbench:git-open"));
+  };
+  const staged = review.locator("section").filter({ has: page.getByRole("heading", { name: "Staged 2", exact: true }) });
+  await staged.getByRole("button", { name: "Modified: b.c" }).click();
+  await expect(review.getByRole("region", { name: "Git Patch" })).toContainText("+staged b.c");
+  await transfer();
+  await expect(editorReview.getByRole("region", { name: "Git Patch" })).toContainText("+staged b.c");
+  await review.getByRole("button", { name: "History", exact: true }).click();
+  await review.getByRole("button", { name: "Next Page" }).click();
+  await review.getByRole("button", { name: "Selected commit" }).click();
+  await review.getByText("Changed Files", { exact: false }).click();
+  await review.getByRole("group", { name: "Commit Files" }).getByRole("button", { name: "Modified: b.c" }).click();
+  await expect(review.getByRole("region", { name: "Diff Content" })).toContainText("Large changes in b.c");
+  await transfer();
+  expect(request.selection).toMatchObject({ kind: "history", anchor: head, offset: 40, oid: picked, file: { path: "b.c" } });
+  await expect(editorReview.getByRole("heading", { name: "Selected commit" })).toBeVisible();
+  await expect(editorReview.getByRole("status", { name: "Page 2 of 2" })).toBeVisible();
+  await expect(editorReview.getByRole("region", { name: "Diff Content" })).toContainText("Large changes in b.c");
+  await expect(editorReview.getByRole("button", { name: "Copy Patch" })).toHaveCount(0);
+  await editorReview.getByRole("button", { name: "Load Full Diff", exact: true }).click();
+  await expect(editorReview.getByRole("region", { name: "Git Patch" })).toContainText("+commit b.c");
+  await expect(editor.getByRole("tab", { name: "Git: from", exact: true })).toHaveCount(1);
 });
 
 test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看磁盘差异和历史", async ({ page, context }, testInfo) => {

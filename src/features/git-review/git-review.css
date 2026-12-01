@@ -142,6 +142,15 @@
 }
 
 .git-review-message[role="alert"] { color: var(--warning, var(--text)); }
+.git-review-diff-load {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 8px 14px;
+  color: var(--text-secondary);
+}
+.git-review-diff-load button[aria-disabled="true"] { opacity: .6; cursor: default; }
 .git-review-buffer-note {
   flex: none;
   margin: 0;

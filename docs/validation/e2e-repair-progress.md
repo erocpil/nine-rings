@@ -1,5 +1,16 @@
 # E2E 清理进度（2026-09-28）
 
+## 2026-12-02 Git 大差异按需加载
+
+- macOS ARM64 隔离安装包使用真实 Git 验证两级上限。约 960 KB 的 40,000 行补丁和约 1 MB 的单行补丁在点击 **Load Full Diff** 后分别约 0.21 秒和 0.30 秒进入可复制状态。超过 1 MiB 的补丁显示摘要。
+- Chromium、Firefox、WebKit 的 Workbench 生产预览各通过 7 项定向回归，覆盖长行换行、短行纯文本、未跟踪文件、超限摘要、刷新和切换文件时的迟到响应。Workbench 生产构建、`npm run check`、130 项 Rust 测试及 Clippy 通过。
+
+## 2026-12-02 Git 审阅刷新与跨窗口位置
+
+- 隔离的 macOS ARM64 Workbench 安装包通过实际 WebView、Tauri 和 Apple Git 验证。含 20,000 个未跟踪文件的工作树中，外部 `git add` 完成后约 0.64 秒观察到补丁更新。转到 Editor 保留暂存差异。暂存 30,000 行改动后，两窗显示增删摘要，完整补丁的复制入口随之隐藏。
+- `npm run check` 通过，其中 Vitest 通过 2,819 项。两套前端生产构建通过。Workbench 生产预览在 Chromium、Firefox、WebKit 各通过 11 项定向回归，跨窗及监听事件使用模拟 Tauri。原生 Workbench 工作区 129 项 Rust 测试和 Clippy 通过，覆盖真实仓库的部分暂存、跨页改名、关联工作树授权和大补丁。
+- Gentoo SSH 连接超时。Windows 和 Linux 安装版的 Git 发现、监听降级与窗口交互仍待实机核验。
+
 ## 2026-12-01 Git 审阅与双栏分隔线
 
 - Workbench 生产预览 Chromium／WebKit 各通过 245 项。Git 审阅、状态栏及分隔线在 Chromium、Firefox、WebKit 共通过 24 项定向验证。跨窗口路由使用模拟 Tauri 桥接，检查已有文件标签、新标签、目录审阅及其他标签的未保存正文。

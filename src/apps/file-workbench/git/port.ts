@@ -1,4 +1,5 @@
-import type { GitChange, GitDiff, GitDiffKind, GitHistory, GitLocation, GitRepository, GitReviewPort, GitReviewView, GitStatus } from "../../../features/git-review/model";
+import type { GitChange, GitDiff, GitHistory, GitLocation, GitRepository, GitReviewPort, GitReviewSelection, GitReviewView, GitStatus } from "../../../features/git-review/model";
+import { subscribeNativeFileChanges } from "../../../lib/local-files/file-watch";
 
 export interface GitOpenRequest {
   sequence: number;
@@ -6,6 +7,7 @@ export interface GitOpenRequest {
   view: GitReviewView;
   directory: boolean;
   directoryPath?: string;
+  selection?: GitReviewSelection;
 }
 
 async function read<T>(location: GitLocation, repository: GitRepository, kind: string, fields = {}) {
@@ -18,6 +20,12 @@ async function read<T>(location: GitLocation, repository: GitRepository, kind: s
 }
 
 export const gitReviewPort: GitReviewPort = {
+  watch: location => async (signal, notify) => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return subscribeNativeFileChanges(signal, notify,
+      watchId => invoke<boolean>("workbench_git_watch", { location, watchId }).then(result => result === true),
+      watchId => invoke("local_files_unwatch", { watchId }));
+  },
   async repository(location) {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<GitRepository | null>("workbench_git_repository", { location });
@@ -26,14 +34,14 @@ export const gitReviewPort: GitReviewPort = {
   history: (location, repository, reference, offset, scopeOnly) => read<GitHistory>(location, repository, "history", { reference, offset, scopeOnly }),
   historyCount: (location, repository, anchor, scopeOnly) => read<number | null>(location, repository, "historyCount", { anchor, scopeOnly }),
   commit: (location, repository, oid) => read<GitChange[]>(location, repository, "commit", { oid }),
-  diff: (location, repository, kindOfDiff: GitDiffKind, change, oid) => read<GitDiff>(location, repository, "diff", {
-    kindOfDiff, path: change.path, oldPath: change.oldPath, oid,
+  diff: (location, repository, kindOfDiff, { path, oldPath }, oid, expanded) => read<GitDiff>(location, repository, "diff", {
+    kindOfDiff, path, oldPath, oid, expanded,
   }),
 };
 
-export async function openGitReview(location: GitLocation, view: GitReviewView) {
+export async function openGitReview(location: GitLocation, view: GitReviewView, selection?: GitReviewSelection) {
   const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("workbench_git_open", { location, view });
+  await invoke("workbench_git_open", { location, view, selection });
 }
 
 export async function gitOpenRequest() {
