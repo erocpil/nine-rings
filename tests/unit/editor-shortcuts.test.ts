@@ -67,6 +67,17 @@ describe("shared editor shortcuts", () => {
       "format.clear",
     );
   });
+  it("uses the typed Latin letter before falling back to a physical key", () => {
+    expect(editorShortcutAction(key("KeyY", { key: "f" }), "MacIntel")).toBe(
+      "document.find",
+    );
+    expect(
+      editorShortcutAction(key("KeyF", { key: "y" }), "MacIntel"),
+    ).toBeUndefined();
+    expect(editorShortcutAction(key("KeyF", { key: "а" }), "MacIntel")).toBe(
+      "document.find",
+    );
+  });
   it("renders platform labels from the same command catalog", () => {
     expect(shortcutLabel("format.h3", "MacIntel")).toBe("⌥⌘3");
     expect(shortcutLabel("format.h3", "Win32")).toBe("Ctrl+Alt+3");

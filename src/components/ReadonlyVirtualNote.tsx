@@ -70,8 +70,8 @@ import { deltaToMarkdown } from "../lib/markdown-serializer";
 import { editorGutterWidth } from "../lib/editor-gutter";
 import { bindViewportEdgeSwipe, swipeViewport } from "../lib/edge-swipe";
 import { useMobileViewport } from "../hooks/useEdgeDrawer";
-import { isDocumentFindKeyEvent, isEditorLineJumpKeyEvent, isPrimaryShortcutModifier } from "../lib/shortcuts";
-import { canJumpInDocument, documentJumpOwnsFocus } from "../lib/document-jump-focus";
+import { isPrimaryShortcutModifier } from "../lib/shortcuts";
+import { canJumpInDocument } from "../lib/document-jump-focus";
 import { readingBlockSession, type ReadingBlockState as BlockState } from "../lib/reading-block-session";
 import { READING_POSITION_FLUSH_EVENT, patchReadingState, readReadingState } from "../lib/reading-state";
 import { centerSearchMatch } from "../lib/search-scroll";
@@ -941,18 +941,6 @@ export function ReadonlyVirtualNote(
       if (!active || event.defaultPrevented || rootRef.current?.closest("[inert]")) return;
       if (event.isComposing || event.keyCode === 229) return;
       if (event.target instanceof Element && event.target.closest(".settings-overlay, .block-workspace, .pdf-reader")) return;
-      if (isEditorLineJumpKeyEvent(event)) {
-        if (event.repeat || !documentJumpOwnsFocus(event.target)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        toggleBlockJump();
-        return;
-      }
-      if (isDocumentFindKeyEvent(event)) {
-        event.preventDefault();
-        event.stopPropagation();
-        openFind();
-      }
       if (event.key === "Escape") {
         if ([...document.querySelectorAll('[role="dialog"], [role="menu"], dialog[open], .builtin-plugin-notice')]
           .some(element => element.getClientRects().length > 0)) return;
@@ -986,7 +974,7 @@ export function ReadonlyVirtualNote(
     };
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
-  }, [active, query, openFind, toggleBlockJump, closeBlockJump, capture, noteId, onFallback, blockJumpValue]);
+  }, [active, query, closeBlockJump, capture, noteId, onFallback, blockJumpValue]);
   const lastDoubleFold = useRef<{ time: number; number: number } | null>(null);
   const tap = useRef<{
     pos: number;

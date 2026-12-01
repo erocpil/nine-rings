@@ -8172,9 +8172,23 @@ test("Editor 快捷键区分源码、渲染和设置弹层", async ({ page }) =>
   await expect(source).toBeVisible();
   await page.keyboard.press("Escape");
   await page.keyboard.press(modeKey);
-  await expect(page.locator(".ProseMirror:visible")).toContainText("Search this text.");
-  await page.keyboard.press(`${primary}+f`);
-  await expect(page.getByRole("search", { name: "文档查找", exact: true })).toBeVisible();
+  const rendered = page.locator(".ProseMirror:visible");
+  await expect(rendered).toContainText("Search this text.");
+  await rendered.focus();
+  const find = page.getByRole("search", { name: "文档查找", exact: true });
+  const typeKey = (key: string, isComposing: boolean) => rendered.dispatchEvent("keydown", {
+    key, code: "KeyF", metaKey: primary === "Meta", ctrlKey: primary === "Control",
+    isComposing, bubbles: true, cancelable: true,
+  });
+  await typeKey("f", true);
+  await expect(find).toHaveCount(0);
+  await typeKey("y", false);
+  await expect(find).toHaveCount(0);
+  await typeKey("а", false);
+  await expect(find).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await rendered.press("Alt+f");
+  await expect(find).toHaveCount(1);
 });
 
 test("Editor 菜单和备用快捷键只操作活动标签的可见视图", async ({ page }) => {
@@ -8224,6 +8238,8 @@ test("Editor 菜单和备用快捷键只操作活动标签的可见视图", asyn
   await expect.poll(async () => (await sourceInfo(source)).selectionStart).toBe("# Guide\n\nTarget paragraph.\n\n".length);
   await source.press("Alt+f");
   const sourceFind = page.getByRole("search", { name: "源码查找与替换", exact: true });
+  await expect(sourceFind).toBeVisible();
+  await page.keyboard.press("Alt+f");
   await expect(sourceFind).toBeVisible();
   await expect(page.locator(".workbench-rendered-session [role=search]")).toHaveCount(0);
   await page.keyboard.press("Escape");

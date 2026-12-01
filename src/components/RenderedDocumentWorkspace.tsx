@@ -145,8 +145,8 @@ import {
   setCjkLatinSpacing,
   supportsNativeCjkLatinSpacing,
 } from "../extensions/CjkLatinSpacing";
-import { isDocumentFindKeyEvent, isEditorLineJumpKeyEvent, isMacPlatform } from "../lib/shortcuts";
-import { canJumpInDocument, documentJumpOwnsFocus } from "../lib/document-jump-focus";
+import { isMacPlatform } from "../lib/shortcuts";
+import { canJumpInDocument } from "../lib/document-jump-focus";
 import {
   documentOutlineIndexAtPosition,
   extractDocumentOutline,
@@ -2018,20 +2018,18 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
   }, [editor, bindHeadingNavigation, jumpToOutlineHeading]);
   const tocContext = useMemo(() => ({ items: documentOutline, navigate: jumpToOutlineHeading }), [documentOutline, jumpToOutlineHeading]);
 
-  // 拦截 WebView 原生 Cmd+F，并为 Windows 提供 Alt+F。Ctrl+F 不再
-  // 触发搜索：macOS 保留原生文本移动；其他平台也不唤起 WebView 查找框。
-  // 原生查找框由
-  // WebView 管理且主窗口 hide 后可能残留；应用内查找框与编辑器共用生命周期。
+  // The window command dispatcher opens tools. Their dismissal remains tied
+  // to the active editor, including when a floating panel leaves focus on body.
   useEffect(() => {
     if (!editor || !documentActive) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (!blockEditContextRef.current.active || editor.view.dom.closest("[inert], [hidden]")) return;
       // The find panel is a floating surface inside the editor, but pointer
       // clicks on its padding/header may leave focus on the page body. Handle
       // Escape before editor inertness and focus-target checks so dismissal
       // does not depend on which child was last clicked.
-      if (event.key === "Escape" && editorFindOpen) {
+      if (editorFindOpen) {
         event.preventDefault();
         event.stopImmediatePropagation();
         closeEditorFind();
@@ -2044,33 +2042,13 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       if (document.querySelector<HTMLElement>(".reading-library-page")?.getClientRects().length) return;
       // The adjacent PDF reader owns search and Escape while it has focus.
       if (event.target instanceof Element && event.target.closest(".pdf-reader:not(.epub-reader)")) return;
-      const isCtrlF = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
-        && (event.code === "KeyF" || event.key.toLocaleLowerCase() === "f");
-      if (isCtrlF) {
-        if (isMacPlatform()) return;
-        event.preventDefault();
-        return;
-      }
-      if (isDocumentFindKeyEvent(event)) {
-        event.preventDefault();
-        event.stopPropagation();
-        openEditorFind();
-        return;
-      }
-      if (isEditorLineJumpKeyEvent(event)) {
-        if (event.repeat || !documentJumpOwnsFocus(event.target)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        openLineJump();
-        return;
-      }
-      if (event.key === "Escape" && lineJumpOpen) {
+      if (lineJumpOpen) {
         event.preventDefault();
         event.stopPropagation();
         dismissLineJump();
         return;
       }
-      if (event.key === "Escape" && wikiOpen && editor.view.dom.contains(event.target as Node)) {
+      if (wikiOpen && editor.view.dom.contains(event.target as Node)) {
         event.preventDefault();
         event.stopPropagation();
         wikiDismissedStartRef.current = wikiStartRef.current;
@@ -2094,7 +2072,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       window.removeEventListener("nine-rings:main-window-hide", onWindowHidden);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [closeEditorFind, closeLineJump, dismissLineJump, documentActive, editor, editorFindOpen, focusDocumentBody, lineJumpOpen, openEditorFind, openLineJump, wikiOpen]);
+  }, [closeEditorFind, closeLineJump, dismissLineJump, documentActive, editor, editorFindOpen, focusDocumentBody, lineJumpOpen, wikiOpen]);
 
   useEffect(() => {
     if (!editor || !editorFindOpen) return;

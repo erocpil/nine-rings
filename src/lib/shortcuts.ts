@@ -33,6 +33,12 @@ export function isPrimaryShortcutModifier(e: Pick<ShortcutKeyEvent, "ctrlKey" | 
   return isMacPlatform(platform) ? e.metaKey : e.ctrlKey || e.metaKey;
 }
 
+/** Prefer the layout's Latin letter. Other layouts and Option symbols can use the physical key. */
+export function matchesShortcutLetter(event: Pick<ShortcutKeyEvent, "key" | "code">, letter: string): boolean {
+  const key = event.key.toLowerCase();
+  return /^[a-z]$/.test(key) ? key === letter : event.code === `Key${letter.toUpperCase()}`;
+}
+
 /** Keep Cocoa text commands out of system-wide configurable hotkeys. */
 export function isMacTextEditingShortcut(shortcut: string, platform?: string): boolean {
   if (!isMacPlatform(platform)) return false;
@@ -65,8 +71,7 @@ export function isDocumentFindShortcut(shortcut: string): boolean {
 
 /** 查找使用 Cmd+F 或 Alt+F；Ctrl+F 留给 macOS 文本移动或 Vim 翻页。 */
 export function isDocumentFindKeyEvent(e: ShortcutKeyEvent): boolean {
-  const isF = e.code === "KeyF" || e.key.toLocaleLowerCase() === "f";
-  if (!isF || e.shiftKey) return false;
+  if (!matchesShortcutLetter(e, "f") || e.shiftKey) return false;
   return (e.metaKey && !e.ctrlKey && !e.altKey) || (e.altKey && !e.ctrlKey && !e.metaKey);
 }
 
@@ -77,8 +82,7 @@ export function isEditorLineJumpShortcut(shortcut: string): boolean {
 
 /** 识别编辑器内跳转行号按键；code 可规避 Windows 键盘布局差异。 */
 export function isEditorLineJumpKeyEvent(e: ShortcutKeyEvent, platform?: string): boolean {
-  const isG = e.code === "KeyG" || e.key.toLocaleLowerCase() === "g";
-  return isG && !e.shiftKey && (
+  return matchesShortcutLetter(e, "g") && !e.shiftKey && (
     (e.altKey && !e.ctrlKey && !e.metaKey)
     || (!e.altKey && !(e.ctrlKey && e.metaKey) && isPrimaryShortcutModifier(e, platform))
   );

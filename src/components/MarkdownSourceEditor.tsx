@@ -144,6 +144,7 @@ import {
   sourceSearchExtension,
   sourceSearchKeymap,
   sourcePanelOpen,
+  openSourceSearch,
   toggleSourcePanel,
   closeSourcePanels,
 } from "../lib/source-search";
@@ -1330,7 +1331,11 @@ export function MarkdownSourceEditor({
     </span>
   );
   const findLabel = editingReadonly ? "查找" : "查找替换";
-  const findCommand = { run: () => run((v) => toggleSourcePanel(v, "search")), checked: tools.search };
+  const findCommand = {
+    run: () => run(openSourceSearch),
+    toggle: () => run((v) => toggleSourcePanel(v, "search")),
+    checked: tools.search,
+  };
   const jumpCommand = { run: () => run((v) => toggleSourcePanel(v, "goto")), checked: tools.goto };
   const undoCommand = { run: () => run(undo), enabled: !editingReadonly && tools.undo };
   const redoCommand = { run: () => run(redo), enabled: !editingReadonly && tools.redo };

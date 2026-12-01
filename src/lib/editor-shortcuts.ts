@@ -1,4 +1,5 @@
 import catalog from "./native-menu-catalog.json";
+import { matchesShortcutLetter } from "./shortcuts";
 interface Entry { id?: string; text?: string; accelerator?: string; items?: Entry[] }
 export const editorShortcutSpecs: { id: string; text: string; accelerator: string }[] = [];
 function collect(entries: Entry[]) {
@@ -29,6 +30,7 @@ export function matchesCommandShortcut(event: Pick<KeyboardEvent, "key" | "code"
   const meta = parts.some(part => ["meta", "super"].includes(part)) || (mac(platform) && primary);
   const ctrl = parts.some(part => ["control", "ctrl"].includes(part)) || (!mac(platform) && primary);
   if (event.metaKey !== meta || event.ctrlKey !== ctrl || event.shiftKey !== parts.includes("shift") || event.altKey !== parts.some(part => ["alt", "option"].includes(part))) return false;
+  if (/^[a-z]$/.test(key)) return matchesShortcutLetter(event, key);
   const code = key === "," ? "Comma" : key.length === 1 ? (/\d/.test(key) ? `Digit${key}` : `Key${key.toUpperCase()}`) : key;
   return event.code.toLowerCase() === code.toLowerCase() || event.key.toLowerCase() === key || (key === "backslash" && event.key === "\\");
 }

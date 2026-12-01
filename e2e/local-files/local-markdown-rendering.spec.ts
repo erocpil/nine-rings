@@ -114,15 +114,12 @@ for (const width of [1280, 390]) test(`本地 Markdown 渲染复用目录、脚�
   await jump.getByRole("button", { name: "跳转", exact: true }).click();
   await expect(jump).toHaveCount(0);
   await expect(rendered.locator(".ProseMirror > :nth-child(3)")).toHaveClass(/ProseMirror-activeline/);
-  await rendered.evaluate(async element => {
-    let previous = element.scrollTop, stable = 0;
-    for (let frame = 0; frame < 120 && stable < 4; frame++) {
-      await new Promise(requestAnimationFrame);
-      stable = Math.abs(previous - element.scrollTop) < 1 ? stable + 1 : 0;
-      previous = element.scrollTop;
-    }
-  });
-  await rendered.getByRole("button", { name: "第 3 块操作", exact: true }).click();
+  // The jump aligns the block with the sticky toolbar. Return to the top
+  // before opening a gutter menu so clicking it doesn't auto-scroll Firefox.
+  await rendered.evaluate(element => element.scrollTo({ top: 0, behavior: "instant" }));
+  const bookmarkBlock = rendered.getByRole("button", { name: "第 3 块操作", exact: true });
+  await expect(bookmarkBlock).toBeInViewport();
+  await bookmarkBlock.click();
   await page.getByRole("menuitem", { name: "添加块书签", exact: true }).click();
   await viewer.getByRole("button", { name: "文档书签", exact: true }).click();
   const bookmarks = viewer.getByRole("navigation", { name: "文档书签", exact: true });

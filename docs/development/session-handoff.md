@@ -22,7 +22,10 @@
 ## 安全边界与数据完整性审查（2026-12-01）
 
 - `40d4c700`、`d4ef9029` 和 `84bca95b` 收紧两款应用的 PDF／EPUB 阅读边界。Chromium、Firefox、WebKit 生产预览定向回归和两套 Tauri 自定义协议构建检查通过。macOS 原生 EPUB 测试包已验证资料库与磁盘快速预览的来源限制、书内图片／字体、WAV 元数据和换章。Windows WebView2、Linux WebKitGTK 与正式安装版交互仍待验收。
-- `11d891c2` 建立[磁盘保存协议](../decisions/006-disk-text-save.md)，加入多硬链接文件的覆盖保护。`6eb050c5` 在两个磁盘 Markdown 宿主试点单段落或单标题的原文保留。`8bbf989f` 加入路径规范等价和多硬链接身份比较，并验证状态锁外的租约释放。`fada6424` 补齐 macOS 磁盘保存故障测试及源码编辑区保留。迁移中断恢复和受阻草稿入口仍待推进。
+- `11d891c2` 建立[磁盘保存协议](../decisions/006-disk-text-save.md)，加入多硬链接文件的覆盖保护。`8bbf989f` 加入路径规范等价和多硬链接身份比较，并验证状态锁外的租约释放。`fada6424` 补齐 macOS 磁盘保存故障测试及源码编辑区保留。
+- `4f19593c` 和 `9ecee3aa` 增加 macOS APFS 与 Gentoo ext4 覆盖保存的所有者／组、ACL 和扩展属性核验。Windows 附加数据流及 NTFS 故障验收仍待进行。`5fce7e09` 提供受阻草稿入口，`eba50a7d` 对异常迁移保留两端租约和重启恢复记录。
+- `7ceb50f4` 增加文件身份和 Unix 状态变更时间。macOS 与 Gentoo 原生测试覆盖同大小／修改时间的文件替换及删除重建。Chromium、Firefox、WebKit 的 Nine Rings 与 Workbench 定向回归通过，Workbench 使用模拟 Tauri 事件。`638237d4` 扩大磁盘 Markdown 局部写回范围，覆盖列表、GFM 表格和可对应的脚注定义。
+- 渲染查找、替换和跳转使用现有窗口分发器。三种浏览器验证 Nine Rings 数据库／磁盘视图、Workbench 保留标签及源码／渲染模式。独立生产测试宿主通过；实际系统菜单与原生输入法另行验收。
 - `15faeb8d` 将 Git Review 约束在触发它的 Editor 标签。History 与 Changes 的文件列表和差异区可独立滚动，所选文件的信息合并在差异标题行。Chromium、Firefox、WebKit 的 Workbench 生产预览定向回归各通过三项。
 - 余项与验收条件统一跟踪于[审查待办](../planning/file-workbench-followups.md#安全边界与数据完整性审查待办)。
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { editorShortcutAction, matchesCommandShortcut } from "../lib/editor-shortcuts";
 import { documentJumpOwnsFocus } from "../lib/document-jump-focus";
+import { isDocumentFindKeyEvent, isEditorLineJumpKeyEvent } from "../lib/shortcuts";
 import {
   nativeMenuSnapshot,
   runNativeMenuAction,
@@ -25,7 +26,8 @@ export function useEditorCommandShortcuts(onError: (error: unknown) => void, add
       const snapshot = nativeMenuSnapshot();
       const id = snapshot.find(item => /^workspace\.(recent|favorites|today)$/.test(item.id) && item.accelerator && matchesCommandShortcut(event, item.accelerator))?.id
         ?? shortcutSpecs.current?.find(item => item.accelerator && matchesCommandShortcut(event, item.accelerator))?.id
-        ?? editorShortcutAction(event);
+        ?? editorShortcutAction(event)
+        ?? (isDocumentFindKeyEvent(event) ? "document.find" : isEditorLineJumpKeyEvent(event) ? "document.jump" : undefined);
       if (!id || (event.repeat && /^(?:workspace\.(?:recent|favorites|today)|document\.source|view\.tools)$/.test(id))) return;
       const action = snapshot.find((item) => item.id === id);
       if (!action?.enabled || action.shortcut === false) return;
@@ -36,7 +38,7 @@ export function useEditorCommandShortcuts(onError: (error: unknown) => void, add
       // Markdown session still contributes enabled native-menu commands.
       if (
         /^(?:format\.|edit\.|document\.(?:find|replace|jump)$)/.test(id) &&
-        (target?.closest(".pdf-reader,.epub-reader,.reading-library-page") ||
+        (target?.closest(".pdf-reader,.epub-reader,.reading-library-page,.settings-overlay,.block-workspace") ||
           (id === "document.find" &&
             document
               .querySelector<HTMLElement>(".reading-library-page")
