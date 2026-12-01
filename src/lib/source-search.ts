@@ -428,6 +428,8 @@ function createSearchPanel(view: EditorView): Panel {
   const title = document.createElement("div");
   title.className = "source-tool-panel-title";
   title.textContent = "查找与替换";
+  title.dataset.documentToolGrip = "";
+  title.title = "拖动查找面板";
   dom.append(title, row, options, replacementRow, error);
   dom.onkeydown = (event) => {
     if (

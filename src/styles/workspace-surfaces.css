@@ -216,10 +216,12 @@
   inset: 0;
   background: rgba(0,0,0,0.5);
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
   z-index: 1200;
 }
+.dialog-overlay::before, .dialog-overlay::after { content: ""; flex: 3 1 0; }
+.dialog-overlay::after { flex-grow: 4; }
 
 .dialog {
   background: var(--bg);

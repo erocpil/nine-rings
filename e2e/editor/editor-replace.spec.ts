@@ -68,6 +68,27 @@ test("查找弹层在点击标题空白或未按下的导航按钮后仍可用 E
   await expect(panel).toHaveCount(0);
 });
 
+test("渲染查找可拖离正文关键字，匹配跳转保持新位置", async ({ page }) => {
+  await seed(page);
+  await page.keyboard.press("Alt+f");
+  const panel = page.getByRole("search", { name: "文档查找", exact: true });
+  const grip = panel.locator("[data-document-tool-grip]");
+  await expect(grip).toBeVisible();
+  const before = (await panel.boundingBox())!;
+  const title = (await grip.boundingBox())!;
+  await page.mouse.move(title.x + 16, title.y + title.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(title.x + 66, title.y + title.height / 2 + 120, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await panel.boundingBox())!.y).toBeCloseTo(before.y + 120, 0);
+  await panel.getByRole("textbox", { name: "在当前文档中查找" }).fill("foobar");
+  await page.keyboard.press("Enter");
+  await expect(panel.locator(".editor-find-count")).toHaveText("1/2");
+  await expect.poll(async () => (await panel.boundingBox())!.y).toBeCloseTo(before.y + 120, 0);
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+});
+
 test("手机从更多打开替换，横竖屏均不溢出", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 760 });
   await seed(page);

@@ -8227,6 +8227,29 @@ for (const palette of ["light", "calm"]) test(`查找跳转浮层在源码和渲
 });
 
 
+test("Editor 源码查找可拖动并继续定位匹配", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "int alpha;\nint beta;\nint alpha_more;" });
+  await displayWorkbenchPalette(page, "calm");
+  const source = page.locator(".cm-content:visible");
+  await source.press("Alt+f");
+  const panel = page.locator(".cm-panels-top:visible");
+  const grip = panel.locator("[data-document-tool-grip]");
+  await expect(grip).toBeVisible();
+  const before = (await panel.boundingBox())!, title = (await grip.boundingBox())!;
+  await page.mouse.move(title.x + 12, title.y + title.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(title.x + 80, title.y + title.height / 2 + 130, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await panel.boundingBox())!.y).toBeCloseTo(before.y + 130, 0);
+  const input = panel.getByRole("textbox", { name: "查找", exact: true });
+  await input.fill("beta");
+  await input.press("Enter");
+  await expect.poll(async () => (await sourceInfo(source)).selectionStart).toBe(15);
+  await expect.poll(async () => (await panel.boundingBox())!.y).toBeCloseTo(before.y + 130, 0);
+  await input.press("Escape");
+  await expect(panel).toHaveCount(0);
+});
+
 test("Editor 快捷键区分源码、渲染和设置弹层", async ({ page }) => {
   await setupIndependentEditor(page, { "guide.md": "# Guide\n\nSearch this text." }, "guide.md");
   const primary = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control");
@@ -8548,6 +8571,14 @@ for (const palette of ["light", "dark", "calm", "mono-aware"]) test(`工作台�
   await page.getByRole("button", { name: "关闭当前文件", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "未保存的文件编辑", exact: true });
   await expect(dialog).toBeVisible();
+  const placement = await dialog.evaluate(element => {
+    const modal = element.getBoundingClientRect();
+    const viewport = element.parentElement!.getBoundingClientRect();
+    return { x: (modal.left + modal.width / 2 - viewport.left) / viewport.width, y: (modal.top + modal.height / 2 - viewport.top) / viewport.height };
+  });
+  expect(placement.x).toBeCloseTo(0.5, 2);
+  expect(placement.y).toBeGreaterThan(0.37);
+  expect(placement.y).toBeLessThan(0.49);
   const colors = await dialog.evaluate(element => {
     const probe = document.createElement("span");
     probe.style.cssText = "color:var(--text);background:var(--surface,var(--bg-secondary))";

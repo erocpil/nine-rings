@@ -22,7 +22,21 @@ export function mountFloatingDocumentTool(
     overflowY: "auto",
   });
   let frame = 0;
+  let moved: { x: number; y: number } | undefined;
+  let drag: { pointerId: number; x: number; y: number } | undefined;
+  const grip = element.querySelector<HTMLElement>("[data-document-tool-grip]");
   const position = () => {
+    if (moved) {
+      const panel = element.getBoundingClientRect();
+      const visual = window.visualViewport;
+      const left = (visual?.offsetLeft ?? 0) + 8;
+      const top = (visual?.offsetTop ?? 0) + 8;
+      const right = left + (visual?.width ?? window.innerWidth) - 16;
+      const bottom = top + (visual?.height ?? window.innerHeight) - 16;
+      element.style.left = `${Math.max(left, Math.min(moved.x, right - panel.width))}px`;
+      element.style.top = `${Math.max(top, Math.min(moved.y, bottom - panel.height))}px`;
+      return;
+    }
     const bounds = viewport.getBoundingClientRect();
     const toolbar = Array.from(
       viewport.querySelectorAll<HTMLElement>(".document-toolbar"),
@@ -55,6 +69,24 @@ export function mountFloatingDocumentTool(
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(position);
   };
+  const startDrag = (event: PointerEvent) => {
+    if (event.button !== 0 || drag || (event.target instanceof Element && event.target.closest("button,input,label"))) return;
+    const rect = element.getBoundingClientRect();
+    drag = { pointerId: event.pointerId, x: event.clientX - rect.left, y: event.clientY - rect.top };
+    grip?.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  };
+  const moveDrag = (event: PointerEvent) => {
+    if (drag?.pointerId !== event.pointerId) return;
+    moved = { x: event.clientX - drag.x, y: event.clientY - drag.y };
+    position();
+  };
+  const endDrag = (event: PointerEvent) => {
+    if (drag?.pointerId === event.pointerId) drag = undefined;
+  };
+  grip?.addEventListener("pointerdown", startDrag);
+  grip?.addEventListener("pointermove", moveDrag);
+  grip?.addEventListener("lostpointercapture", endDrag);
   // Position before entering the top layer so native focus steps never use
   // the panel's old absolute position above a scrolled document.
   position();
@@ -68,11 +100,19 @@ export function mountFloatingDocumentTool(
   observer.observe(viewport);
   window.addEventListener("resize", schedule);
   window.addEventListener("scroll", schedule, true);
+  window.visualViewport?.addEventListener("resize", schedule);
+  window.visualViewport?.addEventListener("scroll", schedule);
   return () => {
     cancelAnimationFrame(frame);
     observer.disconnect();
     window.removeEventListener("resize", schedule);
     window.removeEventListener("scroll", schedule, true);
+    window.visualViewport?.removeEventListener("resize", schedule);
+    window.visualViewport?.removeEventListener("scroll", schedule);
+    grip?.removeEventListener("pointerdown", startDrag);
+    grip?.removeEventListener("pointermove", moveDrag);
+    grip?.removeEventListener("lostpointercapture", endDrag);
+    if (drag && grip?.hasPointerCapture(drag.pointerId)) grip.releasePointerCapture(drag.pointerId);
     if (element.hasAttribute("popover")) {
       if (element.isConnected && element.matches(":popover-open"))
         element.hidePopover();

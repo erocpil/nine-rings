@@ -169,6 +169,8 @@ Markdown 渲染视图可用块右上方的复制按钮复制引用、表格、�
 
 Editor 使用 Command/Ctrl+F 查找、Command/Ctrl+Alt+F 在可编辑文档中查找替换、Command/Ctrl+G 跳转行或块。Markdown 可用 Command/Ctrl+Alt+S 在源码和渲染之间切换。Command/Ctrl+Alt+T 显示或收起更多工具。
 
+查找与替换遮挡匹配时，拖动面板标题行可移开。下一处和上一处匹配会沿用面板的新位置。
+
 ## 10. 常见问题
 
 **只能导出副本。** 检查目录来自浏览器快照还是具有写权限的授权目录，并核对当前应用能否保存原文件。

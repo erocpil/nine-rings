@@ -65,7 +65,7 @@ export function DocumentFindPanel({
         }
       }}
     >
-      <div className="editor-find-header">
+      <div className="editor-find-header" data-document-tool-grip title="拖动查找面板">
         <span>{replace ? "查找与替换" : "文档查找"}</span>
         <button
           type="button"

@@ -259,6 +259,8 @@ details[open] > summary.disclosure-summary > .disclosure-icon { transform: rotat
 
 .editor-find-header { display: flex; align-items: center; min-width: 0; min-height: 26px; padding: 0 2px 0 6px; color: var(--text-secondary); font-size: 12px; font-weight: 600; }
 .editor-find-header .editor-find-close { margin-left: auto; flex: 0 0 24px; }
+[data-document-tool-grip] { cursor: grab; touch-action: none; user-select: none; }
+[data-document-tool-grip]:active { cursor: grabbing; }
 .editor-find-row { display: flex; align-items: center; gap: 3px; min-width: 0; }
 .editor-find-options { padding: 0 6px; flex-wrap: wrap; }
 .search-matching-options { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 6px 0; }
