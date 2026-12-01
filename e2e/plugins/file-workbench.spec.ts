@@ -9920,6 +9920,7 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   const untracked = { ...item, path: "untracked.txt", index: ".", working: "?" };
   const renamed = { ...item, index: "R", oldPath: `src/${"old".repeat(30)}.c`, path: `src/${"new".repeat(35)}.c` };
   const commitFiles = [item, renamed, ...Array.from({ length: 20 }, (_, index) => ({ ...item, path: `docs/chapter-${index}.md` }))];
+  const samplePatch = (kind: string) => `diff --git a/same.c b/same.c\n--- a/same.c\n+++ b/same.c\n@@ -4,2 +9,2 @@\n-old\n+to ${kind}\n ${"long context ".repeat(30)}\n`;
   await context.exposeFunction("__workbenchGitFixture", (command, args) => {
     calls.push(command);
     if (command === "workbench_git_request") {
@@ -9941,13 +9942,14 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
     } };
     if (query.kind === "diff") return { kind: "diff", value: query.kindOfDiff === "untracked"
       ? { patch: null, text: "new on disk\n" }
-      : { patch: `@@ -1 +1 @@\n-old\n+${repository} ${query.kindOfDiff}\n`, text: null } };
+      : { patch: samplePatch(query.kindOfDiff), text: null } };
     if (query.kind === "history") return { kind: "history", value: {
-      commits: [
+      commits: query.offset ? [{ oid: "a".repeat(40), short: "aaaaaaa", author: "Test Author", date: "2026-10-30", subject: "Older history page" }] : [
         { oid: before, short: "1111111", author: "Test Author", date: "2026-12-01", subject: `Commit in ${repository} with a long title ${"review".repeat(24)}` },
         { oid: after, short: "2222222", author: "Second Author", date: "2026-11-30", subject: "Previous commit" },
+        ...Array.from({ length: 38 }, (_, index) => ({ oid: index.toString(16).padStart(40, "0"), short: String(index), author: "Test Author", date: "2026-11-29", subject: `History entry ${index}` })),
       ],
-      references: [{ oid: after, name: "feature" }], nextOffset: null, anchor: after,
+      references: [{ oid: after, name: "feature" }, { oid: after, name: "topic" }], nextOffset: query.offset ? null : 40, anchor: after,
     } };
     if (query.kind === "commit") return { kind: "commit", value: commitFiles };
     throw new Error(`Unexpected Git query: ${query.kind}`);
@@ -9981,20 +9983,55 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await editor.evaluate(() => (window as any).__editorEmit("workbench:git-open"));
   const git = editor.getByRole("region", { name: "Git Review", exact: true });
   await expect(git.getByText("The editor has unsaved changes. Git diffs use the working tree and index.")).toBeVisible();
-  const patch = git.getByLabel("Git Patch", { exact: true });
+  const patch = git.getByRole("region", { name: "Git Patch", exact: true });
   await expect(patch).toContainText("+to working");
   await git.getByRole("region", { name: "Git Diff" }).getByText("Index ↔ Working tree").waitFor();
+  await expect(patch.locator('[data-patch-kind="added"] .git-review-line-number').last()).toHaveText("9");
+  await expect(patch.locator('[data-patch-kind="removed"] .git-review-line-number').first()).toHaveText("4");
+  await expect(patch.locator('[data-patch-kind="metadata"]')).toHaveCount(3);
+  await expect.poll(() => patch.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  const wrap = git.getByRole("button", { name: "Wrap Lines" });
+  await wrap.click();
+  await expect(wrap).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => patch.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await editor.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => {
+      (window as any).__gitClipboard = text;
+    } } });
+  });
+  await git.getByRole("button", { name: "Copy Patch" }).click();
+  await expect.poll(() => editor.evaluate(() => (window as any).__gitClipboard)).toBe(samplePatch("working"));
   await git.getByRole("heading", { name: /^Staged/ }).locator("..").getByRole("button", { name: /same\.c/ }).click();
   await expect(patch).toContainText("+to staged");
+  await expect(wrap).toHaveAttribute("aria-pressed", "true");
   await git.getByRole("checkbox", { name: /Only this path/ }).uncheck();
+  const filter = git.getByRole("searchbox", { name: "Filter files" });
+  await filter.fill("UNTRACKED");
+  await expect(git.getByRole("complementary", { name: "Changes" }).getByRole("button", { name: /same\.c/ })).toHaveCount(0);
   await git.getByRole("button", { name: /untracked\.txt/ }).click();
-  await expect(git.getByRole("checkbox", { name: "Show Unchanged Lines" })).toBeVisible();
-  await expect(git.getByLabel("Line-by-Line Diff")).toContainText("new on disk");
+  await expect(git.getByRole("region", { name: "Untracked File Contents" })).toContainText("new on disk");
+  await git.getByRole("button", { name: "Copy File Contents" }).click();
+  await expect.poll(() => editor.evaluate(() => (window as any).__gitClipboard)).toBe("new on disk\n");
   await git.getByRole("button", { name: "History", exact: true }).click();
   await expect(git.getByRole("checkbox", { name: /File history/ })).toBeChecked();
-  await git.getByRole("button", { name: /Commit in to/ }).click();
-  await expect(git.getByRole("region", { name: "Commit Details" })).toBeVisible();
+  const details = git.getByRole("region", { name: "Commit Details" });
+  await expect(details.getByRole("heading")).toHaveText(/^Commit in to/);
   await expect(patch).toContainText("+to commit");
+  await expect(git.getByRole("group", { name: "Commit Files" })).toBeHidden();
+  await details.getByRole("button", { name: "Copy Commit ID" }).click();
+  await expect.poll(() => editor.evaluate(() => (window as any).__gitClipboard)).toBe(before);
+  const branch = git.getByRole("combobox", { name: "Git Branch" });
+  await branch.selectOption("topic");
+  await expect(branch).toHaveValue("topic");
+  await git.getByRole("button", { name: "Next Page" }).click();
+  await expect(details.getByRole("heading")).toHaveText("Older history page");
+  await git.getByRole("button", { name: "Refresh Git" }).click();
+  await expect(details.getByRole("heading")).toHaveText(/^Commit in to/);
+  await expect(branch).toHaveValue("topic");
+  await expect(git.getByRole("button", { name: "Previous Page" })).toBeDisabled();
+  await git.getByRole("navigation", { name: "Git Views" }).getByRole("button", { name: "Changes", exact: true }).click();
+  await expect(filter).toHaveValue("UNTRACKED");
+  await expect(git.getByRole("region", { name: "Untracked File Contents" })).toBeVisible();
   await git.getByRole("button", { name: "Close Git Review" }).click();
   await expect(editor.locator(".cm-content:visible")).toContainText("int unsaved;");
   expect(await editor.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
@@ -10020,6 +10057,15 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
     await editor.setViewportSize({ width, height: 800 });
     await git.getByRole("button", { name: "History", exact: true }).click();
     await git.getByRole("button", { name: /^Commit in to/ }).click();
+    if (width <= 700) {
+      await expect(git.getByRole("complementary", { name: "Commits" })).toBeHidden();
+      await git.getByRole("button", { name: "Back to Commits", exact: true }).click();
+      const selected = git.getByRole("button", { name: /^Commit in to/ });
+      await expect(selected).toBeFocused();
+      await selected.click();
+    }
+    const picker = details.locator("summary");
+    await picker.click();
     const files = git.getByRole("group", { name: "Commit Files" });
     const file = files.getByRole("button", { name: /oldoldold/ });
     await file.click();
@@ -10035,16 +10081,26 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
       });
       const allRowsFit = (selector: string) => rows(selector).every(({ box, text }, index, values) =>
         text.every(rect => inside(box, rect)) && (index === 0 || values[index - 1].box.bottom <= box.top));
-      const header = panel.querySelector(".git-review-heading")!.getBoundingClientRect();
+      const heading = panel.querySelector(".git-review-heading")!;
+      const header = heading.getBoundingClientRect();
+      const diffHeader = panel.querySelector(".git-review-view:not([hidden]) .git-review-diff > header")!;
+      const detailViewport = diffHeader.closest(".git-review-detail")!;
       return {
         historyFits: allRowsFit(".git-review-history-row"),
         pathsFit: allRowsFit(".git-review-commit-files .git-review-row"),
-        actionsFit: allRowsFit(".git-review-heading .git-review-button"),
+        actionsFit: [...heading.querySelectorAll("button")].every(button => inside(header, button.getBoundingClientRect())),
+        diffActionsFit: [...diffHeader.querySelectorAll("button")].every(button => {
+          const box = button.getBoundingClientRect(), bounds = diffHeader.getBoundingClientRect();
+          return inside(bounds, box) && box.right <= detailViewport.getBoundingClientRect().right;
+        }),
+        detailFits: detailViewport.scrollWidth <= detailViewport.clientWidth + 1,
         headerOnTop: panel.contains(document.elementFromPoint(header.left + 5, header.top + 5)),
         noHorizontalOverflow: viewport.scrollWidth <= viewport.clientWidth + 1,
       };
     });
-    expect(geometry).toEqual({ historyFits: true, pathsFit: true, actionsFit: true, headerOnTop: true, noHorizontalOverflow: true });
+    expect(geometry).toEqual({ historyFits: true, pathsFit: true, actionsFit: true, diffActionsFit: true,
+      detailFits: true, headerOnTop: true, noHorizontalOverflow: true });
+    await picker.click();
     await editor.screenshot({ path: testInfo.outputPath(`git-review-${palette}.png`) });
     await editor.keyboard.press("Escape");
     await expect(git).toHaveCount(0);

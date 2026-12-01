@@ -1,11 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { TextDiffView } from "../../components/TextDiffView";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
+import { CopyGitText, GitPatch } from "./GitPatch";
 import { gitBranch, worktreeNode, type GitChange, type GitCommit, type GitDiffKind, type GitHistory, type GitLocation, type GitRepository, type GitReviewPort, type GitReviewView } from "./model";
 import { useGitQuery } from "./useGitQuery";
 import "./git-review.css";
 
 type DiffSelection = { mode: GitDiffKind; change: GitChange; oid?: string };
+type ReviewLocation = {
+  port: GitReviewPort; location: GitLocation; repository: GitRepository; revision: number;
+  openFile: (location: GitLocation) => Promise<void>;
+  wrap: boolean; toggleWrap: () => void;
+};
 const groups = [
   { label: "Conflicts", mode: "working", includes: (change: GitChange) => change.conflict },
   { label: "Staged", mode: "staged", includes: (change: GitChange) => !change.conflict && change.index !== "." },
@@ -13,220 +18,329 @@ const groups = [
   { label: "Untracked", mode: "untracked", includes: (change: GitChange) => change.working === "?" },
 ] as const;
 const labels: Record<GitDiffKind, string> = { staged: "HEAD ↔ Index", working: "Index ↔ Working tree", untracked: "Untracked file", commit: "Parent ↔ This commit" };
+const fileStatuses: Record<string, string> = { A: "Added", D: "Deleted", M: "Modified", R: "Renamed", C: "Copied", T: "Type changed", U: "Unmerged", "?": "Untracked", "!": "Conflict" };
 const FILE_PAGE_SIZE = 120;
+const HISTORY_PAGE_SIZE = 40;
 
 function changedName(change: GitChange) {
   return change.oldPath ? `${change.oldPath} → ${change.path}` : change.path;
 }
 
-function QueryFeedback({ result, label }: { result: { error?: string } | undefined; label: string }) {
-  if (!result) return <p role="status">Loading {label}…</p>;
-  return result.error ? <p role="alert">{result.error}</p> : null;
+function QueryFeedback({ result, label }: { result?: { error?: string; refreshing?: boolean }; label: string }) {
+  if (!result) return <p className="git-review-message" role="status">Loading {label}…</p>;
+  if (result.refreshing) return <p className="git-review-message" role="status">Refreshing {label}…</p>;
+  return result.error ? <p className="git-review-message" role="alert">{result.error}</p> : null;
 }
 
-function GitDiffView({ port, location, repository, selection, revision, openFile }: {
-  port: GitReviewPort; location: GitLocation; repository: GitRepository; selection: DiffSelection; revision: number;
-  openFile: (location: GitLocation) => Promise<void>;
+function ReviewSplit({ sidebar, details, detailKey, showDetails, back, listLabel }: {
+  sidebar: ReactNode; details: ReactNode; detailKey?: string; showDetails: boolean; back: () => void; listLabel: string;
+}) {
+  const list = useRef<HTMLElement>(null);
+  const detail = useRef<HTMLDivElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(() => { if (detail.current) detail.current.scrollTop = 0; }, [detailKey]);
+  useEffect(() => {
+    if (showDetails) backButton.current?.focus({ preventScroll: true });
+  }, [showDetails]);
+
+  return <div className="git-review-columns" data-detail={showDetails || undefined}>
+    <aside ref={list} className="git-review-sidebar" aria-label={listLabel} tabIndex={-1}>{sidebar}</aside>
+    <div ref={detail} className="git-review-detail">
+      <button ref={backButton} type="button" className="git-review-button git-review-back" aria-label={`Back to ${listLabel}`} onClick={() => {
+        back();
+        requestAnimationFrame(() => {
+          const target = list.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]') ?? list.current;
+          target?.focus({ preventScroll: true });
+        });
+      }}><ToolbarIcon name="arrowLeft" />{listLabel}</button>
+      <div className="git-review-detail-content">{details}</div>
+    </div>
+  </div>;
+}
+
+function FileRow({ change, marker, selected, select }: {
+  change: GitChange; marker: string; selected: boolean; select: () => void;
+}) {
+  const separator = change.path.lastIndexOf("/");
+  const description = fileStatuses[marker] ?? marker;
+  return <button type="button" className="git-review-row" disabled={!change.addressable} aria-pressed={selected}
+    aria-label={`${description}: ${changedName(change)}`} title={changedName(change)} onClick={select}>
+    <span className="git-review-code" data-status={marker} aria-hidden="true">{marker}</span>
+    <span className="git-review-file-label">
+      <span>{change.path.slice(separator + 1)}</span>
+      {change.oldPath ? <small>From {change.oldPath}{separator >= 0 && ` · To ${change.path.slice(0, separator + 1)}`}</small>
+        : separator >= 0 && <small>{change.path.slice(0, separator + 1)}</small>}
+    </span>
+  </button>;
+}
+
+function GitDiffView({ port, location, repository, selection, revision, openFile, wrap, toggleWrap }: Omit<ReviewLocation, "revision"> & {
+  revision: number | string; selection: DiffSelection;
 }) {
   const { mode, change, oid } = selection;
   const load = useCallback(() => port.diff(location, repository, mode, change, oid), [port, location, repository, mode, change, oid]);
-  const result = useGitQuery(load);
+  const result = useGitQuery(load, revision, true);
   const [error, setError] = useState("");
   const patch = result?.value?.patch;
   const text = result?.value?.text;
-  const patchLines = patch?.split(/(?<=\n)/);
+  const displayText = typeof text === "string" ? text : patch;
   const workingFileExists = change.working !== "D" && (change.index !== "D" || change.working !== ".");
-  return <section className="git-review-diff" aria-label="Git Diff" data-revision={revision}>
+  const name = change.path.slice(change.path.lastIndexOf("/") + 1);
+  const path = changedName(change);
+  return <section className="git-review-diff" aria-label="Git Diff">
     <header>
-      <strong>{changedName(change)}</strong>
-      <span>{change.conflict ? "Conflict diff" : labels[mode]}</span>
-      {change.addressable && (mode === "commit" || workingFileExists) && <button type="button" className="git-review-button" onClick={() => {
-        setError("");
-        void openFile({ rootId: location.rootId, node: worktreeNode(repository, change.path) }).catch(cause => setError(String(cause)));
-      }}>Open Working Copy</button>}
+      <div className="git-review-diff-title">
+        <strong>{name}</strong>
+        {name !== path && <small title={path}>{path}</small>}
+        <small>{change.conflict ? "Conflict diff" : labels[mode]}</small>
+      </div>
+      <div className="git-review-actions">
+        {displayText !== undefined && <button type="button" className="btn-icon" aria-label="Wrap Lines" title="Wrap Lines"
+          aria-pressed={wrap} onClick={toggleWrap}><ToolbarIcon name="wrap" /></button>}
+        {!!displayText && !result?.refreshing && <CopyGitText text={displayText} label={patch ? "Copy Patch" : "Copy File Contents"} />}
+        {change.addressable && (mode === "commit" || workingFileExists) && <button type="button" className="btn-icon"
+          aria-label="Open Working Copy" title="Open Working Copy" onClick={() => {
+            setError("");
+            void openFile({ rootId: location.rootId, node: worktreeNode(repository, change.path) }).catch(cause => setError(String(cause)));
+          }}><ToolbarIcon name="document" /></button>}
+      </div>
     </header>
-    {error && <p role="alert">{error}</p>}
+    {error && <p className="git-review-message" role="alert">{error}</p>}
     <QueryFeedback result={result} label="diff" />
-    {mode === "untracked" && typeof text === "string" && (text.split("\n", 4001).length > 4000
-      ? <pre className="git-review-patch" tabIndex={0} aria-label="Untracked File Contents">{text}</pre>
-      : <TextDiffView language="en" left="" right={text} leftLabel="Empty" rightLabel="Working Tree" />)}
-    {mode === "untracked" && text === null && <p>This untracked file cannot be displayed as UTF-8 text.</p>}
-    {mode !== "untracked" && patch === "" && <p>There is no Git diff to display.</p>}
-    {patch && <pre className="git-review-patch" tabIndex={0} aria-label="Git Patch">{patchLines && patchLines.length <= 4000 ? patchLines.map((line, index) =>
-      <span key={index} data-patch-kind={line.startsWith("@@") ? "range" : line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : undefined}>{line}</span>,
-    ) : patch}</pre>}
+    {mode === "untracked" && text === null && !patch && <p className="git-review-message">This untracked file cannot be displayed as UTF-8 text.</p>}
+    {mode !== "untracked" && patch === "" && <p className="git-review-message">There is no Git diff to display.</p>}
+    {mode === "untracked" && text === "" && <p className="git-review-message">This file is empty.</p>}
+    {(patch || text) && <GitPatch key={`${mode}:${change.path}`} patch={patch || undefined} text={text ?? undefined} wrap={wrap} />}
   </section>;
 }
 
-function GitChanges({ port, location, repository, revision, focusDiff, openFile }: {
-  port: GitReviewPort; location: GitLocation; repository: GitRepository; revision: number; focusDiff: boolean;
-  openFile: (location: GitLocation) => Promise<void>;
-}) {
-  const load = useCallback(() => port.status(location, repository, true, revision > 0), [port, location, repository, revision]);
-  const result = useGitQuery(load, revision);
+function GitChanges({ focusDiff, ...view }: ReviewLocation & { focusDiff: boolean }) {
+  const { port, location, repository, revision } = view;
+  const load = useCallback(() => port.status(location, repository, true, true), [port, location, repository]);
+  const result = useGitQuery(load, revision, true);
   const [scoped, setScoped] = useState(Boolean(repository.scopePath));
   const [selected, setSelected] = useState<DiffSelection>();
   const [limits, setLimits] = useState<Partial<Record<string, number>>>({});
+  const [filter, setFilter] = useState("");
+  const [showDetails, setShowDetails] = useState(focusDiff && !repository.directory);
   const changes = result?.value?.changes;
-  const visible = changes?.filter(change => !scoped || !repository.scopePath ||
+  const inScope = changes?.filter(change => !scoped || !repository.scopePath ||
     [change.path, change.oldPath].some(path => path === repository.scopePath || path?.startsWith(`${repository.scopePath}/`)));
-  const focused = focusDiff && !repository.directory ? changes?.find(change => change.path === repository.scopePath || change.oldPath === repository.scopePath) : undefined;
-  const preferred = focused && groups.find(group => group.includes(focused) && group.mode !== "staged")
-    || (focused && groups.find(group => group.includes(focused)));
+  const needle = filter.trim().toLowerCase();
+  const visible = inScope?.filter(change => !needle || [change.path, change.oldPath].some(path => path?.toLowerCase().includes(needle)));
+  const focused = focusDiff && !repository.directory && visible?.find(change => change.addressable &&
+    (change.path === repository.scopePath || change.oldPath === repository.scopePath));
+  const preferred = focused && (groups.find(group => group.mode !== "staged" && group.includes(focused))
+    ?? groups.find(group => group.includes(focused)));
   const matching = selected && visible?.find(change => change.path === selected.change.path && change.oldPath === selected.change.oldPath
     && groups.some(group => group.mode === selected.mode && group.includes(change)));
+  const entries = groups.map(group => ({ group, items: visible?.filter(group.includes) ?? [] }));
+  const firstGroup = entries.find(({ items }) => items.some(change => change.addressable));
+  const firstFile = firstGroup?.items.find(change => change.addressable);
   const selection = matching && selected ? { ...selected, change: matching }
-    : focused && preferred && focused.addressable ? { change: focused, mode: preferred.mode } : undefined;
-  return <>
-    <div className="git-review-reviewbar">
-      {repository.scopePath && <label><input type="checkbox" checked={scoped} onChange={event => { setSelected(undefined); setScoped(event.target.checked); }} /><span>Only this path · {repository.scopePath}</span></label>}
-      {result?.value && <span>{gitBranch(result.value)}{result.value.upstream && ` · ${result.value.upstream} ↑${result.value.ahead} ↓${result.value.behind}`}</span>}
-    </div>
-    <QueryFeedback result={result} label="repository changes" />
-    {visible && !visible.length && <p>{scoped ? "There are no changes for this path." : "The working tree is clean."}</p>}
-    {visible && visible.length > 0 && <div className="git-review-columns">
+    : focused && preferred ? { change: focused, mode: preferred.mode }
+    : firstFile && firstGroup ? { change: firstFile, mode: firstGroup.group.mode } : undefined;
+
+  return <ReviewSplit listLabel="Changes" detailKey={selection && `${selection.mode}:${selection.change.path}`} showDetails={showDetails} back={() => setShowDetails(false)}
+    sidebar={<>
+      <div className="git-review-sidebar-tools">
+        {result?.value && <strong className="git-review-branch" title={result.value.upstream ?? undefined}>
+          {gitBranch(result.value)}{result.value.upstream && ` · ↑${result.value.ahead} ↓${result.value.behind}`}
+        </strong>}
+        {repository.scopePath && <label className="git-review-scope" title={repository.scopePath}>
+          <input type="checkbox" checked={scoped} onChange={event => setScoped(event.target.checked)} />Only this path
+        </label>}
+        {(!!inScope?.length || needle) && <input className="git-review-filter" type="search" value={filter}
+          placeholder="Filter files" aria-label="Filter files" onChange={event => setFilter(event.target.value)} />}
+      </div>
       <div className="git-review-list" aria-label="Changed Files">
-        {groups.map(group => {
-          const items = visible.filter(group.includes);
+        <QueryFeedback result={result} label="repository changes" />
+        {visible?.length === 0 && <p className="git-review-message">{needle ? "No files match the filter."
+          : scoped ? "There are no changes for this path." : "The working tree is clean."}</p>}
+        {entries.map(({ group, items }) => {
           const limit = limits[group.label] ?? FILE_PAGE_SIZE;
           return items.length > 0 && <section key={group.label}>
             <h3>{group.label} <span>{items.length}</span></h3>
-            {items.slice(0, limit).map((change, index) => <button key={`${change.path}:${index}`} type="button" className="git-review-button git-review-row" disabled={!change.addressable}
-              aria-pressed={selection?.mode === group.mode && selection.change.path === change.path}
-              onClick={() => setSelected({ change, mode: group.mode })}>
-              <span className="git-review-code">{group.mode === "staged" ? change.index : change.conflict ? "!" : change.working}</span>
-              <span>{changedName(change)}</span>
-            </button>)}
+            {items.slice(0, limit).map((change, index) => <FileRow key={`${change.path}:${index}`} change={change}
+              marker={group.mode === "staged" ? change.index : change.conflict ? "!" : change.working}
+              selected={selection?.mode === group.mode && selection.change.path === change.path} select={() => {
+                setSelected({ change, mode: group.mode });
+                setShowDetails(true);
+              }} />)}
             {limit < items.length && <button type="button" className="git-review-button" onClick={() => setLimits(current => ({
               ...current, [group.label]: limit + FILE_PAGE_SIZE,
             }))}>Show More {group.label} Files</button>}
           </section>;
         })}
       </div>
-      {selection ? <GitDiffView key={`${revision}:${selection.mode}:${selection.change.path}`} {...{ port, location, repository, selection, revision, openFile }} /> : <p className="git-review-placeholder">Select a file to view its diff.</p>}
-    </div>}
-  </>;
+    </>}
+    details={selection ? <GitDiffView key={`${selection.mode}:${selection.change.path}`} {...view} revision={result?.revision ?? revision} selection={selection} />
+      : <p className="git-review-message">{result ? "Select a changed file to view its diff." : "Loading changes…"}</p>}
+  />;
 }
 
-function CommitDetails({ port, location, repository, commit, scope, revision, openFile }: {
-  port: GitReviewPort; location: GitLocation; repository: GitRepository; commit: GitCommit; scope: string | null; revision: number;
-  openFile: (location: GitLocation) => Promise<void>;
-}) {
+function CommitDetails({ commit, scope, ...view }: ReviewLocation & { commit: GitCommit; scope: string | null }) {
+  const { port, location, repository, revision } = view;
   const load = useCallback(() => port.commit(location, repository, commit.oid), [port, location, repository, commit.oid]);
   const result = useGitQuery(load);
   const [picked, setPicked] = useState<GitChange>();
   const [limit, setLimit] = useState(FILE_PAGE_SIZE);
-  const current = picked ?? result?.value?.find(change => change.addressable && (change.path === scope || change.oldPath === scope));
+  const files = result?.value;
+  const current = picked ?? files?.find(change => change.addressable && (change.path === scope || change.oldPath === scope))
+    ?? files?.find(change => change.addressable);
   const selection: DiffSelection | undefined = current && { mode: "commit", change: current, oid: commit.oid };
   return <section className="git-review-commit" aria-label="Commit Details">
-    <h3>{commit.subject || "No commit message"}</h3>
-    <p><code>{commit.oid}</code> · {commit.author}</p>
+    <div className="git-review-commit-heading">
+      <h2>{commit.subject || "No commit message"}</h2>
+      <div className="git-review-commit-meta">
+        <code title={commit.oid}>{commit.short}</code>
+        <CopyGitText text={commit.oid} label="Copy Commit ID" />
+        <span>{commit.author} · {commit.date.slice(0, 10)}</span>
+      </div>
+    </div>
     <QueryFeedback result={result} label="commit files" />
-    {result?.value?.length === 0 && <p>This commit has no file changes.</p>}
-    {result?.value && <div className="git-review-commit-files" role="group" aria-label="Commit Files">{result.value.slice(0, limit).map((change, index) => <button type="button" className="git-review-button git-review-row" key={`${change.path}:${index}`} disabled={!change.addressable} aria-pressed={current?.path === change.path} onClick={() => setPicked(change)}>
-      <span className="git-review-code">{change.index}</span><span>{changedName(change)}</span>
-    </button>)}{limit < result.value.length && <button type="button" className="git-review-button" onClick={() => setLimit(value => value + FILE_PAGE_SIZE)}>Show More Files</button>}</div>}
-    {selection && <GitDiffView key={selection.change.path} {...{ port, location, repository, selection, revision, openFile }} />}
+    {files && files.length === 0 && <p className="git-review-message">This commit has no file changes.</p>}
+    {files && (files.length > 1 || (files.length > 0 && !selection)) && <details className="git-review-commit-file-picker">
+      <summary>Changed Files <span>{files.length}</span></summary>
+      <div className="git-review-commit-files" role="group" aria-label="Commit Files">
+        {files.slice(0, limit).map((change, index) => <FileRow key={`${change.path}:${index}`} change={change} marker={change.index}
+          selected={current?.path === change.path} select={() => setPicked(change)} />)}
+        {limit < files.length && <button type="button" className="git-review-button" onClick={() => setLimit(value => value + FILE_PAGE_SIZE)}>Show More Files</button>}
+      </div>
+    </details>}
+    {selection && <GitDiffView key={selection.change.path} {...view} revision={revision} selection={selection} />}
   </section>;
 }
 
-function GitHistoryView({ port, location, repository, revision, openFile }: {
-  port: GitReviewPort; location: GitLocation; repository: GitRepository; revision: number;
-  openFile: (location: GitLocation) => Promise<void>;
-}) {
+function GitHistoryView(view: ReviewLocation) {
+  const { port, location, repository, revision } = view;
   const [fileOnly, setFileOnly] = useState(!repository.directory);
-  const [reference, setReference] = useState<{ name: string; oid: string }>();
-  const [page, setPage] = useState({ offset: 0, anchor: null as string | null });
+  const [reference, setReference] = useState<GitHistory["references"][number]>();
+  const [page, setPage] = useState({ offset: 0, anchor: null as string | null, revision });
   const [picked, setPicked] = useState<string>();
-  const load = useCallback(() => port.history(location, repository, page.anchor ?? reference?.oid ?? null, page.offset, fileOnly),
-    [port, location, repository, page, reference, fileOnly]);
-  const result = useGitQuery(load, revision);
+  const [showDetails, setShowDetails] = useState(false);
   const last = useRef<GitHistory>();
+  const offset = page.revision === revision ? page.offset : 0;
+  const anchor = page.revision === revision ? page.anchor : null;
+  const load = useCallback(async () => {
+    const ref = reference && (last.current?.references.find(item => item.name === reference.name) ?? reference);
+    const history = await port.history(location, repository, anchor ?? ref?.oid ?? null, offset, fileOnly);
+    if (!anchor && ref) {
+      const tip = history.references.find(item => item.name === ref.name);
+      if (tip && tip.oid !== ref.oid) return port.history(location, repository, tip.oid, offset, fileOnly);
+    }
+    return history;
+  }, [port, location, repository, anchor, reference, offset, fileOnly]);
+  const result = useGitQuery(load, revision, true);
   useEffect(() => { if (result?.value) last.current = result.value; }, [result]);
-  const references = result?.value?.references ?? last.current?.references ?? [];
-  const visible = result?.value?.commits;
-  const current = visible?.find(commit => commit.oid === picked);
-  const resetPage = () => { setPage({ anchor: null, offset: 0 }); setPicked(undefined); };
-  return <>
-    <div className="git-review-reviewbar">
-      <label>Branch <select className="settings-input" aria-label="Git Branch" value={reference?.name ?? ""} onChange={event => {
-        resetPage(); setReference(references.find(ref => ref.name === event.target.value));
-      }}>
-        <option value="">Current HEAD</option>
-        {references.map(ref => <option value={ref.name} key={ref.name}>{ref.name}</option>)}
-      </select></label>
-      {!repository.directory && <label><input type="checkbox" checked={fileOnly} onChange={event => { resetPage(); setFileOnly(event.target.checked); }} /><span>File history · {repository.scopePath}</span></label>}
-    </div>
-    <QueryFeedback result={result} label="history" />
-    {visible && !visible.length && <p>There are no commits in this scope.</p>}
-    {visible && visible.length > 0 && <div className="git-review-columns">
-      <div className="git-review-list" aria-label="Commits">
-        {visible.map(commit => <button key={commit.oid} type="button" className="git-review-button git-review-row git-review-history-row" aria-pressed={picked === commit.oid} onClick={() => setPicked(commit.oid)}>
+  const history = result?.value;
+  const references = history?.references ?? last.current?.references ?? [];
+  const current = history?.commits.find(commit => commit.oid === picked) ?? history?.commits[0];
+  const resetPage = () => { setPage({ anchor: null, offset: 0, revision }); setPicked(undefined); setShowDetails(false); };
+  return <ReviewSplit listLabel="Commits" detailKey={current?.oid} showDetails={showDetails} back={() => setShowDetails(false)}
+    sidebar={<>
+      <div className="git-review-sidebar-tools">
+        <label className="git-review-branch-filter">Branch
+          <select aria-label="Git Branch" value={reference?.name ?? ""} onChange={event => {
+            resetPage(); setReference(references.find(ref => ref.name === event.target.value));
+          }}>
+            <option value="">Current HEAD</option>
+            {reference && !references.some(ref => ref.name === reference.name) && <option value={reference.name}>{reference.name} (unavailable)</option>}
+            {references.map((ref, index) => <option value={ref.name} key={`${ref.name}:${index}`}>{ref.name}</option>)}
+          </select>
+        </label>
+        {!repository.directory && <label className="git-review-scope" title={repository.scopePath}>
+          <input type="checkbox" checked={fileOnly} onChange={event => { resetPage(); setFileOnly(event.target.checked); }} />File history
+        </label>}
+      </div>
+      <div className="git-review-list" aria-label="Commit History" key={`${offset}:${reference?.name}:${fileOnly}`}>
+        <QueryFeedback result={result} label="history" />
+        {history?.commits.length === 0 && <p className="git-review-message">There are no commits in this scope.</p>}
+        {history?.commits.map(commit => <button key={commit.oid} type="button" className="git-review-row git-review-history-row"
+          aria-pressed={current?.oid === commit.oid} onClick={() => { setPicked(commit.oid); setShowDetails(true); }}>
           <strong>{commit.subject || "No commit message"}</strong>
           <small>{commit.short} · {commit.author} · {commit.date.slice(0, 10)}</small>
         </button>)}
-        <div className="git-review-history-pages">
-          <button type="button" className="git-review-button" disabled={!page.offset} onClick={() => {
-            setPicked(undefined); setPage({ anchor: result.value!.anchor, offset: Math.max(0, page.offset - 40) });
-          }}>Previous Page</button>
-          <button type="button" className="git-review-button" disabled={result.value!.nextOffset === null} onClick={() => {
-            if (result.value!.nextOffset !== null) { setPicked(undefined); setPage({ anchor: result.value!.anchor, offset: result.value!.nextOffset }); }
-          }}>Next Page</button>
-        </div>
       </div>
-      {current ? <CommitDetails key={current.oid} {...{ port, location, repository, revision, openFile }} commit={current} scope={fileOnly ? repository.scopePath : null} /> : <p className="git-review-placeholder">Select a commit to view its details.</p>}
-    </div>}
-  </>;
+      {history && (offset > 0 || history.nextOffset !== null) && <div className="git-review-history-pages" role="group" aria-label="History Pages">
+        <button type="button" className="btn-icon" aria-label="Previous Page" title="Previous Page" disabled={!offset || result?.refreshing} onClick={() => {
+          setPicked(undefined); setPage({ anchor: history.anchor, offset: Math.max(0, offset - HISTORY_PAGE_SIZE), revision });
+        }}><ToolbarIcon name="chevronLeft" /></button>
+        <span>Page {Math.floor(offset / HISTORY_PAGE_SIZE) + 1}</span>
+        <button type="button" className="btn-icon" aria-label="Next Page" title="Next Page" disabled={history.nextOffset === null || result?.refreshing} onClick={() => {
+          if (history.nextOffset !== null) {
+            setPicked(undefined); setPage({ anchor: history.anchor, offset: history.nextOffset, revision });
+          }
+        }}><ToolbarIcon name="chevronRight" /></button>
+      </div>}
+    </>}
+    details={current ? <CommitDetails key={current.oid} {...view} commit={current} scope={fileOnly ? repository.scopePath : null} />
+      : <p className="git-review-message">{result ? "Select a commit to view its details." : "Loading history…"}</p>}
+  />;
 }
 
 export function GitReviewPanel({ port, location, initialView, hasUnsavedFile, openFile, returnToBrowser, onClose }: {
   port: GitReviewPort; location: GitLocation; initialView: GitReviewView; hasUnsavedFile: boolean;
   openFile: (location: GitLocation) => Promise<void>; returnToBrowser: () => Promise<void>; onClose: () => void;
 }) {
-  const [tab, setTab] = useState(initialView === "history" ? "history" : "changes");
-  const [revision, refresh] = useState(0);
+  const [active, setActive] = useState<"changes" | "history">(initialView === "history" ? "history" : "changes");
+  const [visited, setVisited] = useState({ changes: active === "changes", history: active === "history" });
+  const [revision, setRevision] = useState({ changes: 0, history: 0 });
   const [identityRevision, rediscover] = useState(0);
   const [navigationError, setNavigationError] = useState("");
+  const [wrap, setWrap] = useState(false);
+  const toggleWrap = () => setWrap(value => !value);
   const panel = useRef<HTMLElement>(null);
   const load = useCallback(() => port.repository(location), [port, location]);
   const result = useGitQuery(load, identityRevision);
   const repository = result?.value;
+  const refresh = useCallback((view: "changes" | "history") => setRevision(current => ({ ...current, [view]: current[view] + 1 })), []);
+  useEffect(() => { panel.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
-    panel.current?.focus({ preventScroll: true });
-  }, []);
-  useEffect(() => {
-    const onFocus = () => { if (tab === "changes") refresh(value => value + 1); };
+    const onFocus = () => { if (active === "changes") refresh("changes"); };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [tab]);
+  }, [active, refresh]);
+  const selectView = (view: "changes" | "history") => {
+    setActive(view);
+    setVisited(current => current[view] ? current : { ...current, [view]: true });
+  };
   return <section ref={panel} tabIndex={-1} className="git-review" aria-label="Git Review" onKeyDown={event => {
     if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); onClose(); }
   }}>
     <header className="git-review-heading">
-      <strong>Git Review</strong>
-      {repository && <span className="git-review-worktree" title={repository.key}>{repository.name}</span>}
-      <button type="button" className="btn-icon" title="Refresh Git" onClick={() => {
-        if (!repository) rediscover(value => value + 1);
-        refresh(value => value + 1);
-      }} aria-label="Refresh Git"><ToolbarIcon name="refresh" /></button>
-      <button type="button" className="git-review-button" onClick={() => {
-        setNavigationError("");
-        void returnToBrowser().catch(cause => setNavigationError(String(cause)));
-      }}>Return to File Browser</button>
-      <button type="button" className="btn-icon" title="Close Git Review" aria-label="Close Git Review" onClick={onClose}><ToolbarIcon name="close" /></button>
+      <div className="git-review-identity">
+        <strong>Git Review</strong>
+        {repository && <span className="git-review-worktree" title={repository.key}>{repository.name}</span>}
+      </div>
+      {repository && <nav className="git-review-nav" aria-label="Git Views">
+        <button type="button" className="git-review-button" aria-pressed={active === "changes"} onClick={() => selectView("changes")}>Changes</button>
+        <button type="button" className="git-review-button" aria-pressed={active === "history"} onClick={() => selectView("history")}>History</button>
+      </nav>}
+      <div className="git-review-actions">
+        <button type="button" className="btn-icon" title="Refresh Git" aria-label="Refresh Git" onClick={() => {
+          if (repository) refresh(active);
+          else rediscover(value => value + 1);
+        }}><ToolbarIcon name="refresh" /></button>
+        <button type="button" className="btn-icon" aria-label="Return to File Browser" title="Return to File Browser" onClick={() => {
+          setNavigationError("");
+          void returnToBrowser().catch(cause => setNavigationError(String(cause)));
+        }}><ToolbarIcon name="folder" /></button>
+        <button type="button" className="btn-icon" title="Close Git Review" aria-label="Close Git Review" onClick={onClose}><ToolbarIcon name="close" /></button>
+      </div>
     </header>
-    {navigationError && <p role="alert">{navigationError}</p>}
+    {navigationError && <p className="git-review-message" role="alert">{navigationError}</p>}
     {hasUnsavedFile && <p className="git-review-buffer-note">The editor has unsaved changes. Git diffs use the working tree and index.</p>}
     <QueryFeedback result={result} label="working tree" />
-    {repository === null && <p>There is no authorized Git working tree for this path.</p>}
+    {repository === null && <p className="git-review-message">There is no authorized Git working tree for this path.</p>}
     {repository && <>
-      <nav className="git-review-nav" aria-label="Git Views">
-        <button type="button" className="git-review-button" aria-pressed={tab === "changes"} onClick={() => setTab("changes")}>Changes</button>
-        <button type="button" className="git-review-button" aria-pressed={tab === "history"} onClick={() => setTab("history")}>History</button>
-      </nav>
-      {tab === "changes"
-        ? <GitChanges {...{ port, location, repository, revision, openFile }} focusDiff={initialView === "diff"} />
-        : <GitHistoryView {...{ port, location, repository, revision, openFile }} />}
+      {visited.changes && <div className="git-review-view" hidden={active !== "changes"}>
+        <GitChanges {...{ port, location, repository, openFile, wrap, toggleWrap }} revision={revision.changes} focusDiff={initialView === "diff"} />
+      </div>}
+      {visited.history && <div className="git-review-view" hidden={active !== "history"}>
+        <GitHistoryView {...{ port, location, repository, openFile, wrap, toggleWrap }} revision={revision.history} />
+      </div>}
     </>}
   </section>;
 }

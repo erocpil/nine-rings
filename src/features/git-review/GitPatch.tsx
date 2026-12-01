@@ -1,0 +1,53 @@
+import { useMemo, useState } from "react";
+import { ToolbarIcon } from "../../components/ToolbarIcon";
+import { copyToClipboard } from "../../lib/clipboard";
+
+export function CopyGitText({ text, label }: { text: string; label: string }) {
+  const [feedback, setFeedback] = useState("");
+  return <>
+    <button type="button" className="btn-icon" aria-label={label} title={label} onBlur={() => setFeedback("")} onClick={() => {
+      void copyToClipboard(text, { reportFailure: true }).then(() => setFeedback("Copied"), () => setFeedback("Copy failed"));
+    }}><ToolbarIcon name="copy" /></button>
+    {feedback && <span className="git-review-copy-feedback" role="status">{feedback}</span>}
+  </>;
+}
+
+function patchRows(patch: string) {
+  const lines = patch.split("\n", 4002);
+  if (lines.length > 4001) return null;
+  if (lines[lines.length - 1] === "") lines.pop();
+  if (lines.length > 4000) return null;
+  let oldLine = 0, newLine = 0;
+  let oldRemaining = 0, newRemaining = 0;
+  return lines.map(text => {
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(text);
+    if (hunk) {
+      oldLine = Number(hunk[1]);
+      newLine = Number(hunk[3]);
+      oldRemaining = Number(hunk[2] ?? 1);
+      newRemaining = Number(hunk[4] ?? 1);
+      return { text, kind: "range" };
+    }
+    const removed = oldRemaining > 0 && text.startsWith("-");
+    const added = newRemaining > 0 && text.startsWith("+");
+    const context = oldRemaining > 0 && newRemaining > 0 && text.startsWith(" ");
+    if (removed || context) oldRemaining--;
+    if (added || context) newRemaining--;
+    return { text, kind: added ? "added" : removed ? "removed" : context ? "context" : "metadata",
+      before: removed || context ? oldLine++ : undefined,
+      after: added || context ? newLine++ : undefined };
+  });
+}
+
+export function GitPatch({ patch, text, wrap }: { patch?: string; text?: string; wrap: boolean }) {
+  const rows = useMemo(() => patch ? patchRows(patch) : null, [patch]);
+  return <div className="git-review-patch" data-wrap={wrap || undefined} tabIndex={0}
+    role="region" aria-label={patch ? "Git Patch" : "Untracked File Contents"}>
+    {rows ? <div className="git-review-patch-lines">{rows.map(({ text, kind, before, after }, index) =>
+      <div className="git-review-patch-line" key={index} data-patch-kind={kind}>
+        <span className="git-review-line-number" aria-hidden="true">{before}</span>
+        <span className="git-review-line-number" aria-hidden="true">{after}</span>
+        <code>{text || "\u00a0"}</code>
+      </div>)}</div> : <pre>{patch ?? text}</pre>}
+  </div>;
+}
