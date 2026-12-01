@@ -5846,7 +5846,10 @@ test("独立编辑器轮询发现渲染正文冲突，保留编辑和磁盘副�
   for (const palette of ["light", "dark", "calm", "mono-aware"]) {
     await displayWorkbenchPalette(page, palette);
     const box = (await prompt.boundingBox())!;
-    expect(Math.abs(box.y + box.height / 2 - page.viewportSize()!.height / 2)).toBeLessThan(2);
+    const viewportHeight = page.viewportSize()!.height;
+    expect(box.y).toBeGreaterThan(0);
+    expect(box.y + box.height / 2).toBeLessThan(viewportHeight / 2 - 8);
+    expect(box.y + box.height).toBeLessThan(viewportHeight);
     await prompt.screenshot({ path: testInfo.outputPath(`disk-change-${palette}.png`) });
   }
   await page.mouse.click(3, page.viewportSize()!.height / 2);

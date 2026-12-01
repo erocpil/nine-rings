@@ -426,8 +426,13 @@
      只固定这一种长表单；确认框等短对话框仍沿用移动端底部布局。 */
   .doc-create-overlay {
     align-items: flex-start;
+    flex-direction: row;
+    justify-content: center;
     padding-top: max(8px, var(--safe-top, 0px));
   }
+
+  .doc-create-overlay::before,
+  .doc-create-overlay::after { content: none; }
 
   .doc-create-dialog {
     max-height: calc(100dvh - max(8px, var(--safe-top, 0px)) - 8px);
@@ -623,6 +628,13 @@
   align-items: flex-start;
   padding: max(8px, var(--safe-top)) max(8px, var(--safe-right)) max(8px, var(--safe-bottom)) max(8px, var(--safe-left));
 }
+
+.web-keyboard-open :is(.doc-create-overlay, .move-to-overlay) {
+  flex-direction: row;
+  justify-content: center;
+}
+.web-keyboard-open :is(.doc-create-overlay, .move-to-overlay)::before,
+.web-keyboard-open :is(.doc-create-overlay, .move-to-overlay)::after { content: none; }
 
 .web-keyboard-open :is(.ui-form-dialog, .quick-switcher) {
   max-width: 100%;
