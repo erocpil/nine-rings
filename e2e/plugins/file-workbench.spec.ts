@@ -1,12 +1,12 @@
 import { expectOfflineEpubResources } from "../helpers/epub-resources";
-import { captureBlockClipboard, expectBlockMenuCopy, expectCompactTable, expectCopiedStructure, expectListBlockCopy, expectNoStandaloneCopyButtons, structuredCopyMarkdown } from "../helpers/structured-block-copy";
+import { captureBlockClipboard, expectBlockMenuCopy, expectCompactTable, expectCopiedStructure, expectListBlockCopy, expectNoStandaloneCopyButtons, expectStripedTable, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 import { expectHeadingOutlineContrast, headingOutlineMarkdown } from "../helpers/outline-colors";
 import { clickOutlineRowWithoutCentering, dragDockPanel, dragDockPanelToSide, expectNarrowDocumentDock } from "../helpers/document-dock";
 import { documentRailScrollbar, expectCodeCopyBeforeLineNumbers, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
 import { readFileRecoveryDrafts } from "../helpers/local-files";
 import { expectFoldContextSubmenu } from "../helpers/context-submenu";
 import { settingsBackdropFilter } from "../helpers/settings";
-import { replaceSource, sourceInfo, selectDocumentLanguage, selectSource } from "../helpers/source-editor";
+import { clickSourceLineNumber, replaceSource, sourceInfo, selectDocumentLanguage, selectSource } from "../helpers/source-editor";
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { mkdtemp, mkdir, open, writeFile, readFile, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9933,6 +9933,8 @@ test("Workbench Editor 块结构复制在只读与渲染编辑中保留 Markdown
   await setupIndependentEditor(page, { "blocks.md": markdown }, "blocks.md");
   const workspace = page.getByRole("region", { name: "文件源码工作区", exact: true });
   await captureBlockClipboard(page);
+  await displayWorkbenchPalette(page, "dark");
+  await expectStripedTable(workspace.getByRole("table"));
   await expectListBlockCopy(page, workspace, "有序一", /^3\. 有序一[^\n]*\n4\. 有序二/);
   await expectCopiedStructure(page, workspace, "引用块", /> \*\*引用内容\*\*[\s\S]*> 引用第二段/);
   await expectNoStandaloneCopyButtons(workspace);
@@ -9940,6 +9942,7 @@ test("Workbench Editor 块结构复制在只读与渲染编辑中保留 Markdown
   await displayWorkbenchPalette(page, "calm");
   await page.setViewportSize({ width: 820, height: 800 });
   await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expectStripedTable(workspace.getByRole("table"));
   await expectListBlockCopy(page, workspace, "有序一", /^3\. 有序一[^\n]*\n4\. 有序二/);
   await expectListBlockCopy(page, workspace, "已完成任务", /\[x\] 已完成任务\n[-*] \[ \] 待办任务/);
   await expectNoStandaloneCopyButtons(workspace);
@@ -9950,6 +9953,7 @@ test("Workbench Editor 块结构复制在只读与渲染编辑中保留 Markdown
   await expect.poll(async () => (await sourceInfo(workspace.locator(".cm-content:visible"))).value).toBe(markdown);
   await workspace.getByRole("button", { name: "并排预览", exact: true }).click();
   const preview = workspace.locator(".markdown-preview-scroll");
+  await expectStripedTable(preview.getByRole("table"));
   await expectListBlockCopy(page, preview, "有序一", /^3\. 有序一[^\n]*\n4\. 有序二/, "keyboard");
   await expectNoStandaloneCopyButtons(preview);
   await expectBlockMenuCopy(page, preview, await expectCompactTable(preview), /第一格/, { label: "表格块菜单", input: "pointer" });
@@ -9960,9 +9964,32 @@ test("Workbench 快速预览表格通过块菜单复制且不增加顶部留白"
   await page.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /^blocks\.md/ }).click();
   await page.getByRole("button", { name: "快速预览", exact: true }).click();
   const preview = page.getByRole("region", { name: "快速预览", exact: true });
+  await expectStripedTable(preview.getByRole("table"));
   await captureBlockClipboard(page);
   await expectBlockMenuCopy(page, preview, await expectCompactTable(preview), /第一格/, { label: "表格块菜单", input: "keyboard" });
   await expectNoStandaloneCopyButtons(preview);
+});
+
+test("Workbench Markdown 源码可 Shift 点击行号选择整行范围", async ({ page }) => {
+  const markdown = "# Heading\n\nfirst\n**second**\nthird";
+  await setupIndependentEditor(page, { "range.md": markdown }, "range.md");
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  const source = page.locator(".cm-content:visible");
+  await expect.poll(() => sourceInfo(source)).toMatchObject({ value: markdown, readonly: true });
+  await selectSource(source, markdown.indexOf("first") + 1);
+  await clickSourceLineNumber(source, 5, true);
+  await expect.poll(() => sourceInfo(source)).toMatchObject({
+    value: markdown, selectionStart: markdown.indexOf("first"), selectionEnd: markdown.length,
+  });
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await clickSourceLineNumber(source, 4);
+  const menu = page.getByRole("menu", { name: "源码行菜单", exact: true });
+  await expect(menu).toContainText("第 4 行");
+  await clickSourceLineNumber(source, 3, true);
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => sourceInfo(source)).toMatchObject({
+    value: markdown, selectionStart: markdown.indexOf("first"), selectionEnd: markdown.indexOf("\nthird"),
+  });
 });
 
 test("Workbench Editor 可直接输入待办标记并保存为 Markdown", async ({ page }) => {

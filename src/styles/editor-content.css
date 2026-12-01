@@ -445,6 +445,7 @@
 
 .editor-content .tableWrapper table {
   table-layout: fixed;
+  font-variant-numeric: tabular-nums;
 }
 
 .editor-content th,
@@ -462,6 +463,10 @@
 .editor-content th {
   background: var(--surface);
   font-weight: 600;
+}
+
+.editor-content .tableWrapper tr:nth-child(even) > td {
+  background-color: color-mix(in srgb, var(--code-bg) 35%, var(--bg));
 }
 
 .editor-content th > p,

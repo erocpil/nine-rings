@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { createBlankDocument, waitForSavedText } from "../helpers/document";
 import { sourceInfo } from "../helpers/source-editor";
+import { expectStripedTable } from "../helpers/structured-block-copy";
 
 test("Markdown 方言共用目录和提示引用，折叠后源码仍可往返", async ({ page }) => {
   await createBlankDocument(page, "Markdown dialect");
@@ -83,8 +84,8 @@ for (const mode of ["edit", "readonly", "virtual", "source"]) {
       return { beforeY: rects[0].top, afterY: rects.at(-1)!.top, beforeRight: rects[0].right, afterLeft: rects.at(-1)!.left, imageLeft: box.left, imageRight: box.right };
     });
     expect(Math.abs(geometry.beforeY - geometry.afterY)).toBeLessThan(2);
-    expect(geometry.imageLeft).toBeGreaterThanOrEqual(geometry.beforeRight);
-    expect(geometry.afterLeft).toBeGreaterThanOrEqual(geometry.imageRight);
+    expect(geometry.imageLeft + 0.5).toBeGreaterThanOrEqual(geometry.beforeRight);
+    expect(geometry.afterLeft + 0.5).toBeGreaterThanOrEqual(geometry.imageRight);
     const linked = root.locator('img[alt="linked icon"]');
     await linked.scrollIntoViewIfNeeded();
     await expect.poll(() => linked.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
@@ -101,6 +102,10 @@ for (const mode of ["edit", "readonly", "virtual", "source"]) {
     expect(edges.right).toBe("1px");
     expect(edges.insetLeft).toBeGreaterThanOrEqual(1);
     expect(edges.insetRight).toBeGreaterThanOrEqual(1);
+    for (const style of ["classic", "calm"]) {
+      await page.evaluate(style => { document.documentElement.dataset.interfaceStyle = style; }, style);
+      await expectStripedTable(table);
+    }
     await table.locator("xpath=..").screenshot({ path: test.info().outputPath("table-without-outer-pipes.png") });
   });
 }

@@ -73,6 +73,23 @@ export async function sourceInfo(area: Locator) {
     }
   }
 }
+export async function clickSourceLineNumber(area: Locator, line: number, extend = false) {
+  await prepare(area);
+  const point = await area.evaluate((element, number) => {
+    const { EditorView } = (
+      window as unknown as { sourceCM: typeof import("@codemirror/view") }
+    ).sourceCM;
+    const view = EditorView.findFromDOM(element)!;
+    const rect = view.coordsAtPos(view.state.doc.line(number).from)!;
+    const gutter = view.dom.querySelector(".cm-lineNumbers")!.getBoundingClientRect();
+    return { x: gutter.left + gutter.width / 2, y: (rect.top + rect.bottom) / 2 };
+  }, line);
+  const page = area.page();
+  if (extend) await page.keyboard.down("Shift");
+  try { await page.mouse.click(point.x, point.y); }
+  finally { if (extend) await page.keyboard.up("Shift"); }
+}
+
 export async function selectSource(area: Locator, from: number, to = from) {
   await prepare(area);
   await area.evaluate(

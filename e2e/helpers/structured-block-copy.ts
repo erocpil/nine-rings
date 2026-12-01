@@ -6,7 +6,7 @@ export const structuredCopyMarkdown = [
   "## 引用前的标题",
   "> **引用内容**\n>\n> 引用第二段",
   "## 表格前的标题",
-  "| 表头 | 值 |\n| --- | --- |\n| 第一格 | 第二格 |",
+  "| 表头 | 值 |\n| --- | --- |\n| 第一格 | 第二格 |\n| 数据 | 107 |",
   "- 无序一\n- 无序二",
   "3. 有序一\n4. 有序二",
   "- [x] 已完成任务\n- [ ] 待办任务",
@@ -52,6 +52,16 @@ export async function expectCompactTable(surface: Locator) {
     return element.getBoundingClientRect().top - block.getBoundingClientRect().top;
   })).toBeLessThanOrEqual(10);
   return table;
+}
+
+export async function expectStripedTable(table: Locator) {
+  await expect(table).toHaveCSS("font-variant-numeric", "tabular-nums");
+  await expect.poll(() => table.evaluate(element => {
+    const rows = [...element.querySelectorAll("tr:has(td)")];
+    const firstCells = rows.map(row => row.querySelector("td")!);
+    return firstCells.length >= 2 &&
+      getComputedStyle(firstCells[0]).backgroundColor !== getComputedStyle(firstCells[1]).backgroundColor;
+  })).toBe(true);
 }
 
 export async function expectNoStandaloneCopyButtons(surface: Locator) {

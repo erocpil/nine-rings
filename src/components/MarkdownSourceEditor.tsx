@@ -1809,7 +1809,7 @@ export function MarkdownSourceEditor({
       onPointerDownCapture={(event) => {
         sourceContextSelection.current = null;
         const localLineGutter =
-          contextMenuEnabled &&
+          (contextMenuEnabled || event.shiftKey) &&
           event.target instanceof Element &&
           event.target.closest(".cm-lineNumbers");
         if (
@@ -1833,7 +1833,7 @@ export function MarkdownSourceEditor({
       }}
       onMouseDownCapture={(event) => {
         const localLineGutter =
-          contextMenuEnabled &&
+          (contextMenuEnabled || event.shiftKey) &&
           event.target instanceof Element &&
           event.target.closest(".cm-lineNumbers");
         if (
@@ -1873,7 +1873,7 @@ export function MarkdownSourceEditor({
           }
         }
         if (
-          !contextMenuEnabled ||
+          (!contextMenuEnabled && !event.shiftKey) ||
           !view.current ||
           !(event.target instanceof Element) ||
           !event.target.closest(".cm-lineNumbers")
@@ -1885,7 +1885,28 @@ export function MarkdownSourceEditor({
         const block = currentView.lineBlockAtHeight(
           event.clientY - currentView.documentTop,
         );
-        const line = currentView.state.doc.lineAt(block.from);
+        const { doc, selection } = currentView.state;
+        const line = doc.lineAt(block.from);
+        if (event.shiftKey) {
+          const menuLine = sourceContextMenu?.view === currentView
+            ? sourceContextMenu.lineNumber
+            : undefined;
+          const start =
+            menuLine !== undefined && menuLine <= doc.lines
+              ? doc.line(menuLine)
+              : doc.lineAt(selection.main.anchor);
+          const backwards = line.number < start.number;
+          setSourceContextMenu(null);
+          currentView.dispatch({
+            selection: {
+              anchor: backwards ? start.to : start.from,
+              head: backwards ? line.from : line.to,
+            },
+            userEvent: "select.pointer",
+          });
+          currentView.focus();
+          return;
+        }
         setSourceContextMenu((previous) =>
           previous?.lineNumber === line.number
             ? null

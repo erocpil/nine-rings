@@ -43,7 +43,16 @@ export function SourceEditorContextMenu({ target, close }: {
     const element = ref.current;
     if (!element) return;
     const rect = element.getBoundingClientRect();
-    element.style.left = `${Math.max(8, Math.min(target.x, innerWidth - rect.width - 8))}px`;
+    const gutter = target.lineNumber === undefined ? null
+      : target.view.dom.querySelector(".cm-lineNumbers")?.getBoundingClientRect();
+    let x = target.x;
+    if (gutter) {
+      // Leave the line numbers clickable while this menu is open.
+      const left = gutter.left - rect.width - 4;
+      const right = gutter.right + 4;
+      x = right + rect.width > innerWidth - 8 && left >= 8 ? left : right;
+    }
+    element.style.left = `${Math.max(8, Math.min(x, innerWidth - rect.width - 8))}px`;
     element.style.top = `${Math.max(8, Math.min(target.y, innerHeight - rect.height - 8))}px`;
     element.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
   }, [target]);

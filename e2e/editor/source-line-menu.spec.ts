@@ -1,21 +1,39 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createBlankDocument } from "../helpers/document";
-import { replaceSource, selectDocumentLanguage, selectSource, sourceInfo } from "../helpers/source-editor";
+import { clickSourceLineNumber, replaceSource, selectDocumentLanguage, selectSource, sourceInfo } from "../helpers/source-editor";
 
 async function openLine(page: Page, area: Locator, number: number) {
-  await sourceInfo(area);
-  const point = await area.evaluate((element, lineNumber) => {
-    const view = (window as any).sourceCM.EditorView.findFromDOM(element);
-    const rect = view.coordsAtPos(view.state.doc.line(lineNumber).from);
-    const gutter = view.dom.querySelector(".cm-lineNumbers").getBoundingClientRect();
-    return { x: gutter.left + gutter.width / 2, y: (rect.top + rect.bottom) / 2 };
-  }, number);
-  await page.mouse.click(point.x, point.y);
+  await clickSourceLineNumber(area, number);
   const menu = page.getByRole("menu", { name: "源码行菜单", exact: true });
   await expect(menu).toBeVisible();
   await expect(menu).toContainText(`第 ${number} 行`);
   return menu;
 }
+
+test("Shift 点击源码行号使用实际行选择范围，保留折叠和正文", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("nine_rings_config", JSON.stringify({ editor_show_line_numbers: true })));
+  await createBlankDocument(page, "源码整行选择");
+  await selectDocumentLanguage(page, "c");
+  const area = page.getByRole("textbox", { name: "C/C++ 源码", exact: true });
+  const text = "// first\nvoid work() {\n  hidden();\n}\n// last";
+  await replaceSource(area, text);
+  await selectSource(area, 2);
+  await clickFoldColumnAt(page, area, text.indexOf("void"));
+  await expect(area.locator(".cm-foldPlaceholder")).toHaveCount(1);
+  await page.evaluate(async () => {
+    const { saveBlockWorkspacePreferences } = await import("/src/lib/block-display-settings.ts");
+    saveBlockWorkspacePreferences({ relativeSourceLineNumbers: true });
+  });
+  const menu = await openLine(page, area, 5);
+  await clickSourceLineNumber(area, 2, true);
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => sourceInfo(area)).toMatchObject({
+    value: text, selectionStart: text.indexOf("void"), selectionEnd: text.length,
+  });
+  await clickSourceLineNumber(area, 1, true);
+  await expect.poll(() => sourceInfo(area)).toMatchObject({ selectionStart: 0, selectionEnd: text.length });
+  await expect(area.locator(".cm-foldPlaceholder")).toHaveCount(1);
+});
 
 async function clickFoldColumnAt(page: Page, area: Locator, offset: number) {
   const point = await area.evaluate((element, position) => {
