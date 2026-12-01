@@ -365,6 +365,7 @@ test("磁盘 Markdown 共用渲染编辑器，原文往返、撤销、立即保�
   await workspace.getByRole("button", { name: "渲染", exact: true }).click();
   const editor = workspace.locator(".ProseMirror:visible");
   await expect(editor).toHaveAttribute("contenteditable", "true");
+  await expect(workspace.getByText("渲染编辑可能调整 Markdown 格式。", { exact: false })).toBeVisible();
   await expectCompactCodeActions(editor.locator(".code-block-wrap"));
   await expect(editor.locator("img")).toHaveJSProperty("naturalWidth", 20);
   expect(await disk()).toBe(source); expect(await writes()).toBe(0);
@@ -385,6 +386,8 @@ test("磁盘 Markdown 共用渲染编辑器，原文往返、撤销、立即保�
   await paragraph.click(); await page.keyboard.press("End"); await page.keyboard.insertText(" 已编辑");
   await workspace.getByRole("button", { name: "保存文件", exact: true }).click();
   await expect.poll(disk).toContain("已编辑");
+  expect(await disk()).toMatch(/^#   原始标题\n\n/);
+  expect((await disk()).endsWith("\n\n![本地图片](pic.svg)\n\n```js\nconst answer = 42;\n```\n")).toBe(true);
   expect(await disk()).toContain("(pic.svg)"); expect(await disk()).not.toContain("data:image");
   expect(await writes()).toBe(1);
   await workspace.getByRole("button", { name: "点击设为只读", exact: true }).click();

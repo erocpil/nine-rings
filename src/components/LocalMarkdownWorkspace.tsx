@@ -22,6 +22,7 @@ import { writeDocumentSource } from "../lib/document-source";
 import { closeHistory } from "@tiptap/pm/history";
 import { deltaToProseMirror } from "../lib/delta-converter";
 import { deltaToMarkdown } from "../lib/markdown-serializer";
+import { localMarkdownSerialization, MAX_LOCAL_MARKDOWN_ROUND_TRIP, patchLocalMarkdownBlock } from "../lib/local-files/markdown-rendered-edit";
 import { SourceNavigationDocument } from "../lib/markdown-source-navigation";
 import { DocumentResourceContext } from "./DocumentResourceContext";
 import { documentBookmarkPluginKey, getDocumentBookmarks } from "../extensions/DocumentBookmarks";
@@ -217,23 +218,31 @@ export function LocalMarkdownWorkspace({
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const [error, setError] = useState("");
   const [projectionBlocked, setProjectionBlocked] = useState(false);
+  const formatNotice = useMemo(() => {
+    if (!active || readonly) return false;
+    if (source.length > MAX_LOCAL_MARKDOWN_ROUND_TRIP) return true;
+    try {
+      const comparison = canonical.current?.source === source ? canonical.current.text :
+        deltaToMarkdown(source === initial.source ? initial.content : writeDocumentSource(source, "markdown"), localMarkdownSerialization);
+      return source.trimEnd() !== comparison;
+    } catch { return true; }
+  }, [active, initial, readonly, source]);
   const flush = useCallback(() => {
     clearTimeout(timer.current);
     const edit = pending.current;
     if (!edit) return;
     try {
       const previous = lastProjection.current;
-      const options = { preserveTableWidths: true };
-      const serialized = deltaToMarkdown({ ...edit.read(), metadata: { markdownFrontMatter: markdownFrontMatter(previous) } }, options);
+      const serialized = deltaToMarkdown({ ...edit.read(), metadata: { markdownFrontMatter: markdownFrontMatter(previous) } }, localMarkdownSerialization);
       const baseline = canonical.current?.source === previous
         ? canonical.current.text
-        : deltaToMarkdown(previous === initial.source ? initial.content : writeDocumentSource(previous, "markdown"), options);
+        : deltaToMarkdown(previous === initial.source ? initial.content : writeDocumentSource(previous, "markdown"), localMarkdownSerialization);
       // Folding and other presentation attributes must not canonicalize raw text.
       const next = edit.doc && rawByDocument.current.has(edit.doc)
         ? rawByDocument.current.get(edit.doc)!
         : edit.doc && initialDoc.current && edit.doc.eq(initialDoc.current)
           ? initial.source
-          : serialized === baseline ? previous : serialized;
+          : serialized === baseline ? previous : patchLocalMarkdownBlock(previous, baseline, serialized) ?? serialized;
       canonical.current = { source: next, text: serialized };
       callbacks.current.onSourceChange(next);
       raw.current = next;
@@ -398,7 +407,7 @@ export function LocalMarkdownWorkspace({
               embedImages: true,
               savedLabel: "已保存到磁盘；不参与数据库备份",
               titleActions,
-              afterTitle,
+              afterTitle: <>{afterTitle}{formatNotice && <p role="status" className="local-files-message">渲染编辑可能调整 Markdown 格式。需要保留原有写法时，可切换到源码编辑。</p>}</>,
               statusAlert,
               separateTitle,
               bodyClassName: "markdown-reading-view",

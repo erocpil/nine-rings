@@ -3373,12 +3373,14 @@ test("Markdown 渲染正文可编辑并保存，源码往返保留会话、撤�
   await expect(page.getByRole("button", { name: "保存文件", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true }).click();
   const paragraph = body.locator("p").filter({ hasText: /^Original paragraph/ });
+  const originalSource: string = await page.evaluate(() => (window as any).__markdownDisk.source);
+  await expect(rendered.getByText("渲染编辑可能调整 Markdown 格式。", { exact: false })).toBeVisible();
   await paragraph.click(); await page.keyboard.press("End"); await page.keyboard.insertText(" added");
   await expect(paragraph).toContainText("added");
   // Save immediately, including an unflushed rendered serializer.
   await rendered.getByRole("button", { name: "保存文件", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__markdownDisk.source)).toContain("added");
-  expect(await page.evaluate(() => (window as any).__markdownDisk.source)).toMatch(/^---\ntitle: YAML metadata  \ntags: \[demo\]\n---\n\n# Demo/);
+  expect(await page.evaluate(() => (window as any).__markdownDisk.source)).toBe(originalSource.replace("Original paragraph.", "Original paragraph. added"));
   await expect.poll(() => page.evaluate(() => (window as any).__markdownDisk.writes)).toBe(1);
   await rendered.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
   const source = page.locator(".workbench-source-session .cm-content");
