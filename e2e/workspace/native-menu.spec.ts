@@ -24,8 +24,12 @@ test("原生菜单复用活动文档编辑、源码切换及只读保护", async
   await expect.poll(() => state(page, "document.source")).toMatchObject({ checked: true });
   await expect.poll(() => state(page, "format.bold")).toMatchObject({ enabled: true });
   await run(page, "document.find");
-  await expect(page.locator(".cm-search")).toBeVisible();
+  const search = page.locator('.cm-search input[name="search"]');
+  await expect(search).toBeFocused();
+  await page.locator(".cm-content").focus();
   await run(page, "document.find");
+  await expect(search).toBeFocused();
+  await search.press("Escape");
   await expect(page.locator(".cm-search")).toHaveCount(0);
   await run(page, "document.readonly");
   await expect.poll(() => state(page, "document.replace")).toMatchObject({ enabled: false });

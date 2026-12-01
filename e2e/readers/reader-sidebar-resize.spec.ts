@@ -64,20 +64,26 @@ for (const format of ["pdf", "epub"] as const) {
       await page.mouse.move(box.x + box.width / 2, box.y + 200);
       await page.mouse.down();
       const editorWidth = await page.locator(".app-main").evaluate(el => el.getBoundingClientRect().width);
-      const layout = () => page.locator(".desktop-reader-panel").evaluate(panel => {
-        const dimensions = (element: Element) => {
-          const rect = element.getBoundingClientRect();
-          return [rect.width, rect.height];
-        };
-        const iframe = panel.querySelector<HTMLIFrameElement>("iframe");
-        return {
-          reader: dimensions(panel),
-          toolbar: dimensions(panel.querySelector(".reader-toolbar")!),
-          content: dimensions(panel.querySelector(".pdf-page-viewport, .epub-reading-viewport")!),
-          pages: [...panel.querySelectorAll(".pdf-page-surface")].map(dimensions),
-          chapter: iframe ? [iframe.contentWindow!.innerWidth, iframe.contentWindow!.innerHeight, iframe.contentDocument!.body.scrollHeight] : null,
-        };
-      });
+      const layout = async () => {
+        const outer = await page.locator(".desktop-reader-panel").evaluate(panel => {
+          const dimensions = (element: Element) => {
+            const rect = element.getBoundingClientRect();
+            return [rect.width, rect.height];
+          };
+          return {
+            reader: dimensions(panel),
+            toolbar: dimensions(panel.querySelector(".reader-toolbar")!),
+            content: dimensions(panel.querySelector(".pdf-page-viewport, .epub-reading-viewport")!),
+            pages: [...panel.querySelectorAll(".pdf-page-surface")].map(dimensions),
+          };
+        });
+        const chapter = format === "epub"
+          ? await page.frameLocator(".epub-chapter-frame").locator("body").evaluate(body => [
+            window.innerWidth, window.innerHeight, body.scrollHeight,
+          ])
+          : null;
+        return { ...outer, chapter };
+      };
       const initialLayout = await layout();
       const canvas = page.locator('.pdf-page-surface[data-pdf-page="1"] canvas');
       const signature = format === "pdf" ? await canvas.getAttribute("data-pdf-render-signature") : null;

@@ -92,7 +92,8 @@ test("源码点击高亮全词匹配，Ctrl/Command+单击打开可跳转的匹�
     return fold.left - list.left;
   });
   const matchLeadingInset = await panel.locator(".document-source-match-line").first().evaluate(element => element.getBoundingClientRect().left - element.closest(".document-source-matches-list")!.getBoundingClientRect().left);
-  expect(Math.abs(symbolLeadingInset - matchLeadingInset)).toBeLessThanOrEqual(1);
+  expect(symbolLeadingInset).toBeLessThan(matchLeadingInset);
+  expect(Math.abs(matchLeadingInset - symbolLeadingInset - 2)).toBeLessThanOrEqual(1);
   await expect(panel.locator(".document-source-matches-header")).toContainText("packet_count");
   const dock = page.getByRole("complementary", { name: "固定阅读面板" });
   await expect(dock.locator(".document-panel-slot[data-panel='outline']")).toBeVisible();
@@ -129,7 +130,7 @@ test("源码点击高亮全词匹配，Ctrl/Command+单击打开可跳转的匹�
   await page.getByRole("button", { name: "添加当前位置书签", exact: true }).click();
   await expect.poll(() => emptyBookmark.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(65);
   const bookmarkLeadingInset = await emptyBookmark.locator(".document-bookmark-index").first().evaluate(element => element.getBoundingClientRect().left - element.closest(".document-bookmark-list")!.getBoundingClientRect().left);
-  expect(Math.abs(symbolLeadingInset - bookmarkLeadingInset)).toBeLessThanOrEqual(1);
+  expect(Math.abs(matchLeadingInset - bookmarkLeadingInset)).toBeLessThanOrEqual(1);
   const split = page.getByRole("separator", { name: "调整目录与书签比例" });
   await expect(split).toBeVisible();
   for (let attempt = 0; attempt < 2; attempt++) {
