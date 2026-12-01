@@ -521,7 +521,8 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   };
   const git = useEditorGit({
     settings,
-    activeFile: activeFile && !activeFile.file.bufferId ? { rootId: activeFile.file.rootId, node: activeFile.file.node.id } : undefined,
+    activeTab: activeFile ? editorSessionKey(activeFile) : undefined,
+    tabs: state.files.map(item => ({ key: editorSessionKey(item), file: item.file.bufferId ? undefined : { rootId: item.file.rootId, node: item.file.node.id } })),
     hasUnsavedFile: Object.values(dirty).some(Boolean),
     openFile: async location => {
       if (!port.openTreeFile) throw new Error("This editor cannot open files from disk.");
@@ -533,7 +534,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       catch { throw new Error("Could not open the File Workbench browser window."); }
     },
   });
-  const reviewingGit = Boolean(git.panel);
+  const reviewingGit = git.reviewing;
   useLayoutEffect(() => {
     body.current?.toggleAttribute("inert", reviewingGit);
     if (reviewingGit) {
@@ -657,7 +658,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       setDiscarding(true); void bufferDocumentPort.discard(id).then(() => setDiscard(null), report).finally(() => setDiscarding(false));
     }}>确认删除</button></WorkspaceDialog>}
     {fileMenu && <NotesContextMenu label="切换编辑文件" ignoreTrigger target={fileMenu} close={() => setFileMenu(null)} actions={state.files.map(item => ({ label: `${dirty[item.id] ? "● " : ""}${item.file.node.name}`, checked: current === item.id, run: () => select(item.id) }))} />}
-    {!state.files.length && !git.panel && <div className="workbench-editor-empty">
+    {!state.files.length && !reviewingGit && <div className="workbench-editor-empty">
       <span role="status">从文件浏览窗口打开现有文件。</span>
       <button type="button" onClick={createDocument}>新建文件</button>
     </div>}

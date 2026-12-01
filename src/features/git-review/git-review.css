@@ -248,21 +248,26 @@
 }
 
 .git-review-detail {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
-  scrollbar-gutter: stable;
+  overflow: hidden;
 }
 
-.git-review-detail-content { min-width: 0; padding: 0 14px 14px; }
+.git-review-detail-content, .git-review-commit, .git-review-diff {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.git-review-detail-content { padding: 0 14px 10px; }
 .git-review-back { display: none; }
-.git-review-diff { min-width: 0; }
 
 .git-review-diff > header {
-  position: sticky;
-  z-index: 1;
-  top: 0;
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -272,16 +277,22 @@
   background: var(--bg);
 }
 
-.git-review-diff-title { display: grid; min-width: 0; overflow-wrap: anywhere; }
-.git-review-diff-title small[title] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-review-diff-title { display: flex; flex: 1; align-items: baseline; gap: 7px; min-width: 0; }
+.git-review-diff-title > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-review-diff-title strong { flex: 0 1 auto; max-width: 44%; }
+.git-review-diff-path { flex: 0 2 auto; }
+.git-review-diff-comparison { flex: 0 0 auto; max-width: 55%; }
+.git-review-diff-title small { border-inline-start: 1px solid var(--git-divider); padding-inline-start: 7px; }
+.git-review-diff-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .git-review-diff > header > .git-review-actions { flex: none; }
 .git-review-diff-title small,
 .git-review-commit-meta { color: var(--text-secondary); }
-.git-review-commit-heading { padding-block: 10px 8px; }
+.git-review-commit-heading { flex: none; max-height: min(20vh, 10rem); overflow: auto; padding-block: 10px 8px; }
 .git-review-commit-heading h2 { margin: 0; font-size: 1.13em; overflow-wrap: anywhere; }
 .git-review-commit-meta { flex-wrap: wrap; font-size: .9em; }
 
 .git-review-commit-file-picker {
+  flex: none;
   margin-block: 0 4px;
   padding: 3px 6px;
   border: 1px solid var(--git-divider);
@@ -290,7 +301,7 @@
 
 .git-review-commit-file-picker summary { padding: 3px 4px; cursor: pointer; }
 .git-review-commit-file-picker summary span { margin-inline-start: 4px; color: var(--text-secondary); }
-.git-review-commit-files { max-height: min(27vh, 14rem); overflow: auto; }
+.git-review-commit-files { max-height: min(27vh, 14rem); overflow: auto; overscroll-behavior: contain; }
 
 .git-review-copy-feedback { color: var(--text-secondary); font-size: .85em; }
 

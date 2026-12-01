@@ -9943,7 +9943,7 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   const untracked = { ...item, path: "untracked.txt", index: ".", working: "?" };
   const renamed = { ...item, index: "R", oldPath: `src/${"old".repeat(30)}.c`, path: `src/${"new".repeat(35)}.c` };
   const commitFiles = [item, renamed, ...Array.from({ length: 20 }, (_, index) => ({ ...item, path: `docs/chapter-${index}.md` }))];
-  const samplePatch = (kind: string) => `diff --git a/same.c b/same.c\n--- a/same.c\n+++ b/same.c\n@@ -4,2 +9,2 @@\n-old\n+to ${kind}\n ${"long context ".repeat(30)}\n`;
+  const samplePatch = (kind: string) => `diff --git a/same.c b/same.c\n--- a/same.c\n+++ b/same.c\n@@ -4,122 +9,122 @@\n-old\n+to ${kind}\n ${"long context ".repeat(30)}\n${" context line\n".repeat(120)}`;
   await context.exposeFunction("__workbenchGitFixture", (command, args) => {
     calls.push(command);
     if (command === "workbench_git_request") {
@@ -10013,6 +10013,11 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await expect(patch.locator('[data-patch-kind="removed"] .git-review-line-number').first()).toHaveText("4");
   await expect(patch.locator('[data-patch-kind="metadata"]')).toHaveCount(3);
   await expect.poll(() => patch.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  const diffContent = git.getByRole("region", { name: "Diff Content" });
+  await diffContent.evaluate(region => { region.scrollTop = 900; });
+  await expect.poll(() => diffContent.evaluate(region => region.scrollTop)).toBeGreaterThan(700);
+  await expect(git.getByRole("heading", { name: /^Staged/ })).toBeInViewport();
+  await expect(git.getByText("Index ↔ Working tree", { exact: true })).toBeInViewport();
   const wrap = git.getByRole("button", { name: "Wrap Lines" });
   await wrap.click();
   await expect(wrap).toHaveAttribute("aria-pressed", "true");
@@ -10052,6 +10057,24 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await expect(details.getByRole("heading")).toHaveText(/^Commit in to/);
   await expect(branch).toHaveValue("topic");
   await expect(git.getByRole("button", { name: "Previous Page" })).toBeDisabled();
+  const guideTab = editor.getByRole("tab", { name: "to/guide.md", exact: true });
+  const alphaTab = editor.getByRole("tab", { name: "未保存 alpha.c", exact: true });
+  await guideTab.click();
+  await expect(git).toHaveCount(0);
+  await expect(editor.getByRole("heading", { name: "First section" })).toBeVisible();
+  const tabReview = editor.getByRole("button", { name: "Git Review", exact: true });
+  await expect(tabReview).toHaveAttribute("aria-expanded", "false");
+  await tabReview.click();
+  await expect(git.getByText("There are no changes for this path.")).toBeVisible();
+  await alphaTab.click();
+  await expect(git).toBeVisible();
+  await expect(branch).toHaveValue("topic");
+  await guideTab.click();
+  await expect(git.getByText("There are no changes for this path.")).toBeVisible();
+  await git.getByRole("button", { name: "Close Git Review" }).click();
+  await expect(editor.getByRole("heading", { name: "First section" })).toBeVisible();
+  await alphaTab.click();
+  await expect(branch).toHaveValue("topic");
   await git.getByRole("navigation", { name: "Git Views" }).getByRole("button", { name: "Changes", exact: true }).click();
   await expect(filter).toHaveValue("UNTRACKED");
   await expect(git.getByRole("region", { name: "Untracked File Contents" })).toBeVisible();
@@ -10093,6 +10116,10 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
     const file = files.getByRole("button", { name: /oldoldold/ });
     await file.click();
     await expect(patch).toContainText("+to commit");
+    await diffContent.evaluate(region => { region.scrollTop = 950; });
+    await expect.poll(() => diffContent.evaluate(region => region.scrollTop)).toBeGreaterThan(700);
+    await expect(picker).toBeInViewport();
+    await expect(git.getByText("Parent ↔ This commit", { exact: true })).toBeInViewport();
     const geometry = await git.evaluate(panel => {
       const viewport = panel.parentElement!;
       const inside = (outer: DOMRect, inner: DOMRect) => inner.left >= outer.left - 1 && inner.right <= outer.right + 1
@@ -10107,6 +10134,7 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
       const heading = panel.querySelector(".git-review-heading")!;
       const header = heading.getBoundingClientRect();
       const diffHeader = panel.querySelector(".git-review-view:not([hidden]) .git-review-diff > header")!;
+      const labels = [...diffHeader.querySelectorAll(".git-review-diff-title > *")].map(element => element.getBoundingClientRect());
       const detailViewport = diffHeader.closest(".git-review-detail")!;
       return {
         historyFits: allRowsFit(".git-review-history-row"),
@@ -10117,12 +10145,15 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
           return inside(bounds, box) && box.right <= detailViewport.getBoundingClientRect().right;
         }),
         detailFits: detailViewport.scrollWidth <= detailViewport.clientWidth + 1,
+        diffLabelsInOneRow: labels.length === 3 && labels.every(label => label.bottom > labels[0].top && label.top < labels[0].bottom),
         headerOnTop: panel.contains(document.elementFromPoint(header.left + 5, header.top + 5)),
         noHorizontalOverflow: viewport.scrollWidth <= viewport.clientWidth + 1,
       };
     });
     expect(geometry).toEqual({ historyFits: true, pathsFit: true, actionsFit: true, diffActionsFit: true,
-      detailFits: true, headerOnTop: true, noHorizontalOverflow: true });
+      detailFits: true, diffLabelsInOneRow: true, headerOnTop: true, noHorizontalOverflow: true });
+    await files.getByRole("button", { name: "Modified: same.c", exact: true }).click();
+    await expect.poll(() => diffContent.evaluate(region => region.scrollTop)).toBe(0);
     await picker.click();
     await editor.screenshot({ path: testInfo.outputPath(`git-review-${palette}.png`) });
     await editor.keyboard.press("Escape");

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { CopyGitText, GitPatch } from "./GitPatch";
 import { gitBranch, worktreeNode, type GitChange, type GitCommit, type GitDiffKind, type GitHistory, type GitLocation, type GitRepository, type GitReviewPort, type GitReviewView } from "./model";
@@ -32,21 +32,19 @@ function QueryFeedback({ result, label }: { result?: { error?: string; refreshin
   return result.error ? <p className="git-review-message" role="alert">{result.error}</p> : null;
 }
 
-function ReviewSplit({ sidebar, details, detailKey, showDetails, back, listLabel }: {
-  sidebar: ReactNode; details: ReactNode; detailKey?: string; showDetails: boolean; back: () => void; listLabel: string;
+function ReviewSplit({ sidebar, details, showDetails, back, listLabel }: {
+  sidebar: ReactNode; details: ReactNode; showDetails: boolean; back: () => void; listLabel: string;
 }) {
   const list = useRef<HTMLElement>(null);
-  const detail = useRef<HTMLDivElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
 
-  useLayoutEffect(() => { if (detail.current) detail.current.scrollTop = 0; }, [detailKey]);
   useEffect(() => {
     if (showDetails) backButton.current?.focus({ preventScroll: true });
   }, [showDetails]);
 
   return <div className="git-review-columns" data-detail={showDetails || undefined}>
     <aside ref={list} className="git-review-sidebar" aria-label={listLabel} tabIndex={-1}>{sidebar}</aside>
-    <div ref={detail} className="git-review-detail">
+    <div className="git-review-detail">
       <button ref={backButton} type="button" className="git-review-button git-review-back" aria-label={`Back to ${listLabel}`} onClick={() => {
         back();
         requestAnimationFrame(() => {
@@ -91,9 +89,9 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
   return <section className="git-review-diff" aria-label="Git Diff">
     <header>
       <div className="git-review-diff-title">
-        <strong>{name}</strong>
-        {name !== path && <small title={path}>{path}</small>}
-        <small>{change.conflict ? "Conflict diff" : labels[mode]}</small>
+        <strong title={name}>{name}</strong>
+        {name !== path && <small className="git-review-diff-path" title={path}>{path}</small>}
+        <small className="git-review-diff-comparison" title={change.conflict ? "Conflict diff" : labels[mode]}>{change.conflict ? "Conflict diff" : labels[mode]}</small>
       </div>
       <div className="git-review-actions">
         {displayText !== undefined && <button type="button" className="btn-icon" aria-label="Wrap Lines" title="Wrap Lines"
@@ -106,12 +104,14 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
           }}><ToolbarIcon name="document" /></button>}
       </div>
     </header>
-    {error && <p className="git-review-message" role="alert">{error}</p>}
-    <QueryFeedback result={result} label="diff" />
-    {mode === "untracked" && text === null && !patch && <p className="git-review-message">This untracked file cannot be displayed as UTF-8 text.</p>}
-    {mode !== "untracked" && patch === "" && <p className="git-review-message">There is no Git diff to display.</p>}
-    {mode === "untracked" && text === "" && <p className="git-review-message">This file is empty.</p>}
-    {(patch || text) && <GitPatch key={`${mode}:${change.path}`} patch={patch || undefined} text={text ?? undefined} wrap={wrap} />}
+    <div className="git-review-diff-body" role="region" aria-label="Diff Content" tabIndex={0}>
+      {error && <p className="git-review-message" role="alert">{error}</p>}
+      <QueryFeedback result={result} label="diff" />
+      {mode === "untracked" && text === null && !patch && <p className="git-review-message">This untracked file cannot be displayed as UTF-8 text.</p>}
+      {mode !== "untracked" && patch === "" && <p className="git-review-message">There is no Git diff to display.</p>}
+      {mode === "untracked" && text === "" && <p className="git-review-message">This file is empty.</p>}
+      {(patch || text) && <GitPatch key={`${mode}:${change.path}`} patch={patch || undefined} text={text ?? undefined} wrap={wrap} />}
+    </div>
   </section>;
 }
 
@@ -142,7 +142,7 @@ function GitChanges({ focusDiff, ...view }: ReviewLocation & { focusDiff: boolea
     : focused && preferred ? { change: focused, mode: preferred.mode }
     : firstFile && firstGroup ? { change: firstFile, mode: firstGroup.group.mode } : undefined;
 
-  return <ReviewSplit listLabel="Changes" detailKey={selection && `${selection.mode}:${selection.change.path}`} showDetails={showDetails} back={() => setShowDetails(false)}
+  return <ReviewSplit listLabel="Changes" showDetails={showDetails} back={() => setShowDetails(false)}
     sidebar={<>
       <div className="git-review-sidebar-tools">
         {result?.value && <strong className="git-review-branch" title={result.value.upstream ?? undefined}>
@@ -238,7 +238,7 @@ function GitHistoryView(view: ReviewLocation) {
   const references = history?.references ?? last.current?.references ?? [];
   const current = history?.commits.find(commit => commit.oid === picked) ?? history?.commits[0];
   const resetPage = () => { setPage({ anchor: null, offset: 0, revision }); setPicked(undefined); setShowDetails(false); };
-  return <ReviewSplit listLabel="Commits" detailKey={current?.oid} showDetails={showDetails} back={() => setShowDetails(false)}
+  return <ReviewSplit listLabel="Commits" showDetails={showDetails} back={() => setShowDetails(false)}
     sidebar={<>
       <div className="git-review-sidebar-tools">
         <label className="git-review-branch-filter">Branch
@@ -280,8 +280,8 @@ function GitHistoryView(view: ReviewLocation) {
   />;
 }
 
-export function GitReviewPanel({ port, location, initialView, hasUnsavedFile, openFile, returnToBrowser, onClose }: {
-  port: GitReviewPort; location: GitLocation; initialView: GitReviewView; hasUnsavedFile: boolean;
+export function GitReviewPanel({ port, location, initialView, visible, hasUnsavedFile, openFile, returnToBrowser, onClose }: {
+  port: GitReviewPort; location: GitLocation; initialView: GitReviewView; visible: boolean; hasUnsavedFile: boolean;
   openFile: (location: GitLocation) => Promise<void>; returnToBrowser: () => Promise<void>; onClose: () => void;
 }) {
   const [active, setActive] = useState<"changes" | "history">(initialView === "history" ? "history" : "changes");
@@ -296,12 +296,15 @@ export function GitReviewPanel({ port, location, initialView, hasUnsavedFile, op
   const result = useGitQuery(load, identityRevision);
   const repository = result?.value;
   const refresh = useCallback((view: "changes" | "history") => setRevision(current => ({ ...current, [view]: current[view] + 1 })), []);
-  useEffect(() => { panel.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
-    const onFocus = () => { if (active === "changes") refresh("changes"); };
+    if (!panel.current?.closest("[hidden]")) panel.current?.focus({ preventScroll: true });
+  }, []);
+  useEffect(() => {
+    if (!visible || active !== "changes") return;
+    const onFocus = () => refresh("changes");
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [active, refresh]);
+  }, [active, refresh, visible]);
   const selectView = (view: "changes" | "history") => {
     setActive(view);
     setVisited(current => current[view] ? current : { ...current, [view]: true });
