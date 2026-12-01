@@ -22,7 +22,7 @@ import { writeDocumentSource } from "../lib/document-source";
 import { closeHistory } from "@tiptap/pm/history";
 import { deltaToProseMirror } from "../lib/delta-converter";
 import { deltaToMarkdown } from "../lib/markdown-serializer";
-import { localMarkdownSerialization, MAX_LOCAL_MARKDOWN_ROUND_TRIP, patchLocalMarkdownBlock } from "../lib/local-files/markdown-rendered-edit";
+import { localMarkdownRoundTrip, localMarkdownSerialization, MAX_LOCAL_MARKDOWN_ROUND_TRIP, patchLocalMarkdownBlock } from "../lib/local-files/markdown-rendered-edit";
 import { SourceNavigationDocument } from "../lib/markdown-source-navigation";
 import { DocumentResourceContext } from "./DocumentResourceContext";
 import { documentBookmarkPluginKey, getDocumentBookmarks } from "../extensions/DocumentBookmarks";
@@ -30,6 +30,8 @@ import { documentBookmarkPluginKey, getDocumentBookmarks } from "../extensions/D
 const Workspace = lazy(() =>
   import("./RenderedDocumentWorkspace").then((module) => ({ default: module.RenderedDocumentWorkspace })),
 );
+const markdownFormatNotice = "渲染编辑可能调整 Markdown 格式。需要保留原有写法时，可切换到源码编辑。";
+
 export interface LocalRenderedFlush {
   flush: () => void;
   pending: () => boolean;
@@ -219,13 +221,16 @@ export function LocalMarkdownWorkspace({
   const [error, setError] = useState("");
   const [projectionBlocked, setProjectionBlocked] = useState(false);
   const formatNotice = useMemo(() => {
-    if (!active || readonly) return false;
-    if (source.length > MAX_LOCAL_MARKDOWN_ROUND_TRIP) return true;
+    if (!active || readonly) return "";
+    if (source.length > MAX_LOCAL_MARKDOWN_ROUND_TRIP) return markdownFormatNotice;
     try {
       const comparison = canonical.current?.source === source ? canonical.current.text :
         deltaToMarkdown(source === initial.source ? initial.content : writeDocumentSource(source, "markdown"), localMarkdownSerialization);
-      return source.trimEnd() !== comparison;
-    } catch { return true; }
+      const roundTrip = localMarkdownRoundTrip(source, comparison);
+      if (roundTrip === "exact") return "";
+      if (roundTrip === "source-structure") return "渲染编辑可能改写链接引用或省略重复的脚注定义。建议切换到源码编辑以保留原文。";
+    } catch { return "无法核对渲染编辑是否保留 Markdown 原文。需要保留原有写法时，可切换到源码编辑。"; }
+    return markdownFormatNotice;
   }, [active, initial, readonly, source]);
   const flush = useCallback(() => {
     clearTimeout(timer.current);
@@ -407,7 +412,7 @@ export function LocalMarkdownWorkspace({
               embedImages: true,
               savedLabel: "已保存到磁盘；不参与数据库备份",
               titleActions,
-              afterTitle: <>{afterTitle}{formatNotice && <p role="status" className="local-files-message">渲染编辑可能调整 Markdown 格式。需要保留原有写法时，可切换到源码编辑。</p>}</>,
+              afterTitle: <>{afterTitle}{formatNotice && <p role="status" className="local-files-message">{formatNotice}</p>}</>,
               statusAlert,
               separateTitle,
               bodyClassName: "markdown-reading-view",

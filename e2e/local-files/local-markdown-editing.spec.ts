@@ -444,6 +444,21 @@ test("磁盘 Markdown 共用渲染编辑器，原文往返、撤销、立即保�
   await expect(workspace.getByRole("button", { name: "复制块引用", exact: true })).toHaveCount(0);
 });
 
+test("磁盘 Markdown 局部列表编辑保留标题、链接引用和定义原文", async ({ page }) => {
+  const source = "#   Heading\n\nSee [related][ref].\n\n+ Before\n+ Another item\n\n[ref]: ./other.md\n";
+  await createBlankDocument(page);
+  const { workspace } = await openWritableLocalDirectory(page, { "list.md": source }, "list.md");
+  await workspace.getByRole("button", { name: "渲染", exact: true }).click();
+  await expect(workspace.getByText("渲染编辑可能改写链接引用", { exact: false })).toBeVisible();
+  const item = workspace.locator(".ProseMirror:visible li").filter({ hasText: "Before" });
+  await item.click(); await page.keyboard.press("End"); await page.keyboard.insertText(" edited");
+  await expect(item).toHaveText("Before edited");
+  await workspace.getByRole("button", { name: "保存文件", exact: true }).click();
+  const disk = () => page.evaluate(() => (window as any).__localWorkspaceFixture.nodes.get("list.md").read() as string);
+  await expect.poll(disk).toContain("Before edited");
+  expect(await disk()).toBe("#   Heading\n\nSee [related][ref].\n\n- Before edited\n- Another item\n\n[ref]: ./other.md\n");
+});
+
 test("源码与渲染共用标题重命名、信息卡和未保存保护", async ({ page }) => {
   await createBlankDocument(page);
   const { tree, workspace } = await openWritableLocalDirectory(page, { "start.md": "# 标题\n\n正文\n" }, "start.md");

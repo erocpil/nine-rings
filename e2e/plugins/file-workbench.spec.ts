@@ -5384,6 +5384,28 @@ test("已打开 Markdown 迁移后保留只读渲染实例并迁移书签", asyn
   expect(migrated.current).toMatchObject([{ id: "move-test", label: "保存的标题" }]);
 });
 
+test("独立编辑器 Markdown 局部表格编辑保留周围原文和链接定义", async ({ page }) => {
+  const prefix = "#   Heading\n\nSee [related][ref].\n\n";
+  const suffix = "\n\n[ref]: ./other.md\n";
+  const source = prefix + "| Column |\n|-------|\n| Before |" + suffix;
+  await setupIndependentEditor(page, { "table.md": source }, "table.md");
+  const rendered = page.locator(".workbench-rendered-session");
+  const body = rendered.locator(".ProseMirror:visible");
+  await expect(body).toHaveAttribute("contenteditable", "false");
+  await rendered.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expect(rendered.getByText("渲染编辑可能改写链接引用", { exact: false })).toBeVisible();
+  const cell = body.getByRole("cell", { name: "Before", exact: true });
+  await cell.click(); await page.keyboard.press("End"); await page.keyboard.insertText(" edited");
+  await expect(body.getByRole("cell", { name: "Before edited", exact: true })).toBeVisible();
+  await rendered.getByRole("button", { name: "保存文件", exact: true }).click();
+  const disk = () => page.evaluate(() => (window as any).__editorFixture.sources["table.md"] as string);
+  await expect.poll(disk).toContain("Before edited");
+  const saved = await disk();
+  expect(saved.startsWith(prefix)).toBe(true);
+  expect(saved.endsWith(suffix)).toBe(true);
+  expect(saved.slice(prefix.length, -suffix.length)).toMatch(/^\| Column\s+\|\n\| -+ \|\n\| Before edited \|$/);
+});
+
 test("独立编辑器发现同长度的外部修改，确认后保留源码光标和只读状态", async ({ page }) => {
   await setupIndependentEditor(page);
   const content = page.locator(".cm-content:visible");
