@@ -635,6 +635,7 @@ export function PdfReader({ documentId, resizing = false, onClose, onFullscreenC
         data: stored.data,
         cMapUrl: new URL(`${import.meta.env.BASE_URL}pdfjs-cmaps/`, window.location.href).href,
         cMapPacked: true,
+        isEvalSupported: false,
       });
       loadingTask.onPassword = (updatePassword: (password: string) => void, reason: number) => {
         const promptText = reason === PasswordResponses.INCORRECT_PASSWORD
