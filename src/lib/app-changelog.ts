@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-02",
     title: "File Workbench Git Review",
     changes: [
+      "Git 审阅无变更时优先打开 History。补丁折叠保留阅读位置，复制成功短暂显示勾选；对侧审阅通过按钮关闭。",
       "Git History 常驻提示分支及历史引用更新。Editor 标签悬停可看 Git 详情，右键可直接进入 Editor，且保留对侧预览内容。",
       "Editor 源码可查看当前行的 Git 归属并打开对应提交，仓库历史支持提交图及按分支、标签浏览。",
       "Git History 支持双栏比较任意两个文件版本，合并提交可选择比较的父版本。",

@@ -16,17 +16,29 @@ export function GitTextButton({ onActivate, ...props }: ComponentPropsWithoutRef
   }} />;
 }
 
-export function CopyGitText({ text, label, display, disabled }: { text: string; label: string; display?: string; disabled?: boolean }) {
+export function CopyGitText({ text, label, display, disabled, flashSuccess }: {
+  text: string; label: string; display?: string; disabled?: boolean; flashSuccess?: boolean;
+}) {
   const [feedback, setFeedback] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(timer.current), []);
   const copy = () => {
-    if (!disabled) void copyToClipboard(text, { reportFailure: true }).then(() => setFeedback("Copied"), () => setFeedback("Copy failed"));
+    if (!disabled) void copyToClipboard(text, { reportFailure: true }).then(() => {
+      setFeedback("Copied");
+      if (flashSuccess) {
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => setFeedback(""), 2_000);
+      }
+    }, () => { clearTimeout(timer.current); setFeedback("Copy failed"); });
   };
+  const copied = flashSuccess && feedback === "Copied";
   return <>
     {display === undefined
-      ? <button type="button" className="btn-icon" aria-label={label} aria-disabled={disabled || undefined} title={label} onBlur={() => setFeedback("")} onClick={copy}><ToolbarIcon name="copy" /></button>
+      ? <button type="button" className="btn-icon" aria-label={label} aria-disabled={disabled || undefined} title={label}
+        data-copy-success={copied || undefined} onBlur={() => { if (!copied) setFeedback(""); }} onClick={copy}><ToolbarIcon name={copied ? "check" : "copy"} /></button>
       : <GitTextButton className="git-review-commit-id" aria-label={label} title={`${label}: ${text}`}
         onBlur={() => setFeedback("")} onActivate={copy}><code>{display}</code></GitTextButton>}
-    {feedback && <span className="git-review-copy-feedback" role="status">{feedback}</span>}
+    {feedback && <span className={copied ? "git-review-copy-announcement" : "git-review-copy-feedback"} role="status">{feedback}</span>}
   </>;
 }
 
@@ -70,6 +82,16 @@ function highlight(text: string, from: number, match?: TextMatch) {
   return <>{text.slice(0, start)}<mark data-git-patch-target>{text.slice(start, end)}</mark>{text.slice(end)}</>;
 }
 
+function firstVisiblePatchRow(rows: HTMLCollection, top: number) {
+  let low = 0, high = rows.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (rows[middle].getBoundingClientRect().bottom <= top) low = middle + 1;
+    else high = middle;
+  }
+  return rows.item(low) as HTMLElement | null;
+}
+
 export function GitPatch({ patch, text, wrap }: { patch?: string; text?: string; wrap: boolean }) {
   const rows = useMemo(() => patch ? patchRows(patch) : null, [patch]);
   const source = patch ?? text ?? "";
@@ -86,6 +108,10 @@ export function GitPatch({ patch, text, wrap }: { patch?: string; text?: string;
   const match = find && target === "match" ? matches[Math.min(matchIndex, matches.length - 1)] : undefined;
   const hunk = target === "hunk" ? hunks[hunkIndex] : undefined;
   const body = useRef<HTMLDivElement>(null);
+  const tools = useRef<HTMLDivElement>(null);
+  const lines = useRef<HTMLDivElement>(null);
+  const scrollAnchor = useRef<{ scroller: HTMLElement; offset: number; top: number; inset: number }>();
+  const foldedAnchor = useRef<{ group: number; offset: number; inset: number }>();
   const input = useRef<HTMLInputElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const rowGroups = useMemo(() => {
@@ -104,7 +130,38 @@ export function GitPatch({ patch, text, wrap }: { patch?: string; text?: string;
   useLayoutEffect(() => {
     if (match || hunk !== undefined)
       body.current?.querySelector("[data-git-patch-target]")?.scrollIntoView({ block: "center", inline: "nearest" });
-  }, [match, hunk, rows, fold]);
+  }, [match, hunk, rows]);
+  useLayoutEffect(() => {
+    const anchor = scrollAnchor.current;
+    scrollAnchor.current = undefined;
+    if (!anchor || !lines.current) return;
+    const row = lines.current.querySelector<HTMLElement>(`[data-patch-offset="${anchor.offset}"]`)
+      ?? Array.from(lines.current.querySelectorAll<HTMLElement>("[data-patch-end]")).find(group =>
+        Number(group.dataset.patchOffset) <= anchor.offset && anchor.offset <= Number(group.dataset.patchEnd));
+    if (!row) return;
+    const bounds = row.getBoundingClientRect();
+    const visibleTop = anchor.scroller.getBoundingClientRect().top;
+    anchor.scroller.scrollTop += bounds.top + Math.min(anchor.inset, Math.max(0, bounds.height - 1)) - visibleTop - anchor.top;
+    foldedAnchor.current = row.dataset.patchEnd === undefined ? undefined
+      : { group: Number(row.dataset.patchOffset), offset: anchor.offset, inset: anchor.inset };
+  }, [fold, expanded]);
+  const captureFoldPosition = () => {
+    const area = body.current;
+    const scroller = area?.closest<HTMLElement>(".git-review-diff-body");
+    if (!area || !scroller || !lines.current) return;
+    const viewport = scroller.getBoundingClientRect();
+    const top = Math.max(viewport.top, tools.current?.getBoundingClientRect().bottom ?? viewport.top);
+    const row = firstVisiblePatchRow(lines.current.children, top);
+    if (row?.dataset.patchOffset !== undefined) {
+      const bounds = row.getBoundingClientRect();
+      const inset = Math.max(0, top - bounds.top);
+      const offset = Number(row.dataset.patchOffset);
+      const folded = row.dataset.patchEnd !== undefined && foldedAnchor.current?.group === offset ? foldedAnchor.current : undefined;
+      scrollAnchor.current = { scroller, offset: folded?.offset ?? offset, top: bounds.top + inset - viewport.top, inset: folded?.inset ?? inset };
+    }
+    const selection = area.ownerDocument.getSelection();
+    if (selection && !selection.isCollapsed && (area.contains(selection.anchorNode) || area.contains(selection.focusNode))) selection.removeAllRanges();
+  };
   const stepHunk = (direction: number) => {
     setTarget("hunk");
     setHunkIndex(index => (index < 0 ? direction > 0 ? 0 : hunks.length - 1 : (index + direction + hunks.length) % hunks.length));
@@ -140,7 +197,7 @@ export function GitPatch({ patch, text, wrap }: { patch?: string; text?: string;
   }, []);
   const hunkEnd = hunk === undefined ? -1 : source.indexOf("\n", hunk);
   return <div className="git-review-patch-workspace" onKeyDown={findKey}>
-    <div className="git-review-patch-tools" role="toolbar" aria-label="Patch Navigation">
+    <div ref={tools} className="git-review-patch-tools" role="toolbar" aria-label="Patch Navigation">
       <button ref={searchButton} type="button" className="btn-icon" title="Find in Diff" aria-label="Find in Diff" aria-expanded={find}
         onClick={() => { setTarget("match"); setFind(open => !open); }}><ToolbarIcon name="search" /></button>
       {find && <>
@@ -161,18 +218,22 @@ export function GitPatch({ patch, text, wrap }: { patch?: string; text?: string;
         <span aria-live="polite">{hunkIndex >= 0 && hunkIndex < hunks.length ? hunkIndex + 1 + "/" : ""}{hunks.length} hunks</span>
       </>}
       {rows?.some(row => row.kind === "context") && <button type="button" className="git-review-button"
-        aria-pressed={fold} onClick={() => { setFold(enabled => !enabled); setExpanded(new Set()); }}>Fold Context</button>}
+        aria-pressed={fold} onClick={() => { captureFoldPosition(); setFold(enabled => !enabled); setExpanded(new Set()); }}>Fold Context</button>}
     </div>
     <div ref={body} className="git-review-patch" data-wrap={wrap || undefined} tabIndex={0}
       role="region" aria-label={patch ? "Git Patch" : "Untracked File Contents"}>
-      {rows ? <div className="git-review-patch-lines">{rowGroups.map(group => {
+      {rows ? <div ref={lines} className="git-review-patch-lines">{rowGroups.map(group => {
         const first = group[0], last = group[group.length - 1];
         if (fold && first.kind === "context" && !expanded.has(first.from)
           && !(match && match.to > first.from && match.from <= last.from + last.text.length))
           return <button type="button" className="git-review-button git-review-context-fold" key={first.from}
-            onClick={() => setExpanded(current => new Set(current).add(first.from))}>Show {group.length} unchanged lines</button>;
+            data-patch-offset={first.from} data-patch-end={last.from} onClick={() => {
+              captureFoldPosition();
+              body.current?.focus({ preventScroll: true });
+              setExpanded(current => new Set(current).add(first.from));
+            }}>Show {group.length} unchanged lines</button>;
         return group.map(({ text, kind, before, after, from }) =>
-          <div className="git-review-patch-line" key={from} data-patch-kind={kind} data-git-patch-target={from === hunk || undefined}>
+          <div className="git-review-patch-line" key={from} data-patch-offset={from} data-patch-kind={kind} data-git-patch-target={from === hunk || undefined}>
             <span className="git-review-line-number" aria-hidden="true">{before}</span>
             <span className="git-review-line-number" aria-hidden="true">{after}</span>
             <code>{highlight(text || "\u00a0", from, match)}</code>

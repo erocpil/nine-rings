@@ -154,7 +154,7 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
           aria-expanded={commandOpen} aria-controls={commandId} onClick={toggleCommand}><ToolbarIcon name="commandPrompt" /></button>
         {displayText !== undefined && <button type="button" className="btn-icon" aria-label="Wrap Lines" title="Wrap Lines"
           aria-pressed={wrap} onClick={toggleWrap}><ToolbarIcon name="wrap" /></button>}
-        {!!displayText && <CopyGitText text={displayText} disabled={result?.refreshing || loadingExpanded} label={patch ? "Copy Patch" : "Copy File Contents"} />}
+        {!!displayText && <CopyGitText text={displayText} flashSuccess={Boolean(patch)} disabled={result?.refreshing || loadingExpanded} label={patch ? "Copy Patch" : "Copy File Contents"} />}
         {change.addressable && (mode === "commit" || workingFileExists) && <button type="button" className="btn-icon"
           aria-label="Open Working Copy" title="Open Working Copy" onClick={() => {
             setError("");
@@ -188,7 +188,10 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
   </section>;
 }
 
-function GitChanges({ focusDiff, initialSelection, transfer, ...view }: ReviewLocation & ViewTransfer & { focusDiff: boolean }) {
+function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, ...view }: ReviewLocation & ViewTransfer & {
+  focusDiff: boolean;
+  onAvailability: (available: boolean | undefined) => void;
+}) {
   const { port, location, repository, revision, singleFile, followSource } = view;
   const initialRevision = useRef(revision);
   const load = useCallback((queryRevision: number | string) => port.status(location, repository, true,
@@ -205,6 +208,11 @@ function GitChanges({ focusDiff, initialSelection, transfer, ...view }: ReviewLo
   const inScope = changes?.filter(change => singleFile
     ? [change.path, change.oldPath].includes(repository.scopePath)
     : !scoped || gitChangeInScope(change, repository.scopePath));
+  const hasChanges = inScope && inScope.length > 0;
+  useEffect(() => {
+    if (result?.error) onAvailability(undefined);
+    else if (hasChanges !== undefined && !result?.refreshing) onAvailability(hasChanges);
+  }, [hasChanges, onAvailability, result?.error, result?.refreshing]);
   const needle = filter.trim().toLowerCase();
   const visible = inScope?.filter(change => !needle || [change.path, change.oldPath].some(path => path?.toLowerCase().includes(needle)));
   const focused = focusDiff && !repository.directory && visible?.find(change => change.addressable &&
@@ -604,6 +612,8 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
   sourceRevision?: number;
 }) {
   const [active, setActive] = useState<"changes" | "history">(initialView === "history" ? "history" : "changes");
+  const chooseInitialView = useRef(initialView !== "history" && initialSelection?.kind !== "changes");
+  const [changesAvailability, setChangesAvailability] = useState<{ repository: GitRepository; available: boolean }>();
   const [visited, setVisited] = useState({ location, changes: active === "changes", history: active === "history" });
   const keepChanges = active === "changes" || (visited.location === location && visited.changes);
   const keepHistory = active === "history" || (visited.location === location && visited.history);
@@ -630,6 +640,20 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
   const repository = useMemo(() => key === undefined || name === undefined || repoNode === undefined
     || scopePath === undefined || directory === undefined ? undefined
     : { key, name, repoNode, scopePath, directory }, [key, name, repoNode, scopePath, directory]);
+  const clean = changesAvailability && changesAvailability.repository === repository && !changesAvailability.available;
+  const reportChanges = useCallback((available: boolean | undefined) => {
+    if (!repository) return;
+    if (available === undefined) {
+      setChangesAvailability(undefined);
+      return;
+    }
+    setChangesAvailability(current => current?.repository === repository && current.available === available ? current : { repository, available });
+    if (!chooseInitialView.current) return;
+    chooseInitialView.current = false;
+    if (available) return;
+    setVisited({ location, changes: true, history: true });
+    setActive("history");
+  }, [location, repository]);
   const refresh = useCallback((view: "changes" | "history") => setRevision(current => ({ ...current, [view]: current[view] + 1 })), []);
   const recheck = useCallback(() => {
     rediscover(value => value + 1);
@@ -678,6 +702,7 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
     return () => ownerDocument.removeEventListener("selectionchange", keepSelectionInPatch);
   }, [visible]);
   const selectView = (view: "changes" | "history") => {
+    chooseInitialView.current = false;
     if (view === "changes" && changesNeedRefresh.current) {
       changesNeedRefresh.current = false;
       if (keepChanges) refresh("changes");
@@ -694,7 +719,7 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
     ? (singleFile || (repository.directory && repository.scopePath) ? repository.scopePath : repository.name)
     : followSource ? location.node : "";
   return <section ref={panel} tabIndex={-1} className="git-review" data-single-file={singleFile || undefined} aria-label={singleFile ? "File Git Review" : "Git Review"} onKeyDown={event => {
-    if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); onClose(); }
+    if (!followSource && event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); onClose(); }
   }}>
     <header className="git-review-heading">
       <div className="git-review-identity">
@@ -703,7 +728,9 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
       </div>
       <div className="git-review-actions">
         {(repository || followSource) && <nav className="git-review-nav" aria-label="Git Views">
-          <button type="button" className="git-review-button" aria-pressed={active === "changes"} onClick={() => selectView("changes")}>Changes</button>
+          <button type="button" className="git-review-button" aria-pressed={active === "changes"}
+            aria-description={clean ? "No changes in this scope" : undefined} title={clean ? "No changes in this scope" : undefined}
+            onClick={() => selectView("changes")}>Changes{clean && <span className="git-review-clean-count" aria-hidden="true">0</span>}</button>
           <button type="button" className="git-review-button" aria-pressed={active === "history"} onClick={() => selectView("history")}>History</button>
         </nav>}
         {active === "history" && <span className="git-review-history-update-slot" ref={setHistoryUpdateSlot} />}
@@ -724,7 +751,7 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
     {result?.value === null && <p className="git-review-message">There is no authorized Git working tree for this path.</p>}
     {repository && <>
       {keepChanges && <div className="git-review-view" hidden={active !== "changes"}>
-        <GitChanges {...{ port, location, repository, openFile, wrap, toggleWrap, singleFile, followSource, initialSelection, transferPending }} transfer={changesSelection} revision={revision.changes} focusDiff={singleFile || initialView === "diff"} />
+        <GitChanges {...{ port, location, repository, openFile, wrap, toggleWrap, singleFile, followSource, initialSelection, transferPending }} transfer={changesSelection} revision={revision.changes} focusDiff={singleFile || initialView === "diff"} onAvailability={reportChanges} />
       </div>}
       {keepHistory && <div className="git-review-view" hidden={active !== "history"}>
         <GitHistoryView key={JSON.stringify([location.rootId, location.node, repository.key])}

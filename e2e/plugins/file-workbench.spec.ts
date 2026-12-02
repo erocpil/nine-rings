@@ -10804,6 +10804,123 @@ test("Workbench Git History 提示当前分支和选定引用变化，接受刷�
   await expect(filter).toHaveValue("topic");
 });
 
+test("Workbench Git 无变更先显示历史，长补丁折叠保持位置且复制反馈会恢复", async ({ page, context }) => {
+  const oid = "a".repeat(40);
+  let dirty = false;
+  const file = { path: "long.c", oldPath: null, index: ".", working: "M", conflict: false, addressable: true };
+  const patchText = Array.from({ length: 52 }, (_, index) => {
+    const line = index * 42 + 1;
+    return `@@ -${line},41 +${line},41 @@\n${Array.from({ length: 40 }, (_, n) => ` context ${index}-${n}\n`).join("")}-older ${index}\n+changed ${index}\n`;
+  }).join("");
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (command === "workbench_git_watch") return false;
+    if (args.location?.node !== "from") return null;
+    if (command === "workbench_git_repository") return { key: "tree", name: "Fixture", repoNode: "from", scopePath: "", directory: true };
+    const { query } = args;
+    if (query.kind === "historyTip") return { kind: "historyTip", value: { oid, branch: "main" } };
+    if (query.kind === "status") return { kind: "status", value: { branch: "main", head: oid, changes: dirty ? [file] : [], ahead: 0, behind: 0 } };
+    if (query.kind === "history") return { kind: "history", value: { anchor: oid, references: [], nextOffset: null, totalCommits: 1, headBranch: "main",
+      commits: [{ oid, short: "aaaaaaa", subject: "Saved version", author: "Author", date: "2026-12-02" }] } };
+    if (query.kind === "commit") return { kind: "commit", value: [file] };
+    if (query.kind === "diff") return { kind: "diff", value: { patch: patchText, text: null } };
+    throw new Error(String(query.kind));
+  });
+  await page.clock.install();
+  await page.addInitScript(() => {
+    localStorage.setItem("file-workbench:git-review-enabled", "true");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => {
+      (window as any).__gitClipboard = text;
+    } } });
+  });
+  await page.setViewportSize({ width: 1780, height: 800 });
+  await setupRoadmapFileBrowser(page, { "from/long.c": "saved" });
+  const git = page.getByRole("region", { name: "左侧目录", exact: true }).getByRole("button", { name: "Git Review", exact: true });
+  await git.click();
+  const review = page.locator(".file-browser-opposite-pane .git-review");
+  const history = review.getByRole("button", { name: "History", exact: true });
+  const changes = review.getByRole("button", { name: "Changes", exact: true });
+  await expect(history).toHaveAttribute("aria-pressed", "true");
+  await expect(changes).toHaveAttribute("aria-description", "No changes in this scope");
+  await expect(changes).toContainText("0");
+  await history.press("Escape");
+  await expect(review).toBeVisible();
+  await changes.click();
+  await expect(review.getByText("The working tree is clean.", { exact: true })).toBeVisible();
+  await expect(changes).toHaveAttribute("aria-pressed", "true");
+
+  dirty = true;
+  await review.getByRole("button", { name: "Refresh Git", exact: true }).click();
+  await expect(changes).not.toHaveAttribute("aria-description");
+  await expect(changes).toHaveAttribute("aria-pressed", "true");
+  const body = review.getByRole("region", { name: "Diff Content" });
+  const patch = review.getByRole("region", { name: "Git Patch" });
+  const tools = review.getByRole("toolbar", { name: "Patch Navigation" });
+  const fold = tools.getByRole("button", { name: "Fold Context" });
+  await tools.getByRole("button", { name: "Next Hunk" }).click();
+  const line = patch.getByText("+changed 32", { exact: true });
+  const placeAtTop = (row: Locator) => row.evaluate(element => {
+    const scroller = element.closest<HTMLElement>(".git-review-diff-body")!;
+    const tools = scroller.querySelector(".git-review-patch-tools")!;
+    scroller.scrollTop += element.getBoundingClientRect().top - tools.getBoundingClientRect().bottom;
+  });
+  await placeAtTop(line);
+  await line.evaluate(element => {
+    const selection = document.getSelection()!;
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  const readPosition = (row = line) => row.evaluate(element => {
+    const scroller = element.closest<HTMLElement>(".git-review-diff-body")!;
+    return { top: element.getBoundingClientRect().top - scroller.getBoundingClientRect().top, scroll: scroller.scrollTop };
+  });
+  const original = await readPosition();
+  expect(original.scroll).toBeGreaterThan(5_000);
+  await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toBe("+changed 32");
+  await fold.evaluate(button => (button as HTMLButtonElement).click());
+  await expect(fold).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toBe("");
+  await expect.poll(async () => Math.abs((await readPosition()).top - original.top)).toBeLessThanOrEqual(3);
+  await expect.poll(() => body.evaluate(element => element.scrollTop)).toBeGreaterThan(400);
+  await fold.click();
+  await expect(fold).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(async () => Math.abs((await readPosition()).top - original.top)).toBeLessThanOrEqual(3);
+  await expect.poll(() => body.evaluate(element => element.scrollTop)).toBeGreaterThan(5_000);
+
+  const contextRow = patch.getByText("context 31-18", { exact: true });
+  await placeAtTop(contextRow);
+  const contextPosition = await readPosition(contextRow);
+  await fold.click();
+  await expect(contextRow).toHaveCount(0);
+  await fold.click();
+  await expect.poll(async () => Math.abs((await readPosition(contextRow)).top - contextPosition.top)).toBeLessThanOrEqual(3);
+
+  const copy = review.getByRole("button", { name: "Copy Patch", exact: true });
+  const checkCopyFeedback = async () => {
+    await copy.click();
+    await expect(copy).toHaveAttribute("data-copy-success", "true");
+    await expect.poll(() => copy.locator(".toolbar-icon").evaluate(icon => {
+      const style = getComputedStyle(icon);
+      const rgb = style.getPropertyValue("--git-moss").trim().slice(1).match(/../g)?.map(channel => parseInt(channel, 16));
+      return style.color === `rgb(${rgb?.join(", ")})`;
+    })).toBe(true);
+    await expect(review.locator(".git-review-copy-feedback")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => (window as any).__gitClipboard)).toBe(patchText);
+    await page.clock.fastForward(2_100);
+    await expect(copy).not.toHaveAttribute("data-copy-success");
+  };
+  await checkCopyFeedback();
+  await displayWorkbenchPalette(page, "yugen");
+  await checkCopyFeedback();
+  await tools.getByRole("button", { name: "Find in Diff" }).click();
+  await tools.getByRole("searchbox", { name: "Search patch" }).press("Escape");
+  await expect(tools.getByRole("searchbox", { name: "Search patch" })).toHaveCount(0);
+  await expect(review).toBeVisible();
+  await review.getByRole("button", { name: "Close Git Review", exact: true }).click();
+  await expect(review).toHaveCount(0);
+});
+
 test("Workbench Git 审阅跟随来源栏并与文件快速预览互斥", async ({ page, context }) => {
   const head = "a".repeat(40);
   const change = (path: string) => ({ path, oldPath: null, index: ".", working: "M", conflict: false, addressable: true });
@@ -11653,6 +11770,8 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await tabReview.hover();
   await expect(editor.getByRole("tooltip")).toContainText("HEAD: " + after);
   await tabReview.click();
+  await expect(git.getByRole("button", { name: "History", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await git.getByRole("button", { name: "Changes", exact: true }).click();
   await expect(git.getByText("There are no changes for this path.")).toBeVisible();
   await targetTab.click();
   await expect(git).toBeVisible();
