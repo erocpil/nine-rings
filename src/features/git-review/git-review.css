@@ -249,6 +249,20 @@
   font: inherit;
 }
 
+.git-review-history-search { font-size: .9em; }
+.git-review-history-search summary { cursor: pointer; }
+.git-review-history-search form { display: grid; gap: 4px; padding-block-start: 5px; }
+.git-review-history-search label { display: grid; grid-template-columns: 7ch minmax(0, 1fr); align-items: center; }
+.git-review-history-search :is(input, select) {
+  min-width: 0;
+  padding: 2px 4px;
+  border: 1px solid var(--git-divider);
+  border-radius: var(--radius, 6px);
+  color: var(--text);
+  background: var(--bg);
+  font: inherit;
+}
+
 .git-review-list {
   flex: 1;
   min-width: 0;

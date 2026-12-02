@@ -35,11 +35,15 @@ pub enum Query {
         offset: usize,
         #[serde(alias = "fileOnly")]
         scope_only: bool,
+        #[serde(default)]
+        search: Option<HistorySearch>,
     },
     HistoryCount {
         anchor: String,
         #[serde(alias = "fileOnly")]
         scope_only: bool,
+        #[serde(default)]
+        search: Option<HistorySearch>,
     },
     Commit {
         oid: String,
@@ -52,6 +56,22 @@ pub enum Query {
         #[serde(default)]
         expanded: bool,
     },
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistorySearch {
+    field: HistorySearchField,
+    term: String,
+    since: Option<String>,
+    until: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum HistorySearchField {
+    Message,
+    Author,
+    Id,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -171,17 +191,24 @@ impl Reader {
                 reference,
                 offset,
                 scope_only,
+                search,
             } => {
                 let anchor = match reference {
                     Some(anchor) => Some(anchor),
                     None => current_head(repo, &git)?,
                 };
                 let path = history_path(repo, scope, scope_only)?;
-                history(repo, &git, anchor, offset, path.as_ref()).map(ResultData::History)
+                history(repo, &git, anchor, offset, path.as_ref(), search.as_ref())
+                    .map(ResultData::History)
             }
-            Query::HistoryCount { anchor, scope_only } => {
+            Query::HistoryCount {
+                anchor,
+                scope_only,
+                search,
+            } => {
                 let path = history_path(repo, scope, scope_only)?;
-                history_count(repo, &git, &anchor, path.as_ref()).map(ResultData::HistoryCount)
+                history_count(repo, &git, &anchor, path.as_ref(), search.as_ref())
+                    .map(ResultData::HistoryCount)
             }
             Query::Commit { oid } => commit_files(repo, &git, &oid).map(ResultData::Commit),
             Query::Diff {
@@ -410,14 +437,117 @@ fn history_count(
     git: &Path,
     anchor: &str,
     path: Option<&HistoryPath>,
+    search: Option<&HistorySearch>,
 ) -> Result<Option<usize>, String> {
+    if path.is_some_and(|path| path.follow) && search.is_some() {
+        return history(repo, git, Some(anchor.to_owned()), 0, path, search)
+            .map(|result| result.total_commits);
+    }
     let limit = HISTORY_MAX_OFFSET + HISTORY_PAGE + 1;
     let mut argv = args(["log", "--no-notes", "--no-show-signature", "--format=%x2e"]);
+    if history_search_args(&mut argv, search)?.is_some() {
+        return Ok(None);
+    }
     argv.push(format!("--max-count={limit}").into());
     history_scope(&mut argv, anchor, path)?;
     let output = repo.run(git, &argv, limit * 3)?;
     let count = output.iter().filter(|byte| **byte == b'\n').count();
     Ok((count < limit).then_some(count))
+}
+
+fn history_search_args<'a>(
+    argv: &mut Vec<OsString>,
+    search: Option<&'a HistorySearch>,
+) -> Result<Option<&'a str>, String> {
+    let Some(search) = search else {
+        return Ok(None);
+    };
+    let text = search.term.trim();
+    if text.len() > 256 || text.chars().any(char::is_control) {
+        return Err(
+            "Git search text must contain at most 256 bytes without control characters.".into(),
+        );
+    }
+    for (date, option, time) in [
+        (search.since.as_deref(), "--since-as-filter=", "00:00:00"),
+        (search.until.as_deref(), "--until=", "23:59:59"),
+    ] {
+        if let Some(date) = date {
+            if date.len() != 10
+                || !date.bytes().enumerate().all(|(i, c)| {
+                    if i == 4 || i == 7 {
+                        c == b'-'
+                    } else {
+                        c.is_ascii_digit()
+                    }
+                })
+            {
+                return Err("Use YYYY-MM-DD for Git history dates.".into());
+            }
+            argv.push(format!("{option}{date} {time}").into());
+        }
+    }
+    if search
+        .since
+        .as_ref()
+        .zip(search.until.as_ref())
+        .is_some_and(|(a, b)| a > b)
+    {
+        return Err("The start date must precede the end date.".into());
+    }
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let option = match search.field {
+        HistorySearchField::Message => "--grep=",
+        HistorySearchField::Author => "--author=",
+        HistorySearchField::Id => {
+            if !(4..=64).contains(&text.len()) || !text.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return Err("Enter at least 4 hexadecimal characters of the commit ID.".into());
+            }
+            return Ok(Some(text));
+        }
+    };
+    argv.extend(args(["--fixed-strings", "--regexp-ignore-case"]));
+    argv.push(format!("{option}{text}").into());
+    Ok(None)
+}
+
+fn matches_id(field: &[u8], prefix: Option<&str>) -> bool {
+    prefix.is_none_or(|prefix| {
+        field
+            .get(..prefix.len())
+            .is_some_and(|actual| actual.eq_ignore_ascii_case(prefix.as_bytes()))
+    })
+}
+
+fn followed_search_matches(
+    search: &HistorySearch,
+    row: &[&[u8]; 5],
+    email: &[u8],
+    date: &[u8],
+    message: &[u8],
+) -> bool {
+    let day = std::str::from_utf8(date.get(..10).unwrap_or_default()).unwrap_or_default();
+    if search.since.as_deref().is_some_and(|since| day < since)
+        || search.until.as_deref().is_some_and(|until| day > until)
+    {
+        return false;
+    }
+    let term = search.term.trim().to_lowercase();
+    if term.is_empty() {
+        return true;
+    }
+    let contains = |field| {
+        String::from_utf8_lossy(field)
+            .to_lowercase()
+            .contains(&term)
+    };
+    match search.field {
+        HistorySearchField::Message => contains(message),
+        HistorySearchField::Author => contains(row[2]) || contains(email),
+        HistorySearchField::Id => matches_id(row[0], Some(&term)),
+    }
 }
 
 fn history_commit(row: &[&[u8]; 5], file_path: Option<&[u8]>) -> Result<Commit, String> {
@@ -440,11 +570,14 @@ fn followed_commits(
     bytes: &[u8],
     offset: usize,
     commits: &mut Vec<Commit>,
-) -> Result<usize, String> {
+    search: Option<&HistorySearch>,
+) -> Result<(usize, usize), String> {
     let invalid = "Could not read the renamed file's Git history.";
     let mut fields = nul_fields(bytes).peekable();
     let mut count = 0;
+    let mut scanned = 0;
     while let Some(marker) = fields.next() {
+        scanned += 1;
         if !marker.is_empty() {
             return Err(invalid.into());
         }
@@ -452,6 +585,14 @@ fn followed_commits(
         for field in &mut row {
             *field = fields.next().ok_or(invalid)?;
         }
+        let matched = if let Some(search) = search {
+            let email = fields.next().ok_or(invalid)?;
+            let date = fields.next().ok_or(invalid)?;
+            let message = fields.next().ok_or(invalid)?;
+            followed_search_matches(search, &row, email, date, message)
+        } else {
+            true
+        };
         let mut file_path = None;
         while fields.peek().is_some_and(|field| !field.is_empty()) {
             let action = fields.next().ok_or(invalid)?;
@@ -462,12 +603,14 @@ fn followed_commits(
             }
             file_path.get_or_insert(path);
         }
-        if count >= offset && commits.len() < HISTORY_PAGE {
-            commits.push(history_commit(&row, file_path)?);
+        if matched {
+            if count >= offset && commits.len() < HISTORY_PAGE {
+                commits.push(history_commit(&row, file_path)?);
+            }
+            count += 1;
         }
-        count += 1;
     }
-    Ok(count.saturating_sub(offset))
+    Ok((count.saturating_sub(offset), scanned))
 }
 
 fn history(
@@ -476,6 +619,7 @@ fn history(
     anchor: Option<String>,
     offset: usize,
     path: Option<&HistoryPath>,
+    search: Option<&HistorySearch>,
 ) -> Result<History, String> {
     if offset > HISTORY_MAX_OFFSET {
         return Err("Git history exceeds the review limit.".into());
@@ -514,44 +658,88 @@ fn history(
     if let Some(anchor) = &history.anchor {
         let follows_rename = path.is_some_and(|path| path.follow);
         let mut argv = args(["log", "-z", "--no-notes", "--no-show-signature"]);
+        // Git's metadata filters can skip the rename commit itself and make
+        // --follow lose the older path. Match only after following that path.
+        let followed_search = follows_rename.then_some(search).flatten();
+        let id_prefix = if followed_search.is_some() {
+            history_search_args(&mut Vec::new(), search)?;
+            None
+        } else {
+            history_search_args(&mut argv, search)?
+        };
+        let scan_limit = HISTORY_MAX_OFFSET + HISTORY_PAGE + 1;
         // --skip prevents Git from discovering some renames in earlier pages.
         // Walk the prefix for a file history, keeping only the requested page.
         let cap = if follows_rename {
-            argv.extend(args([
-                "--root",
-                "--name-status",
-                "--format=%x00%H%x00%h%x00%an%x00%aI%x00%s",
-            ]));
-            argv.push(format!("--max-count={}", offset + HISTORY_PAGE + 1).into());
-            8 * 1024 * 1024
+            argv.extend(args(["--root", "--name-status"]));
+            argv.push(
+                if followed_search.is_some() {
+                    "--format=%x00%H%x00%h%x00%an%x00%aI%x00%s%x00%ae%x00%cI%x00%B"
+                } else {
+                    "--format=%x00%H%x00%h%x00%an%x00%aI%x00%s"
+                }
+                .into(),
+            );
+            let limit = if followed_search.is_some() {
+                scan_limit
+            } else {
+                offset + HISTORY_PAGE + 1
+            };
+            argv.push(format!("--max-count={limit}").into());
+            if followed_search.is_some() {
+                24 * 1024 * 1024
+            } else {
+                8 * 1024 * 1024
+            }
         } else {
             argv.push("--format=%H%x00%h%x00%an%x00%aI%x00%s".into());
-            argv.push(format!("--max-count={}", HISTORY_PAGE + 1).into());
-            argv.push(format!("--skip={offset}").into());
-            512 * 1024
+            if id_prefix.is_some() {
+                argv.push(format!("--max-count={scan_limit}").into());
+                24 * 1024 * 1024
+            } else {
+                argv.push(format!("--max-count={}", HISTORY_PAGE + 1).into());
+                argv.push(format!("--skip={offset}").into());
+                512 * 1024
+            }
         };
         history_scope(&mut argv, anchor, path)?;
         let bytes = repo.run(git, &argv, cap)?;
         let rows = if bytes.is_empty() {
             0
         } else if follows_rename {
-            followed_commits(&bytes, offset, &mut history.commits)?
+            let (matches, scanned) =
+                followed_commits(&bytes, offset, &mut history.commits, followed_search)?;
+            if followed_search.is_some() && scanned >= scan_limit {
+                return Err("Git file history search exceeds the review limit.".into());
+            }
+            matches
         } else {
             let fields: Vec<_> = nul_fields(&bytes).collect();
             let (rows, remainder) = fields.as_chunks::<5>();
             if !remainder.is_empty() {
                 return Err("Could not read the Git commit history.".into());
             }
-            for row in rows.iter().take(HISTORY_PAGE) {
+            if id_prefix.is_some() && rows.len() >= scan_limit {
+                return Err(
+                    "Git commit ID search exceeds the review limit. Narrow the date range or path."
+                        .into(),
+                );
+            }
+            let matching = rows.iter().filter(|row| matches_id(row[0], id_prefix));
+            let matched = matching.clone().count();
+            let skip = if id_prefix.is_some() { offset } else { 0 };
+            for row in matching.skip(skip).take(HISTORY_PAGE) {
                 history.commits.push(history_commit(row, None)?);
             }
-            rows.len()
+            matched.saturating_sub(skip)
         };
         let next = offset + HISTORY_PAGE;
         history.next_offset = (rows > HISTORY_PAGE && next <= HISTORY_MAX_OFFSET).then_some(next);
         // An arbitrary offset can be past the end; use the separate anchored count.
         history.total_commits =
-            (rows <= HISTORY_PAGE && (rows > 0 || offset == 0)).then_some(offset + rows);
+            ((rows <= HISTORY_PAGE || followed_search.is_some() || id_prefix.is_some())
+                && (rows > 0 || offset == 0))
+                .then_some(offset + rows);
     }
     Ok(history)
 }
@@ -818,7 +1006,15 @@ mod tests {
             .trim()
             .to_owned();
         let scope = history_path(&repo, &fixture.root.join("新.md"), true).unwrap();
-        let history = history(&repo, &fixture.git, Some(head.clone()), 0, scope.as_ref()).unwrap();
+        let history = history(
+            &repo,
+            &fixture.git,
+            Some(head.clone()),
+            0,
+            scope.as_ref(),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             history
                 .commits
@@ -836,15 +1032,15 @@ mod tests {
             .trim()
             .to_owned();
         assert_eq!(
-            history_count(&repo, &fixture.git, &new_head, None).unwrap(),
+            history_count(&repo, &fixture.git, &new_head, None, None).unwrap(),
             Some(3)
         );
         assert_eq!(
-            history_count(&repo, &fixture.git, &head, None).unwrap(),
+            history_count(&repo, &fixture.git, &head, None, None).unwrap(),
             Some(2)
         );
         assert_eq!(
-            history_count(&repo, &fixture.git, &new_head, scope.as_ref()).unwrap(),
+            history_count(&repo, &fixture.git, &new_head, scope.as_ref(), None).unwrap(),
             Some(2)
         );
         let files = commit_files(&repo, &fixture.git, &head).unwrap();
@@ -876,14 +1072,83 @@ mod tests {
         let repo = fixture.repo();
         let scope = history_path(&repo, &fixture.root.join("新.md"), true).unwrap();
         let anchor = current_head(&repo, &fixture.git).unwrap();
-        let first = history(&repo, &fixture.git, anchor.clone(), 0, scope.as_ref()).unwrap();
+        let first = history(&repo, &fixture.git, anchor.clone(), 0, scope.as_ref(), None).unwrap();
         assert_eq!(first.next_offset, Some(HISTORY_PAGE));
-        let second = history(&repo, &fixture.git, anchor, HISTORY_PAGE, scope.as_ref()).unwrap();
+        let second = history(
+            &repo,
+            &fixture.git,
+            anchor,
+            HISTORY_PAGE,
+            scope.as_ref(),
+            None,
+        )
+        .unwrap();
         assert_eq!(second.total_commits, Some(HISTORY_PAGE + 4));
         assert_eq!(second.commits[0].subject, "edit 3");
         for commit in second.commits {
             assert_eq!(commit.file_path.as_deref(), Some("old.md"));
         }
+    }
+
+    #[test]
+    fn history_search_crosses_pages_and_renames_and_keeps_scope() {
+        let fixture = Fixture::new();
+        fixture.change("old.md", "base\n");
+        fixture.run(&[
+            "-c",
+            "user.name=Earlier [Author]",
+            "commit",
+            "-qm",
+            "original",
+            "-m",
+            "Unique [migration]",
+        ]);
+        let initial = String::from_utf8(fixture.run(&["rev-parse", "HEAD"])).unwrap();
+        fixture.run(&["mv", "--", "old.md", "new.md"]);
+        fixture.run(&["commit", "-qm", "rename"]);
+        for index in 0..HISTORY_PAGE + 1 {
+            fixture.change("new.md", &format!("version {index}\n"));
+            fixture.run(&["commit", "-qm", "later"]);
+        }
+        fixture.change("other.md", "other\n");
+        fixture.run(&["commit", "-qm", "Unique [migration]"]);
+        let repo = fixture.repo();
+        let scope = history_path(&repo, &fixture.root.join("new.md"), true).unwrap();
+        let anchor = current_head(&repo, &fixture.git).unwrap().unwrap();
+        for (field, term) in [
+            (HistorySearchField::Message, "[migration]"),
+            (HistorySearchField::Author, "earlier [author]"),
+            (HistorySearchField::Id, &initial[..9]),
+        ] {
+            let search = HistorySearch {
+                field,
+                term: term.into(),
+                since: None,
+                until: None,
+            };
+            let page = history(
+                &repo,
+                &fixture.git,
+                Some(anchor.clone()),
+                0,
+                scope.as_ref(),
+                Some(&search),
+            )
+            .unwrap();
+            assert_eq!(page.total_commits, Some(1));
+            assert_eq!(page.commits[0].oid, initial.trim());
+            assert_eq!(page.commits[0].file_path.as_deref(), Some("old.md"));
+        }
+        let search = HistorySearch {
+            field: HistorySearchField::Message,
+            term: "".into(),
+            since: None,
+            until: Some("2000-01-01".into()),
+        };
+        assert_eq!(
+            history_count(&repo, &fixture.git, &anchor, None, Some(&search)).unwrap(),
+            Some(0)
+        );
     }
 
     #[test]
@@ -897,16 +1162,16 @@ mod tests {
             .unwrap()
             .trim()
             .to_owned();
-        let first = history(&repo, &fixture.git, Some(head.clone()), 0, None).unwrap();
+        let first = history(&repo, &fixture.git, Some(head.clone()), 0, None, None).unwrap();
         assert_eq!(first.commits.len(), HISTORY_PAGE);
         assert_eq!(first.next_offset, Some(HISTORY_PAGE));
         assert_eq!(first.total_commits, None);
         assert_eq!(
-            history_count(&repo, &fixture.git, &head, None).unwrap(),
+            history_count(&repo, &fixture.git, &head, None, None).unwrap(),
             Some(HISTORY_PAGE + 2)
         );
         fixture.run(&["commit", "--allow-empty", "-qm", "new tip"]);
-        let end = history(&repo, &fixture.git, Some(head), HISTORY_PAGE, None).unwrap();
+        let end = history(&repo, &fixture.git, Some(head), HISTORY_PAGE, None, None).unwrap();
         assert_eq!(end.commits[0].subject, "commit 1");
         assert_eq!(end.next_offset, None);
         assert_eq!(end.total_commits, Some(HISTORY_PAGE + 2));
@@ -933,6 +1198,7 @@ mod tests {
                     reference: None,
                     offset: 0,
                     scope_only: true,
+                    search: None,
                 },
             )
             .unwrap()
@@ -953,7 +1219,8 @@ mod tests {
                 &scope,
                 Query::HistoryCount {
                     anchor: page.anchor.unwrap(),
-                    scope_only: true
+                    scope_only: true,
+                    search: None,
                 }
             ),
             Ok(ResultData::HistoryCount(Some(2)))

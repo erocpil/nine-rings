@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { CopyGitText, GitPatch, GitTextButton } from "./GitPatch";
-import { gitBranch, gitChangeInScope, gitCommand, worktreeNode, type GitChange, type GitCommit, type GitDiffKind, type GitFileSelection, type GitHistory, type GitLocation, type GitRepository, type GitReviewPort, type GitReviewSelection, type GitReviewView } from "./model";
+import { gitBranch, gitChangeInScope, gitCommand, worktreeNode, type GitChange, type GitCommit, type GitDiffKind, type GitFileSelection, type GitHistory, type GitHistorySearch, type GitLocation, type GitRepository, type GitReviewPort, type GitReviewSelection, type GitReviewView } from "./model";
 import { useGitQuery } from "./useGitQuery";
 import { useGitRefresh } from "./useGitRefresh";
 import "./git-review.css";
@@ -307,6 +307,32 @@ function CommitDetails({ commit, scope, initialFile, transferFile, ...view }: Re
   </section>;
 }
 
+function HistorySearchForm({ search, apply }: { search?: GitHistorySearch; apply: (search?: GitHistorySearch) => void }) {
+  return <details className="git-review-history-search" open={Boolean(search)}>
+    <summary>Search Commits{search && " · active"}</summary>
+    <form onSubmit={event => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      const term = String(data.get("term") ?? "").trim();
+      const since = String(data.get("since") || "") || undefined;
+      const until = String(data.get("until") || "") || undefined;
+      const field = data.get("field") as GitHistorySearch["field"];
+      apply(term || since || until ? { field, term, since, until } : undefined);
+    }}>
+      <label>Search by <select name="field" defaultValue={search?.field ?? "message"}>
+        <option value="message">Message</option><option value="author">Author</option><option value="id">Commit ID</option>
+      </select></label>
+      <input name="term" type="search" className="git-review-filter" aria-label="Commit search" defaultValue={search?.term} maxLength={256} />
+      <label>From <input name="since" type="date" defaultValue={search?.since} /></label>
+      <label>Through <input name="until" type="date" defaultValue={search?.until} /></label>
+      <div className="git-review-actions">
+        <button type="submit" className="git-review-button">Search</button>
+        <button type="button" className="git-review-button" disabled={!search} onClick={() => apply()}>Clear Search</button>
+      </div>
+    </form>
+  </details>;
+}
+
 function GitHistoryView({ initialSelection, transfer, ...view }: ReviewLocation & ViewTransfer) {
   const { port, location, repository, revision } = view;
   const restored = initialSelection?.kind === "history" ? initialSelection : undefined;
@@ -314,7 +340,8 @@ function GitHistoryView({ initialSelection, transfer, ...view }: ReviewLocation 
   const [scopeOnly, setScopeOnly] = useState(restored?.scopeOnly ?? Boolean(repository.scopePath));
   const [reference, setReference] = useState(restored?.reference);
   const [page, setPage] = useState({ offset: restored?.offset ?? 0, anchor: restored?.anchor ?? null, revision });
-  const [picked, setPicked] = useState<{ commit: GitCommit; offset: number; revision: number }>();
+  const [search, setSearch] = useState(restored?.search);
+  const [picked, setPicked] = useState<{ commit: GitCommit; offset: number; revision: number; search?: GitHistorySearch }>();
   const [showDetails, setShowDetails] = useState(Boolean(restored));
   const [commandOpen, setCommandOpen] = useState(false);
   const last = useRef<GitHistory>();
@@ -324,19 +351,20 @@ function GitHistoryView({ initialSelection, transfer, ...view }: ReviewLocation 
   const anchor = page.revision === revision ? page.anchor : null;
   const load = useCallback(async () => {
     const ref = reference && (last.current?.references.find(item => item.name === reference.name) ?? reference);
-    const history = await port.history(location, repository, anchor ?? ref?.oid ?? null, offset, scopeOnly);
+    const history = await port.history(location, repository, anchor ?? ref?.oid ?? null, offset, scopeOnly, search);
     if (!anchor && ref) {
       const tip = history.references.find(item => item.name === ref.name);
-      if (tip && tip.oid !== ref.oid) return port.history(location, repository, tip.oid, offset, scopeOnly);
+      if (tip && tip.oid !== ref.oid) return port.history(location, repository, tip.oid, offset, scopeOnly, search);
     }
     return history;
-  }, [port, location, repository, anchor, reference, offset, scopeOnly]);
+  }, [port, location, repository, anchor, reference, offset, scopeOnly, search]);
   const result = useGitQuery(load, revision, true);
   useEffect(() => { if (result?.value) last.current = result.value; }, [result]);
   const history = result?.value;
   const references = history?.references ?? last.current?.references ?? [];
-  const countAnchor = anchor ?? (history?.totalCommits == null ? history?.anchor : null);
-  const loadCount = useCallback(() => port.historyCount(location, repository, countAnchor!, scopeOnly), [port, location, repository, countAnchor, scopeOnly]);
+  const countAnchor = search && (!history || history.totalCommits != null) ? null
+    : anchor ?? (history?.totalCommits == null ? history?.anchor : null);
+  const loadCount = useCallback(() => port.historyCount(location, repository, countAnchor!, scopeOnly, search), [port, location, repository, countAnchor, scopeOnly, search]);
   const count = useGitQuery(countAnchor ? loadCount : null, revision);
   const totalCommits = history?.totalCommits ?? count?.value;
   const totalPages = totalCommits == null ? null : Math.ceil(totalCommits / HISTORY_PAGE_SIZE);
@@ -347,20 +375,21 @@ function GitHistoryView({ initialSelection, transfer, ...view }: ReviewLocation 
   const current = selected?.commit ?? (restoredCommit || undefined) ?? (!anchor ? history?.commits[0] : undefined);
   useEffect(() => {
     if (!pendingCommit || !history) return;
-    if (restoredCommit) setPicked({ commit: restoredCommit, offset, revision });
+    if (restoredCommit) setPicked({ commit: restoredCommit, offset, revision, search });
     setPendingCommit(undefined);
-  }, [history, offset, pendingCommit, restoredCommit, revision]);
+  }, [history, offset, pendingCommit, restoredCommit, revision, search]);
   useLayoutEffect(() => {
     transfer.current = () => {
       const historyAnchor = anchor ?? history?.anchor;
       if (!current || !historyAnchor) return undefined;
       const file = transferFile.current;
       return { kind: "history", scopeOnly, anchor: historyAnchor, offset: selected?.offset ?? offset, oid: current.oid,
-        reference, file: file?.oid === current.oid ? file.file : undefined };
+        reference, file: file?.oid === current.oid ? file.file : undefined, search: selected ? selected.search : search };
     };
     return () => { transfer.current = undefined; };
   });
-  const diffPage = selected && selected.offset !== offset ? Math.floor(selected.offset / HISTORY_PAGE_SIZE) + 1 : undefined;
+  const otherSearch = selected && JSON.stringify(selected.search) !== JSON.stringify(search);
+  const diffPage = selected && (selected.offset !== offset || otherSearch) ? Math.floor(selected.offset / HISTORY_PAGE_SIZE) + 1 : undefined;
   const canNavigate = Boolean(history?.anchor && !result?.refreshing);
   const goToPage = (nextOffset: number) => {
     if (!canNavigate || !history || nextOffset === offset) return;
@@ -368,13 +397,26 @@ function GitHistoryView({ initialSelection, transfer, ...view }: ReviewLocation 
     setPage({ anchor: history.anchor, offset: nextOffset, revision });
   };
   const resetPage = () => { setPage({ anchor: null, offset: 0, revision }); setPicked(undefined); setPendingCommit(undefined); setShowDetails(false); };
+  const applySearch = (value?: GitHistorySearch) => {
+    if (current && !selected) setPicked({ commit: current, offset, revision, search });
+    setSearch(value);
+    setPage({ anchor: anchor ?? history?.anchor ?? null, offset: 0, revision });
+    setShowDetails(false);
+  };
   const scopeLabel = repository.directory ? "Directory history" : "File history";
   const scopeHint = repository.directory ? "Show commits that affected this directory."
     : "Show commits that affected this file, including before renames.";
   const scopeDescription = `Checked: ${scopeHint}\nUnchecked: Show all commits on the selected branch.`;
   const followsRename = scopeOnly && !repository.directory;
-  const historyCommand = gitCommand(repository, "log", "--oneline",
-    ...(followsRename ? [`--max-count=${offset + HISTORY_PAGE_SIZE}`, "--follow"]
+  const idSearch = search?.field === "id" && /^[a-f\d]{4,64}$/i.test(search.term) ? search.term : undefined;
+  const searchArgs = search ? [
+    ...(search.term && search.field !== "id" ? ["--fixed-strings", "--regexp-ignore-case", `${search.field === "message" ? "--grep" : "--author"}=${search.term}`] : []),
+    ...(search.since ? [`--since-as-filter=${search.since} 00:00:00`] : []),
+    ...(search.until ? [`--until=${search.until} 23:59:59`] : []),
+  ] : [];
+  const historyCommand = gitCommand(repository, "log", idSearch ? "--format=%H %s" : "--oneline",
+    ...(followsRename ? [] : searchArgs),
+    ...(idSearch ? (followsRename ? ["--follow"] : []) : followsRename ? [`--max-count=${offset + HISTORY_PAGE_SIZE}`, "--follow"]
       : [`--max-count=${HISTORY_PAGE_SIZE}`, `--skip=${offset}`]),
     history?.anchor ?? anchor ?? reference?.oid ?? "HEAD", "--", ...(scopeOnly ? [repository.scopePath] : []));
   return <ReviewSplit listLabel="Commits" showDetails={showDetails && Boolean(current)} back={() => setShowDetails(false)}
@@ -394,13 +436,15 @@ function GitHistoryView({ initialSelection, transfer, ...view }: ReviewLocation 
           <input type="checkbox" checked={scopeOnly} aria-description={scopeDescription}
             onChange={event => { resetPage(); setScopeOnly(event.target.checked); }} />{scopeLabel}
         </label>}
+        <HistorySearchForm key={JSON.stringify(search)} search={search} apply={applySearch} />
       </div>
-      <GitCommand command={followsRename && offset ? `${historyCommand} | tail -n +${offset + 1}` : historyCommand} />
-      <div className="git-review-list" role="region" aria-label="Commit History" key={`${offset}:${reference?.name}:${scopeOnly}`}>
+      <GitCommand command={idSearch ? `${historyCommand} | grep -i '^${idSearch}'`
+        : followsRename && offset ? `${historyCommand} | tail -n +${offset + 1}` : historyCommand} />
+      <div className="git-review-list" role="region" aria-label="Commit History" key={`${offset}:${reference?.name}:${scopeOnly}:${JSON.stringify(search)}`}>
         <QueryFeedback result={result} label="history" />
-        {history?.commits.length === 0 && <p className="git-review-message">There are no commits in this scope.</p>}
+        {history?.commits.length === 0 && <p className="git-review-message">{search ? "No matching commits." : "There are no commits in this scope."}</p>}
         {history?.commits.map(commit => <GitTextButton key={commit.oid} className="git-review-row git-review-history-row"
-          aria-pressed={current?.oid === commit.oid} onActivate={() => { setPicked({ commit, offset, revision }); setShowDetails(true); }}>
+          aria-pressed={current?.oid === commit.oid} onActivate={() => { setPicked({ commit, offset, revision, search }); setShowDetails(true); }}>
           <strong>{commit.subject || "No commit message"}</strong>
           <small><code className="git-review-short-id">{commit.short}</code> · <span className="git-review-author">{commit.author}</span> · <time dateTime={commit.date}>{commit.date.slice(0, 10)}</time></small>
         </GitTextButton>)}
@@ -416,7 +460,11 @@ function GitHistoryView({ initialSelection, transfer, ...view }: ReviewLocation 
           {diffPage !== undefined && selected && <button type="button" className="git-review-button git-review-diff-page" disabled={!canNavigate}
             aria-label={`Go to the selected commit on page ${diffPage}`} title={`Go to the selected commit on page ${diffPage}`} onClick={() => {
               pageLabel.current?.focus({ preventScroll: true });
-              goToPage(selected.offset);
+              if (otherSearch) {
+                setSearch(selected.search);
+                setPage({ anchor: anchor ?? history?.anchor ?? null, offset: selected.offset, revision });
+                setShowDetails(false);
+              } else goToPage(selected.offset);
             }}>Diff {diffPage}</button>}
         </div>
         <button type="button" className="btn-icon" aria-label="Next Page" title="Next Page" disabled={!canNavigate || history?.nextOffset == null}

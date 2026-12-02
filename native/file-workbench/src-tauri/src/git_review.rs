@@ -69,6 +69,8 @@ pub enum ReviewSelection {
         reference: Option<ReviewReference>,
         #[serde(skip_serializing_if = "Option::is_none")]
         file: Option<ReviewFile>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        search: Option<workbench_git_reader::HistorySearch>,
     },
 }
 

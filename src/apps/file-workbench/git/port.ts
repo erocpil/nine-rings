@@ -31,8 +31,8 @@ export const gitReviewPort: GitReviewPort = {
     return invoke<GitRepository | null>("workbench_git_repository", { location });
   },
   status: (location, repository, full, refresh) => read<GitStatus>(location, repository, "status", { full, refresh }),
-  history: (location, repository, reference, offset, scopeOnly) => read<GitHistory>(location, repository, "history", { reference, offset, scopeOnly }),
-  historyCount: (location, repository, anchor, scopeOnly) => read<number | null>(location, repository, "historyCount", { anchor, scopeOnly }),
+  history: (location, repository, reference, offset, scopeOnly, search) => read<GitHistory>(location, repository, "history", { reference, offset, scopeOnly, search }),
+  historyCount: (location, repository, anchor, scopeOnly, search) => read<number | null>(location, repository, "historyCount", { anchor, scopeOnly, search }),
   commit: (location, repository, oid) => read<GitChange[]>(location, repository, "commit", { oid }),
   diff: (location, repository, kindOfDiff, { path, oldPath }, oid, expanded) => read<GitDiff>(location, repository, "diff", {
     kindOfDiff, path, oldPath, oid, expanded,

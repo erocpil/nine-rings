@@ -63,6 +63,13 @@ export interface GitHistory {
   totalCommits: number | null;
 }
 
+export interface GitHistorySearch {
+  field: "message" | "author" | "id";
+  term: string;
+  since?: string;
+  until?: string;
+}
+
 export interface GitDiff {
   patch: string;
   text: string | null;
@@ -76,14 +83,14 @@ export type GitFileSelection = Pick<GitChange, "path" | "oldPath">;
 export type GitReviewSelection =
   | { kind: "changes"; scopeOnly: boolean; mode: Exclude<GitDiffKind, "commit">; file: GitFileSelection }
   | { kind: "history"; scopeOnly: boolean; anchor: string; offset: number; oid: string;
-      reference?: GitHistory["references"][number]; file?: GitFileSelection };
+      reference?: GitHistory["references"][number]; file?: GitFileSelection; search?: GitHistorySearch };
 
 export interface GitReviewPort {
   watch?(location: GitLocation): SubscribeFileChanges;
   repository(location: GitLocation): Promise<GitRepository | null>;
   status(location: GitLocation, repository: GitRepository, full: boolean, refresh?: boolean): Promise<GitStatus>;
-  history(location: GitLocation, repository: GitRepository, reference: string | null, offset: number, scopeOnly: boolean): Promise<GitHistory>;
-  historyCount(location: GitLocation, repository: GitRepository, anchor: string, scopeOnly: boolean): Promise<number | null>;
+  history(location: GitLocation, repository: GitRepository, reference: string | null, offset: number, scopeOnly: boolean, search?: GitHistorySearch): Promise<GitHistory>;
+  historyCount(location: GitLocation, repository: GitRepository, anchor: string, scopeOnly: boolean, search?: GitHistorySearch): Promise<number | null>;
   commit(location: GitLocation, repository: GitRepository, oid: string): Promise<GitChange[]>;
   diff(location: GitLocation, repository: GitRepository, mode: GitDiffKind, file: GitFileSelection, oid?: string, expanded?: boolean): Promise<GitDiff>;
 }

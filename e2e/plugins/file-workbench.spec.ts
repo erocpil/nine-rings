@@ -11029,6 +11029,11 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
       if (query.anchor === topic) { topicCountReads++; await topicCount; }
       return { kind: "historyCount", value: 121 };
     }
+    if (query.kind === "history" && query.search) {
+      expect(query.search).toMatchObject({ field: "message", term: "Older history page" });
+      return { kind: "history", value: { commits: [{ oid: before, short: "1111111", author: "Test Author", date: "2026-12-01", subject: "Older history page result" }],
+        references: [{ oid: after, name: "feature" }, { oid: topic, name: "topic" }], anchor: query.reference ?? after, totalCommits: 1, nextOffset: null } };
+    }
     if (query.kind === "history") return { kind: "history", value: {
       commits: query.offset ? Array.from({ length: Math.min(40, 121 - query.offset) }, (_, index) => {
         const oid = (query.offset + index).toString(16).padStart(40, "a");
@@ -11379,6 +11384,14 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await previousPage.click();
   await expect(pageNumber).toHaveText("1/4");
   expect(topicCountReads).toBe(1);
+  await git.getByText("Search Commits", { exact: true }).click();
+  await git.getByRole("searchbox", { name: "Commit search" }).fill("Older history page");
+  await git.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(git.getByRole("button", { name: /^Older history page result/ })).toBeVisible();
+  await expect(details.getByRole("heading")).toHaveText("Older history page");
+  await diffSource.click();
+  await expect(pageNumber).toHaveText("2/4");
+  await expect(olderCommit).toHaveAttribute("aria-pressed", "true");
   await git.getByRole("button", { name: "Refresh Git" }).click();
   await expect(details.getByRole("heading")).toHaveText(/^Commit in to/);
   await expect(branch).toHaveValue("topic");
