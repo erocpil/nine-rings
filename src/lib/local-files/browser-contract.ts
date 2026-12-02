@@ -6,7 +6,7 @@ export type BrowserPreview = ({ kind: "text"; value: string; truncated: boolean;
   disk?: BrowserPreviewDiskVersion;
 };
 export interface BrowserTextLocation { from: number; to: number; revision: string }
-export interface BrowserFileOpen { rootId: string; rootName: string; node: FileNode; location?: BrowserTextLocation; headingFragment?: string; siblings?: readonly FileNode[] }
+export interface BrowserFileOpen { rootId: string; rootName: string; node: FileNode; location?: BrowserTextLocation; headingFragment?: string; siblings?: readonly FileNode[]; remoteHost?: string; remotePath?: string; remoteReadOnly?: boolean }
 
 /** Trusted host ports, not a third-party permission grant. Implementations must
  * enforce their own root authorization and presentation/save boundaries. */

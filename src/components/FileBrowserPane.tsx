@@ -133,7 +133,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const tree = useFileBrowserTree({ enabled: treeView, visible: visible && Boolean(root), busy: refreshPaused || loading || loadedKey.current !== key || Boolean(menu),
     rootId, node, roots, nodes: rootNodes, options: listOptions, provider, supportsChanges, revision: `${revision}:${refresh}`, onError: showTreeError });
   const nodes = tree.nodes;
-  const clipboardTarget = (parent = node) => root ? { rootId, rootName: root.name, parent } : null;
+  const clipboardTarget = (parent = node) => root && !root.remoteHost ? { rootId, rootName: root.name, parent } : null;
   const clipboardSource = (selection: readonly string[]) => {
     const parent = browserSelectionParent(selection);
     const location = parent === undefined ? null : clipboardTarget(parent);
@@ -435,7 +435,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const openItem = (item: FileNode, system = false) => {
     if (item.directory) { navigate(item.id); return; }
     if (workspace.zipArchive && !item.link && /\.zip$/i.test(item.name)) { onOpen(rootId, root?.name ?? rootId, item); return; }
-    if (!item.link && system && compact && workspace.externalOpen) {
+    if (!item.link && system && compact && workspace.externalOpen && !root?.remoteHost) {
       workspace.assertActive();
       void workspace.externalOpen.open(rootId, item.id, false).catch(cause => showMessage(`系统打开失败：${String(cause)}`, "error"));
     } else onOpen(rootId, root?.name ?? rootId, item, compact ? (treeView ? nodes.filter(row => browserItemParent(row.id) === browserItemParent(item.id)) : nodes) : undefined);
@@ -511,7 +511,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   ] : menu ? [
     ...(menu.selection.length > 1 && workspace.openEditors && selectedEditorFiles.length ? [{ label: `使用内置编辑器打开所选文件（${selectedEditorFiles.length}）`, run: () => { void openSelectedEditors(); } }] : []),
     ...(!compact || menu.selection.length === 1 ? [{ label: "打开", disabled: menu.selection.length !== 1, run: () => openItem(menu.item) }] : []),
-    ...(!compact || (menu.selection.length === 1 && !menu.item.directory && workspace.externalOpen) ? [{ label: "打开方式", disabled: menu.selection.length !== 1 || menu.item.directory, children: [
+    ...(!compact || (menu.selection.length === 1 && !menu.item.directory && workspace.externalOpen && !root?.remoteHost) ? [{ label: "打开方式", disabled: menu.selection.length !== 1 || menu.item.directory, children: [
       { label: workspace.zipArchive && /\.zip$/i.test(menu.item.name) ? "浏览 ZIP" : "内置编辑器", run: () => openItem(menu.item) },
       { label: "系统默认应用", disabled: !workspace.externalOpen, hint: !workspace.externalOpen ? "仅桌面版" : undefined, separator: true, run: () => openExternal(false) },
       { label: "其它应用程序…", disabled: !workspace.externalOpen, hint: !workspace.externalOpen ? "仅桌面版" : undefined, run: () => openExternal(true) },
@@ -575,14 +575,14 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     ...(rowControl ? [{ label: "纵向目录数", children: [1, 2, 3, 4].map(value => ({
       label: `${value} 个目录`, checked: value === rowControl.count, run: () => rowControl.change(value),
     })) }] : []),
-    ...(onShell ? [{ label: "在当前目录执行命令", disabled: !root, run: () => onShell(rootId, node) }] : []),
+    ...(onShell && !root?.remoteHost ? [{ label: "在当前目录执行命令", disabled: !root, run: () => onShell(rootId, node) }] : []),
   ];
   const badge = <span className="file-browser-pane-badge">{side === 0 ? "左栏" : "右栏"} · {active ? "来源" : target === false ? "待选" : "目标"}</span>;
   const breadcrumbs = <nav className="file-browser-breadcrumb" aria-label="目录路径">
       <button type="button" disabled={!rootId} onClick={() => navigate("")}>{root?.name ?? "未选择目录"}</button>
       {pieces.map((part, index) => <button key={index} type="button" onClick={() => navigate(pieces.slice(0, index + 1).join("/"))}>{part}</button>)}
     </nav>;
-  return <section style={columnStyle} className={`file-browser-pane${active ? " is-active" : ""}`} aria-label={`${side === 0 ? "左侧目录" : "右侧目录"}${row ? ` ${row + 1}` : ""}`} data-browser-side={side} data-browser-row={row}
+  return <section style={columnStyle} className={`file-browser-pane${active ? " is-active" : ""}`} aria-label={`${side === 0 ? "左侧目录" : "右侧目录"}${row ? ` ${row + 1}` : ""}`} data-browser-side={side} data-browser-row={row} data-remote={root?.remoteHost}
     onPointerDown={event => { if (!preservePreviewOnContext || !(event.button === 2 || (event.ctrlKey && isMacPlatform()))) onActivate(); }}
     onFocusCapture={event => {
       if (preservePreviewOnContext && (!event.currentTarget.contains(event.target) || (contextCursor.current && event.target === scrollRef.current))) return;
@@ -690,7 +690,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
         const listingNode = listedLocation.current?.node ?? node;
         const depth = treeView ? item.id.slice(listingNode ? listingNode.length + 1 : 0).split("/").length : 0;
         const branch = treeView && item.directory && !item.link ? tree.branch(item) : undefined;
-        return <div key={item.id} id={rowId(item.id)} className="file-browser-row" role={treeView ? "treeitem" : "option"} aria-level={depth || undefined} aria-expanded={branch?.open} aria-busy={branch?.loading || undefined} aria-selected={selectedSet.has(item.id)} aria-description={item.link ? localFileLinkLabel[item.link] : undefined} data-current={focused === item.id} data-node-id={item.id} data-directory={item.directory} data-file-cut={clipboard.isCut(rootId, item.id) || undefined} onPointerDown={rename.pointerDown} draggable={rename.entry?.item.id !== item.id && !item.link && !loading && workspace.canTransfer()} onDragStart={event => {
+        return <div key={item.id} id={rowId(item.id)} className="file-browser-row" role={treeView ? "treeitem" : "option"} aria-level={depth || undefined} aria-expanded={branch?.open} aria-busy={branch?.loading || undefined} aria-selected={selectedSet.has(item.id)} aria-description={item.link ? localFileLinkLabel[item.link] : undefined} data-current={focused === item.id} data-node-id={item.id} data-directory={item.directory} data-file-cut={clipboard.isCut(rootId, item.id) || undefined} onPointerDown={rename.pointerDown} draggable={rename.entry?.item.id !== item.id && !item.link && !loading && !root?.remoteHost && workspace.canTransfer()} onDragStart={event => {
         if (loading || loadedKey.current !== key) { event.preventDefault(); return; }
         const selection = selectedSet.has(item.id) ? selected : [item.id];
         const parent = browserSelectionParent(selection);

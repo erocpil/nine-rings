@@ -1,0 +1,186 @@
+use nine_rings_file_host::file_core::{ListOptions, ScopedDirectory};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    io::{self, Read, Write},
+    path::PathBuf,
+};
+pub mod client;
+
+pub const VERSION: u32 = 1;
+// A 4 MiB text file can expand to six bytes per character when JSON-escaped.
+const MAX_FRAME: usize = 25 * 1024 * 1024;
+
+#[derive(Deserialize)]
+struct Request {
+    version: u32,
+    #[serde(flatten)]
+    action: Action,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum Action {
+    Hello,
+    List {
+        node: String,
+        offset: usize,
+        options: ListOptions,
+    },
+    Details {
+        node: String,
+    },
+    ResolveLink {
+        node: String,
+    },
+    Stat {
+        node: String,
+    },
+    Digest {
+        node: String,
+    },
+    Read {
+        node: String,
+    },
+    Preview {
+        node: String,
+        offset: u64,
+        length: usize,
+    },
+    Write {
+        node: String,
+        source: String,
+        revision: String,
+        bom: bool,
+        line_ending: String,
+    },
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Eq, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Hello {
+    pub directory: String,
+    pub read_only: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum Reply {
+    Ok { value: Value },
+    Error { message: String },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Configuration {
+    pub directory: PathBuf,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+pub fn serve(
+    config: Configuration,
+    mut input: impl Read,
+    mut output: impl Write,
+) -> io::Result<()> {
+    if !config.directory.is_absolute() {
+        return Err(io::Error::other("The authorized directory must be an absolute path."));
+    }
+    let scope = ScopedDirectory::new(&config.directory).map_err(io::Error::other)?;
+    let directory = scope
+        .root()
+        .to_str()
+        .ok_or_else(|| io::Error::other("The authorized directory must have a UTF-8 path."))?
+        .to_owned();
+    let hello = Hello {
+        directory,
+        read_only: config.read_only,
+    };
+    while let Some(frame) = read_frame(&mut input)? {
+        let result = serde_json::from_slice::<Request>(&frame)
+            .map_err(|_| "Invalid Workbench request.".to_owned())
+            .and_then(|request| {
+                if request.version != VERSION {
+                    return Err("Unsupported Workbench protocol version.".into());
+                }
+                handle(&scope, &hello, request.action)
+            });
+        let reply = match result {
+            Ok(value) => Reply::Ok { value },
+            Err(message) => Reply::Error { message },
+        };
+        write_frame(&mut output, &reply)?;
+    }
+    Ok(())
+}
+
+fn handle(scope: &ScopedDirectory, hello: &Hello, action: Action) -> Result<Value, String> {
+    fn json<T: Serialize>(value: T) -> Result<Value, String> {
+        serde_json::to_value(value).map_err(|error| error.to_string())
+    }
+    match action {
+        Action::Hello => json(hello),
+        Action::List {
+            node,
+            offset,
+            options,
+        } => json(scope.list(&node, offset, &options)?),
+        Action::Details { node } => scope.details(&node),
+        Action::ResolveLink { node } => json(scope.resolve_link(&node)?),
+        Action::Stat { node } => json(scope.stat(&node)?),
+        Action::Digest { node } => json(scope.digest(&node)?),
+        Action::Read { node } => json(scope.read(&node)?),
+        Action::Preview {
+            node,
+            offset,
+            length,
+        } => json(scope.preview_range(&node, offset, length)?),
+        Action::Write {
+            node,
+            source,
+            revision,
+            bom,
+            line_ending,
+        } => {
+            if hello.read_only {
+                return Err("This remote directory is read-only.".into());
+            }
+            json(scope.write(&node, &source, &revision, bom, &line_ending)?)
+        }
+    }
+}
+
+pub fn read_frame(input: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
+    let mut header = [0; 4];
+    if input.read(&mut header[..1])? == 0 {
+        return Ok(None);
+    }
+    input.read_exact(&mut header[1..])?;
+    let length = u32::from_be_bytes(header) as usize;
+    if length == 0 || length > MAX_FRAME {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid Workbench frame size.",
+        ));
+    }
+    let mut frame = vec![0; length];
+    input.read_exact(&mut frame)?;
+    Ok(Some(frame))
+}
+
+pub fn write_frame(output: &mut impl Write, value: &impl Serialize) -> io::Result<()> {
+    let frame = serde_json::to_vec(value).map_err(io::Error::other)?;
+    if frame.len() > MAX_FRAME {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Workbench request or response exceeds its size limit.",
+        ));
+    }
+    output.write_all(&(frame.len() as u32).to_be_bytes())?;
+    output.write_all(&frame)?;
+    output.flush()
+}

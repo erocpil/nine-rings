@@ -2,7 +2,7 @@ import { PanelPreferencesContext } from "../../components/PanelPreferencesContex
 import { DocumentImageViewerProvider } from "../../components/DocumentImageViewerProvider";
 import { browserPanelPreferences } from "../../lib/browser-panel-preferences";
 import type { MarkdownMoveBatch } from "./MarkdownLinkUpdateDialog";
-import type { LocalFileSnapshot } from "../../lib/local-files/file-model";
+import type { FileRoot, LocalFileSnapshot } from "../../lib/local-files/file-model";
 import { LinkHistory, type LinkDestination, type LinkRequest, type LinkViewPosition } from "./link-navigation";
 import type { LocalMarkdownLink } from "../../lib/local-files/markdown-links";
 import { installWorkbenchToolbarPreferences, TOOLBAR_PREFERENCES_ERROR, TOOLBAR_PREFERENCES_KEY } from "./toolbar-preferences";
@@ -17,6 +17,8 @@ import type { BrowserToolContext } from "../../lib/local-files/browser-tool-cont
 import { isWorkbenchMedia, nextWorkbenchPreview } from "./preview-navigation";
 import { APPEARANCE_STORAGE_KEYS, WorkbenchAppearanceButton, useWorkbenchAppearance } from "./Palette";
 import { useBrowserGit } from "./git/BrowserGit";
+import { RemoteConnectionDialog } from "./RemoteConnectionDialog";
+import { isRemoteRoot } from "./remote-files";
 import { GitSettingsField } from "./git/settings";
 import { SelectionHoverToolbar } from "../../components/SelectionHoverToolbar";
 import { QuickTooltips } from "../../components/QuickTooltips";
@@ -89,6 +91,10 @@ function Workbench() {
   const [reveal, setReveal] = useState<{ rootId: string; node: string }>();
   revealFile = setReveal;
   const [file, setFile] = useState<BrowserFileOpen | null>(null);
+  const [remoteDialog, setRemoteDialog] = useState(false);
+  const [remoteDirectory, setRemoteDirectory] = useState<{ root: FileRoot; side: 0 | 1 }>();
+  const remoteAvailable = nativeRole === "browser" && !file;
+  const showRemote = () => { if (remoteAvailable && !hasWorkbenchModal()) setRemoteDialog(true); };
   const returnTarget = useRef<HTMLElement | null>(null), restoreList = useRef(false);
   const returnScroll = useRef({ top: 0, left: 0 });
   showFile = request => {
@@ -255,18 +261,21 @@ function Workbench() {
     ...(nativeRole === "browser" ? { "workbench.new-file": { run: () => bufferDocumentPort.create() } } : {}),
     "workbench.switch-window": { run: showEditor, enabled: nativeRole === "browser" && editorOpen },
     "browser.drafts": { run: () => openDrafts() },
+    "browser.remote-connect": { run: showRemote, enabled: remoteAvailable },
     "browser.update-links": { run: reviewMarkdownLinks, enabled: Boolean(markdownMoves && !file) },
   });
+  const activeToolContext = file ? { ...toolContext, rootId: file.rootId, node: file.node.id.split("/").slice(0, -1).join("/"), selected: [file.node.id] } : toolContext;
   const tools = <>
-    <CustomTools settings={host.workspace.settings} menuActive={!file} tools={customTools} onToolsChange={setCustomTools} context={file ? { ...toolContext, rootId: file.rootId, node: file.node.id.split("/").slice(0, -1).join("/"), selected: [file.node.id] } : toolContext} onRun={(tool, context, direct) => void execution.request(tool, context, direct)} onShowResult={execution.showLast} hasResult={execution.hasResult} />
+    <CustomTools settings={host.workspace.settings} menuActive={!file} tools={customTools} onToolsChange={setCustomTools} context={activeToolContext?.rootId && isRemoteRoot(activeToolContext.rootId) ? null : activeToolContext} onRun={(tool, context, direct) => void execution.request(tool, context, direct)} onShowResult={execution.showLast} hasResult={execution.hasResult} />
     <button type="button" aria-label={`恢复草稿（${drafts.length}）`} title={`恢复草稿（${drafts.length}）`} onClick={() => openDrafts()}><ToolbarIcon name="draftRecovery" /></button>
     {nativeRole === "browser" && <button type="button" aria-label="显示编辑器窗口" title="显示独立编辑器窗口" onClick={showEditor}><ToolbarIcon name="editorWindow" /></button>}
+    {remoteAvailable && <button type="button" aria-label="远程连接" title="连接 SSH 主机" onClick={showRemote}><ToolbarIcon name="remoteConnection" /></button>}
     {markdownMoves && <button type="button" aria-label="更新 Markdown 引用" title="预览最近改名或移动涉及的 Markdown 引用" onClick={reviewMarkdownLinks}><ToolbarIcon name="link" /></button>}
     <WorkbenchAppearanceButton settings={host.workspace.settings} menuActive={menuRole === "browser"}
       extraFields={onError => <GitSettingsField settings={host.workspace.settings} onError={onError} />} />
     <button type="button" aria-label="用户手册" title="File Workbench 用户手册" onClick={showManual}><ToolbarIcon name="book" /></button>
   </>;
-  const externalEditor = file && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用此文件类型的系统默认应用打开磁盘原文件" onClick={() => {
+  const externalEditor = file && !isRemoteRoot(file.rootId) && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用此文件类型的系统默认应用打开磁盘原文件" onClick={() => {
     void host.workspace.externalOpen!.open(file.rootId, file.node.id, false).catch(cause => setNativeNotice(`外部打开失败：${String(cause)}`));
   }}><ToolbarIcon name="externalOpen" /></button>;
   return <main className="file-workbench-app" onDoubleClick={event => {
@@ -289,9 +298,12 @@ function Workbench() {
     </div>}
     {execution.element}
     {shell.dialog}
-    <div className="file-workbench-content"><FileBrowserWorkspace paneExtension={git} applicationMenu onOpenCreatedFile={nativeRole === "browser" ? openWorkbenchEditor : undefined} onShell={isTauriRuntime() ? shell.show : undefined} workspace={host.workspace} active={!file} revealFile={reveal} toolbarExtras={tools} commands={[{ id: "workbench-manual", label: "用户手册", detail: "帮助", run: showManual }, ...customTools.filter(tool => tool.kind !== "separator").map(tool => ({
+    {remoteDialog && <RemoteConnectionDialog onClose={() => setRemoteDialog(false)} onConnect={(root, side) => {
+      setRemoteDirectory({ root, side }); setRemoteDialog(false);
+    }} />}
+    <div className="file-workbench-content"><FileBrowserWorkspace paneExtension={git} applicationMenu onOpenCreatedFile={nativeRole === "browser" ? openWorkbenchEditor : undefined} onShell={isTauriRuntime() ? shell.show : undefined} workspace={host.workspace} active={!file} revealFile={reveal} openDirectory={remoteDirectory} toolbarExtras={tools} commands={[{ id: "workbench-manual", label: "用户手册", detail: "帮助", run: showManual }, ...customTools.filter(tool => tool.kind !== "separator").map(tool => ({
       id: `tool-${tool.id}`, label: tool.name, detail: `自定义工具${tool.hint ? ` · ${tool.hint}` : ""}`,
-      unavailable: !isTauriRuntime() ? "命令仅桌面版可执行" : undefined,
+      unavailable: !isTauriRuntime() ? "命令仅桌面版可执行" : toolContext?.rootId && isRemoteRoot(toolContext.rootId) ? "此工具仅适用于本地目录" : undefined,
       run: () => void execution.request(tool, toolContext),
     }))]} onToolContext={setToolContext} />
     {file && (mediaPreview ? <FileBrowserQuickPreview allowReaderDock settings={host.workspace.settings} rootId={file.rootId} node={file.node.id} provider={host.workspace.provider} active autoFocus navigationAfterInfo navigationAxis="horizontal" previous={previous} next={next} onNavigate={file.siblings ? stepPreview : undefined} revision={0} closeLabel="返回文件浏览" headerActions={externalEditor} onClose={closeFile} /> : <Suspense fallback={<p role="status">正在加载共享源码工作区…</p>}><SourceView key={`${file.rootId}:${file.node.id}`} file={file} linkRequest={linkRequest} onFollowFile={followLink} onLinkHistory={traverseLinks} linkHistory={{ back: linkHistory.current.back, forward: linkHistory.current.forward }} settings={host.workspace.settings} headerActions={externalEditor} host={host.source} provider={host.workspace.provider} onNavigate={file.siblings ? stepPreview : undefined} previous={previous} next={next} onClose={closeFile} closeRequest={closeSource} /></Suspense>)}</div>

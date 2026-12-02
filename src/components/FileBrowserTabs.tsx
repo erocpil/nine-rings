@@ -21,7 +21,7 @@ export function FileBrowserTabs({ compact, group, roots, side, targetFull, onSel
   const pasteTarget = (tab: BrowserWorkspaceTab) => {
     const location = browserLocation(tab);
     const root = roots.find(root => root.id === location?.rootId);
-    return root && location ? { rootId: root.id, rootName: root.name, parent: location.node } : null;
+    return root && !root.remoteHost && location ? { rootId: root.id, rootName: root.name, parent: location.node } : null;
   };
   // A native sheet can interrupt a press; an unpaired mouse click must not
   // become a new tab. Keyboard/accessibility activation keeps detail=0.
@@ -44,13 +44,14 @@ export function FileBrowserTabs({ compact, group, roots, side, targetFull, onSel
   return <div className="file-browser-tabs" role="tablist" aria-label={side === 0 ? "左栏目录标签" : "右栏目录标签"}>
     {group.tabs.map((tab, index) => {
       const location = browserLocation(tab), anchor = browserTabAnchor(tab);
+      const remoteHost = roots.find(root => root.id === location?.rootId)?.remoteHost;
       const path = (at: { rootId: string; node: string }) => `${roots.find(root => root.id === at.rootId)?.name ?? at.rootId}/${at.node}`;
       const label = tab.pinned && anchor ? anchor.label || roots.find(root => root.id === anchor.rootId)?.name || "固定目录" : location?.node.split("/").pop() || roots.find(root => root.id === location?.rootId)?.name || "目录";
       const away = Boolean(anchor && (anchor.missing || location?.rootId !== anchor.rootId || location?.node !== anchor.node));
       const paste = (event: ClipboardEvent<HTMLButtonElement>) => clipboard.keys(event, null, pasteTarget(tab));
       const openMenu = (trigger: HTMLButtonElement, x: number, y: number) => setMenu({ id: tab.tabId, title: label, x, y, trigger });
-      return <div key={tab.tabId} className="file-browser-tab" data-tab-id={tab.tabId} data-pinned={Boolean(tab.pinned)} data-away={away} data-drop-target={dropTarget === tab.tabId}>
-        <button role="tab" type="button" tabIndex={index === group.active ? 0 : -1} aria-label={label} aria-description={tab.pinned ? "固定标签" : undefined} aria-selected={index === group.active} title={anchor && tab.pinned ? `固定目录：${path(anchor)}${anchor.missing ? "（已失效）" : ""}\n当前位置：${location ? path(location) : "未选择"}` : location ? path(location) : label}
+      return <div key={tab.tabId} className="file-browser-tab" data-tab-id={tab.tabId} data-remote={remoteHost} data-pinned={Boolean(tab.pinned)} data-away={away} data-drop-target={dropTarget === tab.tabId}>
+        <button role="tab" type="button" tabIndex={index === group.active ? 0 : -1} aria-label={label} aria-description={[remoteHost && `SSH · ${remoteHost}`, tab.pinned && "固定标签"].filter(Boolean).join(" · ") || undefined} aria-selected={index === group.active} title={anchor && tab.pinned ? `固定目录：${path(anchor)}${anchor.missing ? "（已失效）" : ""}\n当前位置：${location ? path(location) : "未选择"}` : location ? path(location) : label}
           onDoubleClick={event => { event.preventDefault(); if (tab.pinned || group.tabs.length > 1) requestClose(tab.tabId, "single"); }}
           onPointerDown={event => { if (event.button === 2) { event.preventDefault(); return; } if (event.button !== 0 || event.pointerType !== "mouse") return; event.preventDefault(); event.currentTarget.focus({ preventScroll: true }); clearTimeout(timer.current); suppressClick.current = false; pointer.current = { id: tab.tabId, x: event.clientX, y: event.clientY, moved: false }; event.currentTarget.setPointerCapture(event.pointerId); }}
           onPointerMove={event => {
@@ -73,7 +74,7 @@ export function FileBrowserTabs({ compact, group, roots, side, targetFull, onSel
             if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
             event.preventDefault(); event.stopPropagation(); const count = group.tabs.length;
             onSelect(event.key === "Home" ? 0 : event.key === "End" ? count - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + count) % count);
-          }} onClick={event => { if (suppressClick.current) { event.preventDefault(); event.stopPropagation(); suppressClick.current = false; return; } onSelect(index); }}>{!compact && tab.pinned && <span aria-label="固定">◆ </span>}{label}{away && <span aria-label={anchor?.missing ? "固定目录已失效" : "已离开固定目录"}> ·</span>}</button>
+          }} onClick={event => { if (suppressClick.current) { event.preventDefault(); event.stopPropagation(); suppressClick.current = false; return; } onSelect(index); }}>{remoteHost && <ToolbarIcon name="remoteConnection" />}{!compact && tab.pinned && <span aria-label="固定">◆ </span>}{label}{away && <span aria-label={anchor?.missing ? "固定目录已失效" : "已离开固定目录"}> ·</span>}</button>
         {!compact && tab.pinned && anchor && away && <button type="button" aria-label="返回固定目录" title={anchor.missing ? "固定目录已失效，请重新固定有效目录" : "返回固定目录（Alt+Home）"} disabled={anchor.missing} onClick={() => onAction(tab.tabId, "home")}><ToolbarIcon name="pageTop" /></button>}
       </div>;
     })}

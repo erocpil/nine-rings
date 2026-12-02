@@ -16,6 +16,9 @@ tauri-plugin-dialog = "~2.7"
 tauri-plugin-single-instance = "2"
 nine-rings-file-host = { path = "../../file-host" }
 workbench-git-reader = { path = "../../git-reader" }
+workbench-remote = { path = "../../workbench-remote" }
+sha2 = "0.10"
+tempfile = "3"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

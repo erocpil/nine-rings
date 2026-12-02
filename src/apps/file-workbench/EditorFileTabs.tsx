@@ -6,7 +6,7 @@ import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { copyToClipboard } from "../../lib/clipboard";
 import { containingDirectory } from "./file-path-state";
 
-export type EditorTab = { id: string; name: string; path?: string; draft?: boolean; directoryReview?: boolean; gitTooltip?: string };
+export type EditorTab = { id: string; name: string; path?: string; remoteHost?: string; draft?: boolean; directoryReview?: boolean; gitTooltip?: string };
 
 type Drop = { anchor: string; after: boolean };
 type Drag = { id: string; pointerId: number; startX: number; startY: number; x: number; y: number; moved: boolean; drop?: Drop };
@@ -146,10 +146,10 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
       {files.map(file => {
         const hasDiskChange = changed.some(item => item.id === file.id);
         return <div className="workbench-editor-tab" key={file.id} data-editor-tab-id={file.id}
-          data-directory-review={file.directoryReview || undefined} data-overflow={hidden.has(file.id) || undefined} aria-hidden={hidden.has(file.id) || undefined}
+          data-remote={file.remoteHost} data-directory-review={file.directoryReview || undefined} data-overflow={hidden.has(file.id) || undefined} aria-hidden={hidden.has(file.id) || undefined}
           data-disk-changed={hasDiskChange || undefined} data-active={file.id === current || undefined} data-drop-edge={drop?.anchor === file.id ? (drop.after ? "after" : "before") : undefined}>
           <button role="tab" type="button" aria-selected={file.id === current} tabIndex={file.id === tabStop ? 0 : -1} onFocus={() => setFocusedTab(file.id)}
-            aria-description={hasDiskChange ? "磁盘版本有变更" : undefined}
+            aria-description={[file.remoteHost && `SSH · ${file.remoteHost}`, hasDiskChange && "磁盘版本有变更"].filter(Boolean).join(" · ") || undefined}
             aria-label={`${dirty[file.id] ? "未保存 " : ""}${file.name}`}
             data-tooltip-label={file.gitTooltip ? file.directoryReview ? file.name : `Git Review · ${file.name}` : undefined}
             data-tooltip-detail={file.gitTooltip} data-tooltip-align={file.gitTooltip ? "start" : undefined}
@@ -190,7 +190,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
               moveTo(file.id, address);
             }}
             onContextMenu={event => { onDismissProperties(); event.preventDefault(); setMenu({ id: file.id, x: event.clientX, y: event.clientY, title: file.name, trigger: event.currentTarget }); }}>
-            {dirty[file.id] && <span aria-hidden="true">●</span>}{hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}<span className="workbench-editor-tab-name">{file.name}</span>
+            {file.remoteHost && <ToolbarIcon name="remoteConnection" />}{dirty[file.id] && <span aria-hidden="true">●</span>}{hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}<span className="workbench-editor-tab-name">{file.name}</span>
           </button>
           <button type="button" className="btn-icon" aria-label={`关闭 ${file.name}`} onClick={() => close(file.id)}><ToolbarIcon name="close" /></button>
         </div>;
@@ -204,7 +204,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
     </div>
     {overflowMenu && overflowFiles.length > 0 && <NotesContextMenu label="更多文件标签" target={overflowMenu} ignoreTrigger close={() => setOverflowMenu(null)}
       actions={overflowFiles.map(file => ({
-        label: `${dirty[file.id] ? "● " : ""}${changed.some(change => change.id === file.id) ? "↻ " : ""}${file.name}`,
+        label: `${dirty[file.id] ? "● " : ""}${changed.some(change => change.id === file.id) ? "↻ " : ""}${file.name}${file.remoteHost ? ` · ${file.remoteHost}` : ""}`,
         key: file.id, hint: file.path,
         run: () => { select(file.id); overflowMenu.trigger.focus({ preventScroll: true }); },
       }))} />}

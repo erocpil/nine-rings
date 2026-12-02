@@ -8,6 +8,7 @@ mod file_clipboard;
 mod git_review;
 #[cfg(target_os = "macos")]
 mod macos_zoom;
+mod remote;
 mod tools;
 mod view_menu;
 mod window_activation;
@@ -262,6 +263,9 @@ fn main() {
             std::fs::create_dir_all(&directory)?;
             let library = local_files::LocalFiles::load(&directory);
             let mut notices = Vec::new();
+            app.manage(remote::RemoteRoots::load(
+                &directory.join("remote-roots.json"),
+            ));
             app.manage(buffers::BufferDocuments::load(
                 &directory.join("editor-documents"),
                 &mut notices,
@@ -327,6 +331,10 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            remote::workbench_remote_connect,
+            remote::workbench_remote_roots,
+            remote::workbench_remote_remove,
+            remote::workbench_remote_request,
             file_clipboard::workbench_file_clipboard,
             buffers::workbench_new_document,
             buffers::workbench_buffer_read,

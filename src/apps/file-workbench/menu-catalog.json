@@ -14,6 +14,7 @@
     {"separator": true},
     {"id": "browser.authorize", "text": "Add Authorized Folder…", "scope": "browser"},
     {"id": "browser.roots", "text": "Manage Authorized Folders…", "scope": "browser"},
+    {"id": "browser.remote-connect", "text": "Connect to SSH Host…", "scope": "browser"},
     {"id": "browser.drafts", "text": "Recover Drafts…", "scope": "browser"},
     {"id": "workbench.reload", "text": "Reload from Disk", "scope": "editor"},
     {"id": "workbench.disk-changes", "text": "Review Disk Changes…", "scope": "editor"},

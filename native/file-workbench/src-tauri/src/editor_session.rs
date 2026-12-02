@@ -26,6 +26,7 @@ pub struct Snapshot {
 pub enum ClosedDocument {
     Disk(PathBuf),
     Buffer(String),
+    Remote { root_id: String, node: String },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClosedTab {
@@ -153,7 +154,13 @@ impl EditorSessionStore {
             if !ids.insert(&file.id)
                 || file.id.len() > 8192
                 || (!Path::new(&file.id).is_absolute()
-                    && !file.id.starts_with("workbench-buffer:buffer-"))
+                    && !file.id.starts_with("workbench-buffer:buffer-")
+                    && super::remote::file_id(
+                        file.file["rootId"].as_str().unwrap_or_default(),
+                        file.file["node"]["id"].as_str().unwrap_or_default(),
+                    )
+                    .as_ref()
+                        != Some(&file.id))
                 || file.file["rootId"].as_str().is_none_or(str::is_empty)
                 || file.file["node"]["id"].as_str().is_none_or(str::is_empty)
                 || file.file["node"]["name"].as_str().is_none_or(str::is_empty)
@@ -167,6 +174,9 @@ impl EditorSessionStore {
                     || match &entry.document {
                         ClosedDocument::Disk(path) => {
                             !path.is_absolute() || path.as_os_str().len() > 8192
+                        }
+                        ClosedDocument::Remote { root_id, node } => {
+                            super::remote::file_id(root_id, node).is_none()
                         }
                         ClosedDocument::Buffer(id) => {
                             !id.starts_with("buffer-")

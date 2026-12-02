@@ -464,7 +464,8 @@ pub async fn workbench_editor_open_tree_file(
     node: String,
     replace: Option<TreeTabReplacement>,
 ) -> Result<String, String> {
-    if replace.is_some() {
+    let remote = root_id.starts_with(super::remote::PREFIX);
+    if replace.is_some() && !remote {
         editor(&window)?;
         local_files::local_files_read(
             window.clone(),
@@ -477,10 +478,14 @@ pub async fn workbench_editor_open_tree_file(
     tauri::async_runtime::spawn_blocking(move || {
         editor(&window)?;
         let app = window.app_handle().clone();
-        let owner = app.state::<EditorWindows>();
-        let _restore = owner.4.lock().map_err(|_| "编辑器恢复状态不可用")?;
+        if replace.is_some() && remote {
+            app.state::<super::remote::RemoteRoots>()
+                .request(&root_id, json!({ "action": "read", "node": node }))?;
+        }
         let label = window.label().to_owned();
         let file = disk_editor_file(window, &app, root_id, node, None)?;
+        let owner = app.state::<EditorWindows>();
+        let _restore = owner.4.lock().map_err(|_| "编辑器恢复状态不可用")?;
         publish_restored_file(
             &app,
             file,
@@ -546,6 +551,27 @@ fn disk_editor_file(
     node: String,
     location: Option<Location>,
 ) -> Result<EditorFile, String> {
+    if root_id.starts_with(super::remote::PREFIX) {
+        let id = super::remote::file_id(&root_id, &node).ok_or("无效的远程文件路径")?;
+        let remote = app.state::<super::remote::RemoteRoots>();
+        let profile = remote.profile(&root_id)?;
+        let metadata = remote.request(&root_id, json!({ "action": "details", "node": node }))?;
+        if metadata["directory"] != false {
+            return Err("只能在编辑器中打开文件".into());
+        }
+        let filename = node.rsplit('/').next().ok_or("无效文件名")?;
+        let display = format!(
+            "{}:{}",
+            profile.host,
+            metadata["path"].as_str().ok_or("远程文件路径不可用")?
+        );
+        return Ok(EditorFile {
+            id,
+            open_revision: 1,
+            file: json!({ "rootId": root_id, "rootName": profile.host, "remoteHost": profile.host, "remotePath": display, "remoteReadOnly": profile.scope.read_only,
+                "node": { "id": node, "name": filename, "directory": false, "size": metadata["size"], "modifiedMs": metadata["modifiedMs"] }, "location": location }),
+        });
+    }
     let path = local_files::local_files_display_path(
         window,
         app.state::<local_files::LocalFiles>(),
@@ -566,6 +592,23 @@ fn disk_editor_file(
         open_revision: 1,
         file: json!({ "rootId": root_id, "rootName": "本地文件", "node": { "id": node, "name": filename, "directory": false, "size": meta.len(), "modifiedMs": meta.modified().ok().and_then(|value| value.duration_since(UNIX_EPOCH).ok()).map(|value| value.as_millis()) }, "location": location }),
     })
+}
+
+pub(super) fn require_remote_file(
+    window: &tauri::WebviewWindow,
+    root_id: &str,
+    node: &str,
+) -> Result<(), String> {
+    let id = super::remote::file_id(root_id, node).ok_or("无效的远程文件")?;
+    let state = window.state::<EditorWindows>();
+    let state = state.0.lock().map_err(|_| "编辑器状态不可用")?;
+    if state.files.iter().any(|file| {
+        file.id == id && file.file["rootId"] == root_id && file.file["node"]["id"] == node
+    }) {
+        Ok(())
+    } else {
+        Err("请先在 Editor 打开此远程文件".into())
+    }
 }
 
 pub(crate) fn open_native_path(
@@ -628,6 +671,11 @@ fn resolve_closed_tab(
     entry: &ClosedTab,
 ) -> Result<Option<(EditorFile, bool)>, String> {
     match &entry.document {
+        ClosedDocument::Remote { root_id, node } => {
+            let main = app.get_webview_window("main").ok_or("文件浏览窗口不可用")?;
+            disk_editor_file(main, app, root_id.clone(), node.clone(), None)
+                .map(|file| Some((file, false)))
+        }
         ClosedDocument::Disk(path) => {
             let library = app.state::<local_files::LocalFiles>();
             let Some((root, node)) = library.reopen_document_origin(path)? else {
@@ -710,6 +758,7 @@ fn reopen_closed_tab(app: &tauri::AppHandle) -> Result<Vec<String>, String> {
         let label = match entry.document {
             ClosedDocument::Disk(path) => path.display().to_string(),
             ClosedDocument::Buffer(id) => id,
+            ClosedDocument::Remote { node, .. } => node,
         };
         skipped.push(format!("{label}（文件或草稿不存在，或访问授权已失效）"));
     })();
@@ -843,7 +892,9 @@ fn publish_restored_file(
     }
     let protected_path =
         std::path::Path::new(file.file["bufferPath"].as_str().unwrap_or(&file.id)).to_owned();
-    let new_path = protect && access.protect_editor_path(&label, &protected_path)?;
+    let new_path = protect
+        && !file.id.starts_with(super::remote::PREFIX)
+        && access.protect_editor_path(&label, &protected_path)?;
     let opened_id = file.id.clone();
     let store = app.state::<EditorSessionStore>();
     let mut previous_snapshot = None;
@@ -1140,6 +1191,16 @@ fn publish_session_removal(
     let protected = path.unwrap_or(id).to_owned();
     let document = match buffer {
         Some(id) => ClosedDocument::Buffer(id.to_owned()),
+        None if id.starts_with(super::remote::PREFIX) => ClosedDocument::Remote {
+            root_id: file.file["rootId"]
+                .as_str()
+                .ok_or("无效的远程目录")?
+                .to_owned(),
+            node: file.file["node"]["id"]
+                .as_str()
+                .ok_or("无效的远程文件")?
+                .to_owned(),
+        },
         None => ClosedDocument::Disk(Path::new(id).to_owned()),
     };
     let store = window.state::<EditorSessionStore>();

@@ -1051,12 +1051,15 @@ dependencies = [
  "objc2-foundation",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-codegen",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
+ "tempfile",
  "workbench-git-reader",
+ "workbench-remote",
 ]
 
 [[package]]
@@ -5178,6 +5181,16 @@ name = "workbench-git-reader"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "workbench-remote"
+version = "0.1.0"
+dependencies = [
+ "nine-rings-file-host",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

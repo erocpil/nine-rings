@@ -9,6 +9,7 @@ import { expectFoldContextSubmenu } from "../helpers/context-submenu";
 import { settingsBackdropFilter } from "../helpers/settings";
 import { clickSourceLineNumber, replaceSource, sourceInfo, selectDocumentLanguage, selectSource } from "../helpers/source-editor";
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, open, writeFile, readFile, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1676,6 +1677,7 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
     (window as any).__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
       transformCallback(callback: (event: unknown) => void) { callbacks.set(sequence, callback); return sequence++; }, unregisterCallback() {}, async invoke(command: string, args: any = {}) {
       if (command.startsWith("workbench_git_") && (window as any).__workbenchGitFixture) return (window as any).__workbenchGitFixture(command, args);
+      if (command.startsWith("workbench_remote_") && (window as any).__workbenchRemoteFixture) return (window as any).__workbenchRemoteFixture(command, args);
       if (command === "local_files_unwatch") return (window as any).__workbenchGitFixture?.(command, args);
       if (command === "plugin:event|listen") { handlers.set(args.event, args.handler); return sequence++; }
       if (["plugin:event|unlisten", "workbench_ready", "workbench_set_view_menu"].includes(command)) return;
@@ -1733,6 +1735,104 @@ test("Workbench 底栏按选中内容精简计数，悬停保留完整统计", a
   await pane.getByRole("searchbox", { name: "过滤文件名称" }).fill("size");
   await expect(pane.getByText("过滤：size", { exact: true })).toBeVisible();
   await expect(pane.getByRole("button", { name: "清除名称过滤", exact: true })).toBeVisible();
+});
+
+test("Workbench SSH 目录和同名本地文件共存，Editor 同窗显示并保存远程文件", async ({ page, context }) => {
+  const profile = { id: `workbench-remote-${"a".repeat(64)}`, host: "loopback", directory: "/export/project", readOnly: false };
+  const localContents = "local notes";
+  let remoteContents = "remote notes";
+  let connected = false;
+  let loseSaveReceipt = false;
+  const digest = (source: string) => createHash("sha256").update(source, "utf8").digest("hex");
+  const writes: Array<{ node: string; revision: string }> = [];
+  const node = { id: "notes.txt", name: "notes.txt", size: remoteContents.length, directory: false };
+  await context.exposeFunction("__workbenchRemoteFixture", (command, args) => {
+    if (command === "workbench_remote_roots") return connected ? [profile] : [];
+    if (command === "workbench_remote_connect") {
+      if (args.host !== profile.host) throw new Error("Host key verification failed");
+      connected = true;
+      return profile;
+    }
+    expect(args.rootId).toBe(profile.id);
+    const { action, source, revision } = args.request;
+    if (action === "list") return { nodes: [{ ...node, size: remoteContents.length }], next: null };
+    if (action === "details") return { ...node, path: `${profile.directory}/${node.id}`, readonly: false };
+    if (action === "write") {
+      expect(revision).toBe(digest(remoteContents));
+      writes.push({ node: args.request.node, revision });
+      remoteContents = source;
+      if (loseSaveReceipt) throw new Error("REMOTE_WRITE_UNKNOWN: The connection closed");
+    } else if (!["stat", "read"].includes(action)) throw new Error(`Unexpected remote action ${action}`);
+    return { source: remoteContents, revision: digest(remoteContents), size: remoteContents.length, modifiedMs: 5, bom: false, lineEnding: "lf" };
+  });
+  await setupRoadmapFileBrowser(page, { "from/notes.txt": localContents });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  const connect = page.getByRole("button", { name: "远程连接", exact: true });
+  await connect.click();
+  const dialog = page.getByRole("dialog", { name: "远程连接", exact: true });
+  await dialog.getByRole("textbox", { name: "SSH 主机名" }).fill("invalid");
+  await dialog.getByRole("button", { name: "连接", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Host key verification failed");
+  await dialog.getByRole("textbox", { name: "SSH 主机名" }).fill(profile.host);
+  await dialog.getByRole("button", { name: "连接", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const remoteTab = right.getByRole("tab", { name: "loopback · project" });
+  await expect(remoteTab).toHaveAttribute("aria-description", "SSH · loopback");
+  await expect(left.getByRole("option", { name: /^notes\.txt/ })).toBeVisible();
+  await expect(right).toHaveAttribute("data-remote", "loopback");
+  await displayWorkbenchPalette(page, "yugen");
+  await expect(remoteTab.locator("svg")).toBeVisible();
+  await right.getByRole("option", { name: /^notes\.txt/ }).dblclick();
+  await expect.poll(() => page.evaluate(() => (window as any).__roadmapEditor)).toMatchObject({ rootId: profile.id, node: node.id });
+  await page.reload();
+  await expect(remoteTab).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "比较目录", exact: true }).click();
+  const comparison = page.getByRole("dialog", { name: "目录比较", exact: true });
+  await expect(comparison.getByRole("status")).toContainText("完成");
+  await comparison.getByRole("button", { name: "查看差异 notes.txt", exact: true }).click();
+  await expect(comparison.getByRole("region", { name: "双文件差异" })).toContainText(localContents);
+  await expect(comparison.getByRole("region", { name: "双文件差异" })).toContainText(remoteContents);
+  await comparison.getByRole("button", { name: "关闭目录比较", exact: true }).click();
+
+  const editor = await context.newPage();
+  await setupIndependentEditor(editor, { "notes.txt": localContents }, "notes.txt", {}, false, 50);
+  await editor.evaluate(({ profile, node }) => {
+    const fixture = (window as any).__editorFixture;
+    const id = `${profile.id}:${node.id}`;
+    fixture.state.files.push({ id, file: { rootId: profile.id, rootName: profile.host, node, remoteHost: profile.host,
+      remotePath: `${profile.host}:${profile.directory}/${node.id}` } });
+    fixture.state.current = id;
+    fixture.state.revision++;
+    (window as any).__editorEmit("workbench:editor-changed");
+  }, { profile, node });
+  const editorTabs = editor.getByRole("tablist", { name: "编辑文件标签" });
+  const remoteEditorTab = editorTabs.locator("[data-remote]").getByRole("tab");
+  await expect(remoteEditorTab).toHaveAttribute("aria-selected", "true");
+  const editorSource = editor.locator(".cm-content:visible");
+  await expect(editorSource).toHaveText(remoteContents);
+  await editor.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = editor.getByRole("complementary", { name: "文件树" });
+  await expect(tree.locator("[data-remote]").filter({ hasText: "notes.txt" })).toBeVisible();
+  await editor.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await replaceSource(editorSource, "updated via Editor");
+  const save = editor.getByRole("button", { name: "保存文件", exact: true });
+  await save.click();
+  await expect.poll(() => writes).toEqual([{ node: node.id, revision: digest("remote notes") }]);
+  await expect(save).toBeDisabled();
+  expect(remoteContents).toBe("updated via Editor");
+  loseSaveReceipt = true;
+  await replaceSource(editorSource, "saved before connection dropped");
+  await save.click();
+  await expect(save).toBeDisabled();
+  await expect(remoteEditorTab).toHaveAccessibleName("notes.txt");
+  expect(remoteContents).toBe("saved before connection dropped");
+  expect(writes).toEqual([
+    { node: node.id, revision: digest("remote notes") },
+    { node: node.id, revision: digest("updated via Editor") },
+  ]);
+  await editorTabs.locator(".workbench-editor-tab:not([data-remote])").getByRole("tab", { name: "notes.txt" }).click();
+  await expect(editorSource).toHaveText(localContents);
 });
 
 async function mockFileClipboard(context: BrowserContext) {
@@ -4104,6 +4204,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
       unregisterCallback(id: number) { callbacks.delete(id); },
       async invoke(command: string, args: any) {
         if (command.startsWith("workbench_git_") && (window as any).__workbenchGitFixture) return (window as any).__workbenchGitFixture(command, args);
+        if (command.startsWith("workbench_remote_") && (window as any).__workbenchRemoteFixture) return (window as any).__workbenchRemoteFixture(command, args);
         if (command === "open_pdf_print_preview") {
           (window as any).__editorFixture.printedHtml = args.html;
           return;

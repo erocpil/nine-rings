@@ -40,11 +40,11 @@ import { BROWSER_DRAG_TYPE, planBrowserDrop, type BrowserDragSource } from "../l
 
 const FileBrowserArchive = lazy(() => import("./FileBrowserArchive").then(module => ({ default: module.FileBrowserArchive })));
 
-interface Props { paneExtension?: FileBrowserPaneExtension; onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void; onOpenCreatedFile?: (file: BrowserFileOpen) => Promise<void>; applicationMenu?: boolean }
+interface Props { paneExtension?: FileBrowserPaneExtension; onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string }; openDirectory?: { root: FileRoot; side: 0 | 1 }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void; onOpenCreatedFile?: (file: BrowserFileOpen) => Promise<void>; applicationMenu?: boolean }
 export function FileBrowserWorkspace(props: Props) {
   return <FileBrowserHostContext.Provider value={props.workspace}><FileBrowserWorkspaceBody {...props} /></FileBrowserHostContext.Provider>;
 }
-function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRootId, revealFile, onClose, toolbarExtras, commands = [], onToolContext, onShell, onOpenCreatedFile, applicationMenu = false }: Props) {
+function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRootId, revealFile, openDirectory, onClose, toolbarExtras, commands = [], onToolContext, onShell, onOpenCreatedFile, applicationMenu = false }: Props) {
   const compact = workspace.presentation === "compact";
   const { shortcuts, mac } = useBrowserShortcuts(workspace.settings);
   const [archive, setArchive] = useState<{ rootId: string; node: string }>();
@@ -115,7 +115,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
   const shellLocation = browserLocation(panes[state.active]);
   const shellRootId = shellLocation?.rootId;
   const shellNode = shellLocation?.node;
-  const shellAuthorized = roots.some(root => root.id === shellRootId);
+  const shellAuthorized = roots.some(root => root.id === shellRootId && !root.remoteHost);
   useEffect(() => {
     if (!onShell || !active || quickPreview || !shellAuthorized || !shellRootId || shellNode === undefined) return;
     const openShell = (event: KeyboardEvent) => {
@@ -156,6 +156,30 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
   const input = useRef<HTMLInputElement | null>(null);
   const pickSide = useRef<0 | 1>(0), pickRow = useRef(0);
   const latestState = useRef(state); latestState.current = state;
+  const handledDirectory = useRef<typeof openDirectory>();
+  const closeOppositePane = oppositePane?.close;
+  useEffect(() => {
+    if (!active || !openDirectory || handledDirectory.current === openDirectory) return;
+    handledDirectory.current = openDirectory;
+    const { root, side } = openDirectory;
+    setRoots(current => [...current.filter(item => item.id !== root.id), root]);
+    const group = latestState.current.groups[side];
+    const existing = group.tabs.findIndex(tab => browserLocation(tab)?.rootId === root.id);
+    if (existing < 0 && group.tabs.length >= MAX_BROWSER_TABS) {
+      setError("目录标签已满，请关闭一个标签，再从已授权目录打开远程目录。");
+      return;
+    }
+    setHidePreviewList(false);
+    setPreviewOpen(false);
+    closeOppositePane?.();
+    tabCause.current = "open-directory";
+    setState(current => {
+      const primary = activateBrowserRow(current, side, 0);
+      if (existing >= 0) return selectBrowserTab(primary, side, existing);
+      const next = addBrowserTab(primary, side);
+      return next === primary ? primary : updateBrowserTab(next, side, pane => navigateBrowserPane({ ...pane, history: [], index: -1 }, root.id, ""));
+    });
+  }, [active, openDirectory, closeOppositePane]);
   const activity = useRef<AbortController | null>(null);
   const previewNavigation = useRef<[BrowserPreviewNavigation | null, BrowserPreviewNavigation | null]>([null, null]);
   const drag = useRef<{ token: string; source: BrowserDragSource } | null>(null);
@@ -492,11 +516,11 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
         event.dataTransfer.effectAllowed = "copyMove"; event.dataTransfer.setData(BROWSER_DRAG_TYPE, token);
       }} onDragEnd={() => { drag.current = null; }} canDrop={(parent, moving) => {
         const target = location;
-        if (!drag.current || !target || operation || tool || opening || !workspace.canTransfer() || !workspace.supportsDirectoryChanges(target.rootId)) return false;
+        if (!drag.current || !target || roots.some(root => root.id === target.rootId && root.remoteHost) || operation || tool || opening || !workspace.canTransfer() || !workspace.supportsDirectoryChanges(target.rootId)) return false;
         try { planBrowserDrop(drag.current.source, { rootId: target.rootId, rootName: "", parent }, moving); return true; } catch { return false; }
       }} onDrop={(event, parent) => {
         const snapshot = drag.current, target = location; drag.current = null;
-        if (!snapshot || !target || event.dataTransfer.getData(BROWSER_DRAG_TYPE) !== snapshot.token || operation || tool || opening || !workspace.canTransfer()) return;
+        if (!snapshot || !target || roots.some(root => root.id === target.rootId && root.remoteHost) || event.dataTransfer.getData(BROWSER_DRAG_TYPE) !== snapshot.token || operation || tool || opening || !workspace.canTransfer()) return;
         try { setOperation(planBrowserDrop(snapshot.source, { rootId: target.rootId, rootName: roots.find(root => root.id === target.rootId)?.name ?? target.rootId, parent }, event.shiftKey)); } catch (reason) { setError(String(reason)); }
       }} tabBar={<FileBrowserTabs compact={compact} group={group} roots={roots} side={side} targetFull={state.groups[side === 0 ? 1 : 0].tabs.length >= MAX_BROWSER_TABS} onClipboardPasteQueued={() => setQueueOpen(true)} onClipboardError={setError}
         onTransfer={(id, copy) => {

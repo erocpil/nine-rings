@@ -5,6 +5,7 @@ import { isTauriRuntime } from "../../lib/runtime";
 import { pluginRuntime } from "../../lib/plugin-system/runtime";
 import { workspacePanels } from "../../lib/plugin-system/panel-registry";
 import { localFileService } from "../../lib/local-files/service";
+import { isRemoteRoot, removeRemote, workbenchFiles } from "./remote-files";
 import { createBrowserDirectoryProvider } from "../../lib/local-files/browser-provider-core";
 import { createWorkbenchOperations } from "./operations";
 import { browserSettings } from "../../lib/local-files/browser-settings";
@@ -59,29 +60,29 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
   async reconcileMove(rootId, node, targetRootId, targetNode) {
     moveWorkbenchFilePreferences(`${rootId}:${node}`, `${targetRootId}:${targetNode}`);
     moveWorkbenchReaderPreferences(rootId, node, targetRootId, targetNode);
-  } }, drafts);
+  } }, { ...drafts, list: async () => (await drafts.list()).filter(draft => !isRemoteRoot(draft.identity)) });
   const { queue } = operations;
   const provider = createBrowserDirectoryProvider({
-    assertActive, files: localFileService,
+    assertActive, files: workbenchFiles,
     async open(request, signal) { signal.throwIfAborted(); operations.assertIdle(); await open(request); },
   });
   const source: LocalSourceHost = {
     assertActive,
-    async read(rootId, node) { operations.assertIdle(); const result = await localFileService.readSnapshot(rootId, node); assertActive(); return result; },
-    watch: (rootId, node, signal, notify) => localFileService.watch(rootId, node, true, signal, notify),
+    async read(rootId, node) { operations.assertIdle(); const result = await workbenchFiles.readSnapshot(rootId, node); assertActive(); return result; },
+    watch: (rootId, node, signal, notify) => workbenchFiles.watch(rootId, node, true, signal, notify),
     async stat(rootId, node) {
-      if (!localFileService.supportsDirectoryChanges(rootId)) return null;
-      const result = await localFileService.stat(rootId, node); assertActive(); return result;
+      if (!workbenchFiles.supportsDirectoryChanges(rootId)) return null;
+      const result = await workbenchFiles.stat(rootId, node); assertActive(); return result;
     },
     async write(rootId, node, text, base) {
       operations.assertIdle();
-      const result = await localFileService.write(rootId, node, text, base);
+      const result = await workbenchFiles.write(rootId, node, text, base);
       for (const notify of mutations) { try { notify({ kind: "refresh", rootId, node }); } catch { /* A viewer observer cannot fail a confirmed write. */ } }
       if (afterSave) await afterSave(rootId, node).catch(cause => console.error("Saved file notification failed", cause));
       return result;
     },
     async saveCopy(name, text, base) { assertActive(); if (!isTauriRuntime()) return "unsupported"; const result = await localFileService.saveAs(name, text, base); assertActive(); return result; },
-    canSaveOriginal: rootId => localFileService.canSaveOriginal(rootId),
+    canSaveOriginal: rootId => workbenchFiles.canSaveOriginal(rootId),
     drafts,
   };
   const viewMenu = createBrowserViewMenu();
@@ -111,18 +112,19 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
       }
     } : undefined,
     provider, queue, settings: browserSettings(WORKBENCH_SETTINGS_PREFIX), showQueueHistory: false, presentation: "compact",
-    assertActive, roots: () => localFileService.roots(), choose: () => localFileService.choose(),
+    assertActive, roots: () => workbenchFiles.roots(), choose: () => localFileService.choose(),
     addFiles: files => localFileService.addFiles(files),
     async revokeRoot(rootId) {
       operations.assertIdle();
       if (!directoryOperationsAllowed()) throw new Error("请先关闭独立编辑器，再撤销目录授权。");
-      await localFileService.remove(rootId);
+      if (isRemoteRoot(rootId)) await removeRemote(rootId);
+      else await localFileService.remove(rootId);
       fileClipboard?.reconcile({ kind: "trash", rootId, node: "" });
       assertActive();
     },
-    externalOpen: isTauriRuntime() ? { open: (rootId, node, chooseApplication) => localFileService.openExternal(rootId, node, chooseApplication) } : undefined,
+    externalOpen: isTauriRuntime() ? { open: (rootId, node, chooseApplication) => isRemoteRoot(rootId) ? Promise.resolve(false) : localFileService.openExternal(rootId, node, chooseApplication) } : undefined,
     zipArchive: {
-      async read(rootId, node, signal) { assertActive(); const blob = await localFileService.readZipPreview(rootId, node, signal); assertActive(); return blob; },
+      async read(rootId, node, signal) { assertActive(); const blob = await workbenchFiles.readZipPreview(rootId, node, signal); assertActive(); return blob; },
       async save(name, bytes) {
         assertActive();
         if (isTauriRuntime()) return invoke<boolean>("local_files_save_extracted", { name, bytes: Array.from(bytes) });
@@ -133,11 +135,11 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
         return true;
       },
     },
-    systemProperties: isTauriRuntime() ? async (rootId, node) => (await localFileService.fileProperties(rootId, node, true)).systemShown ?? false : undefined,
-    displayPath: (rootId, node) => localFileService.displayPath(rootId, node), absolutePaths: isTauriRuntime(),
+    systemProperties: isTauriRuntime() ? async (rootId, node) => !isRemoteRoot(rootId) && ((await localFileService.fileProperties(rootId, node, true)).systemShown ?? false) : undefined,
+    displayPath: (rootId, node) => workbenchFiles.displayPath(rootId, node), absolutePaths: isTauriRuntime(),
     supportsDirectoryPicker: () => localFileService.supportsDirectoryPicker(),
-    supportsDirectoryChanges: rootId => localFileService.supportsDirectoryChanges(rootId),
-    canWrite: rootId => isTauriRuntime() && localFileService.canRename(rootId), canTransfer: () => isTauriRuntime() && localFileService.canTransfer(), canTrash: () => isTauriRuntime() && localFileService.canTrash(),
+    supportsDirectoryChanges: rootId => workbenchFiles.supportsDirectoryChanges(rootId),
+    canWrite: rootId => isTauriRuntime() && !isRemoteRoot(rootId) && localFileService.canRename(rootId), canTransfer: () => isTauriRuntime() && localFileService.canTransfer(), canTrash: () => isTauriRuntime() && localFileService.canTrash(),
     previewReplacement: replacementsSupported ? async paths => {
       assertReplacementTarget(paths);
       await operations.assertPathClean(paths.rootId, paths.node);
@@ -145,7 +147,7 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
       assertReplacementTarget(paths);
       return invoke<ReplacementReview>("workbench_preview_replacement", { paths });
     } : undefined,
-    search: searchLocalFiles,
+    search: (roots, query, options, showHidden, signal, onProgress, scope) => searchLocalFiles(roots, query, options, showHidden, signal, onProgress, scope, workbenchFiles),
     subscribeMutations(listener) { mutations.add(listener); return () => { mutations.delete(listener); }; },
   };
   let disposed = false;

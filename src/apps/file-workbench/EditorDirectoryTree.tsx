@@ -16,7 +16,7 @@ import { browserFullPath } from "../../lib/local-files/browser-preferences";
 import { browserLocation, emptyBrowserPane, moveBrowserHistory, navigateBrowserPane, reconcileBrowserPaneMutation, type BrowserPaneState } from "../../lib/local-files/browser-state";
 import type { BrowserSettingsStore, BrowserWorkspaceHost } from "../../lib/local-files/browser-workspace-contract";
 import { localFileLinkLabel, type FileNode, type FileRoot } from "../../lib/local-files/file-model";
-import { localFileService } from "../../lib/local-files/service";
+import { isRemoteRoot, workbenchFiles } from "./remote-files";
 import { appendLocalFileNodes, extendLocalFilePage, localFileListKey, visibleLocalFileDirectories, type ListedFilePage, type LocalFileListOptions } from "../../lib/local-files/tree";
 import { EditorTreeDirectoryPath } from "./EditorTreeDirectoryPath";
 import { EditorTreeMoveDialog } from "./EditorTreeMoveDialog";
@@ -149,7 +149,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     : !browsed || browsedKey === parentKey ? directoryPath : undefined;
   const directoryTitle = directory && (absoluteDirectoryPath ?? [roots.find(root => root.id === directory.rootId)?.name, directory.node].filter(Boolean).join("/"));
   const extraDirectory = browsedKey && pages[browsedKey]?.listingKey === listingKey ? browsedKey : undefined;
-  const { readPage, reload } = useLocalFileTree({ directory: localFileService, active, ready, roots, expanded: directoryMode ? noExpandedDirectories : expanded, pages, options, busy: opening, extraDirectory, setPages, onError: setError });
+  const { readPage, reload } = useLocalFileTree({ directory: workbenchFiles, active, ready, roots, expanded: directoryMode ? noExpandedDirectories : expanded, pages, options, busy: opening, extraDirectory, setPages, onError: setError });
   const readTreePage = useCallback((rootId: string, node: string, offset = 0) => {
     const key = `${listingKey}\0${directoryKey(rootId, node)}\0${offset}`;
     const existing = pendingReads.get(key);
@@ -179,7 +179,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
   useEffect(() => {
     if (!active || !browsed || !browsedKey || browsedKey === parentKey) return;
     let live = true;
-    void localFileService.displayPath(browsed.rootId, browsed.node).then(path => {
+    void workbenchFiles.displayPath(browsed.rootId, browsed.node).then(path => {
       if (live) setBrowsedPath({ key: browsedKey, path });
     }).catch(() => { /* The authorized root and relative path remain visible. */ });
     return () => { live = false; };
@@ -212,7 +212,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     let live = true, sequence = 0;
     const refreshRoots = () => {
       const request = ++sequence;
-      void localFileService.roots().then(value => {
+      void workbenchFiles.roots().then(value => {
         if (!live || request !== sequence) return;
         setRoots(value.sort((left, right) => left.name.localeCompare(right.name)));
       }, cause => {
@@ -473,7 +473,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
   });
   const navigateDirectoryPath = async ({ rootId, node }: TreeLocation, signal: AbortSignal) => {
     const key = directoryKey(rootId, node);
-    const page = { ...await localFileService.list(rootId, node, 0, options), listingKey };
+    const page = { ...await workbenchFiles.list(rootId, node, 0, options), listingKey };
     signal.throwIfAborted();
     setPages(previous => {
       const cached = previous[key];
@@ -508,7 +508,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     if (!entry) return;
     const { rootId, item } = entry;
     const pathNode = item.directory ? item.id : item.id.slice(0, Math.max(0, item.id.lastIndexOf("/")));
-    void localFileService.displayPath(rootId, pathNode).then(directoryPath => {
+    void workbenchFiles.displayPath(rootId, pathNode).then(directoryPath => {
       const path = item.directory ? directoryPath : browserFullPath(directoryPath, item.name);
       setMenu(previous => previous?.target === target ? { ...previous, path } : previous);
     }).catch(() => { if (trigger.isConnected) showMessage("无法读取完整路径"); });
@@ -524,7 +524,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
       : null;
   const clipboardDirectory = (rootId: string, parent: string) => {
     const root = roots.find(root => root.id === rootId);
-    return root ? { rootId, rootName: root.name, parent } : null;
+    return root && !root.remoteHost ? { rootId, rootName: root.name, parent } : null;
   };
   const parentOf = (node: string) => node.slice(0, Math.max(0, node.lastIndexOf("/")));
   const clipboardSource = ({ rootId, item }: TreeMenuEntry) => {
@@ -565,9 +565,9 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     const key = directoryKey(rootId, node);
     const isOpen = expanded.has(key);
     const entry = { rootId, item: { id: node, name, directory: true, size: 0 }, inlineDirectory: true };
-    const icons = <><ToolbarIcon name={isOpen ? "chevronDown" : "chevronRight"} /><FileEntryIcon item={entry.item} /></>;
+    const icons = <><ToolbarIcon name={isOpen ? "chevronDown" : "chevronRight"} />{!node && isRemoteRoot(rootId) ? <ToolbarIcon name="remoteConnection" /> : <FileEntryIcon item={entry.item} />}</>;
     return <li key={key}>
-      {editingRow(entry, icons) ?? <button type="button" className="workbench-tree-row" data-tree-path={key} aria-expanded={isOpen} title={node || name} onClick={event => {
+      {editingRow(entry, icons) ?? <button type="button" className="workbench-tree-row" data-tree-path={key} data-remote={isRemoteRoot(rootId) || undefined} aria-expanded={isOpen} title={node || name} onClick={event => {
         if (slowRename(event, entry)) return;
         rename.cancel(); toggle(key);
       }} {...rowMenu(entry)}>
@@ -591,14 +591,14 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
         if (child.directory && !child.link) {
           if (!scoped) return renderDirectory(rootId, child.id, child.name);
           return <li key={child.id}>
-            {editingRow(entry, icon) ?? <button type="button" className="workbench-tree-row" data-tree-path={path} title={child.id} onClick={() => browseDirectory(rootId, child.id)}
+            {editingRow(entry, icon) ?? <button type="button" className="workbench-tree-row" data-tree-path={path} data-remote={isRemoteRoot(rootId) || undefined} title={child.id} onClick={() => browseDirectory(rootId, child.id)}
               {...rowMenu(entry)}>
               {icon}<span>{child.name}</span>
             </button>}
           </li>;
         }
         return <li key={child.id}>
-          {editingRow(entry, icon) ?? <button type="button" className="workbench-tree-row workbench-tree-file" data-tree-path={path}
+          {editingRow(entry, icon) ?? <button type="button" className="workbench-tree-row workbench-tree-file" data-tree-path={path} data-remote={isRemoteRoot(rootId) || undefined}
             aria-current={selection?.rootId === rootId && selection.node === child.id ? "true" : undefined}
             title={child.link ? `${child.id} · ${localFileLinkLabel[child.link]}` : child.id}
             aria-disabled={child.link && child.link !== "file" ? true : undefined}

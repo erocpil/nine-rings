@@ -1,0 +1,105 @@
+use serde_json::{json, Value};
+use std::{fs, io::Cursor};
+use workbench_remote::{read_frame, serve, write_frame, Configuration, VERSION};
+
+fn session(directory: &std::path::Path, read_only: bool, requests: Vec<Value>) -> Vec<Value> {
+    let mut input = Vec::new();
+    for mut request in requests {
+        if request.get("version").is_none() {
+            request["version"] = json!(VERSION);
+        }
+        write_frame(&mut input, &request).unwrap();
+    }
+    let mut output = Vec::new();
+    serve(
+        Configuration { directory: directory.into(), read_only },
+        input.as_slice(),
+        &mut output,
+    )
+    .unwrap();
+    let mut frames = Cursor::new(output);
+    std::iter::from_fn(|| read_frame(&mut frames).unwrap())
+        .map(|frame| serde_json::from_slice(&frame).unwrap())
+        .collect()
+}
+
+#[test]
+fn pages_preview_and_version_checked_saves_use_the_same_scoped_tree() {
+    let root = tempfile::tempdir().unwrap();
+    let document = root.path().join("notes.md");
+    fs::write(&document, b"\xEF\xBB\xBFone\r\ntwo\r\n").unwrap();
+    fs::write(root.path().join("fixture.png"), b"abcxyz").unwrap();
+    for index in 0..220 {
+        fs::write(root.path().join(format!("file-{index:03}.txt")), b"").unwrap();
+    }
+    let replies = session(root.path(), false, vec![
+        json!({"version": 999, "action": "hello"}),
+        json!({"action": "hello"}),
+        json!({"action": "list", "node": "", "offset": 0, "options": {"sort":"name"}}),
+        json!({"action": "list", "node": "", "offset": 200, "options": {"sort":"name"}}),
+        json!({"action": "preview", "node": "fixture.png", "offset": 3, "length": 3}),
+        json!({"action": "read", "node": "notes.md"}),
+    ]);
+    assert_eq!(replies[0]["status"], "error");
+    assert_eq!(replies[1]["value"]["readOnly"], false);
+    let first = &replies[2]["value"];
+    let second = &replies[3]["value"];
+    assert_eq!(first["next"], 200);
+    assert_eq!(first["nodes"].as_array().unwrap().len(), 200);
+    assert_eq!(second["nodes"].as_array().unwrap().len(), 22);
+    assert!(second["next"].is_null());
+    assert_eq!(replies[4]["value"], json!([120, 121, 122]));
+    let snapshot = &replies[5]["value"];
+    assert_eq!(snapshot["source"], "one\ntwo\n");
+    assert_eq!(snapshot["bom"], true);
+    assert_eq!(snapshot["lineEnding"], "crlf");
+    let write = json!({"action":"write", "node":"notes.md", "revision":snapshot["revision"],
+        "source":"three\nfour\n", "bom":true, "lineEnding":"crlf"});
+    let denied = session(root.path(), true, vec![write.clone()]);
+    assert_eq!(denied[0]["status"], "error");
+    assert_eq!(fs::read(&document).unwrap(), b"\xEF\xBB\xBFone\r\ntwo\r\n");
+    let saved = session(root.path(), false, vec![write.clone(), write]);
+    assert_eq!(saved[0]["value"]["source"], "three\nfour\n");
+    assert_eq!(saved[1]["status"], "error");
+    assert!(saved[1]["message"].as_str().unwrap().contains("STALE_REVISION"));
+    assert_eq!(fs::read(&document).unwrap(), b"\xEF\xBB\xBFthree\r\nfour\r\n");
+}
+
+#[test]
+fn rejects_outside_paths_and_rejects_oversized_or_truncated_frames() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("scope");
+    fs::create_dir(&root).unwrap();
+    fs::write(fixture.path().join("outside.txt"), "outside").unwrap();
+    let requests = vec![
+        json!({"action":"read", "node":"../outside.txt"}),
+        json!({"action":"read", "node":fixture.path().join("outside.txt")}),
+        json!({"action":"list", "node":"..", "offset":0, "options":{}}),
+    ];
+    assert!(session(&root, false, requests).iter().all(|reply| reply["status"] == "error"));
+    assert!(read_frame(&mut u32::MAX.to_be_bytes().as_slice()).is_err());
+    assert!(read_frame(&mut &[0, 0, 0, 2, 17][..]).is_err());
+    assert!(read_frame(&mut &[1, 0][..]).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_link_resolution_is_scoped_and_never_used_for_implicit_reads() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("scope");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("inner.txt"), "inner").unwrap();
+    fs::write(fixture.path().join("outside.txt"), "outside").unwrap();
+    symlink("inner.txt", root.join("safe")).unwrap();
+    symlink("../outside.txt", root.join("escape")).unwrap();
+    let replies = session(&root, false, vec![
+        json!({"action":"resolveLink", "node":"safe"}),
+        json!({"action":"resolveLink", "node":"escape"}),
+        json!({"action":"read", "node":"safe"}),
+        json!({"action":"read", "node":"escape"}),
+    ]);
+    assert_eq!(replies[0]["value"]["id"], "inner.txt");
+    assert!(replies[1..].iter().all(|reply| reply["status"] == "error"));
+}

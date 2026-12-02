@@ -3,6 +3,8 @@ export interface FileRoot {
   id: string;
   name: string;
   transient?: boolean;
+  remoteHost?: string;
+  remotePath?: string;
 }
 export type LocalFileLink = "file" | "missing" | "outside-root" | "directory" | "unsupported";
 export const localFileLinkLabel: Record<LocalFileLink, string> = {

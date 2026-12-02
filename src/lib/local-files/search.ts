@@ -9,7 +9,7 @@ export interface LocalFileSearchProgress {
 }
 export const LOCAL_SEARCH_LIMITS = { entries: 10000, files: 2000, bytes: 64 * 1024 * 1024, results: 2000 };
 /** One request-owned worker, terminated immediately on cancellation; never scan on the editing thread. */
-export async function searchLocalFiles(roots: FileRoot[], query: string, options: SearchOptions, showHidden: boolean, signal: AbortSignal, onProgress: (progress: LocalFileSearchProgress, hits: LocalFileSearchHit[]) => void, scope?: { rootId: string; node: string }) {
+export async function searchLocalFiles(roots: FileRoot[], query: string, options: SearchOptions, showHidden: boolean, signal: AbortSignal, onProgress: (progress: LocalFileSearchProgress, hits: LocalFileSearchHit[]) => void, scope?: { rootId: string; node: string }, files: Pick<typeof localFileService, "list" | "stat" | "readSnapshot"> = localFileService) {
   if (!query.trim() || query.length > 1024) throw new Error("请输入不超过 1024 字符的搜索条件");
   signal.throwIfAborted();
   const worker = new Worker(new URL("../workers/local-file-search.worker.ts", import.meta.url), { type: "module" });
@@ -43,7 +43,7 @@ export async function searchLocalFiles(roots: FileRoot[], query: string, options
       const directory = stack.pop()!;
       progress.current = directory.node || "/";
       let page;
-      try { page = await localFileService.list(directory.rootId, directory.node, directory.offset, { sort: "name", showHidden, query: "" }, signal); }
+      try { page = await files.list(directory.rootId, directory.node, directory.offset, { sort: "name", showHidden, query: "" }, signal); }
       catch (cause) { signal.throwIfAborted(); progress.skipped++; if (progress.issues.length < 8) progress.issues.push(`${directory.node || "/"}：${String(cause)}`); report(); continue; }
       signal.throwIfAborted();
       if (page.next !== null) stack.push({ ...directory, offset: page.next });
@@ -56,14 +56,14 @@ export async function searchLocalFiles(roots: FileRoot[], query: string, options
         let size = 0;
         let snapshot;
         try {
-          const fingerprint = await localFileService.stat(directory.rootId, node.id);
+          const fingerprint = await files.stat(directory.rootId, node.id);
           signal.throwIfAborted();
           size = fingerprint.size;
           if (size > MAX_SOURCE_BYTES) throw new Error("文件超过 4 MiB，未读取正文");
           if (progress.bytes + size > LOCAL_SEARCH_LIMITS.bytes) { progress.limited = true; break scan; }
           // Charge attempted reads too: rejected binary files must not bypass the I/O budget.
           progress.bytes += size;
-          snapshot = await localFileService.readSnapshot(directory.rootId, node.id);
+          snapshot = await files.readSnapshot(directory.rootId, node.id);
         }
         catch (cause) { signal.throwIfAborted(); progress.skipped++; if (progress.issues.length < 8) progress.issues.push(`${node.id}：${String(cause)}`); continue; }
         signal.throwIfAborted();

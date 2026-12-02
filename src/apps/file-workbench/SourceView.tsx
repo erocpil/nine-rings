@@ -275,7 +275,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const [preferredReadonly, setReadonlyState] = useState(initialView.readonly ?? initialReadonly), [loading, setLoading] = useState(true);
   const accessRoot = linkOrigin?.rootId ?? file.rootId;
   const accessNode = linkOrigin?.node ?? file.node.id;
-  const accessLocked = useSyncExternalStore(subscribeLocalFileAccess, () => isLocalFileReadOnly(accessRoot, accessNode));
+  const accessLocked = useSyncExternalStore(subscribeLocalFileAccess, () => Boolean(file.remoteReadOnly) || isLocalFileReadOnly(accessRoot, accessNode));
   const readonly = preferredReadonly || accessLocked || diskChangePending || replacementPending;
   const setReadonly = useCallback((value: boolean | ((previous: boolean) => boolean)) => {
     const next = typeof value === "function" ? value(preferredReadonly) : value;
@@ -964,7 +964,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     {beforeCloseActions}
     <button className="btn-icon workbench-file-close" type="button" aria-label={closeLabel} title={closeLabel === "返回文件浏览" ? "关闭预览，返回文件浏览" : closeLabel} onClick={() => requestClose()}><ToolbarIcon name="close" /></button>
   </>;
-  return <EditorFoldIconContext.Provider value={editorSettings}><section ref={previewRoot} style={workbenchTypographyVariables(typography) as React.CSSProperties} tabIndex={-1} className="local-file-view workbench-source-view" data-source-tools-hidden={!moreTools || undefined} data-readonly-edit-attempt={active && editorLocked && readonlyFeedback || undefined} aria-label="文件源码工作区" onScrollCapture={event => {
+  return <EditorFoldIconContext.Provider value={editorSettings}><section ref={previewRoot} style={workbenchTypographyVariables(typography) as React.CSSProperties} tabIndex={-1} className="local-file-view workbench-source-view" data-remote={file.remoteHost} data-source-tools-hidden={!moreTools || undefined} data-readonly-edit-attempt={active && editorLocked && readonlyFeedback || undefined} aria-label="文件源码工作区" onScrollCapture={event => {
     const target = event.target;
     if (!(target instanceof HTMLElement) || !target.isConnected) return;
     if (target === renderedScroller()) parkedScroll.current.rendered = { top: target.scrollTop, left: target.scrollLeft };
