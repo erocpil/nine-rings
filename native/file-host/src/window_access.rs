@@ -49,8 +49,8 @@ fn overlaps(left: &Path, right: &Path) -> bool {
     let right_key = comparison_path(right);
     left_key.starts_with(&right_key)
         || right_key.starts_with(&left_key)
-        || crate::local_files::hard_link_identity(left)
-            .is_some_and(|identity| crate::local_files::hard_link_identity(right) == Some(identity))
+        || crate::file_core::hard_link_identity(left)
+            .is_some_and(|identity| crate::file_core::hard_link_identity(right) == Some(identity))
 }
 impl FileWindowAccess {
     pub fn grant_editor(&self, label: &str) -> Result<(), String> {

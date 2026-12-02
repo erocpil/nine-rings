@@ -149,15 +149,7 @@ fn rename_error(error: io::Error) -> String {
         error.to_string()
     }
 }
-pub(super) fn sync_directory(path: &Path) -> Result<(), String> {
-    #[cfg(unix)]
-    fs::File::open(path)
-        .and_then(|file| file.sync_all())
-        .map_err(|e| e.to_string())?;
-    #[cfg(not(unix))]
-    let _ = path; // Windows exclusive publication uses MOVEFILE_WRITE_THROUGH.
-    Ok(())
-}
+pub(crate) use crate::file_core::save_io::sync_directory;
 pub(super) fn sync_copied_file(path: &Path, permissions: fs::Permissions) -> Result<(), String> {
     #[cfg(windows)]
     {

@@ -14,14 +14,14 @@ mod platform;
 mod unix;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct SaveMetadata {
-    pub(super) permissions: Permissions,
+pub(crate) struct SaveMetadata {
+    pub(crate) permissions: Permissions,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     extra: platform::Metadata,
 }
 
 impl SaveMetadata {
-    pub(super) fn read(path: &Path) -> Result<Self, String> {
+    pub(crate) fn read(path: &Path) -> Result<Self, String> {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let file = unix::open_regular(path).map_err(metadata_error)?;
@@ -66,7 +66,7 @@ impl SaveMetadata {
         )
     }
 
-    pub(super) fn matches_published(&self, _path: &Path) -> bool {
+    pub(crate) fn matches_published(&self, _path: &Path) -> bool {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         return unix::open_regular(_path)
             .and_then(|file| self.matches_published_file(&file))
@@ -80,7 +80,7 @@ fn metadata_error(error: io::Error) -> String {
     format!("无法保留文件元数据，请另存为新文件（{error}）")
 }
 
-pub(super) fn open_staged(path: &Path, _replacing: bool) -> io::Result<File> {
+pub(crate) fn open_staged(path: &Path, _replacing: bool) -> io::Result<File> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -91,7 +91,7 @@ pub(super) fn open_staged(path: &Path, _replacing: bool) -> io::Result<File> {
     options.open(path)
 }
 
-pub(super) fn write_staged(
+pub(crate) fn write_staged(
     file: &mut File,
     bytes: &[u8],
     expected: Option<(&Path, &SaveMetadata)>,
@@ -112,19 +112,29 @@ pub(super) fn write_staged(
     file.sync_all().map_err(|error| error.to_string())
 }
 
-pub(super) fn sync_publication(parent: &Path) -> Result<(), String> {
+pub(crate) fn sync_publication(parent: &Path) -> Result<(), String> {
     #[cfg(all(test, unix))]
     faults::before_directory_sync()?;
-    crate::local_file_transfer::sync_directory(parent)
+    sync_directory(parent)
+}
+
+pub(crate) fn sync_directory(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    fs::File::open(path)
+        .and_then(|file| file.sync_all())
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(unix))]
+    let _ = path; // Windows exclusive publication uses MOVEFILE_WRITE_THROUGH.
+    Ok(())
 }
 
 #[cfg(test)]
-pub(super) mod faults {
+pub(crate) mod faults {
     use super::*;
     use std::cell::Cell;
 
     #[derive(Clone, Copy, Debug)]
-    pub(in crate::local_files) enum Fault {
+    pub(crate) enum Fault {
         DiskFull,
         Interrupted,
         FileSync,
@@ -138,7 +148,7 @@ pub(super) mod faults {
         static NEXT: Cell<Option<Fault>> = const { Cell::new(None) };
     }
 
-    pub(in crate::local_files) fn injecting<T>(fault: Fault, operation: impl FnOnce() -> T) -> T {
+    pub(crate) fn injecting<T>(fault: Fault, operation: impl FnOnce() -> T) -> T {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
@@ -159,7 +169,7 @@ pub(super) mod faults {
         Some(fault)
     }
 
-    pub(in crate::local_files) fn disk_full() -> io::Error {
+    pub(crate) fn disk_full() -> io::Error {
         #[cfg(unix)]
         return io::Error::from_raw_os_error(libc::ENOSPC);
         #[cfg(windows)]
@@ -168,7 +178,7 @@ pub(super) mod faults {
         io::ErrorKind::StorageFull.into()
     }
 
-    pub(super) fn before_file_sync() -> io::Result<()> {
+    pub(crate) fn before_file_sync() -> io::Result<()> {
         if take_if(|fault| matches!(fault, Fault::FileSync)).is_some() {
             return Err(io::Error::other("injected staged file sync failure"));
         }
@@ -176,7 +186,7 @@ pub(super) mod faults {
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    pub(super) fn before_metadata_copy() -> io::Result<()> {
+    pub(crate) fn before_metadata_copy() -> io::Result<()> {
         if take_if(|fault| matches!(fault, Fault::MetadataCopy)).is_some() {
             return Err(io::Error::other("injected metadata copy failure"));
         }
@@ -184,7 +194,7 @@ pub(super) mod faults {
     }
 
     #[cfg(unix)]
-    pub(super) fn before_directory_sync() -> Result<(), String> {
+    pub(crate) fn before_directory_sync() -> Result<(), String> {
         if take_if(|fault| matches!(fault, Fault::DirectorySync)).is_some() {
             return Err("injected publication directory sync failure".into());
         }
@@ -213,7 +223,7 @@ pub(super) mod faults {
         }
     }
 
-    pub(super) fn write(file: &mut File, bytes: &[u8]) -> io::Result<()> {
+    pub(crate) fn write(file: &mut File, bytes: &[u8]) -> io::Result<()> {
         if let Some(fault) = take_if(|fault| matches!(fault, Fault::DiskFull | Fault::Interrupted))
         {
             assert!(bytes.len() > 1, "short write fixture needs multiple bytes");
