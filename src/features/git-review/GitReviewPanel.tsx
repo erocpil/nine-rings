@@ -324,7 +324,7 @@ function CommitDetails({ commit, scope, initialFile, initialParent, transferFile
     <div className="git-review-commit-heading">
       <h2>{commit.subject || "No commit message"}</h2>
       <div className="git-review-commit-meta">
-        <CopyGitText text={commit.oid} label="Copy Commit ID" display={commit.short} />
+        <CopyGitText key={commit.oid} text={commit.oid} label="Copy Commit ID" display={commit.short} />
         <span className="git-review-commit-byline" title={`${commit.author} · ${commit.date}`}>
           <span className="git-review-author">{commit.author}</span> · <time dateTime={commit.date}>{commit.date.slice(0, 10)}</time>
         </span>

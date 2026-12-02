@@ -11667,8 +11667,24 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await expect(git.getByRole("group", { name: "Commit Files" })).toBeHidden();
   const commitId = details.getByRole("button", { name: "Copy Commit ID" });
   await expect(commitId).toHaveText("1111111");
+  await editor.clock.install();
+  const idWidth = (await commitId.boundingBox())?.width;
   await commitId.click();
+  const copiedId = commitId.getByRole("status");
+  await expect(copiedId).toHaveText("Copied");
+  await expect(commitId.locator("code")).toBeHidden();
+  expect((await commitId.boundingBox())?.width).toBe(idWidth);
+  await expect(details.locator(".git-review-copy-feedback")).toHaveCount(0);
+  expect(await copiedId.evaluate(element => {
+    const style = getComputedStyle(element);
+    const rgb = style.getPropertyValue("--git-moss").trim().slice(1).match(/../g)?.map(channel => parseInt(channel, 16));
+    return style.color === `rgb(${rgb?.join(", ")})`;
+  })).toBe(true);
   await expect.poll(() => editor.evaluate(() => (window as any).__gitClipboard)).toBe(before);
+  await editor.clock.fastForward(1_050);
+  await expect(copiedId).toHaveCount(0);
+  await expect(commitId.locator("code")).toBeVisible();
+  expect((await commitId.boundingBox())?.width).toBe(idWidth);
   const dragText = async (target: Locator, text: string) => {
     await target.scrollIntoViewIfNeeded();
     const points = await target.evaluate((element, length) => {

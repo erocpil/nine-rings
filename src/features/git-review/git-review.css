@@ -464,8 +464,17 @@
 .git-review-revision-comparison .document-diff-columns { flex: 1; height: auto; min-height: 0; }
 .git-review-revision-comparison .document-diff-header > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-review-revision-comparison .document-diff-scroll-pane { user-select: text; }
-.git-review-commit-id { padding: 1px 3px; border: 0; border-radius: 4px; background: transparent; color: var(--git-violet); font: inherit; cursor: pointer; }
+.git-review-commit-id { position: relative; padding: 1px 3px; border: 0; border-radius: 4px; background: transparent; color: var(--git-violet); font: inherit; cursor: pointer; }
 .git-review-commit-id:hover, .git-review-commit-id:focus-visible { color: var(--accent); background: var(--hover-bg); }
+.git-review-commit-id[data-copy-success] > code { visibility: hidden; }
+.git-review-commit-id-feedback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--git-moss);
+  pointer-events: none;
+}
 .git-review-history-row .git-review-short-id { color: var(--git-violet); font: inherit; font-family: ui-monospace, monospace; }
 .git-review-author { color: var(--git-slate); }
 .git-review :is(.git-review-diff-title, .git-review-commit-heading, .git-review-commit-id, .git-review-history-row > *, .git-review-patch, .git-review-command code) {

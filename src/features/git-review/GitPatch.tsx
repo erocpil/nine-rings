@@ -22,23 +22,28 @@ export function CopyGitText({ text, label, display, disabled, flashSuccess }: {
   const [feedback, setFeedback] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(timer.current), []);
+  const inPlace = display !== undefined;
   const copy = () => {
     if (!disabled) void copyToClipboard(text, { reportFailure: true }).then(() => {
       setFeedback("Copied");
-      if (flashSuccess) {
+      if (inPlace || flashSuccess) {
         clearTimeout(timer.current);
-        timer.current = setTimeout(() => setFeedback(""), 2_000);
+        timer.current = setTimeout(() => setFeedback(""), inPlace ? 1_000 : 2_000);
       }
     }, () => { clearTimeout(timer.current); setFeedback("Copy failed"); });
   };
-  const copied = flashSuccess && feedback === "Copied";
+  const copied = feedback === "Copied";
+  const flash = flashSuccess && copied;
   return <>
     {display === undefined
       ? <button type="button" className="btn-icon" aria-label={label} aria-disabled={disabled || undefined} title={label}
-        data-copy-success={copied || undefined} onBlur={() => { if (!copied) setFeedback(""); }} onClick={copy}><ToolbarIcon name={copied ? "check" : "copy"} /></button>
+        data-copy-success={flash || undefined} onBlur={() => { if (!flash) setFeedback(""); }} onClick={copy}><ToolbarIcon name={flash ? "check" : "copy"} /></button>
       : <GitTextButton className="git-review-commit-id" aria-label={label} title={`${label}: ${text}`}
-        onBlur={() => setFeedback("")} onActivate={copy}><code>{display}</code></GitTextButton>}
-    {feedback && <span className={copied ? "git-review-copy-announcement" : "git-review-copy-feedback"} role="status">{feedback}</span>}
+        data-copy-success={copied || undefined} onBlur={() => { if (!copied) setFeedback(""); }} onActivate={copy}>
+        <code>{display}</code>
+        {copied && <span className="git-review-commit-id-feedback" role="status">Copied</span>}
+      </GitTextButton>}
+    {feedback && !(inPlace && copied) && <span className={flash ? "git-review-copy-announcement" : "git-review-copy-feedback"} role="status">{feedback}</span>}
   </>;
 }
 
