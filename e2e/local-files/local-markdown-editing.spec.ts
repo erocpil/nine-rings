@@ -4,6 +4,7 @@ import { test, expect, type Locator } from "@playwright/test";
 import { createBlankDocument, documentRailScrollbar, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
 import { openWritableLocalDirectory, readFileRecoveryDrafts } from "../helpers/local-files";
 import { replaceSource, selectSource, sourceInfo } from "../helpers/source-editor";
+import { viewDocumentImage } from "../helpers/document-image";
 
 test("磁盘书签多处源码修改后跳转到原内容并保存新位置", async ({ page }) => {
   const before = "first\n\nbefore\n\ntarget bookmark\n\nafter\n\nlast\n";
@@ -177,6 +178,9 @@ test("九环磁盘长 Markdown 局部只读保留图片、章节跳转和完整�
   const mounted = await virtual.locator("[data-reading-row]").count();
   expect(mounted).toBeLessThan(45);
   await expect(virtual.getByRole("img", { name: "figure" })).toBeVisible();
+  const imageViewer = await viewDocumentImage(page, virtual.getByRole("img", { name: "figure" }), 24);
+  await page.keyboard.press("Escape");
+  await expect(imageViewer).toHaveCount(0);
   await expect(virtual.getByText("Reading paragraph 200", { exact: true })).toHaveCount(0);
   const htmlDownload = page.waitForEvent("download");
   await workspace.getByRole("button", { name: "导出 HTML", exact: true }).click();

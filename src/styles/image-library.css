@@ -150,16 +150,18 @@
   justify-content: center;
   overflow: hidden;
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: grab;
   background: color-mix(in srgb, var(--bg) 80%, var(--text-primary) 20%);
 }
 .image-viewer-viewport img {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  user-select: none;
-  cursor: grab;
+  pointer-events: none;
 }
-.image-viewer-viewport img:active {
+.image-viewer-viewport:active {
   cursor: grabbing;
 }
 :is(.image-viewer-dialog, .image-viewer-main) footer {
@@ -181,7 +183,7 @@
   position: relative;
   display: inline-block;
 }
-:is(.document-image-view-host, .resizable-image-wrapper) > .document-image-view-button {
+.document-image-actions {
   position: absolute;
   right: 4px;
   top: 4px;
@@ -189,6 +191,11 @@
   opacity: 0;
   pointer-events: none;
   display: inline-flex;
+  gap: 2px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.document-image-actions > button {
   align-items: center;
   justify-content: center;
   width: 24px;
@@ -199,18 +206,36 @@
   border: 1px solid var(--border);
   border-radius: 5px;
 }
-:is(.document-image-view-host, .resizable-image-wrapper)[data-image-compact] { padding-inline-end: 28px; }
-:is(.document-image-view-host, .resizable-image-wrapper)[data-image-compact] > .document-image-view-button { right: 0; top: 50%; transform: translateY(-50%); }
-.resizable-image-wrapper[data-image-compact] > .resize-handle { right: 28px; }
-.document-image-view-host:hover > .document-image-view-button,
-.resizable-image-wrapper:hover > .document-image-view-button,
-.document-image-view-button:focus-visible,
-:is(.document-image-view-host, .resizable-image-wrapper):focus-within > .document-image-view-button {
+.document-image-actions > button > * { pointer-events: none; }
+:is(.document-image-view-host, .resizable-image-wrapper)[data-image-compact] {
+  --document-image-action-space: 28px;
+  padding-inline-end: var(--document-image-action-space);
+}
+:is(.document-image-view-host, .resizable-image-wrapper)[data-image-compact]:has(> .document-image-actions > .document-image-view-button) { --document-image-action-space: 54px; }
+:is(.document-image-view-host, .resizable-image-wrapper)[data-image-compact] > .document-image-actions { right: 0; top: 50%; transform: translateY(-50%); }
+.resizable-image-wrapper[data-image-compact] > .resize-handle { right: var(--document-image-action-space); }
+:is(.document-image-view-host, .resizable-image-wrapper):is(:hover, :focus-within) > .document-image-actions,
+.document-image-actions:has(.document-image-copy-status) {
   opacity: 1;
   pointer-events: auto;
 }
+.document-image-copy-status {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  z-index: 1;
+  max-inline-size: min(220px, 70vw);
+  inline-size: max-content;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  pointer-events: none;
+}
 @media (hover: none) {
-  :is(.document-image-view-host, .resizable-image-wrapper) > .document-image-view-button {
+  .document-image-actions {
     opacity: 1;
     pointer-events: auto;
   }

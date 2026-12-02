@@ -1,4 +1,5 @@
 import { PanelPreferencesContext } from "../../components/PanelPreferencesContext";
+import { DocumentImageViewerProvider } from "../../components/DocumentImageViewerProvider";
 import { browserPanelPreferences } from "../../lib/browser-panel-preferences";
 import type { MarkdownMoveBatch } from "./MarkdownLinkUpdateDialog";
 import type { LocalFileSnapshot } from "../../lib/local-files/file-model";
@@ -359,7 +360,7 @@ async function bootstrap() {
         try { removeNativeApplicationMenu = await installWorkbenchApplicationMenu("editor"); }
         catch (cause) { console.error("Editor menu unavailable", cause); }
       }
-      createRoot(document.getElementById("root")!).render(<PanelPreferencesContext.Provider value={browserPanelPreferences}><ErrorBoundary><QuickTooltips /><SelectionHoverToolbar /><WorkbenchEditorWindow host={host} preferences={preferences} nativeApplicationMenu={Boolean(removeNativeApplicationMenu)} /></ErrorBoundary></PanelPreferencesContext.Provider>);
+      createRoot(document.getElementById("root")!).render(<PanelPreferencesContext.Provider value={browserPanelPreferences}><ErrorBoundary><DocumentImageViewerProvider><QuickTooltips /><SelectionHoverToolbar /><WorkbenchEditorWindow host={host} preferences={preferences} nativeApplicationMenu={Boolean(removeNativeApplicationMenu)} /></DocumentImageViewerProvider></ErrorBoundary></PanelPreferencesContext.Provider>);
       return;
     }
     if (nativeRole === "browser") {
@@ -393,6 +394,6 @@ async function bootstrap() {
       catch (cause) { console.error("Workbench menu unavailable", cause); }
     }
   }
-  createRoot(document.getElementById("root")!).render(<PanelPreferencesContext.Provider value={browserPanelPreferences}><ErrorBoundary><QuickTooltips pathHoverDelay={350} /><SelectionHoverToolbar /><Workbench /></ErrorBoundary></PanelPreferencesContext.Provider>);
+  createRoot(document.getElementById("root")!).render(<PanelPreferencesContext.Provider value={browserPanelPreferences}><ErrorBoundary><DocumentImageViewerProvider><QuickTooltips pathHoverDelay={350} /><SelectionHoverToolbar /><Workbench /></DocumentImageViewerProvider></ErrorBoundary></PanelPreferencesContext.Provider>);
 }
 void bootstrap();

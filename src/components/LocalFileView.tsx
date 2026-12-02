@@ -709,7 +709,8 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
     } catch (cause) { setLinkError(String(cause)); }
   };
   const openRelative = (event: React.MouseEvent<HTMLDivElement>) => {
-    const anchor = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]");
+    if (!(event.target instanceof Element) || event.target.closest(".document-image-actions")) return;
+    const anchor = event.target.closest<HTMLAnchorElement>("a[href]");
     if (!anchor || !event.currentTarget.contains(anchor)) return;
     const href = anchor.getAttribute("href") ?? "";
     if (!href || !canOpenFileLink(href)) return;

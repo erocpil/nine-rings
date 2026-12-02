@@ -1,15 +1,14 @@
 import { imageDimensionPixels } from "../lib/markdown-image-dimensions";
-import { DocumentImageLibraryContext, DocumentResourceContext } from "../components/DocumentResourceContext";
-import { documentImages } from "../lib/image-library/document-images";
-import { requestImageView } from "../lib/image-library/viewer-request";
-import { workspacePanels } from "../lib/plugin-system/panel-registry";
-import { ToolbarIcon } from "../components/ToolbarIcon";
+import { DocumentImageLibraryContext } from "../components/DocumentResourceContext";
+import { DocumentImageActions, useDocumentImageViewer } from "../components/DocumentImageActions";
+import type { ViewedImage } from "../lib/image-library/viewer-request";
+import { readonlyImageSource } from "../lib/readonly-image-source";
 /**
  * ResizableImage — TipTap 图片扩展，支持拖拽右下角调整大小
  * 双击恢复原始尺寸
  */
 
-import React, { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Node } from "@tiptap/core";
 import { ReactNodeViewRenderer, NodeViewWrapper } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
@@ -33,30 +32,42 @@ declare module "@tiptap/core" {
 // ── React NodeView 组件 ──
 
 function ResizableImageView({ node, updateAttributes, selected, editor }: NodeViewProps) {
-  const imagePanels = useSyncExternalStore(workspacePanels.subscribe, workspacePanels.getSnapshot);
+  const showImage = useDocumentImageViewer();
   const imgRef = useRef<HTMLImageElement>(null);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const dragStart = useRef<{ pointerId: number; x: number; w: number } | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const imageTapRef = useRef<{ at: number; x: number; y: number } | null>(null);
   const rawSrc = node.attrs.src as string;
-  const resolveResource = useContext(DocumentResourceContext);
   const allowLibrary = useContext(DocumentImageLibraryContext);
   const displaySrc = useDocumentImage(rawSrc ?? "");
 
-  const openImage = async () => {
-    const images = documentImages(editor.getJSON());
-    const index = images.findIndex(image => image.src === rawSrc);
-    const gallery = await Promise.all(images.map(async image => ({
-      ...image,
-      src: image.src.startsWith("nr-image://")
-        ? allowLibrary ? image.src : ""
-        : resolveResource ? await resolveResource(image.src).then(value => typeof value === "string" ? value : value === null ? image.src : "", () => "") : image.src,
-    })));
-    const current = gallery[index];
-    if (current?.src) requestImageView(current, gallery.filter(image => image.src));
+  const viewerSource = (source: string | null, resolved: string) =>
+    allowLibrary && source?.startsWith("nr-image://") ? source : readonlyImageSource(resolved, document.baseURI);
+  const openImage = () => {
+    if (!showImage || !displaySrc || editor.isDestroyed) return;
+    const src = viewerSource(rawSrc, displaySrc);
+    if (!src) return;
+    const current = { src, name: node.attrs.alt || node.attrs.title || "文档图片" };
+    // Every gallery entry uses an already authorized display source. Opening
+    // the clicked image is independent of reads for its siblings.
+    const gallery = new Map<string, ViewedImage>();
+    editor.state.doc.descendants((entry, position) => {
+      if (!["resizableImage", "markdownImage"].includes(entry.type.name)) return;
+      const wrapper = editor.view.nodeDOM(position);
+      const image = wrapper instanceof HTMLImageElement ? wrapper
+        : wrapper instanceof HTMLElement ? wrapper.querySelector("img[src]") : null;
+      const resolved = image?.getAttribute("src");
+      if (resolved) {
+        const src = viewerSource(entry.attrs.src, resolved);
+        if (src && !gallery.has(src)) gallery.set(src, { src, name: entry.attrs.alt || entry.attrs.title || `图片 ${gallery.size + 1}` });
+      }
+      return false;
+    });
+    gallery.set(src, current);
+    showImage(current, [...gallery.values()]);
   };
-  const compact = useCompactImage(imgRef, displaySrc, imagePanels.length > 0);
+  const compact = useCompactImage(imgRef, displaySrc, Boolean(displaySrc));
 
   const currentWidth = dragWidth ?? (node.attrs.width ? parseInt(node.attrs.width as string, 10) : null);
 
@@ -153,7 +164,7 @@ function ResizableImageView({ node, updateAttributes, selected, editor }: NodeVi
         onPointerUp={onImagePointerUp}
         draggable={false}
       /> : <span>{node.attrs.alt || "图片"}</span>}
-      {displaySrc && imagePanels.length > 0 && <button type="button" contentEditable={false} className="btn-icon document-image-view-button" aria-label="查看图片" title="查看图片" onClick={event => {event.preventDefault();event.stopPropagation();void openImage();}}><ToolbarIcon name="image" /></button>}
+      {displaySrc && <DocumentImageActions image={imgRef} onView={showImage ? openImage : undefined} />}
       {displaySrc && <span
         className="resize-handle"
         onPointerDown={onResizePointerDown}

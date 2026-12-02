@@ -29,7 +29,7 @@ import {
 } from "../lib/document-open";
 
 function linkAt(target: EventTarget | null): HTMLAnchorElement | null {
-  if (!(target instanceof Element) || target.closest(".block-selection-active"))
+  if (!(target instanceof Element) || target.closest(".block-selection-active, .document-image-actions"))
     return null;
   const link = target.closest<HTMLAnchorElement>("a[href]");
   return link?.closest(".editor-content") ? link : null;

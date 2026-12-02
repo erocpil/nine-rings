@@ -1,4 +1,5 @@
 import { expectOfflineEpubResources } from "../helpers/epub-resources";
+import { captureImageClipboard, viewDocumentImage } from "../helpers/document-image";
 import { captureBlockClipboard, copiedBlock, expectBlockMenuCopy, expectCompactTable, expectCopiedStructure, expectListBlockCopy, expectNoStandaloneCopyButtons, expectStripedTable, openStructureMenu, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 import { expectHeadingOutlineContrast, headingOutlineMarkdown } from "../helpers/outline-colors";
 import { clickOutlineRowWithoutCentering, dragDockPanel, dragDockPanelToSide, expectNarrowDocumentDock } from "../helpers/document-dock";
@@ -6079,7 +6080,7 @@ test("Workbench 桌面渲染将包含授权图片的正文交给原生 PDF 和 H
 test("Markdown 相对图片在独立编辑器的只读和可编辑视图中共用授权读取", async ({ page }) => {
   const note = "practice/lesson.md";
   const source = [
-    "![题图](../images/diagram%20one.svg)",
+    "[![题图](../images/diagram%20one.svg)](target.md)",
     '内联图片：<img src="../images/./diagram%20one.svg" alt="同一图片" width="83" height="40">',
     "![图片缺失](missing.svg)",
     "![越界图片](../../outside.svg)",
@@ -6092,8 +6093,15 @@ test("Markdown 相对图片在独立编辑器的只读和可编辑视图中共�
   page.on("request", request => { if (/\/(?:blocked-absolute|outside|missing|private|diagram%20one)\.svg/.test(request.url())) unexpectedRequests.push(request.url()); });
   await setupIndependentEditor(page, { [note]: source }, note, { "images/diagram one.svg": markdownTestImage(37) });
   const rendered = page.locator(".ProseMirror:visible");
-  const imageWidth = () => rendered.getByRole("img", { name: "题图", exact: true }).evaluate((image: HTMLImageElement) => image.naturalWidth);
+  const figure = rendered.getByRole("img", { name: "题图", exact: true });
+  const imageWidth = () => figure.evaluate((image: HTMLImageElement) => image.naturalWidth);
   await expect.poll(imageWidth).toBe(37);
+  const copied = await captureImageClipboard(page);
+  let viewer = await viewDocumentImage(page, figure, 37);
+  await viewer.getByRole("button", { name: "复制图片", exact: true }).click();
+  await expect.poll(copied).toMatchObject({ type: "image/png", signature: 0x89504e47, width: 37 });
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
   const sized = rendered.getByRole("img", { name: "同一图片" });
   await expect.poll(() => sized.evaluate(image => [image.clientWidth, image.clientHeight])).toEqual([83, 40]);
   for (const alt of ["图片缺失", "越界图片", "绝对图片", "编码分隔符", "数据库图片", "正文文件"]) {
@@ -6102,6 +6110,10 @@ test("Markdown 相对图片在独立编辑器的只读和可编辑视图中共�
   await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
   await expect(rendered).toHaveAttribute("contenteditable", "true");
   await expect.poll(imageWidth).toBe(37);
+  await displayWorkbenchPalette(page, "calm");
+  viewer = await viewDocumentImage(page, figure, 37);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
   await expect.poll(() => sized.evaluate(image => [image.clientWidth, image.clientHeight])).toEqual([83, 40]);
   const { reads, stats } = await page.evaluate(() => {
     const { assetReads, stats } = (window as any).__editorFixture;
@@ -6113,6 +6125,11 @@ test("Markdown 相对图片在独立编辑器的只读和可编辑视图中共�
   expect(unexpectedRequests).toEqual([]);
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
   expect((await sourceInfo(page.locator(".cm-content:visible"))).value).toBe(source);
+  await page.getByRole("button", { name: "并排预览", exact: true }).click();
+  const splitFigure = page.locator(".markdown-preview-scroll:visible").getByRole("img", { name: "题图", exact: true });
+  viewer = await viewDocumentImage(page, splitFigure, 37);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
 });
 
 test("Workbench 磁盘长 Markdown 局部只读保留链接历史和磁盘变更处理", async ({ page }) => {
@@ -6124,6 +6141,9 @@ test("Workbench 磁盘长 Markdown 局部只读保留链接历史和磁盘变更
   await expect(virtual.getByRole("heading", { name: /Long document/ })).toBeVisible();
   expect(await virtual.locator("[data-reading-row]").count()).toBeLessThan(45);
   await expect(virtual.getByRole("img", { name: "figure" })).toBeVisible();
+  const viewer = await viewDocumentImage(page, virtual.getByRole("img", { name: "figure" }), 37);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
   await expect(virtual.getByText("Reading paragraph 200", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "导出 PDF", exact: true }).click();
   const printed = () => page.evaluate(() => (window as any).__editorFixture.printedHtml as string | undefined);
@@ -6165,7 +6185,7 @@ test("Markdown 相对图片在快速预览中随来源目录切换", async ({ pa
   const root = testInfo.outputPath("relative-images");
   for (const [folder, width] of [["alpha", 31], ["beta", 52]] as const) {
     await mkdir(join(root, folder), { recursive: true });
-    await writeFile(join(root, folder, "guide.md"), '![目录题图](figure.svg)\n\n<img src="figure.svg" alt="固定尺寸图" width="96" height="35">\n\n![缺失题图](missing.svg)\n');
+    await writeFile(join(root, folder, "guide.md"), '[![目录题图](figure.svg)](other.md)\n\n<img src="figure.svg" alt="固定尺寸图" width="96" height="35">\n\n![缺失题图](missing.svg)\n');
     await writeFile(join(root, folder, "figure.svg"), markdownTestImage(width));
   }
   await page.goto("/file-workbench.html");
@@ -6179,6 +6199,9 @@ test("Markdown 相对图片在快速预览中随来源目录切换", async ({ pa
     await page.getByRole("button", { name: "快速预览", exact: true }).click();
     const image = preview.getByRole("img", { name: "目录题图" });
     await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(width);
+    const viewer = await viewDocumentImage(page, image, width);
+    await page.keyboard.press("Escape");
+    await expect(viewer).toHaveCount(0);
     await expect.poll(() => preview.getByRole("img", { name: "固定尺寸图" }).evaluate(element => [element.clientWidth, element.clientHeight])).toEqual([96, 35]);
     await expect(preview.getByText("缺失题图")).toBeVisible();
     const url = await image.getAttribute("src");

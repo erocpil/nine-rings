@@ -34,7 +34,8 @@ export function FileBrowserPreviewMarkdown({ source, rootId, node, provider, aut
     const element = event.target as HTMLElement;
     if (restored.current && position && element.matches(".markdown-preview-scroll")) captureRenderedPreview(element, position, source.length);
   }} onClickCapture={event => {
-    const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
+    if (!(event.target instanceof Element) || event.target.closest(".document-image-actions")) return;
+    const link = event.target.closest<HTMLAnchorElement>("a[href]");
     const href = link?.getAttribute("href");
     if (href && !href.startsWith("#") && !/^(https?:|mailto:|tel:)/i.test(href)) {
       event.preventDefault(); event.stopPropagation(); onOpenLink(href);

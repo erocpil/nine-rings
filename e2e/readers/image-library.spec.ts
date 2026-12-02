@@ -1,6 +1,7 @@
 import { createPdfFixture, createEpubFixture } from "../helpers/reader-fixtures";
 import { test, expect } from "../helpers/reader-test";
 import { createBlankDocument } from "../helpers/document";
+import { captureImageClipboard } from "../helpers/document-image";
 import { closeDocumentSidebar, openDocumentSidebar, revealDesktopActivityBar } from "../helpers/workspace";
 async function enable(page: import("@playwright/test").Page) {
   await page.evaluate(async () => {
@@ -93,6 +94,80 @@ test("文档图片可查看，按真实文档切换图片，关闭恢复焦点",
   await expect(viewer.getByRole("heading")).toHaveText("第二张");
   await page.keyboard.press("Escape");
   await expect(viewer).toHaveCount(0);
+});
+
+test("带链接的文档图片可独立查看和复制像素，拖动查看器不会选择文字", async ({ page }) => {
+  await createBlankDocument(page);
+  await closeDocumentSidebar(page);
+  await enable(page);
+  const editor = page.locator(".ProseMirror:visible");
+  await editor.evaluate((element: any) => element.editor.commands.setContent({
+    type: "doc",
+    content: [{ type: "paragraph", content: [
+      { type: "text", text: "图片周围的正文 " },
+      { type: "markdownImage", attrs: { src: "/icon-192.png", alt: "带链接的图片" },
+        marks: [{ type: "link", attrs: { href: "./target.md" } }] },
+    ] }],
+  }));
+  const image = editor.getByRole("img", { name: "带链接的图片" });
+  const pictureActions = image.locator("..");
+  await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(192);
+  await image.hover();
+  const clipboard = await captureImageClipboard(page);
+  await pictureActions.getByRole("button", { name: "复制图片", exact: true }).click();
+  await expect.poll(clipboard).toEqual({ type: "image/png", signature: 0x89504e47, width: 192, height: 192 });
+  await pictureActions.getByRole("button", { name: "查看图片", exact: true }).click();
+  const viewer = page.getByRole("dialog", { name: "图片查看器" });
+  await expect(viewer.getByRole("heading")).toHaveText("带链接的图片");
+  const picture = viewer.locator(".image-viewer-viewport img");
+  await expect.poll(() => picture.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(192);
+  await expect(picture).toHaveCSS("pointer-events", "none");
+  await viewer.getByRole("button", { name: "原始尺寸" }).click();
+  await expect(viewer.getByRole("button", { name: "复制图片", exact: true })).toBeEnabled();
+  await viewer.getByRole("button", { name: "放大图片" }).click();
+  const box = (await picture.boundingBox())!;
+  const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await expect.poll(() => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className, start)).toBe("image-viewer-viewport");
+  const transform = await picture.evaluate(element => (element as HTMLElement).style.transform);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 25, start.y + 16, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => picture.evaluate(element => (element as HTMLElement).style.transform)).not.toBe(transform);
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("");
+  await viewer.getByRole("button", { name: "复制图片", exact: true }).click();
+  await expect(viewer.getByRole("status")).toHaveText("已复制图片");
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+});
+
+test("文档网络图片复制使用图源的跨域权限", async ({ page }) => {
+  const origin = "https://markdown-images.example.test";
+  await page.route(`${origin}/*.png`, route => route.fulfill({
+    path: "public/ragdoll-32.png",
+    headers: { "access-control-allow-origin": route.request().url().endsWith("/open.png") ? "*" : "https://another.example.test" },
+  }));
+  await createBlankDocument(page);
+  await closeDocumentSidebar(page);
+  const copied = await captureImageClipboard(page);
+  const editor = page.locator(".ProseMirror:visible");
+  await editor.evaluate((element: any, origin) => element.editor.commands.setContent({
+    type: "doc",
+    content: ["open", "closed"].map(name => ({
+      type: "resizableImage", attrs: { src: `${origin}/${name}.png`, alt: name },
+    })),
+  }), origin);
+  const copy = async (name: string) => {
+    const image = editor.getByRole("img", { name, exact: true });
+    await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(32);
+    await image.hover();
+    await image.locator("..").getByRole("button", { name: "复制图片", exact: true }).click();
+    return image.locator("..").getByRole("status");
+  };
+  await expect(await copy("closed")).toContainText("跨域读取");
+  expect(await copied()).toBeUndefined();
+  await expect(await copy("open")).toHaveText("已复制图片");
+  await expect.poll(copied).toMatchObject({ type: "image/png", signature: 0x89504e47, width: 32 });
 });
 test("手机从文档树进入图片分栏，撤销授权不会删除选择文件", async ({ page }) => {
   await createBlankDocument(page);
@@ -735,10 +810,8 @@ test("图片导航带、背景与非破坏变换可复位", async ({ page }) => 
     "checker",
   );
   await viewer.getByRole("button", { name: "复位预览", exact: true }).click();
-  await expect(picture).toHaveAttribute(
-    "style",
-    /rotate\(0deg\) scale\(1,\s*1\)/,
-  );
+  await expect.poll(() => picture.evaluate(element =>
+    new DOMMatrixReadOnly(getComputedStyle(element).transform).isIdentity)).toBe(true);
   await viewer.getByRole("button", { name: "缩略图", exact: true }).click();
   await expect(
     viewer.getByRole("navigation", { name: "图片缩略图导航" }),

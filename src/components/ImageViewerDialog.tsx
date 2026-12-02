@@ -25,6 +25,7 @@ import {
 import { workspacePanels } from "../lib/plugin-system/panel-registry";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { ImageFilmstrip } from "./ImageFilmstrip";
+import { copyImageToClipboard } from "../lib/image-library/clipboard-image";
 import { constrainPanAxis, visiblePanLimit } from "../lib/pan-boundary";
 import {
   applyImageTransform,
@@ -41,6 +42,7 @@ export function ImageViewer({
   active = true,
   canInsert,
   onInsert,
+  documentOnly = false,
   focusMode,
   onFocusChange,
 }: {
@@ -51,6 +53,7 @@ export function ImageViewer({
   active?: boolean;
   canInsert?: boolean;
   onInsert?: (image: ViewedImage) => void;
+  documentOnly?: boolean;
   focusMode?: boolean;
   onFocusChange?: (focus: boolean) => void;
 }) {
@@ -118,8 +121,8 @@ export function ImageViewer({
   });
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
   useEffect(() => {
-    if (active) selectImage(image);
-  }, [image, active]);
+    if (active && !documentOnly) selectImage(image);
+  }, [image, active, documentOnly]);
   const loadedIdentity = useRef("");
   const [resource, setResource] = useState("");
   const [resourceKey, setResourceKey] = useState("");
@@ -432,52 +435,10 @@ export function ImageViewer({
     return () => document.removeEventListener("keydown", keydown, true);
   }, [active, presentation, change]);
   const copy = () => {
-    try {
-      const promise = new Promise<Blob>((resolve, reject) => {
-        const element = img.current;
-        if (!element?.naturalWidth) {
-          reject(new Error("图片尚未加载"));
-          return;
-        }
-        try {
-          const canvas = document.createElement("canvas");
-          const sideways = recipe.quarterTurns % 2 !== 0;
-          canvas.width = sideways
-            ? element.naturalHeight
-            : element.naturalWidth;
-          canvas.height = sideways
-            ? element.naturalWidth
-            : element.naturalHeight;
-          const context = canvas.getContext("2d")!;
-          context.translate(canvas.width / 2, canvas.height / 2);
-          context.rotate((recipe.quarterTurns * Math.PI) / 2);
-          context.scale(
-            recipe.flipHorizontal ? -1 : 1,
-            recipe.flipVertical ? -1 : 1,
-          );
-          context.drawImage(
-            element,
-            -element.naturalWidth / 2,
-            -element.naturalHeight / 2,
-          );
-          canvas.toBlob(
-            (blob) =>
-              blob ? resolve(blob) : reject(new Error("无法复制图片")),
-            "image/png",
-          );
-        } catch (cause) {
-          reject(cause);
-        }
-      });
-      void navigator.clipboard
-        .write([new ClipboardItem({ "image/png": promise })])
-        .then(
-          () => setError("已复制图片"),
-          () => setError("无法复制图片；网络图片可能不允许跨域读取"),
-        );
-    } catch {
-      setError("当前环境不支持复制图片");
-    }
+    void copyImageToClipboard(img.current, recipe).then(
+      () => setError("已复制图片"),
+      (error: Error) => setError(error.message),
+    );
   };
   const points = (map: Map<number, { x: number; y: number }>) => {
     const values = [...map.values()];
@@ -731,7 +692,7 @@ export function ImageViewer({
           aria-label="复制图片"
           title="复制当前预览图片"
           disabled={
-            !visibleResource ||
+            !visibleResource || !dimensions.width ||
             !navigator.clipboard?.write ||
             typeof ClipboardItem === "undefined"
           }
@@ -739,7 +700,7 @@ export function ImageViewer({
         >
           <ToolbarIcon name="copy" />
         </button>
-        <button
+        {!documentOnly && <button
           className="btn-icon" aria-label="插入当前文档"
           title="需有可编辑文档且启用插入图片插件"
           disabled={fileChange.missing || (
@@ -763,8 +724,8 @@ export function ImageViewer({
           }}
         >
           <ToolbarIcon name="plus" />
-        </button>
-        {presentation === "modal" && (
+        </button>}
+        {!documentOnly && presentation === "modal" && (
           <button
             type="button"
             className="btn-icon"
@@ -838,6 +799,7 @@ export function ImageViewer({
         >
           {visibleResource ? (
             <img
+              key={`${imageKey(image)}:${original}:${fileChange.revision}`}
               ref={img}
               src={visibleResource}
               alt={image.name}

@@ -970,7 +970,8 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     if (target === renderedScroller()) parkedScroll.current.rendered = { top: target.scrollTop, left: target.scrollLeft };
     if (target === handle.current?.view.scrollDOM) parkedScroll.current.source = { top: target.scrollTop, left: target.scrollLeft };
   }} onClickCapture={event => {
-    const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+    if (!(event.target instanceof Element) || event.target.closest(".document-image-actions")) return;
+    const anchor = event.target.closest<HTMLAnchorElement>("a[href]");
     const href = anchor?.getAttribute("href");
     if (!markdown || !href || !canFollowMarkdownLink(href) || !event.currentTarget.contains(event.target as Node)) return;
     const inSplit = Boolean(anchor?.closest(".markdown-preview-scroll"));
