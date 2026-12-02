@@ -28,6 +28,11 @@ pub struct Snapshot {
     #[serde(flatten)]
     version_hint: FileVersionHint,
 }
+impl Snapshot {
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Fingerprint {

@@ -37,6 +37,8 @@ pub enum Query {
         scope_only: bool,
         #[serde(default)]
         search: Option<HistorySearch>,
+        #[serde(default)]
+        graph: bool,
     },
     HistoryCount {
         anchor: String,
@@ -63,6 +65,10 @@ pub enum Query {
     Compare {
         before: RevisionFile,
         after: RevisionFile,
+    },
+    Blame {
+        line: usize,
+        revision: String,
     },
 }
 #[derive(Clone, Debug, Deserialize)]
@@ -104,6 +110,7 @@ pub enum ResultData {
     Commit(Vec<Change>),
     Diff(Diff),
     Compare(RevisionComparison),
+    Blame(Option<Commit>),
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -153,13 +160,15 @@ pub struct History {
 }
 
 #[derive(Debug, Serialize)]
-struct Commit {
+pub struct Commit {
     oid: String,
     short: String,
     author: String,
     date: String,
     subject: String,
     parents: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    graph: Option<Vec<String>>,
     #[serde(rename = "filePath", skip_serializing_if = "Option::is_none")]
     file_path: Option<String>,
 }
@@ -168,6 +177,8 @@ struct Commit {
 struct Reference {
     oid: String,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tag: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -214,12 +225,21 @@ impl Reader {
                 offset,
                 scope_only,
                 search,
+                graph,
             } => {
                 let anchor = match reference {
                     Some(anchor) => Some(anchor),
                     None => current_head(repo, &git)?,
                 };
                 let path = history_path(repo, scope, scope_only)?;
+                if graph {
+                    if path.is_some() || search.is_some() {
+                        return Err(
+                            "Commit graph requires an unfiltered repository history.".into()
+                        );
+                    }
+                    return graph_history(repo, &git, anchor, offset).map(ResultData::History);
+                }
                 history(repo, &git, anchor, offset, path.as_ref(), search.as_ref())
                     .map(ResultData::History)
             }
@@ -259,6 +279,7 @@ impl Reader {
             Query::Compare { before, after } => {
                 compare_versions(repo, &git, &before, &after).map(ResultData::Compare)
             }
+            Query::Blame { line, .. } => blame_line(repo, &git, scope, line).map(ResultData::Blame),
             Query::Status { .. } => unreachable!(),
         }
     }
@@ -592,6 +613,7 @@ fn history_commit(row: &[&[u8]; 6], file_path: Option<&[u8]>) -> Result<Commit, 
             .split_whitespace()
             .map(|parent| oid(parent).map(str::to_owned))
             .collect::<Result<_, _>>()?,
+        graph: None,
         file_path: file_path
             .and_then(|path| std::str::from_utf8(path).ok())
             .map(str::to_owned),
@@ -645,6 +667,51 @@ fn followed_commits(
     Ok((count.saturating_sub(offset), scanned))
 }
 
+fn references(repo: &Repository, git: &Path) -> Result<Vec<Reference>, String> {
+    let refs = repo.run(
+        git,
+        &args([
+            "for-each-ref",
+            "--count=300",
+            "--format=%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(refname)",
+            "refs/heads",
+            "refs/remotes",
+            "refs/tags",
+        ]),
+        192 * 1024,
+    )?;
+    Ok(refs
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| {
+            let mut fields = std::str::from_utf8(line).ok()?.split('\0');
+            let (id, kind, peeled, peeled_kind, name) = (
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+            );
+            let id = if kind == "commit" {
+                id
+            } else if peeled_kind == "commit" {
+                peeled
+            } else {
+                return None;
+            };
+            let tag = name.starts_with("refs/tags/");
+            let name = name
+                .strip_prefix("refs/heads/")
+                .or_else(|| name.strip_prefix("refs/remotes/"))
+                .or_else(|| name.strip_prefix("refs/tags/"))?;
+            Some(Reference {
+                oid: oid(id).ok()?.into(),
+                name: name.into(),
+                tag: tag.then_some(true),
+            })
+        })
+        .collect())
+}
+
 fn history(
     repo: &Repository,
     git: &Path,
@@ -656,33 +723,9 @@ fn history(
     if offset > HISTORY_MAX_OFFSET {
         return Err("Git history exceeds the review limit.".into());
     }
-    let refs = repo.run(
-        git,
-        &args([
-            "for-each-ref",
-            "--count=300",
-            "--format=%(objectname)%00%(refname)",
-            "refs/heads",
-            "refs/remotes",
-        ]),
-        128 * 1024,
-    )?;
-    let references = refs
-        .split(|byte| *byte == b'\n')
-        .filter_map(|line| {
-            let (id, name) = std::str::from_utf8(line).ok()?.split_once('\0')?;
-            let name = name
-                .strip_prefix("refs/heads/")
-                .or_else(|| name.strip_prefix("refs/remotes/"))?;
-            Some(Reference {
-                oid: oid(id).ok()?.into(),
-                name: name.into(),
-            })
-        })
-        .collect();
     let mut history = History {
         commits: Vec::new(),
-        references,
+        references: references(repo, git)?,
         next_offset: None,
         total_commits: (offset == 0).then_some(0),
         anchor,
@@ -774,6 +817,192 @@ fn history(
                 .then_some(offset + rows);
     }
     Ok(history)
+}
+
+fn graph_history(
+    repo: &Repository,
+    git: &Path,
+    anchor: Option<String>,
+    offset: usize,
+) -> Result<History, String> {
+    if offset > HISTORY_MAX_OFFSET {
+        return Err("Git graph history exceeds the review limit.".into());
+    }
+    let mut page = History {
+        commits: Vec::new(),
+        references: references(repo, git)?,
+        next_offset: None,
+        total_commits: Some(0),
+        anchor,
+    };
+    let Some(anchor) = &page.anchor else {
+        return Ok(page);
+    };
+    let limit = format!("--max-count={}", offset + HISTORY_PAGE + 1);
+    // Walk from the anchored tip, so Git uses the same lanes on every page.
+    let bytes = repo.run(
+        git,
+        &args([
+            "log",
+            "--graph",
+            "--topo-order",
+            "--no-color",
+            "--no-notes",
+            "--no-show-signature",
+            "--format=%x1e%H%x00%h%x00%an%x00%aI%x00%s%x00%P",
+            &limit,
+            oid(anchor)?,
+            "--",
+        ]),
+        24 * 1024 * 1024,
+    )?;
+    let mut count = 0;
+    let mut keep = false;
+    for line in bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+    {
+        if let Some(marker) = line.iter().position(|byte| *byte == 0x1e) {
+            keep = count >= offset && page.commits.len() < HISTORY_PAGE;
+            count += 1;
+            if !keep {
+                continue;
+            }
+            let fields: Vec<_> = line[marker + 1..].split(|byte| *byte == 0).collect();
+            let row = fields
+                .as_slice()
+                .try_into()
+                .map_err(|_| "Could not read a Git graph record.")?;
+            let mut commit = history_commit(row, None)?;
+            commit.graph = Some(vec![graph_line(&line[..marker])]);
+            page.commits.push(commit);
+        } else if keep {
+            if let Some(graph) = page
+                .commits
+                .last_mut()
+                .and_then(|commit| commit.graph.as_mut())
+            {
+                if graph.len() < 64 {
+                    graph.push(graph_line(line));
+                }
+            }
+        }
+    }
+    let next = offset + HISTORY_PAGE;
+    page.next_offset = (count > next && next <= HISTORY_MAX_OFFSET).then_some(next);
+    page.total_commits = (count <= next).then_some(count);
+    Ok(page)
+}
+
+fn graph_line(line: &[u8]) -> String {
+    let text = String::from_utf8_lossy(line);
+    let text = text.trim_end();
+    if text.len() <= 96 {
+        text.to_owned()
+    } else {
+        text.chars().take(96).chain(['…']).collect()
+    }
+}
+
+fn blame_path(line: &[u8]) -> Option<String> {
+    let Some(value) = line
+        .strip_prefix(b"\"")
+        .and_then(|value| value.strip_suffix(b"\""))
+    else {
+        return String::from_utf8(line.to_vec()).ok();
+    };
+    let mut bytes = value.iter().copied();
+    let mut path = Vec::new();
+    while let Some(byte) = bytes.next() {
+        if byte != b'\\' {
+            path.push(byte);
+            continue;
+        }
+        path.push(match bytes.next()? {
+            b'"' => b'"',
+            b'\\' => b'\\',
+            b't' => b'\t',
+            b'n' => b'\n',
+            b'r' => b'\r',
+            b'a' => 7,
+            b'b' => 8,
+            b'v' => 11,
+            b'f' => 12,
+            first @ b'0'..=b'3' => {
+                let next = |value: u8| (b'0'..=b'7').contains(&value).then(|| value - b'0');
+                (first - b'0') * 64 + next(bytes.next()?)? * 8 + next(bytes.next()?)?
+            }
+            _ => return None,
+        });
+    }
+    String::from_utf8(path).ok()
+}
+
+fn blame_line(
+    repo: &Repository,
+    git: &Path,
+    scope: &Path,
+    line: usize,
+) -> Result<Option<Commit>, String> {
+    if !scope.is_file() || !(1..=4 * 1024 * 1024).contains(&line) {
+        return Err("Select a valid line in a working-tree file.".into());
+    }
+    let path = repo.path_id(&repo.worktree, scope)?;
+    repo.validate_path(&path)?;
+    if current_head(repo, git)?.is_none()
+        || repo
+            .run(git, &args(["ls-files", "-z", "--", &path]), 64 * 1024)?
+            .is_empty()
+    {
+        return Ok(None);
+    }
+    let range = format!("{line},{line}");
+    let bytes = repo.run(
+        git,
+        &args([
+            "-c",
+            "core.quotePath=false",
+            "blame",
+            "--line-porcelain",
+            "--no-progress",
+            "--no-textconv",
+            "-L",
+            &range,
+            "--",
+            &path,
+        ]),
+        512 * 1024,
+    )?;
+    let id = std::str::from_utf8(bytes.split(|byte| *byte == b' ').next().unwrap_or_default())
+        .map_err(|_| "Could not read line attribution.")?;
+    let id = oid(id)?;
+    if id.bytes().all(|byte| byte == b'0') {
+        return Ok(None);
+    }
+    let file = bytes
+        .split(|byte| *byte == b'\n')
+        .find_map(|line| line.strip_prefix(b"filename "))
+        .and_then(blame_path);
+    let record = repo.run(
+        git,
+        &args([
+            "log",
+            "-1",
+            "-z",
+            "--no-notes",
+            "--no-show-signature",
+            "--format=%H%x00%h%x00%an%x00%aI%x00%s%x00%P",
+            id,
+            "--",
+        ]),
+        128 * 1024,
+    )?;
+    let fields: Vec<_> = nul_fields(&record).collect();
+    let row = fields
+        .as_slice()
+        .try_into()
+        .map_err(|_| "Could not read the attributed commit.")?;
+    history_commit(row, file.as_deref().map(str::as_bytes)).map(Some)
 }
 
 fn commit_arguments(
@@ -1270,6 +1499,74 @@ mod tests {
         .unwrap();
         assert!(patch.patch.contains("+main change"));
         assert!(commit_files(&repo, &fixture.git, &merge, Some(&root)).is_err());
+
+        fixture.run(&["tag", "side", &root]);
+        fixture.run(&["tag", "-am", "release", "release", &merge]);
+        let graph = graph_history(&repo, &fixture.git, Some(merge.clone()), 0).unwrap();
+        assert_eq!(graph.commits[0].oid, merge);
+        assert_eq!(graph.total_commits, Some(4));
+        assert!(graph.commits[0]
+            .graph
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|line| line.contains('\\')));
+        assert!(graph
+            .references
+            .iter()
+            .any(|r| r.name == "side" && r.oid == side && r.tag.is_none()));
+        assert!(graph
+            .references
+            .iter()
+            .any(|r| r.name == "side" && r.oid == root && r.tag == Some(true)));
+        assert!(graph
+            .references
+            .iter()
+            .any(|r| r.name == "release" && r.oid == merge && r.tag == Some(true)));
+        for _ in 1..HISTORY_PAGE {
+            fixture.run(&["commit", "--allow-empty", "-qm", "after merge"]);
+        }
+        let tip = current_head(&repo, &fixture.git).unwrap();
+        let first_page = graph_history(&repo, &fixture.git, tip.clone(), 0).unwrap();
+        let second_page = graph_history(&repo, &fixture.git, tip, HISTORY_PAGE).unwrap();
+        assert_eq!(first_page.next_offset, Some(HISTORY_PAGE));
+        assert_eq!(first_page.commits.last().unwrap().oid, merge);
+        assert_eq!(second_page.total_commits, Some(HISTORY_PAGE + 3));
+        for (later, from_merge) in second_page.commits.iter().zip(graph.commits.iter().skip(1)) {
+            assert_eq!(later.oid, from_merge.oid);
+            assert_eq!(later.graph, from_merge.graph);
+        }
+    }
+
+    #[test]
+    fn blame_checks_the_working_file_and_follows_a_rename() {
+        let fixture = Fixture::new();
+        let old_path = "旧 file.txt";
+        fixture.change(old_path, "first line\nsecond line\n");
+        fixture.run(&["commit", "-qm", "original name"]);
+        let repo = fixture.repo();
+        let original = current_head(&repo, &fixture.git).unwrap().unwrap();
+        fixture.run(&["mv", "--", old_path, "new.txt"]);
+        fixture.run(&["commit", "-qm", "rename"]);
+        let scope = fixture.root.join("new.txt");
+        let first = blame_line(&repo, &fixture.git, &scope, 1).unwrap().unwrap();
+        assert_eq!(first.oid, original);
+        assert_eq!(first.file_path.as_deref(), Some(old_path));
+        std::fs::write(&scope, "first line\nuncommitted line\n").unwrap();
+        assert!(blame_line(&repo, &fixture.git, &scope, 2)
+            .unwrap()
+            .is_none());
+        let untracked = fixture.root.join("untracked.txt");
+        std::fs::write(&untracked, "new line\n").unwrap();
+        assert!(blame_line(&repo, &fixture.git, &untracked, 1)
+            .unwrap()
+            .is_none());
+        fixture.run(&["add", "--", "untracked.txt"]);
+        assert!(blame_line(&repo, &fixture.git, &untracked, 1)
+            .unwrap()
+            .is_none());
+        assert!(blame_line(&repo, &fixture.git, &scope, 0).is_err());
+        assert_eq!(blame_path(br#""old\tfile""#).as_deref(), Some("old\tfile"));
     }
 
     #[test]
@@ -1413,6 +1710,7 @@ mod tests {
                     offset: 0,
                     scope_only: true,
                     search: None,
+                    graph: false,
                 },
             )
             .unwrap()

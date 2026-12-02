@@ -45,6 +45,12 @@
 .workbench-tree-git-status .git-browser-branch { display: block; }
 .editor-stats .git-editor-summary { max-width: 100%; }
 .git-editor-summary .toolbar-icon { flex: none; width: 12px; height: 12px; }
+.editor-stats .git-line-blame { flex: none; }
+.git-line-blame:disabled { opacity: .55; cursor: default; }
+.git-line-blame:disabled:hover { background: transparent; }
+.git-blame-subject { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.git-blame-byline { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.git-blame-byline code { color: var(--git-violet); }
 .git-browser-branch {
   color: var(--git-berry);
   min-width: 0;
@@ -312,6 +318,25 @@
 }
 
 .git-review-history-row { flex-direction: column; }
+.git-review-history-meta { display: grid; min-width: 0; gap: 2px; }
+.git-review .git-review-graph-row { flex-direction: row; align-items: flex-start; gap: 8px; }
+.git-review-graph-lanes {
+  flex: none;
+  inline-size: min(var(--git-graph-width), 28%);
+  overflow-x: auto;
+  color: var(--git-slate);
+  font: .95em / 1.1 ui-monospace, monospace;
+  white-space: pre;
+}
+.git-review-graph-refs { display: flex; flex-wrap: wrap; gap: 3px; }
+.git-review-graph-refs > span {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--hover-bg);
+  color: var(--git-berry);
+  font-size: .85em;
+}
+.git-review-graph-refs > span[data-tag] { color: var(--git-moss); }
 .git-review-history-row small, .git-review-page-summary { font-size: .85em; }
 .git-review-row small { color: var(--text-secondary); }
 .git-review-file-label { display: grid; gap: 2px; }

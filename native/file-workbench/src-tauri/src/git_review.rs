@@ -1,5 +1,5 @@
 //! Workbench host adapter for the independent read-only Git reader.
-use nine_rings_file_host::local_files::LocalFiles;
+use nine_rings_file_host::local_files::{read_selected_file, LocalFiles};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -46,6 +46,8 @@ pub struct ReviewFile {
 pub struct ReviewReference {
     name: String,
     oid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tag: Option<bool>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -73,6 +75,8 @@ pub enum ReviewSelection {
         search: Option<Box<workbench_git_reader::HistorySearch>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        graph: Option<bool>,
     },
 }
 
@@ -232,11 +236,25 @@ pub async fn workbench_git_read(
         if repo.worktree.to_string_lossy() != repository_key {
             return Err("The Git working tree changed. Reopen Git Review.".into());
         }
+        let expected_revision = match &query {
+            Query::Blame { revision, .. } => Some(revision.clone()),
+            _ => None,
+        };
+        let verify_source = || -> Result<(), String> {
+            if let Some(expected) = &expected_revision {
+                if read_selected_file(&scope).map_err(|_| "Could not verify the saved file.")?.revision() != expected {
+                    return Err("The file changed on disk. Reload it before checking line attribution.".into());
+                }
+            }
+            Ok(())
+        };
+        verify_source()?;
         let data = window
             .state::<GitReview>()
             .reader
             .read(&repo, &scope, query)?;
         caller(&window)?;
+        verify_source()?;
         if resolve(&files, &location)? != Some((grant, scope, repo)) {
             return Err("The Git working tree or directory grant changed.".into());
         }

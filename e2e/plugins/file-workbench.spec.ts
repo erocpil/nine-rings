@@ -11035,6 +11035,79 @@ test("Workbench Git 历史跨改名比较任意版本并可选择合并父版本
   await expect(review.getByRole("region", { name: "Git Patch" })).toContainText("Default diff");
 });
 
+test("Workbench Git 行级归属打开旧路径提交，仓库提交图保留翻页选中的差异并显示标签", async ({ page, context }) => {
+  const source = "first line\nsecond line\n";
+  const head = "a".repeat(40), earlier = "b".repeat(40), parent = "c".repeat(40);
+  const merge = { oid: head, short: head.slice(0, 7), subject: "Merged branch", author: "Current Author", date: "2026-12-02", parents: [parent, earlier] };
+  const attributed = { oid: earlier, short: earlier.slice(0, 7), subject: "Introduced line", author: "Original Author", date: "2026-11-21", filePath: "old.c", parents: [] };
+  const references = [{ oid: head, name: "main" }, { oid: earlier, name: "v1", tag: true }];
+  const requests: { line: number; revision: string }[] = [];
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (args.location?.node !== "new.c") return null;
+    if (command === "workbench_git_repository") return { key: "/root", name: "Fixture", repoNode: "", scopePath: "new.c", directory: false };
+    const query = args.query;
+    if (query.kind === "status") return { kind: "status", value: { branch: "main", head, upstream: null, ahead: 0, behind: 0, changes: [] } };
+    if (query.kind === "blame") {
+      requests.push({ line: query.line, revision: query.revision });
+      return { kind: "blame", value: query.line === 2 ? attributed : null };
+    }
+    if (query.kind === "history") {
+      const commits = query.graph
+        ? query.offset > 0 || query.reference === earlier ? [{ ...attributed, graph: ["*"] }] : [{ ...merge, graph: ["*", "|\\"] }]
+        : [merge];
+      return { kind: "history", value: { anchor: query.reference ?? head, references, commits,
+        totalCommits: query.graph && query.reference !== earlier ? 41 : 1,
+        nextOffset: query.graph && !query.offset && query.reference !== earlier ? 40 : null } };
+    }
+    if (query.kind === "commit") return { kind: "commit", value: [{ path: query.oid === earlier ? "old.c" : "new.c",
+      oldPath: null, index: "M", working: ".", conflict: false, addressable: true }] };
+    if (query.kind === "diff") return { kind: "diff", value: { patch: `@@ -1 +1 @@\n-before\n+${query.path}\n`, text: null } };
+    throw new Error(String(query.kind));
+  });
+  await page.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
+  await page.setViewportSize({ width: 1380, height: 800 });
+  await setupIndependentEditor(page, { "new.c": source }, "new.c");
+  const blame = page.getByRole("button", { name: "Git Blame", exact: true });
+  const content = page.locator(".cm-content:visible");
+  await expect(page.getByRole("button", { name: "允许编辑", exact: true })).toBeVisible();
+  await selectSource(content, source.indexOf("second"), source.indexOf("second"));
+  await blame.click();
+  const dialog = page.getByRole("dialog", { name: "Git Blame · Line 2" });
+  await expect(dialog).toContainText("Original Author");
+  expect(requests).toEqual([{ line: 2, revision: source }]);
+  await dialog.getByRole("button", { name: "Open Commit in History" }).click();
+  const review = page.getByRole("region", { name: "Git Review", exact: true });
+  const patch = review.getByRole("region", { name: "Git Patch" });
+  await expect(patch).toContainText("+old.c");
+  await expect(review.getByRole("checkbox", { name: "Show Commit Graph" })).toHaveCount(0);
+  await review.getByRole("checkbox", { name: "File history" }).uncheck();
+  await review.getByRole("checkbox", { name: "Show Commit Graph" }).check();
+  const history = review.getByRole("region", { name: "Commit History" });
+  const merger = history.getByRole("button", { name: /^Merged branch/ });
+  await expect(merger.locator(".git-review-graph-lanes")).toContainText("|\\");
+  await expect(merger.getByText("main", { exact: true })).toBeVisible();
+  await merger.click();
+  await expect(patch).toContainText("+new.c");
+  await review.getByRole("button", { name: "Next Page" }).click();
+  await expect(history.getByText("Tag: v1", { exact: true })).toBeVisible();
+  await expect(patch).toContainText("+new.c");
+  await review.getByRole("button", { name: "Go to the selected commit on page 1" }).click();
+  await expect(merger).toHaveAttribute("aria-pressed", "true");
+  await review.getByRole("combobox", { name: "Git Branch" }).selectOption({ label: "Tag: v1" });
+  await expect(history.getByRole("button", { name: /^Introduced line/ })).toBeVisible();
+  await review.getByRole("button", { name: "Close Git Review" }).click();
+  await expect(content).toContainText("second line");
+  await selectSource(content, 0, 0);
+  await blame.click();
+  await expect(page.getByRole("dialog", { name: "Git Blame · Line 1" })).toContainText("No commit contains this line yet.");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await content.press("End");
+  await page.keyboard.insertText(" unsaved");
+  await expect(blame).toBeDisabled();
+  expect(requests).toEqual([{ line: 2, revision: source }, { line: 1, revision: source }]);
+});
+
 test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看磁盘差异和历史", async ({ page, context }, testInfo) => {
   let request: { sequence: number; location: { rootId: string; node: string }; view: string; directory: boolean; directoryPath?: string } | null = null;
   let rejectRequest = false;

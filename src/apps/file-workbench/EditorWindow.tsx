@@ -681,6 +681,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           relocation={state.relocation?.id === item.id ? state.relocation : undefined}
           relocationReply={port.relocationReply}
           gitStatus={current === item.id && !reviewingGit ? git.button : undefined}
+          gitLineBlame={current === item.id && !reviewingGit ? git.lineBlame : undefined}
           restoreDraftOnOpen={state.restoredFiles?.includes(item.id)}
           navigationRequest={item.openRevision} active={activeDocument && !state.closing && !closeBatch} replacementPending={replacingTab === item.id} closeLabel="关闭当前文件" closeRequest={closeRequest} onClose={decision => { void port.remove(item.id, decision === "discard").catch(report); }} onCloseCancelled={() => { if (tabClosing.current?.id === item.id) tabClosing.current.cancel(); cancelClosing(); }} onDirtyChange={value => setDirty(previous => previous[item.id] === value ? previous : { ...previous, [item.id]: value })} host={host.source} provider={host.workspace.provider} settings={settings} preferences={preferences} /></Suspense>
       </ParkedDocument>;

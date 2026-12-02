@@ -1,11 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ToolbarIcon } from "../../../components/ToolbarIcon";
-import { gitBranch, gitChangeCounts, gitChangeInScope, gitStatusDetails, type GitLocation } from "../../../features/git-review/model";
+import { gitBranch, gitChangeCounts, gitChangeInScope, gitStatusDetails, type GitCommit, type GitLocation } from "../../../features/git-review/model";
 import { useGitQuery } from "../../../features/git-review/useGitQuery";
 import { useGitRefresh } from "../../../features/git-review/useGitRefresh";
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
 import { GitDirectorySummary, GitStatusMarks, gitStatusLabels } from "./GitDirectorySummary";
-import { gitOpenRequest, gitReviewPort, listenGitOpen, type GitOpenRequest } from "./port";
+import { gitOpenRequest, gitReviewPort, listenGitOpen, readGitBlame, type GitOpenRequest } from "./port";
 import { useGitReviewEnabled, useGitReviewWrapping } from "./settings";
 
 const GitReviewPanel = lazy(() => import("../../../features/git-review/GitReviewPanel").then(module => ({ default: module.GitReviewPanel })));
@@ -168,6 +168,17 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
   };
   const reviewing = enabled && !suspended && Boolean(request);
   const details = summary?.value;
+  const repository = details?.repository;
+  const blameRoot = activeFile?.rootId, blameNode = activeFile?.node;
+  const readBlame = useCallback((line: number, revision: string) => {
+    if (!repository || blameRoot === undefined || blameNode === undefined) return Promise.reject(new Error("No Git file selected."));
+    return readGitBlame({ rootId: blameRoot, node: blameNode }, repository, line, revision);
+  }, [blameRoot, blameNode, repository]);
+  const openAttributedCommit = (commit: GitCommit) => {
+    if (activeFile) setRequests(current => new Map(current).set(owner, {
+      sequence: 0, location: activeFile, view: "history", directory: false, attributedCommit: commit,
+    }));
+  };
   const fileChange = details?.status?.changes.find(change =>
     change.path === details.repository.scopePath || change.oldPath === details.repository.scopePath ||
     (change.working === "?" && change.path.endsWith("/") && details.repository.scopePath.startsWith(change.path)));
@@ -193,6 +204,8 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
   }) : [], [enabled, requests]);
   return {
     reviewing,
+    lineBlame: enabled && !suspended && !reviewing && activeFile && repository && !repository.directory
+      ? { read: readBlame, open: openAttributedCommit } : undefined,
     activeDirectory,
     directoryTabs,
     selectDirectory,
@@ -215,7 +228,7 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
     </div>,
     panel: enabled && [...requests].map(([key, review]) => <div key={key} hidden={!reviewing || key !== owner} className="git-review-editor-slot" lang="en">
       <Suspense fallback={<p role="status">Opening Git Review…</p>}>
-        <GitReviewPanel key={`${review.sequence}:${review.location.rootId}:${review.location.node}`} port={gitReviewPort} location={review.location} initialView={review.view} initialSelection={review.selection}
+        <GitReviewPanel key={`${review.sequence}:${review.location.rootId}:${review.location.node}`} port={gitReviewPort} location={review.location} initialView={review.view} initialSelection={review.selection} attributedCommit={review.attributedCommit}
           {...wrapping} visible={reviewing && key === owner} hasUnsavedFile={key === owner && !review.directory && hasUnsavedFile}
           openFile={async location => { const destination = await openFile(location); close(key, review, destination); }}
           returnToBrowser={async () => { await returnToBrowser(); close(key, review); }} onClose={() => {

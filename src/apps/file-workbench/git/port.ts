@@ -1,4 +1,4 @@
-import type { GitChange, GitDiff, GitHistory, GitLocation, GitRepository, GitRevisionComparison, GitReviewPort, GitReviewSelection, GitReviewView, GitStatus } from "../../../features/git-review/model";
+import type { GitChange, GitCommit, GitDiff, GitHistory, GitLocation, GitRepository, GitRevisionComparison, GitReviewPort, GitReviewSelection, GitReviewView, GitStatus } from "../../../features/git-review/model";
 import { subscribeNativeFileChanges } from "../../../lib/local-files/file-watch";
 
 export interface GitOpenRequest {
@@ -8,6 +8,7 @@ export interface GitOpenRequest {
   directory: boolean;
   directoryPath?: string;
   selection?: GitReviewSelection;
+  attributedCommit?: GitCommit;
 }
 
 async function read<T>(location: GitLocation, repository: GitRepository, kind: string, fields = {}) {
@@ -31,7 +32,7 @@ export const gitReviewPort: GitReviewPort = {
     return invoke<GitRepository | null>("workbench_git_repository", { location });
   },
   status: (location, repository, full, refresh) => read<GitStatus>(location, repository, "status", { full, refresh }),
-  history: (location, repository, reference, offset, scopeOnly, search) => read<GitHistory>(location, repository, "history", { reference, offset, scopeOnly, search }),
+  history: (location, repository, reference, offset, scopeOnly, search, graph) => read<GitHistory>(location, repository, "history", { reference, offset, scopeOnly, search, graph }),
   historyCount: (location, repository, anchor, scopeOnly, search) => read<number | null>(location, repository, "historyCount", { anchor, scopeOnly, search }),
   commit: (location, repository, oid, parent) => read<GitChange[]>(location, repository, "commit", { oid, parent }),
   diff: (location, repository, kindOfDiff, { path, oldPath }, oid, expanded, parent) => read<GitDiff>(location, repository, "diff", {
@@ -39,6 +40,9 @@ export const gitReviewPort: GitReviewPort = {
   }),
   compare: (location, repository, before, after) => read<GitRevisionComparison>(location, repository, "compare", { before, after }),
 };
+
+export const readGitBlame = (location: GitLocation, repository: GitRepository, line: number, revision: string) =>
+  read<GitCommit | null>(location, repository, "blame", { line, revision });
 
 export async function openGitReview(location: GitLocation, view: GitReviewView, selection?: GitReviewSelection) {
   const { invoke } = await import("@tauri-apps/api/core");
