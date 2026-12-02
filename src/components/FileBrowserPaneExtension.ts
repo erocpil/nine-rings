@@ -18,7 +18,7 @@ export interface FileBrowserPreviewSource {
 
 /** Optional presentation supplied by the composing application. */
 export interface FileBrowserPaneExtension {
-  directory(location: FileBrowserPaneLocation, revision: string, side: 0 | 1): ReactNode;
+  directory(location: FileBrowserPaneLocation, revision: string, side: 0 | 1, reportError: (message: string) => void): ReactNode;
   fileBadge?(location: FileBrowserPaneLocation, item: FileNode): ReactNode;
   fileActions?(location: FileBrowserPaneLocation, item: FileNode, side: 0 | 1, reportError: (message: string) => void): FileBrowserMenuAction[];
   oppositePane?: { source: 0 | 1; content: (source: FileBrowserPreviewSource) => ReactNode; close: () => void };

@@ -741,7 +741,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
         {typeahead.query && <span className="file-browser-typeahead" role="status">定位：{typeahead.query}（已加载）</span>}
         {next !== null && <button type="button" disabled={paging} onClick={() => void more(true)}>{paging ? "加载中…" : "加载更多"}</button>}
       </div>
-      {visible && root && extension?.directory({ rootId, node }, `${revision}:${refresh}`, side)}
+      {visible && root && extension?.directory({ rootId, node }, `${revision}:${refresh}`, side, showMessage)}
     </footer>
     {menu && visible && <FileBrowserContextMenu target={menu.target} close={() => setMenu(null)} actions={menuActions} />}
     {backgroundMenu && visible && <FileBrowserContextMenu target={backgroundMenu} close={() => setBackgroundMenu(null)} label="当前目录菜单" actions={clipboard.pasteAction(clipboardTarget(), "粘贴", backgroundMenu.trigger)} />}

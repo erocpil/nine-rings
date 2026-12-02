@@ -1,3 +1,4 @@
+import type { MouseEventHandler } from "react";
 import { gitBranch, gitChangeCounts, gitChangeInScope, gitStatusDetails, type GitChangeCounts, type GitRepository, type GitStatus } from "../../../features/git-review/model";
 
 const statusKinds = [
@@ -20,7 +21,7 @@ export function GitStatusMarks({ counts, singleFile = false }: { counts: GitChan
   </span>;
 }
 
-export function GitDirectorySummary({ repository, scope, status, error, readAt, expanded, compact = false, onClick }: {
+export function GitDirectorySummary({ repository, scope, status, error, readAt, expanded, compact = false, shortcutHint, onClick }: {
   repository: GitRepository;
   scope: string;
   status?: GitStatus;
@@ -28,7 +29,8 @@ export function GitDirectorySummary({ repository, scope, status, error, readAt, 
   readAt: number;
   expanded?: boolean;
   compact?: boolean;
-  onClick: () => void;
+  shortcutHint?: string;
+  onClick: MouseEventHandler<HTMLButtonElement>;
 }) {
   const branch = status ? gitBranch(status) : null;
   const changes = status?.changes.filter(change => gitChangeInScope(change, scope));
@@ -37,12 +39,13 @@ export function GitDirectorySummary({ repository, scope, status, error, readAt, 
   const message = changes ? (changes.length ? `${changes.length} changed` : collapsed ? "Untracked tree" : "Clean") : "Status unavailable";
   const labels = gitStatusLabels(counts);
   const details = [branch, message, ...labels].filter(Boolean).join(" · ");
+  const extraDetails = [error, shortcutHint].filter((value): value is string => Boolean(value));
   return <button type="button" className="git-browser-summary" lang="en" aria-label={compact ? "Open Directory Git Review" : "Git Review"} aria-expanded={expanded} aria-description={details}
     data-tooltip-label={repository.name} data-tooltip-always={compact || undefined} data-tooltip-detail={status ? gitStatusDetails(repository, status, [
       `Repository: ${status.changes.length} changed`, scope ? `Directory: ${scope} · ${message}` : message,
       ...labels,
-      ...(collapsed ? ["Git grouped the untracked folders. Open Changes for the file list."] : []), ...(error ? [error] : []),
-    ], readAt) : error} onClick={onClick}>
+      ...(collapsed ? ["Git grouped the untracked folders. Open Changes for the file list."] : []), ...extraDetails,
+    ], readAt) : extraDetails.join("\n")} onClick={onClick}>
     {branch && <span className="git-browser-branch">{branch}</span>}
     <span className="git-browser-total" data-git-state={changes?.length ? undefined : collapsed ? "untracked" : status ? "clean" : undefined}>{message}</span>
     <GitStatusMarks counts={counts} />
