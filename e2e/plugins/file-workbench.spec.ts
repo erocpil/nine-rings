@@ -2368,7 +2368,16 @@ test("大量文件删除后刷新夹紧滚动，剩余条目完整显示并可�
   await list.focus(); await list.press("End");
   await expect.poll(() => list.evaluate(element => element.scrollTop)).toBeGreaterThan(1000);
   await page.evaluate(() => { (window as any).__largeDeletion.names = (window as any).__largeDeletion.names.slice(0, 5); });
-  await directoryTool(left, "刷新目录");
+  await left.getByRole("button", { name: "目录工具", exact: true }).click();
+  const tools = page.getByRole("menu", { name: "目录工具", exact: true });
+  await expect(tools).toBeVisible();
+  // A deferred list scroll must leave the menu attached to its stationary toolbar button.
+  await list.evaluate(element => new Promise<void>(resolve => {
+    element.addEventListener("scroll", () => resolve(), { once: true });
+    element.scrollTop -= 30;
+  }));
+  await expect(tools).toBeVisible();
+  await tools.getByRole("menuitem", { name: "刷新目录", exact: true }).click();
   await expect(left.locator(".file-browser-pane-status")).toContainText("5 项");
   await expect(list.getByRole("option")).toHaveCount(5);
   await expect.poll(() => list.evaluate(element => element.scrollTop)).toBe(0);

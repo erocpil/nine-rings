@@ -41,14 +41,23 @@ export function FileBrowserContextMenu({ target, actions, close, label = "文件
   }, [expanded, actions]);
   useEffect(() => {
     const outside = (event: Event) => {
-      if (ignoreTrigger && event.type === "pointerdown" && target.trigger.contains(event.target as Node)) return;
-      if (!layer.current?.contains(event.target as Node)) close();
+      const origin = event.target as Node;
+      if (layer.current?.contains(origin)) return;
+      if (ignoreTrigger) {
+        if (event.type === "pointerdown" && target.trigger.contains(origin)) return;
+        // A toolbar menu remains anchored when a sibling list scrolls.
+        if (event.type === "scroll" && target.trigger.isConnected) {
+          const anchor = target.trigger.getBoundingClientRect();
+          if (anchor.left === target.x && anchor.bottom === target.y) return;
+        }
+      }
+      close();
     };
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("scroll", outside, true);
     window.addEventListener("resize", close);
     return () => { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("scroll", outside, true); window.removeEventListener("resize", close); };
-  }, [close, ignoreTrigger, target.trigger]);
+  }, [close, ignoreTrigger, target]);
   const expand = (index: number, focus = false) => {
     if (focus) {
       if (expanded === index && child.current) buttons(child.current)[0]?.focus({ preventScroll: true });
