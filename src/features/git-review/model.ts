@@ -63,6 +63,12 @@ export interface GitHistory {
   nextOffset: number | null;
   anchor: string | null;
   totalCommits: number | null;
+  headBranch?: string;
+}
+
+export interface GitHistoryTip {
+  oid: string | null;
+  branch?: string;
 }
 
 export interface GitHistorySearch {
@@ -93,7 +99,7 @@ export type GitFileSelection = Pick<GitChange, "path" | "oldPath">;
 export type GitReviewSelection =
   | { kind: "changes"; scopeOnly: boolean; mode: Exclude<GitDiffKind, "commit">; file: GitFileSelection }
   | { kind: "history"; scopeOnly: boolean; anchor: string; offset: number; oid: string;
-      reference?: GitHistory["references"][number]; file?: GitFileSelection; search?: GitHistorySearch; parent?: string; graph?: boolean };
+      reference?: GitHistory["references"][number]; file?: GitFileSelection; search?: GitHistorySearch; parent?: string; graph?: boolean; headBranch?: string };
 
 export interface GitReviewPort {
   watch?(location: GitLocation): SubscribeFileChanges;
@@ -101,6 +107,7 @@ export interface GitReviewPort {
   status(location: GitLocation, repository: GitRepository, full: boolean, refresh?: boolean): Promise<GitStatus>;
   history(location: GitLocation, repository: GitRepository, reference: string | null, offset: number, scopeOnly: boolean, search?: GitHistorySearch, graph?: boolean): Promise<GitHistory>;
   historyCount(location: GitLocation, repository: GitRepository, anchor: string, scopeOnly: boolean, search?: GitHistorySearch): Promise<number | null>;
+  historyTip(location: GitLocation, repository: GitRepository, reference?: Pick<GitHistory["references"][number], "name" | "tag">): Promise<GitHistoryTip | null>;
   commit(location: GitLocation, repository: GitRepository, oid: string, parent?: string): Promise<GitChange[]>;
   diff(location: GitLocation, repository: GitRepository, mode: GitDiffKind, file: GitFileSelection, oid?: string, expanded?: boolean, parent?: string): Promise<GitDiff>;
   compare(location: GitLocation, repository: GitRepository, before: GitRevisionFile, after: GitRevisionFile): Promise<GitRevisionComparison>;

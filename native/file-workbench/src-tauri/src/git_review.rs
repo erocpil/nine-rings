@@ -77,6 +77,8 @@ pub enum ReviewSelection {
         parent: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         graph: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        head_branch: Option<String>,
     },
 }
 

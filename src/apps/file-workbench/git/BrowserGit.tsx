@@ -41,7 +41,7 @@ function FollowingGitReview({ initial, source, revision, close, wrap, setWrap }:
   const rootId = directory?.rootId;
   const node = item && !item.link ? item.id : directory?.node;
   const singleFile = Boolean(item && !item.link && !item.directory);
-  const sourceKey = JSON.stringify([tabId, rootId, directory?.node, node, singleFile]);
+  const sourceKey = JSON.stringify([tabId, rootId, directory?.node, node, singleFile, source.selectionRevision]);
   const [followed, setFollowed] = useState({ sourceKey, target: initial });
   const target = followed.target;
   useEffect(() => {
@@ -182,10 +182,13 @@ export function useBrowserGit({ settings, subscribeMutations }: Pick<BrowserWork
         {marks.map(([kind, code, label]) => <span key={kind} className="git-browser-mark" data-git-state={kind} aria-label={label}>{code}</span>)}
       </span>;
     },
-    fileActions: (location, item, side) => {
+    fileActions: (location, item, _side, reportError) => {
       if (!findWorktree(location) || item.link) return [];
       const target = { rootId: location.rootId, node: item.id };
-      return [{ label: "Git Review", separator: true, run: () => openReview(side, target, !item.directory) }];
+      return [{ label: "Open Git Review in Editor", separator: true, run: () => {
+        void openGitReview(target, item.directory ? "changes" : "diff")
+          .catch(error => reportError(`Could not open Git Review in Editor: ${String(error)}`));
+      } }];
     },
   };
 }

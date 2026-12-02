@@ -52,7 +52,8 @@ interface Props {
   previewRef: Ref<BrowserPreviewNavigation>;
   side: 0 | 1;
   tabId: string;
-  onCurrentChange: (side: 0 | 1, tabId: string, rootId: string, directory: string, item: FileBrowserCurrentItem | null) => void;
+  onCurrentChange: (side: 0 | 1, tabId: string, rootId: string, directory: string, item: FileBrowserCurrentItem | null, intent?: "select" | { previousSelection?: string }) => void;
+  preservePreviewOnContext?: boolean;
   active: boolean;
   visible: boolean;
   refreshPaused: boolean;
@@ -76,7 +77,7 @@ interface Props {
   canDrop: (parent: string, moving: boolean) => boolean;
   onDrop: (event: DragEvent, parent: string) => void;
 }
-export function FileBrowserPane({ extension, row = 0, rowControl, target, side, tabId, onCurrentChange, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, onClipboardPasteQueued, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell, applicationMenu = false }: Props) {
+export function FileBrowserPane({ extension, row = 0, rowControl, target, side, tabId, onCurrentChange, preservePreviewOnContext = false, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, onClipboardPasteQueued, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell, applicationMenu = false }: Props) {
   const workspace = useFileBrowserHost();
   const { display, inherited, change: changeDisplay } = useBrowserDisplay(workspace.settings, side);
   const ROW = display.rowHeight;
@@ -165,6 +166,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const pageBusy = useRef<AbortController | null>(null);
   const anchor = useRef<string | null>(null);
   const cursor = useRef<string | null>(null);
+  const contextCursor = useRef<{ preview?: string } | null>(null);
   const restoring = useRef(false);
   const refreshPosition = useRef<number | null>(null);
   const selected = useMemo(() => location?.selected ?? [], [location?.selected]);
@@ -272,7 +274,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     void workspace.displayPath(rootId, menuParent).then(path => { if (live) setMenu(current => current?.target === menuTarget ? { ...current, path } : current); }).catch(() => {});
     return () => { live = false; };
   }, [menuTarget, rootId, menuParent, workspace]);
-  useEffect(() => { anchor.current = null; cursor.current = null; pendingReveal.current = null; setFocused(null); setTypeahead({ query: "", at: 0 }); onCurrentChange(side, tabId, rootId, node, null); }, [rootId, node, side, tabId, onCurrentChange]);
+  useEffect(() => { anchor.current = null; cursor.current = null; contextCursor.current = null; pendingReveal.current = null; setFocused(null); setTypeahead({ query: "", at: 0 }); onCurrentChange(side, tabId, rootId, node, null); }, [rootId, node, side, tabId, onCurrentChange]);
   useEffect(() => { setTypeahead({ query: "", at: 0 }); }, [query, pane.sort, pane.showHidden]);
   useEffect(() => {
     if (!loading && loadedKey.current === key && focused && !nodes.some(item => item.id === focused)) { cursor.current = null; setFocused(null); onCurrentChange(side, tabId, rootId, node, null); }
@@ -329,7 +331,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
         const revealAt = revealNode ? entries.findIndex(item => item.id === revealNode) : -1;
         const restoredTop = sameTree && revealAt < 0 ? top
           : browserRefreshScroll([], entries, revealAt >= 0 ? revealAt * ROW : top, ROW, viewportHeight);
-        if (revealAt >= 0) { cursor.current = revealNode!; setFocused(revealNode!); onCurrentChange(side, tabId, rootId, node, entries[revealAt]); }
+        if (revealAt >= 0) { contextCursor.current = null; cursor.current = revealNode!; setFocused(revealNode!); onCurrentChange(side, tabId, rootId, node, entries[revealAt]); }
         refreshPosition.current = restoredTop;
         listedLocation.current = { rootId, node };
         loadedKey.current = key; setNodes(entries); setNext(nextPage);
@@ -390,12 +392,16 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     list.addEventListener(SELECT_FOCUSED_CONTENT_EVENT, select);
     return () => list.removeEventListener(SELECT_FOCUSED_CONTENT_EVENT, select);
   }, [clipboard.enabled, selectAll]);
-  const chooseItem = (item: FileNode, toggle = false, range = false) => {
+  const chooseItem = (item: FileNode, toggle = false, range = false, follow = true) => {
     const rangeAnchor = anchor.current ?? cursor.current ?? selected[selected.length - 1] ?? item.id;
     onChange(current => updateBrowserLocation(current, { selected: selectBrowserItems(browserLocation(current)?.selected ?? [], nodes.map(value => value.id), item.id, rangeAnchor, toggle, range).slice(0, 2000) }));
     if (!range) anchor.current = item.id;
     else if (!anchor.current) anchor.current = rangeAnchor;
-    cursor.current = item.id; setFocused(item.id); onCurrentChange(side, tabId, rootId, node, item);
+    cursor.current = item.id; setFocused(item.id);
+    if (follow) {
+      contextCursor.current = null;
+      onCurrentChange(side, tabId, rootId, node, item, "select");
+    }
   };
   const revealIndex = (index: number) => {
     const list = scrollRef.current;
@@ -421,7 +427,8 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     if (item && !loading && loadedKey.current === key) beginRename(item);
   }, step(direction) {
     if (!visible || loading || loadedKey.current !== key) return false;
-    const index = browserPreviewIndex(nodes, cursor.current ?? selected[selected.length - 1], direction);
+    const before = contextCursor.current ? contextCursor.current.preview : cursor.current ?? selected[selected.length - 1];
+    const index = browserPreviewIndex(nodes, before, direction);
     if (index === null) return false;
     chooseItem(nodes[index]); revealIndex(index); return true;
   } }));
@@ -436,8 +443,16 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const openMenu = (item: FileNode, x: number, y: number) => {
     if (loading || loadedKey.current !== key || !scrollRef.current) return;
     const selection = selectedSet.has(item.id) ? [...selected] : [item.id];
-    if (!selectedSet.has(item.id)) chooseItem(item);
-    else { cursor.current = item.id; setFocused(item.id); onCurrentChange(side, tabId, rootId, node, item); }
+    if (preservePreviewOnContext) {
+      const previousSelection = selected[selected.length - 1];
+      contextCursor.current ??= { preview: cursor.current ?? previousSelection };
+      onCurrentChange(side, tabId, rootId, node, null, { previousSelection });
+    }
+    if (!selectedSet.has(item.id)) chooseItem(item, false, false, !preservePreviewOnContext);
+    else {
+      cursor.current = item.id; setFocused(item.id);
+      if (!preservePreviewOnContext) { contextCursor.current = null; onCurrentChange(side, tabId, rootId, node, item); }
+    }
     setBackgroundMenu(null);
     setMenu({ target: { id: `${rootId}:${item.id}`, title: item.name, x, y, trigger: scrollRef.current }, item, selection, path: null });
   };
@@ -508,7 +523,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     { label: "复制名称", separator: true, run: () => copy(menu.selection.map(id => id.split("/").pop()).join("\n"), "名称") },
     { label: "复制路径", disabled: menu.path === null, run: () => menu.path !== null && copy(menu.path, "路径") },
     { label: "复制完整路径", disabled: menu.path === null || menuSelectionParent === undefined, run: () => menu.path !== null && menuSelectionParent !== undefined && copy(menu.selection.map(id => browserFullPath(menu.path!, id.split("/").pop()!)).join("\n"), "完整路径") },
-    ...(menu.selection.length === 1 ? extension?.fileActions?.({ rootId, node }, menu.item, side) ?? [] : []),
+    ...(menu.selection.length === 1 ? extension?.fileActions?.({ rootId, node }, menu.item, side, error => showMessage(error, "error")) ?? [] : []),
     ...(onShelf ? [{ label: "加入文件暂存架", disabled: menuSelectionParent === undefined || !shelfNodes.length || shelfNodes.length !== menu.selection.length, run: stageFiles }] : []),
     ...(["copy", "move", "rename", "batch-rename", "trash"] as const).filter(kind => !compact || (workspace.canWrite(rootId) && (!(kind === "copy" || kind === "move") || workspace.canTransfer()) && (kind !== "trash" || workspace.canTrash()) && (kind !== "rename" || menu.selection.length === 1))).map(kind => ({ label: { copy: "复制到另一栏", move: "移动到另一栏", rename: "重命名", "batch-rename": "批量重命名", trash: "移入系统回收站" }[kind], separator: kind === "copy" || kind === "trash", danger: kind === "trash", disabled: menuSelectionParent === undefined || hasLink(menu.selection) || operationDisabled(kind, menu.selection.length, menu.selection) || (compact && kind === "rename" && !canRename(menu.item)), run: () => compact && kind === "rename" ? beginRename(menu.item) : onOperation(kind, menu.selection) })),
   ] : [];
@@ -567,7 +582,12 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
       <button type="button" disabled={!rootId} onClick={() => navigate("")}>{root?.name ?? "未选择目录"}</button>
       {pieces.map((part, index) => <button key={index} type="button" onClick={() => navigate(pieces.slice(0, index + 1).join("/"))}>{part}</button>)}
     </nav>;
-  return <section style={columnStyle} className={`file-browser-pane${active ? " is-active" : ""}`} aria-label={`${side === 0 ? "左侧目录" : "右侧目录"}${row ? ` ${row + 1}` : ""}`} data-browser-side={side} data-browser-row={row} onPointerDown={onActivate} onFocusCapture={onActivate}>
+  return <section style={columnStyle} className={`file-browser-pane${active ? " is-active" : ""}`} aria-label={`${side === 0 ? "左侧目录" : "右侧目录"}${row ? ` ${row + 1}` : ""}`} data-browser-side={side} data-browser-row={row}
+    onPointerDown={event => { if (!preservePreviewOnContext || !(event.button === 2 || (event.ctrlKey && isMacPlatform()))) onActivate(); }}
+    onFocusCapture={event => {
+      if (preservePreviewOnContext && (!event.currentTarget.contains(event.target) || (contextCursor.current && event.target === scrollRef.current))) return;
+      onActivate();
+    }}>
     {displaySettings && <FileBrowserDisplaySettings display={display} inherited={inherited} treeView={treeView} onTreeView={compact ? changeTreeView : undefined} onChange={patch => { try { changeDisplay(patch); } catch (cause) { showMessage(`无法保存列表设置：${String(cause)}`, "error"); } }} onClose={() => setDisplaySettings(false)} />}
     {propertyNode !== null && <WorkspaceDialog title="属性" onClose={() => setPropertyNode(null)}><FileBrowserFileDetails rootId={rootId} node={propertyNode.id} directory={propertyNode.directory} provider={provider} /></WorkspaceDialog>}
     {!compact && tabBar}
@@ -618,7 +638,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
       if (!loading && loadedKey.current === key && canDrop(parent, event.shiftKey)) onDrop(event, parent);
     }} role={treeView ? "tree" : "listbox"} aria-label={treeView ? "目录树形视图" : "文件列表"} aria-busy={loading} aria-multiselectable="true" aria-activedescendant={focused && nodes.slice(start, end).some(item => item.id === focused) ? rowId(focused) : undefined} tabIndex={0} onFocus={event => {
       if (event.target !== event.currentTarget) return;
-      if (loading || loadedKey.current !== key) return;
+      if (loading || loadedKey.current !== key || contextCursor.current) return;
       const item = nodes.find(item => item.id === cursor.current) ?? nodes.find(item => item.id === selected[selected.length - 1]) ?? nodes[0];
       if (item) { cursor.current = item.id; setFocused(item.id); onCurrentChange(side, tabId, rootId, node, item); if (!selected.length) chooseItem(item); }
     }} onPointerDown={() => { restoring.current = false; }} onWheel={() => { restoring.current = false; }} onScroll={event => {
@@ -677,7 +697,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
         if (parent === undefined || hasLink(selection)) { event.preventDefault(); return; }
         if (!selectedSet.has(item.id)) chooseItem(item);
         onDragStart(event, selection, parent);
-      }} onDragEnd={() => { setDrop(null); onDragEnd(); }} data-tooltip-path={!loading && loadedKey.current === key && !rename.entry && hintPath?.rootId === rootId && hintPath.node === node ? item.id.slice(node ? node.length + 1 : 0).split("/").reduce(browserFullPath, hintPath.path) : undefined} onMouseDown={event => { if (event.button === 2) event.preventDefault(); }} onContextMenu={event => { event.preventDefault(); event.stopPropagation(); openMenu(item, event.clientX, event.clientY); }} onClick={event => {
+      }} onDragEnd={() => { setDrop(null); onDragEnd(); }} data-tooltip-path={!loading && loadedKey.current === key && !rename.entry && hintPath?.rootId === rootId && hintPath.node === node ? item.id.slice(node ? node.length + 1 : 0).split("/").reduce(browserFullPath, hintPath.path) : undefined} onMouseDown={event => { if (event.button === 2 || (event.ctrlKey && isMacPlatform())) event.preventDefault(); }} onContextMenu={event => { event.preventDefault(); event.stopPropagation(); openMenu(item, event.clientX, event.clientY); }} onClick={event => {
         if (loading || loadedKey.current !== key || (event.ctrlKey && isMacPlatform())) return;
         if (rename.clickedNameAgain(event, item.id) && selected.length === 1 && selected[0] === item.id && beginRename(item)) return;
         rename.cancel();

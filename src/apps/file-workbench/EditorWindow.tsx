@@ -543,9 +543,11 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   });
   const reviewingGit = git.reviewing;
   const showBrowser = () => port.showBrowser(git.activeDirectory || activeFile?.file.bufferId ? undefined : activeFile?.id).catch(report);
-  const editorTabs = useMemo(() => [...state.files.map(({ id, file }) => ({
-    id, name: file.node.name, path: file.bufferId ? file.bufferPath : id, draft: Boolean(file.bufferId),
-  })), ...git.directoryTabs], [state.files, git.directoryTabs]);
+  const editorTabs = [...state.files.map(item => {
+    const { id, file } = item;
+    const path = file.bufferId ? file.bufferPath : id;
+    return { id, name: file.node.name, path, draft: Boolean(file.bufferId), gitTooltip: git.tabTooltip(editorSessionKey(item), path) };
+  }), ...git.directoryTabs.map(tab => ({ ...tab, gitTooltip: git.tabTooltip(tab.id, tab.path) }))];
   const selectedTab = git.activeDirectory ?? current;
   const select = (id: string) => {
     if (closing.current || tabClosing.current || visitRequest.current) return;

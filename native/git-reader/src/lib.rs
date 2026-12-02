@@ -47,6 +47,9 @@ pub enum Query {
         #[serde(default)]
         search: Option<HistorySearch>,
     },
+    HistoryTip {
+        reference: Option<HistoryReference>,
+    },
     Commit {
         oid: String,
         #[serde(default)]
@@ -75,6 +78,12 @@ pub enum Query {
 pub struct RevisionFile {
     oid: String,
     path: String,
+}
+#[derive(Clone, Debug, Deserialize)]
+pub struct HistoryReference {
+    name: String,
+    #[serde(default)]
+    tag: bool,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,6 +116,7 @@ pub enum ResultData {
     Status(Status),
     History(History),
     HistoryCount(Option<usize>),
+    HistoryTip(Option<HistoryTip>),
     Commit(Vec<Change>),
     Diff(Diff),
     Compare(RevisionComparison),
@@ -157,6 +167,15 @@ pub struct History {
     next_offset: Option<usize>,
     total_commits: Option<usize>,
     anchor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    head_branch: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct HistoryTip {
+    oid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -227,21 +246,21 @@ impl Reader {
                 search,
                 graph,
             } => {
-                let anchor = match reference {
-                    Some(anchor) => Some(anchor),
-                    None => current_head(repo, &git)?,
+                let (anchor, head_branch) = match reference {
+                    Some(anchor) => (Some(anchor), None),
+                    None => (current_head(repo, &git)?, Some(current_branch(repo, &git)?)),
                 };
                 let path = history_path(repo, scope, scope_only)?;
-                if graph {
-                    if path.is_some() || search.is_some() {
-                        return Err(
-                            "Commit graph requires an unfiltered repository history.".into()
-                        );
-                    }
-                    return graph_history(repo, &git, anchor, offset).map(ResultData::History);
+                if graph && (path.is_some() || search.is_some()) {
+                    return Err("Commit graph requires an unfiltered repository history.".into());
                 }
-                history(repo, &git, anchor, offset, path.as_ref(), search.as_ref())
-                    .map(ResultData::History)
+                let mut page = if graph {
+                    graph_history(repo, &git, anchor, offset)?
+                } else {
+                    history(repo, &git, anchor, offset, path.as_ref(), search.as_ref())?
+                };
+                page.head_branch = head_branch;
+                Ok(ResultData::History(page))
             }
             Query::HistoryCount {
                 anchor,
@@ -251,6 +270,9 @@ impl Reader {
                 let path = history_path(repo, scope, scope_only)?;
                 history_count(repo, &git, &anchor, path.as_ref(), search.as_ref())
                     .map(ResultData::HistoryCount)
+            }
+            Query::HistoryTip { reference } => {
+                history_tip(repo, &git, reference.as_ref()).map(ResultData::HistoryTip)
             }
             Query::Commit { oid, parent } => {
                 commit_files(repo, &git, &oid, parent.as_deref()).map(ResultData::Commit)
@@ -449,6 +471,40 @@ fn current_head(repo: &Repository, git: &Path) -> Result<Option<String>, String>
         return Ok(None);
     }
     Ok(Some(oid(head)?.to_owned()))
+}
+
+fn current_branch(repo: &Repository, git: &Path) -> Result<String, String> {
+    let bytes = repo.run(git, &args(["branch", "--show-current"]), 4096)?;
+    let branch = std::str::from_utf8(&bytes).map_err(|_| "Could not read the Git branch.")?;
+    Ok(branch.trim_end_matches(['\r', '\n']).to_owned())
+}
+
+fn history_tip(
+    repo: &Repository,
+    git: &Path,
+    reference: Option<&HistoryReference>,
+) -> Result<Option<HistoryTip>, String> {
+    if let Some(reference) = reference {
+        let tag = format!("refs/tags/{}", reference.name);
+        let local = format!("refs/heads/{}", reference.name);
+        let remote = format!("refs/remotes/{}", reference.name);
+        let patterns: &[&str] = if reference.tag {
+            &[&tag]
+        } else {
+            &[&local, &remote]
+        };
+        return Ok(read_references(repo, git, patterns)?
+            .into_iter()
+            .find(|item| item.name == reference.name && item.tag.unwrap_or(false) == reference.tag)
+            .map(|item| HistoryTip {
+                oid: Some(item.oid),
+                branch: None,
+            }));
+    }
+    Ok(Some(HistoryTip {
+        oid: current_head(repo, git)?,
+        branch: Some(current_branch(repo, git)?),
+    }))
 }
 
 fn history_path(
@@ -668,18 +724,21 @@ fn followed_commits(
 }
 
 fn references(repo: &Repository, git: &Path) -> Result<Vec<Reference>, String> {
-    let refs = repo.run(
-        git,
-        &args([
-            "for-each-ref",
-            "--count=300",
-            "--format=%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(refname)",
-            "refs/heads",
-            "refs/remotes",
-            "refs/tags",
-        ]),
-        192 * 1024,
-    )?;
+    read_references(repo, git, &["refs/heads", "refs/remotes", "refs/tags"])
+}
+
+fn read_references(
+    repo: &Repository,
+    git: &Path,
+    patterns: &[&str],
+) -> Result<Vec<Reference>, String> {
+    let mut argv = args([
+        "for-each-ref",
+        "--count=300",
+        "--format=%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(refname)",
+    ]);
+    argv.extend(patterns.iter().map(OsString::from));
+    let refs = repo.run(git, &argv, 192 * 1024)?;
     Ok(refs
         .split(|byte| *byte == b'\n')
         .filter_map(|line| {
@@ -729,6 +788,7 @@ fn history(
         next_offset: None,
         total_commits: (offset == 0).then_some(0),
         anchor,
+        head_branch: None,
     };
     if let Some(anchor) = &history.anchor {
         let follows_rename = path.is_some_and(|path| path.follow);
@@ -834,6 +894,7 @@ fn graph_history(
         next_offset: None,
         total_commits: Some(0),
         anchor,
+        head_branch: None,
     };
     let Some(anchor) = &page.anchor else {
         return Ok(page);
@@ -1536,6 +1597,59 @@ mod tests {
             assert_eq!(later.oid, from_merge.oid);
             assert_eq!(later.graph, from_merge.graph);
         }
+    }
+
+    #[test]
+    fn history_tip_identifies_checkout_even_when_the_commit_does_not_move() {
+        let fixture = Fixture::new();
+        let repo = fixture.repo();
+        let unborn = history_tip(&repo, &fixture.git, None).unwrap().unwrap();
+        assert!(unborn.oid.is_none());
+        assert_eq!(unborn.branch.as_deref(), Some("main"));
+        fixture.change("tracked.txt", "original\n");
+        fixture.run(&["commit", "-qm", "initial commit"]);
+        let main = history_tip(&repo, &fixture.git, None).unwrap().unwrap();
+        fixture.run(&["checkout", "-qb", "topic"]);
+        let topic = history_tip(&repo, &fixture.git, None).unwrap().unwrap();
+        assert_eq!(main.oid, topic.oid);
+        assert_eq!(topic.branch.as_deref(), Some("topic"));
+        fixture.run(&["tag", "-am", "release", "topic"]);
+        fixture.run(&["commit", "--allow-empty", "-qm", "advance topic"]);
+        let tag = HistoryReference {
+            name: "topic".into(),
+            tag: true,
+        };
+        let branch = HistoryReference {
+            name: "topic".into(),
+            tag: false,
+        };
+        assert_eq!(
+            history_tip(&repo, &fixture.git, Some(&tag))
+                .unwrap()
+                .unwrap()
+                .oid,
+            main.oid
+        );
+        assert_ne!(
+            history_tip(&repo, &fixture.git, Some(&branch))
+                .unwrap()
+                .unwrap()
+                .oid,
+            main.oid
+        );
+        fixture.run(&["checkout", "-q", "--detach"]);
+        assert_eq!(
+            history_tip(&repo, &fixture.git, None)
+                .unwrap()
+                .unwrap()
+                .branch
+                .as_deref(),
+            Some("")
+        );
+        fixture.run(&["tag", "-d", "topic"]);
+        assert!(history_tip(&repo, &fixture.git, Some(&tag))
+            .unwrap()
+            .is_none());
     }
 
     #[test]

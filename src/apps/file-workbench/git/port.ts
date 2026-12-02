@@ -1,4 +1,4 @@
-import type { GitChange, GitCommit, GitDiff, GitHistory, GitLocation, GitRepository, GitRevisionComparison, GitReviewPort, GitReviewSelection, GitReviewView, GitStatus } from "../../../features/git-review/model";
+import type { GitChange, GitCommit, GitDiff, GitHistory, GitHistoryTip, GitLocation, GitRepository, GitRevisionComparison, GitReviewPort, GitReviewSelection, GitReviewView, GitStatus } from "../../../features/git-review/model";
 import { subscribeNativeFileChanges } from "../../../lib/local-files/file-watch";
 
 export interface GitOpenRequest {
@@ -34,6 +34,7 @@ export const gitReviewPort: GitReviewPort = {
   status: (location, repository, full, refresh) => read<GitStatus>(location, repository, "status", { full, refresh }),
   history: (location, repository, reference, offset, scopeOnly, search, graph) => read<GitHistory>(location, repository, "history", { reference, offset, scopeOnly, search, graph }),
   historyCount: (location, repository, anchor, scopeOnly, search) => read<number | null>(location, repository, "historyCount", { anchor, scopeOnly, search }),
+  historyTip: (location, repository, reference) => read<GitHistoryTip | null>(location, repository, "historyTip", { reference }),
   commit: (location, repository, oid, parent) => read<GitChange[]>(location, repository, "commit", { oid, parent }),
   diff: (location, repository, kindOfDiff, { path, oldPath }, oid, expanded, parent) => read<GitDiff>(location, repository, "diff", {
     kindOfDiff, path, oldPath, oid, expanded, parent,

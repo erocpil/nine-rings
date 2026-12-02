@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { TextDiffView } from "../../components/TextDiffView";
 import { CopyGitText, GitPatch, GitTextButton } from "./GitPatch";
@@ -380,13 +381,20 @@ function referenceValue(reference: GitHistory["references"][number]) {
   return reference.tag ? `tag:${reference.name}` : reference.name;
 }
 
-function GitHistoryView({ initialSelection, transfer, attributedCommit, ...view }: ReviewLocation & ViewTransfer & { attributedCommit?: GitCommit }) {
+function GitHistoryView({ initialSelection, transfer, attributedCommit, updateSlot, checkRevision, focusRefresh, ...view }: ReviewLocation & ViewTransfer & {
+  attributedCommit?: GitCommit;
+  updateSlot: HTMLElement | null;
+  checkRevision: number;
+  focusRefresh: () => void;
+}) {
   const { port, location, repository, revision } = view;
   const restored = initialSelection?.kind === "history" ? initialSelection : undefined;
   const [pendingCommit, setPendingCommit] = useState(restored?.oid);
   const [scopeOnly, setScopeOnly] = useState(restored?.scopeOnly ?? Boolean(repository.scopePath));
   const [reference, setReference] = useState(restored?.reference);
   const [page, setPage] = useState({ offset: restored?.offset ?? 0, anchor: restored?.anchor ?? null, revision });
+  const [loadedBranch, setLoadedBranch] = useState(restored?.headBranch);
+  const [reload, setReload] = useState(0);
   const [search, setSearch] = useState(restored?.search);
   const [graph, setGraph] = useState(Boolean(restored?.graph));
   const [compareBase, setCompareBase] = useState<GitCommit>();
@@ -403,7 +411,7 @@ function GitHistoryView({ initialSelection, transfer, attributedCommit, ...view 
   const graphAllowed = !search && (!scopeOnly || !repository.scopePath);
   const showGraph = graphAllowed && graph;
   const load = useCallback(async () => {
-    const ref = reference && (last.current?.references.find(item => referenceValue(item) === referenceValue(reference)) ?? reference);
+    const ref = reference;
     const history = await port.history(location, repository, anchor ?? ref?.oid ?? null, offset, scopeOnly, search, showGraph || undefined);
     if (!anchor && ref) {
       const tip = history.references.find(item => referenceValue(item) === referenceValue(ref));
@@ -411,16 +419,25 @@ function GitHistoryView({ initialSelection, transfer, attributedCommit, ...view 
     }
     return history;
   }, [port, location, repository, anchor, reference, offset, scopeOnly, search, showGraph]);
-  const result = useGitQuery(load, revision, true);
+  const dataRevision = `${revision}:${reload}`;
+  const result = useGitQuery(load, dataRevision, true);
   useEffect(() => { if (result?.value) last.current = result.value; }, [result]);
   const history = result?.value;
+  const headBranch = history?.headBranch ?? loadedBranch;
+  useEffect(() => {
+    if (!result?.refreshing && history?.headBranch !== undefined) setLoadedBranch(history.headBranch);
+  }, [history?.headBranch, result?.refreshing]);
+  const refName = reference?.name, refTag = reference?.tag;
+  const readTip = useCallback(() => port.historyTip(location, repository, refName === undefined ? undefined : { name: refName, tag: refTag }),
+    [port, location, repository, refName, refTag]);
+  const liveTip = useGitQuery(updateSlot ? readTip : null, `${checkRevision}:${dataRevision}`, true)?.value;
   const references = history?.references ?? last.current?.references ?? [];
   const graphWidth = history?.commits.reduce((width, commit) =>
     (commit.graph ?? []).reduce((rowWidth, row) => Math.max(rowWidth, row.length), width), 1) ?? 1;
   const countAnchor = search && (!history || history.totalCommits != null) ? null
     : anchor ?? (history?.totalCommits == null ? history?.anchor : null);
   const loadCount = useCallback(() => port.historyCount(location, repository, countAnchor!, scopeOnly, search), [port, location, repository, countAnchor, scopeOnly, search]);
-  const count = useGitQuery(countAnchor ? loadCount : null, revision);
+  const count = useGitQuery(countAnchor ? loadCount : null, dataRevision);
   const totalCommits = history?.totalCommits ?? count?.value;
   const totalPages = totalCommits == null ? null : Math.ceil(totalCommits / HISTORY_PAGE_SIZE);
   const pageNumber = Math.floor(offset / HISTORY_PAGE_SIZE) + 1;
@@ -439,6 +456,7 @@ function GitHistoryView({ initialSelection, transfer, attributedCommit, ...view 
       if (!current || !historyAnchor) return undefined;
       const file = transferFile.current;
       return { kind: "history", scopeOnly, anchor: historyAnchor, offset: selected?.offset ?? offset, oid: current.oid,
+        headBranch: reference ? undefined : headBranch,
         reference, file: file?.oid === current.oid ? file.file : undefined, search: selected ? selected.search : search,
         parent: file?.oid === current.oid ? file.parent : undefined, graph: (selected ? selected.graph : showGraph) || undefined };
     };
@@ -454,6 +472,19 @@ function GitHistoryView({ initialSelection, transfer, attributedCommit, ...view 
     setPage({ anchor: history.anchor, offset: nextOffset, revision });
   };
   const resetPage = () => { setPage({ anchor: null, offset: 0, revision }); setPicked(undefined); setPendingCommit(undefined); setShowDetails(false); };
+  const branchChanged = !reference && headBranch !== undefined && liveTip?.branch !== undefined && headBranch !== liveTip.branch;
+  const unavailable = Boolean(reference && liveTip === null);
+  const update = history && !result?.refreshing && (branchChanged || (liveTip && history.anchor !== liveTip.oid));
+  const branchLabel = (branch?: string) => branch || "Detached HEAD";
+  const updateLabel = branchChanged ? `HEAD changed: ${branchLabel(headBranch)} → ${branchLabel(liveTip.branch)}` : "History updated";
+  const acceptUpdate = () => {
+    if (reference && liveTip?.oid) setReference({ ...reference, oid: liveTip.oid });
+    if (selected) setPicked({ ...selected, offset: undefined });
+    setPage({ anchor: null, offset: 0, revision });
+    setReload(current => current + 1);
+    setShowDetails(false);
+    focusRefresh();
+  };
   const applySearch = (value?: GitHistorySearch) => {
     if (current && !selected) setPicked({ commit: current, offset, revision, search, graph: showGraph });
     setSearch(value);
@@ -477,14 +508,19 @@ function GitHistoryView({ initialSelection, transfer, attributedCommit, ...view 
     ...(idSearch ? (followsRename ? ["--follow"] : []) : followsRename ? [`--max-count=${offset + HISTORY_PAGE_SIZE}`, "--follow"]
       : [`--max-count=${HISTORY_PAGE_SIZE}`, `--skip=${offset}`]),
     history?.anchor ?? anchor ?? reference?.oid ?? "HEAD", "--", ...(scopeOnly ? [repository.scopePath] : []));
-  return <ReviewSplit listLabel="Commits" showDetails={showDetails && Boolean(current)} back={() => setShowDetails(false)}
+  return <>{updateSlot && (update || unavailable) && createPortal(
+    <span className="git-review-history-update" role="status">
+      {unavailable ? <span title={`Reference removed: ${refName}`}>Reference removed</span>
+        : <button type="button" className="git-review-button" title={updateLabel} onClick={acceptUpdate}>{updateLabel}</button>}
+    </span>, updateSlot)}
+    <ReviewSplit listLabel="Commits" showDetails={showDetails && Boolean(current)} back={() => setShowDetails(false)}
     sidebar={<>
       <div className="git-review-sidebar-tools">
         <label className="git-review-branch-filter">Branch / Tag
           <select aria-label="Git Branch" aria-description="Select a branch or tag." value={reference ? referenceValue(reference) : ""} onChange={event => {
             resetPage(); setReference(references.find(ref => referenceValue(ref) === event.target.value));
           }}>
-            <option value="">Current HEAD</option>
+            <option value="">Current HEAD{!reference && headBranch !== undefined ? ` · ${branchLabel(headBranch)}` : ""}</option>
             {reference && !references.some(ref => referenceValue(ref) === referenceValue(reference)) && <option value={referenceValue(reference)}>{reference.name} (unavailable)</option>}
             {references.map((ref, index) => <option value={referenceValue(ref)} key={`${referenceValue(ref)}:${index}`}>{ref.tag ? `Tag: ${ref.name}` : ref.name}</option>)}
           </select>
@@ -552,7 +588,7 @@ function GitHistoryView({ initialSelection, transfer, attributedCommit, ...view 
       setCompareBase={scopeOnly && !repository.directory ? setCompareBase : undefined}
       commandOpen={commandOpen} toggleCommand={() => setCommandOpen(open => !open)} />
       : <p className="git-review-message">{result ? "Select a commit to view its details." : "Loading history…"}</p>}
-  />;
+  /></>;
 }
 
 export function GitReviewPanel({ port, location, initialView, initialSelection, attributedCommit, visible, hasUnsavedFile, openFile, returnToBrowser, openInEditor, onClose, wrap, setWrap, singleFile = false, followSource = false, transferPending = false, sourceRevision }: {
@@ -572,6 +608,10 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
   const keepChanges = active === "changes" || (visited.location === location && visited.changes);
   const keepHistory = active === "history" || (visited.location === location && visited.history);
   const [revision, setRevision] = useState({ changes: 0, history: 0 });
+  const [checkRevision, checkHistoryTip] = useState(0);
+  const [historyUpdateSlot, setHistoryUpdateSlot] = useState<HTMLSpanElement | null>(null);
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const focusRefresh = useCallback(() => refreshButton.current?.focus({ preventScroll: true }), []);
   const [identityRevision, rediscover] = useState(0);
   const [navigationError, setNavigationError] = useState("");
   const changesSelection = useRef<() => GitReviewSelection | undefined>();
@@ -593,9 +633,11 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
   const refresh = useCallback((view: "changes" | "history") => setRevision(current => ({ ...current, [view]: current[view] + 1 })), []);
   const recheck = useCallback(() => {
     rediscover(value => value + 1);
-    // History follows a fixed commit snapshot while the user pages through it.
     if (active === "changes") refresh("changes");
-    else changesNeedRefresh.current = true;
+    else {
+      changesNeedRefresh.current = true;
+      checkHistoryTip(value => value + 1);
+    }
   }, [active, refresh]);
   useGitRefresh(port, visible ? location : undefined, recheck);
   useEffect(() => {
@@ -607,7 +649,10 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
     visitedVisible.current = visible;
     if (!resumed) return;
     if (active === "changes") refresh("changes");
-    else changesNeedRefresh.current = true;
+    else {
+      changesNeedRefresh.current = true;
+      checkHistoryTip(value => value + 1);
+    }
   }, [active, refresh, visible]);
   useEffect(() => {
     if (!panel.current?.closest("[hidden]")) panel.current?.focus({ preventScroll: true });
@@ -661,7 +706,8 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
           <button type="button" className="git-review-button" aria-pressed={active === "changes"} onClick={() => selectView("changes")}>Changes</button>
           <button type="button" className="git-review-button" aria-pressed={active === "history"} onClick={() => selectView("history")}>History</button>
         </nav>}
-        <button type="button" className="btn-icon" title="Refresh Git" aria-label="Refresh Git" onClick={() => {
+        {active === "history" && <span className="git-review-history-update-slot" ref={setHistoryUpdateSlot} />}
+        <button ref={refreshButton} type="button" className="btn-icon" title="Refresh Git" aria-label="Refresh Git" onClick={() => {
           rediscover(value => value + 1);
           if (repository) refresh(active);
         }}><ToolbarIcon name="refresh" /></button>
@@ -681,7 +727,9 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
         <GitChanges {...{ port, location, repository, openFile, wrap, toggleWrap, singleFile, followSource, initialSelection, transferPending }} transfer={changesSelection} revision={revision.changes} focusDiff={singleFile || initialView === "diff"} />
       </div>}
       {keepHistory && <div className="git-review-view" hidden={active !== "history"}>
-        <GitHistoryView {...{ port, location, repository, openFile, wrap, toggleWrap, singleFile, initialSelection, attributedCommit, transferPending }} transfer={historySelection} revision={revision.history} />
+        <GitHistoryView key={JSON.stringify([location.rootId, location.node, repository.key])}
+          {...{ port, location, repository, openFile, wrap, toggleWrap, singleFile, initialSelection, attributedCommit, transferPending, checkRevision, focusRefresh }}
+          updateSlot={visible && active === "history" ? historyUpdateSlot : null} transfer={historySelection} revision={revision.history} />
       </div>}
     </>}
   </section>;

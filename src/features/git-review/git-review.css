@@ -136,6 +136,23 @@
 }
 
 .git-review-heading > .git-review-actions { justify-self: end; }
+.git-review-history-update-slot:empty { display: none; }
+.git-review-history-update-slot { min-width: 0; }
+.git-review-history-update {
+  display: block;
+  max-inline-size: min(28cqi, 15rem);
+  color: var(--git-amber);
+  font-size: .9em;
+}
+.git-review-history-update > .git-review-button {
+  display: block;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  background: color-mix(in srgb, var(--git-amber) 9%, var(--surface));
+}
 .git-review-actions > .btn-icon { flex: none; }
 .git-review-actions > .btn-icon:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--git-selected); color: var(--accent); }
 

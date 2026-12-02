@@ -13,12 +13,13 @@ export interface FileBrowserPreviewSource {
   tabId: string;
   directory?: FileBrowserPaneLocation;
   item?: FileBrowserCurrentItem;
+  selectionRevision?: number;
 }
 
 /** Optional presentation supplied by the composing application. */
 export interface FileBrowserPaneExtension {
   directory(location: FileBrowserPaneLocation, revision: string, side: 0 | 1): ReactNode;
   fileBadge?(location: FileBrowserPaneLocation, item: FileNode): ReactNode;
-  fileActions?(location: FileBrowserPaneLocation, item: FileNode, side: 0 | 1): FileBrowserMenuAction[];
+  fileActions?(location: FileBrowserPaneLocation, item: FileNode, side: 0 | 1, reportError: (message: string) => void): FileBrowserMenuAction[];
   oppositePane?: { source: 0 | 1; content: (source: FileBrowserPreviewSource) => ReactNode; close: () => void };
 }

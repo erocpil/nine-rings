@@ -6,7 +6,7 @@ import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { copyToClipboard } from "../../lib/clipboard";
 import { containingDirectory } from "./file-path-state";
 
-export type EditorTab = { id: string; name: string; path?: string; draft?: boolean; directoryReview?: boolean };
+export type EditorTab = { id: string; name: string; path?: string; draft?: boolean; directoryReview?: boolean; gitTooltip?: string };
 
 type Drop = { anchor: string; after: boolean };
 type Drag = { id: string; pointerId: number; startX: number; startY: number; x: number; y: number; moved: boolean; drop?: Drop };
@@ -150,8 +150,13 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
           data-disk-changed={hasDiskChange || undefined} data-active={file.id === current || undefined} data-drop-edge={drop?.anchor === file.id ? (drop.after ? "after" : "before") : undefined}>
           <button role="tab" type="button" aria-selected={file.id === current} tabIndex={file.id === tabStop ? 0 : -1} onFocus={() => setFocusedTab(file.id)}
             aria-description={hasDiskChange ? "磁盘版本有变更" : undefined}
-            aria-label={`${dirty[file.id] ? "未保存 " : ""}${file.name}`} title={file.directoryReview ? file.path || file.name : undefined}
-            onPointerEnter={event => { if (!file.directoryReview && !drag.current && event.pointerType === "mouse") onHoverProperties(file.id, event.currentTarget); }}
+            aria-label={`${dirty[file.id] ? "未保存 " : ""}${file.name}`}
+            data-tooltip-label={file.gitTooltip ? file.directoryReview ? file.name : `Git Review · ${file.name}` : undefined}
+            data-tooltip-detail={file.gitTooltip} data-tooltip-align={file.gitTooltip ? "start" : undefined}
+            onPointerEnter={event => {
+              if (file.gitTooltip) onDismissProperties();
+              else if (!file.directoryReview && !drag.current && event.pointerType === "mouse") onHoverProperties(file.id, event.currentTarget);
+            }}
             onPointerLeave={onLeaveProperties}
             onPointerDown={event => {
               onDismissProperties();

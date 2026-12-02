@@ -196,6 +196,17 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
     ...statusLabels,
     !directoryReview && hasUnsavedFile ? "Unsaved edits in this tab" : "",
   ].filter(Boolean), details.readAt) : details?.error ?? summary?.error ?? (summary?.value === null ? "This path is outside an authorized Git working tree." : statusLocation?.node);
+  const reviewHints = useRef(new WeakMap<GitOpenRequest, string>());
+  useLayoutEffect(() => {
+    if (request && details?.status && tooltip) reviewHints.current.set(request, tooltip);
+  }, [details?.status, request, tooltip]);
+  const tabTooltip = (id: string, path?: string) => {
+    const review = requests.get(id);
+    if (!enabled || !review) return undefined;
+    const info = id === owner && details?.status ? tooltip : reviewHints.current.get(review);
+    return [`${review.directory ? "Directory" : "File"} path: ${path || review.location.node || "."}`,
+      info ?? (id === owner ? summary?.error ?? details?.error : undefined)].filter(Boolean).join("\n");
+  };
   const directoryTabs = useMemo(() => enabled ? [...requests].flatMap(([id, review]) => {
     if (!review.directory) return [];
     const path = review.directoryPath ?? review.location.node;
@@ -210,6 +221,7 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
     directoryTabs,
     selectDirectory,
     closeDirectories,
+    tabTooltip,
     directoryFooter: enabled && !reviewing ? (location: GitLocation, path: string | undefined, revision: number) =>
       <EditorDirectoryGit location={location} revision={revision} open={() => openDirectory(location, path)} /> : undefined,
     button: enabled && (request || activeFile) && <button ref={trigger} type="button" className="git-browser-summary git-editor-summary" lang="en" aria-label="Git Review"
