@@ -11124,6 +11124,21 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
     expect(new Set(colors).size).toBe(4);
   }
   await displayWorkbenchPalette(page, "light");
+  const patchNavigation = sideReview.getByRole("toolbar", { name: "Patch Navigation" });
+  await patchNavigation.getByRole("button", { name: "Next Hunk" }).click();
+  await expect(sidePatch.locator('[data-git-patch-target]')).toContainText("@@ -4,122 +9,122 @@");
+  const foldContext = patchNavigation.getByRole("button", { name: "Fold Context" });
+  await foldContext.click();
+  await expect(sidePatch.getByRole("button", { name: /Show \d+ unchanged lines/ })).toBeVisible();
+  await sidePatch.press("ControlOrMeta+f");
+  const patchSearch = patchNavigation.getByRole("searchbox", { name: "Search patch" });
+  await patchSearch.fill("context line");
+  await expect(sidePatch.locator("mark")).toHaveText("context line");
+  await patchSearch.press("Enter");
+  await expect(patchNavigation.getByRole("status")).toContainText("2/");
+  await patchSearch.press("Escape");
+  await expect(patchSearch).toHaveCount(0);
+  await foldContext.click();
   await expect(sideReview.getByRole("button", { name: "Changes", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(browserGit).toHaveAttribute("aria-expanded", "true");
   await checkDiffScrollbars(sidePatch);
@@ -11345,6 +11360,10 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await expect(pageNumber).toHaveText("3/4");
   const diffSource = pages.getByRole("button", { name: "Go to the selected commit on page 2" });
   await expect(diffSource).toHaveText("Diff 2");
+  const metadataSize = await git.getByRole("region", { name: "Commit History" }).locator(".git-review-history-row small").first()
+    .evaluate(element => getComputedStyle(element).fontSize);
+  await expect(pageNumber).toHaveCSS("font-size", metadataSize);
+  await expect(diffSource).toHaveCSS("font-size", metadataSize);
   await expect(details.getByRole("heading")).toHaveText("Older history page");
   await lastPage.click();
   await expect(pageNumber).toHaveText("4/4");

@@ -298,6 +298,7 @@
 }
 
 .git-review-history-row { flex-direction: column; }
+.git-review-history-row small, .git-review-page-summary { font-size: .85em; }
 .git-review-row small { color: var(--text-secondary); }
 .git-review-file-label { display: grid; gap: 2px; }
 .git-review:not([data-single-file]) .git-review-file-label {
@@ -421,6 +422,26 @@
 .git-review-commit-files { max-height: min(27vh, 14rem); overflow: auto; overscroll-behavior: contain; }
 
 .git-review-copy-feedback { color: var(--text-secondary); font-size: .85em; }
+
+.git-review-patch-tools {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  padding-block: 3px;
+  background: var(--bg);
+  color: var(--text-secondary);
+  font-size: .85em;
+}
+.git-review-patch-tools > .btn-icon { width: 24px; height: 24px; padding: 3px; }
+.git-review-patch-tools > .git-review-filter { width: min(160px, 100%); min-height: 24px; }
+.git-review-patch-tools .git-review-button[aria-pressed="true"] { background: var(--git-selected); }
+.git-review-patch .git-review-context-fold { display: block; margin: 3px 8px; }
+.git-review-patch mark[data-git-patch-target] { background: var(--warning, #b47436); color: var(--bg); }
+.git-review-patch-line[data-git-patch-target] { box-shadow: inset 2px 0 var(--accent); }
 
 .git-review-patch {
   overflow: auto;
