@@ -70,7 +70,9 @@ pub enum ReviewSelection {
         #[serde(skip_serializing_if = "Option::is_none")]
         file: Option<ReviewFile>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        search: Option<workbench_git_reader::HistorySearch>,
+        search: Option<Box<workbench_git_reader::HistorySearch>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
     },
 }
 

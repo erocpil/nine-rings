@@ -10987,6 +10987,54 @@ test("Workbench Git 跨窗保留暂存差异、历史提交及选中的文件", 
   await expect(editor.getByRole("tab", { name: "Git: from", exact: true })).toHaveCount(1);
 });
 
+test("Workbench Git 历史跨改名比较任意版本并可选择合并父版本", async ({ page, context }) => {
+  const newer = "a".repeat(40), older = "b".repeat(40), secondParent = "c".repeat(40);
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    const node = args.location?.node;
+    if (!node?.startsWith("from")) return null;
+    if (command === "workbench_git_repository") return { key: "/fixture/from", name: "from", repoNode: "from",
+      scopePath: node === "from" ? "" : "new.txt", directory: node === "from" };
+    const query = args.query;
+    if (query.kind === "status") return { kind: "status", value: { branch: "main", head: newer, upstream: null, ahead: 0, behind: 0, changes: [] } };
+    if (query.kind === "history") return { kind: "history", value: { anchor: newer, totalCommits: 2, nextOffset: null, references: [],
+      commits: [
+        { oid: newer, short: "aaaaaaa", subject: "Merge release", author: "Author", date: "2026-12-02", filePath: "new.txt", parents: [older, secondParent] },
+        { oid: older, short: "bbbbbbb", subject: "Earlier version", author: "Author", date: "2026-12-01", filePath: "old.txt", parents: [] },
+      ] } };
+    if (query.kind === "commit") return { kind: "commit", value: [{ path: query.oid === older ? "old.txt" : "new.txt",
+      oldPath: null, index: "M", working: ".", conflict: false, addressable: true }] };
+    if (query.kind === "diff") return { kind: "diff", value: { patch: `@@ -1 +1 @@\n-old\n+${query.parent ? "Second parent diff" : "Default diff"}\n`, text: null } };
+    if (query.kind === "compare") {
+      expect(query.before).toEqual({ oid: older, path: "old.txt" });
+      expect(query.after).toEqual({ oid: newer, path: "new.txt" });
+      return { kind: "compare", value: { before: "historical old path", after: "historical new path", summary: null } };
+    }
+    throw new Error(String(query.kind));
+  });
+  await page.setViewportSize({ width: 1780, height: 800 });
+  await setupRoadmapFileBrowser(page, { "from/new.txt": "working copy" });
+  const settings = await openBrowserAppearance(page);
+  await settings.getByRole("checkbox", { name: "Enable Git Review" }).check();
+  await settings.getByRole("button", { name: "关闭外观设置" }).click();
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  await left.getByRole("option", { name: /^new\.txt/ }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Git Review", exact: true }).click();
+  const review = page.getByRole("region", { name: "File Git Review", exact: true });
+  await review.getByRole("button", { name: "History", exact: true }).click();
+  await review.getByRole("button", { name: /^Earlier version/ }).click();
+  await review.getByRole("button", { name: "Set as Compare Base" }).click();
+  await review.getByRole("button", { name: /^Merge release/ }).click();
+  await review.getByRole("button", { name: "Compare with Base" }).click();
+  const comparison = review.getByRole("region", { name: "Compare File Revisions" });
+  await expect(comparison.locator(".document-diff-scroll-pane").first()).toContainText("historical old path");
+  await expect(comparison.locator(".document-diff-scroll-pane").last()).toContainText("historical new path");
+  await review.getByRole("button", { name: "Compare with Base" }).click();
+  await review.getByRole("combobox", { name: "Compare Parent" }).selectOption(secondParent);
+  await expect(review.getByRole("region", { name: "Git Patch" })).toContainText("Second parent diff");
+  await review.getByRole("combobox", { name: "Compare Parent" }).selectOption("");
+  await expect(review.getByRole("region", { name: "Git Patch" })).toContainText("Default diff");
+});
+
 test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看磁盘差异和历史", async ({ page, context }, testInfo) => {
   let request: { sequence: number; location: { rootId: string; node: string }; view: string; directory: boolean; directoryPath?: string } | null = null;
   let rejectRequest = false;

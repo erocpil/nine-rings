@@ -47,6 +47,8 @@ pub enum Query {
     },
     Commit {
         oid: String,
+        #[serde(default)]
+        parent: Option<String>,
     },
     Diff {
         kind_of_diff: DiffKind,
@@ -54,8 +56,19 @@ pub enum Query {
         old_path: Option<String>,
         oid: Option<String>,
         #[serde(default)]
+        parent: Option<String>,
+        #[serde(default)]
         expanded: bool,
     },
+    Compare {
+        before: RevisionFile,
+        after: RevisionFile,
+    },
+}
+#[derive(Clone, Debug, Deserialize)]
+pub struct RevisionFile {
+    oid: String,
+    path: String,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,6 +103,7 @@ pub enum ResultData {
     HistoryCount(Option<usize>),
     Commit(Vec<Change>),
     Diff(Diff),
+    Compare(RevisionComparison),
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -145,6 +159,7 @@ struct Commit {
     author: String,
     date: String,
     subject: String,
+    parents: Vec<String>,
     #[serde(rename = "filePath", skip_serializing_if = "Option::is_none")]
     file_path: Option<String>,
 }
@@ -164,6 +179,13 @@ pub struct Diff {
     summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     limit_bytes: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RevisionComparison {
+    before: Option<String>,
+    after: Option<String>,
+    summary: Option<String>,
 }
 
 type CachedStatus = Arc<Mutex<Option<(Instant, Status)>>>;
@@ -210,12 +232,15 @@ impl Reader {
                 history_count(repo, &git, &anchor, path.as_ref(), search.as_ref())
                     .map(ResultData::HistoryCount)
             }
-            Query::Commit { oid } => commit_files(repo, &git, &oid).map(ResultData::Commit),
+            Query::Commit { oid, parent } => {
+                commit_files(repo, &git, &oid, parent.as_deref()).map(ResultData::Commit)
+            }
             Query::Diff {
                 kind_of_diff,
                 path,
                 old_path,
                 oid,
+                parent,
                 expanded,
             } => diff(
                 repo,
@@ -223,7 +248,7 @@ impl Reader {
                 kind_of_diff,
                 &path,
                 old_path.as_deref(),
-                oid.as_deref(),
+                (oid.as_deref(), parent.as_deref()),
                 if expanded {
                     PATCH_EXPANDED_LIMIT
                 } else {
@@ -231,6 +256,9 @@ impl Reader {
                 },
             )
             .map(ResultData::Diff),
+            Query::Compare { before, after } => {
+                compare_versions(repo, &git, &before, &after).map(ResultData::Compare)
+            }
             Query::Status { .. } => unreachable!(),
         }
     }
@@ -523,7 +551,7 @@ fn matches_id(field: &[u8], prefix: Option<&str>) -> bool {
 
 fn followed_search_matches(
     search: &HistorySearch,
-    row: &[&[u8]; 5],
+    row: &[&[u8]; 6],
     email: &[u8],
     date: &[u8],
     message: &[u8],
@@ -550,7 +578,7 @@ fn followed_search_matches(
     }
 }
 
-fn history_commit(row: &[&[u8]; 5], file_path: Option<&[u8]>) -> Result<Commit, String> {
+fn history_commit(row: &[&[u8]; 6], file_path: Option<&[u8]>) -> Result<Commit, String> {
     let field = |index: usize| String::from_utf8_lossy(row[index]).into_owned();
     let id = field(0);
     oid(&id)?;
@@ -560,6 +588,10 @@ fn history_commit(row: &[&[u8]; 5], file_path: Option<&[u8]>) -> Result<Commit, 
         author: field(2),
         date: field(3),
         subject: field(4),
+        parents: field(5)
+            .split_whitespace()
+            .map(|parent| oid(parent).map(str::to_owned))
+            .collect::<Result<_, _>>()?,
         file_path: file_path
             .and_then(|path| std::str::from_utf8(path).ok())
             .map(str::to_owned),
@@ -581,7 +613,7 @@ fn followed_commits(
         if !marker.is_empty() {
             return Err(invalid.into());
         }
-        let mut row = [&[][..]; 5];
+        let mut row = [&[][..]; 6];
         for field in &mut row {
             *field = fields.next().ok_or(invalid)?;
         }
@@ -674,9 +706,9 @@ fn history(
             argv.extend(args(["--root", "--name-status"]));
             argv.push(
                 if followed_search.is_some() {
-                    "--format=%x00%H%x00%h%x00%an%x00%aI%x00%s%x00%ae%x00%cI%x00%B"
+                    "--format=%x00%H%x00%h%x00%an%x00%aI%x00%s%x00%P%x00%ae%x00%cI%x00%B"
                 } else {
-                    "--format=%x00%H%x00%h%x00%an%x00%aI%x00%s"
+                    "--format=%x00%H%x00%h%x00%an%x00%aI%x00%s%x00%P"
                 }
                 .into(),
             );
@@ -692,7 +724,7 @@ fn history(
                 8 * 1024 * 1024
             }
         } else {
-            argv.push("--format=%H%x00%h%x00%an%x00%aI%x00%s".into());
+            argv.push("--format=%H%x00%h%x00%an%x00%aI%x00%s%x00%P".into());
             if id_prefix.is_some() {
                 argv.push(format!("--max-count={scan_limit}").into());
                 24 * 1024 * 1024
@@ -715,7 +747,7 @@ fn history(
             matches
         } else {
             let fields: Vec<_> = nul_fields(&bytes).collect();
-            let (rows, remainder) = fields.as_chunks::<5>();
+            let (rows, remainder) = fields.as_chunks::<6>();
             if !remainder.is_empty() {
                 return Err("Could not read the Git commit history.".into());
             }
@@ -744,26 +776,63 @@ fn history(
     Ok(history)
 }
 
-fn commit_files(repo: &Repository, git: &Path, id: &str) -> Result<Vec<Change>, String> {
-    let bytes = repo.run(
-        git,
-        &args([
-            "show",
-            "--format=",
-            "--no-notes",
-            "--no-show-signature",
-            "--root",
-            "--diff-merges=first-parent",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--name-status",
-            "-z",
-            "-M",
-            oid(id)?,
-            "--",
-        ]),
-        STATUS_LIMIT,
-    )?;
+fn commit_arguments(
+    repo: &Repository,
+    git: &Path,
+    id: &str,
+    parent: Option<&str>,
+) -> Result<Vec<OsString>, String> {
+    let id = oid(id)?;
+    if let Some(parent) = parent {
+        let parent = oid(parent)?;
+        let result = repo.run(
+            git,
+            &args([
+                "show",
+                "-s",
+                "--no-notes",
+                "--no-show-signature",
+                "--format=%P",
+                id,
+                "--",
+            ]),
+            64 * 1024,
+        )?;
+        if !String::from_utf8_lossy(&result)
+            .split_ascii_whitespace()
+            .any(|actual| actual.eq_ignore_ascii_case(parent))
+        {
+            return Err("The selected revision is not a parent of this commit.".into());
+        }
+        return Ok(args(["diff", parent, id]));
+    }
+    Ok(args([
+        "show",
+        "--format=",
+        "--no-notes",
+        "--no-show-signature",
+        "--root",
+        "--diff-merges=first-parent",
+        id,
+    ]))
+}
+
+fn commit_files(
+    repo: &Repository,
+    git: &Path,
+    id: &str,
+    parent: Option<&str>,
+) -> Result<Vec<Change>, String> {
+    let mut argv = commit_arguments(repo, git, id, parent)?;
+    argv.extend(args([
+        "--no-ext-diff",
+        "--no-textconv",
+        "--name-status",
+        "-z",
+        "-M",
+        "--",
+    ]));
+    let bytes = repo.run(git, &argv, STATUS_LIMIT)?;
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
@@ -797,7 +866,7 @@ fn diff(
     mode: DiffKind,
     path: &str,
     old: Option<&str>,
-    commit: Option<&str>,
+    (commit, parent): (Option<&str>, Option<&str>),
     limit: usize,
 ) -> Result<Diff, String> {
     let work_path = repo.validate_path(path)?;
@@ -823,15 +892,9 @@ fn diff(
                 }),
             };
         }
-        DiffKind::Commit => args([
-            "show",
-            "--format=",
-            "--no-notes",
-            "--no-show-signature",
-            "--root",
-            "--diff-merges=first-parent",
-            oid(commit.ok_or("Missing Git commit ID.")?)?,
-        ]),
+        DiffKind::Commit => {
+            commit_arguments(repo, git, commit.ok_or("Missing Git commit ID.")?, parent)?
+        }
         DiffKind::Staged => args(["diff", "--cached"]),
         DiffKind::Working => args(["diff"]),
     };
@@ -871,6 +934,104 @@ fn diff(
         summary: None,
         limit_bytes: None,
     })
+}
+
+enum RevisionContents {
+    Missing,
+    Text(String),
+    Unavailable(&'static str),
+}
+
+fn revision_contents(
+    repo: &Repository,
+    git: &Path,
+    file: &RevisionFile,
+) -> Result<RevisionContents, String> {
+    use RevisionContents::*;
+    repo.validate_path(&file.path)?;
+    let commit = format!("{}^{{commit}}", oid(&file.oid)?);
+    let entries = repo.run(
+        git,
+        &args(["ls-tree", "--full-tree", "-z", &commit, "--", &file.path]),
+        32 * 1024,
+    )?;
+    if entries.is_empty() {
+        return Ok(Missing);
+    }
+    let record = entries
+        .strip_suffix(&[0])
+        .ok_or("Invalid Git tree entry.")?;
+    let separator = record
+        .iter()
+        .position(|byte| *byte == b'\t')
+        .ok_or("Invalid Git tree entry.")?;
+    let mut metadata = std::str::from_utf8(&record[..separator])
+        .map_err(|_| "Invalid Git tree entry.")?
+        .split_ascii_whitespace();
+    let kind = (metadata.next(), metadata.next());
+    if record[separator + 1..] != *file.path.as_bytes() {
+        return Err("The Git tree returned an unexpected path.".into());
+    }
+    if !matches!(kind, (Some("100644" | "100755"), Some("blob"))) {
+        return Ok(Unavailable(
+            "The selected revision is not a regular text file.",
+        ));
+    }
+    let object = oid(metadata.next().ok_or("Missing Git blob ID.")?)?;
+    let Some(bytes) = repo.run_limited(
+        git,
+        &args(["cat-file", "blob", object]),
+        PATCH_PREVIEW_LIMIT,
+    )?
+    else {
+        return Ok(Unavailable(
+            "A revision exceeds the 256 KiB side-by-side comparison limit.",
+        ));
+    };
+    let too_many_lines = bytes.iter().filter(|byte| **byte == b'\n').count() > 4_000;
+    if too_many_lines {
+        return Ok(Unavailable(
+            "A revision exceeds the 4,000-line side-by-side comparison limit.",
+        ));
+    }
+    Ok(String::from_utf8(bytes)
+        .ok()
+        .filter(|text| !text.contains('\0'))
+        .map(Text)
+        .unwrap_or(Unavailable("The selected revision is not UTF-8 text.")))
+}
+
+fn compare_versions(
+    repo: &Repository,
+    git: &Path,
+    before: &RevisionFile,
+    after: &RevisionFile,
+) -> Result<RevisionComparison, String> {
+    use RevisionContents::*;
+    let left = revision_contents(repo, git, before)?;
+    let right = revision_contents(repo, git, after)?;
+    let mut comparison = RevisionComparison {
+        before: None,
+        after: None,
+        summary: None,
+    };
+    match (left, right) {
+        (Unavailable(reason), _) | (_, Unavailable(reason)) => {
+            comparison.summary = Some(reason.into())
+        }
+        (Missing, Missing) => {
+            comparison.summary = Some("The file does not exist in either revision.".into())
+        }
+        (left, right) => {
+            if let Text(text) = left {
+                comparison.before = Some(text);
+            }
+            if let Text(text) = right {
+                comparison.after = Some(text);
+            }
+        }
+    }
+    Ok(comparison)
 }
 
 #[cfg(test)]
@@ -963,7 +1124,7 @@ mod tests {
                 kind,
                 "tracked.txt",
                 None,
-                None,
+                (None, None),
                 PATCH_PREVIEW_LIMIT,
             )
             .unwrap();
@@ -980,7 +1141,7 @@ mod tests {
             DiffKind::Working,
             "../outside",
             None,
-            None,
+            (None, None),
             PATCH_PREVIEW_LIMIT
         )
         .is_err());
@@ -1043,7 +1204,7 @@ mod tests {
             history_count(&repo, &fixture.git, &new_head, scope.as_ref(), None).unwrap(),
             Some(2)
         );
-        let files = commit_files(&repo, &fixture.git, &head).unwrap();
+        let files = commit_files(&repo, &fixture.git, &head, None).unwrap();
         assert_eq!(files[0].old_path.as_deref(), Some("old.md"));
         let patch = diff(
             &repo,
@@ -1051,11 +1212,64 @@ mod tests {
             DiffKind::Commit,
             "新.md",
             Some("old.md"),
-            Some(&head),
+            (Some(&head), None),
             PATCH_PREVIEW_LIMIT,
         )
         .unwrap();
         assert!(patch.patch.contains("rename from old.md"));
+        let first = RevisionFile {
+            oid: history.commits[1].oid.clone(),
+            path: "old.md".into(),
+        };
+        let second = RevisionFile {
+            oid: head.clone(),
+            path: "新.md".into(),
+        };
+        let compared = compare_versions(&repo, &fixture.git, &first, &second).unwrap();
+        assert_eq!(compared.before.as_deref(), Some("base\n"));
+        assert_eq!(compared.after.as_deref(), Some("base\n"));
+        let missing = RevisionFile {
+            path: "old.md".into(),
+            ..second
+        };
+        let compared = compare_versions(&repo, &fixture.git, &first, &missing).unwrap();
+        assert!(compared.after.is_none() && compared.summary.is_none());
+    }
+
+    #[test]
+    fn merge_review_uses_the_selected_parent_for_paths_and_patch() {
+        let fixture = Fixture::new();
+        fixture.change("base.txt", "base\n");
+        fixture.run(&["commit", "-qm", "base"]);
+        let repo = fixture.repo();
+        let root = current_head(&repo, &fixture.git).unwrap().unwrap();
+        fixture.run(&["checkout", "-qb", "side"]);
+        fixture.change("side.txt", "side change\n");
+        fixture.run(&["commit", "-qm", "side"]);
+        let side = current_head(&repo, &fixture.git).unwrap().unwrap();
+        fixture.run(&["checkout", "-q", "main"]);
+        fixture.change("main.txt", "main change\n");
+        fixture.run(&["commit", "-qm", "main"]);
+        fixture.run(&["merge", "--no-ff", "-qm", "merge", "side"]);
+        let merge = current_head(&repo, &fixture.git).unwrap().unwrap();
+        let history = history(&repo, &fixture.git, Some(merge.clone()), 0, None, None).unwrap();
+        assert_eq!(history.commits[0].parents[1], side);
+        let first = commit_files(&repo, &fixture.git, &merge, None).unwrap();
+        let selected = commit_files(&repo, &fixture.git, &merge, Some(&side)).unwrap();
+        assert_eq!(first[0].path, "side.txt");
+        assert_eq!(selected[0].path, "main.txt");
+        let patch = diff(
+            &repo,
+            &fixture.git,
+            DiffKind::Commit,
+            "main.txt",
+            None,
+            (Some(&merge), Some(&side)),
+            PATCH_PREVIEW_LIMIT,
+        )
+        .unwrap();
+        assert!(patch.patch.contains("+main change"));
+        assert!(commit_files(&repo, &fixture.git, &merge, Some(&root)).is_err());
     }
 
     #[test]
@@ -1257,7 +1471,7 @@ mod tests {
                 mode.clone(),
                 "large.txt",
                 None,
-                commit.as_deref(),
+                (commit.as_deref(), None),
                 PATCH_PREVIEW_LIMIT,
             )
             .unwrap();
@@ -1274,7 +1488,7 @@ mod tests {
                 mode,
                 "large.txt",
                 None,
-                commit.as_deref(),
+                (commit.as_deref(), None),
                 PATCH_EXPANDED_LIMIT,
             )
             .unwrap();
@@ -1294,7 +1508,7 @@ mod tests {
             DiffKind::Untracked,
             "untracked.txt",
             None,
-            None,
+            (None, None),
             PATCH_PREVIEW_LIMIT,
         )
         .unwrap();
@@ -1320,6 +1534,7 @@ mod tests {
                         path: path.to_owned(),
                         old_path: None,
                         oid: None,
+                        parent: None,
                         expanded,
                     },
                 )

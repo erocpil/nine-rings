@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
+import { TextDiffView } from "../../components/TextDiffView";
 import { CopyGitText, GitPatch, GitTextButton } from "./GitPatch";
 import { gitBranch, gitChangeInScope, gitCommand, worktreeNode, type GitChange, type GitCommit, type GitDiffKind, type GitFileSelection, type GitHistory, type GitHistorySearch, type GitLocation, type GitRepository, type GitReviewPort, type GitReviewSelection, type GitReviewView } from "./model";
 import { useGitQuery } from "./useGitQuery";
 import { useGitRefresh } from "./useGitRefresh";
 import "./git-review.css";
 
-type DiffSelection = { mode: GitDiffKind; change: GitChange; oid?: string };
+type DiffSelection = { mode: GitDiffKind; change: GitChange; oid?: string; parent?: string };
 type SelectionReader = MutableRefObject<(() => GitReviewSelection | undefined) | undefined>;
 type ViewTransfer = { initialSelection?: GitReviewSelection; transfer: SelectionReader };
 type DiffCommandControl = { commandOpen: boolean; toggleCommand: () => void };
@@ -105,12 +106,12 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
   revision: number | string; selection: DiffSelection;
 }) {
   const commandId = useId();
-  const { mode, change, oid } = selection;
+  const { mode, change, oid, parent } = selection;
   const { path: filePath, oldPath } = change;
-  const load = useCallback(() => port.diff(location, repository, mode, { path: filePath, oldPath }, oid),
-    [port, location, repository, mode, filePath, oldPath, oid]);
-  const loadExpanded = useCallback(() => port.diff(location, repository, mode, { path: filePath, oldPath }, oid, true),
-    [port, location, repository, mode, filePath, oldPath, oid]);
+  const load = useCallback(() => port.diff(location, repository, mode, { path: filePath, oldPath }, oid, undefined, parent),
+    [port, location, repository, mode, filePath, oldPath, oid, parent]);
+  const loadExpanded = useCallback(() => port.diff(location, repository, mode, { path: filePath, oldPath }, oid, true, parent),
+    [port, location, repository, mode, filePath, oldPath, oid, parent]);
   const result = useGitQuery(load, revision, true);
   const [expansion, setExpansion] = useState<{ query: typeof loadExpanded; attempt: number; revision: typeof revision }>();
   const request = expansion?.query === loadExpanded ? expansion : undefined;
@@ -137,7 +138,7 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
   const paths = change.oldPath ? [change.path, change.oldPath] : [change.path];
   const command = mode === "untracked"
     ? gitCommand(repository, "diff", "--no-index", "--", "/dev/null", change.path)
-    : gitCommand(repository, ...(mode === "commit" && oid ? ["show", "--format=", "--root", "--diff-merges=first-parent", oid]
+    : gitCommand(repository, ...(mode === "commit" && oid ? parent ? ["diff", parent, oid] : ["show", "--format=", "--root", "--diff-merges=first-parent", oid]
       : mode === "staged" ? ["diff", "--cached"] : ["diff"]), "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "-M", "--", ...paths);
   return <section className="git-review-diff" aria-label="Git Diff">
     <header>
@@ -145,7 +146,7 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
         <strong title={name}>{name}</strong>
         {name !== path && <small className="git-review-diff-path" title={path}>{path}</small>}
         <small className="git-review-diff-comparison" data-git-state={change.conflict ? "conflict" : mode}
-          title={change.conflict ? "Conflict diff" : mode === "commit" ? "First parent ↔ This commit" : labels[mode]}>{change.conflict ? "Conflict diff" : labels[mode]}</small>
+          title={change.conflict ? "Conflict diff" : parent ? parent + " ↔ This commit" : mode === "commit" ? "First parent ↔ This commit" : labels[mode]}>{change.conflict ? "Conflict diff" : parent ? parent.slice(0, 8) + " ↔ This commit" : labels[mode]}</small>
       </div>
       <div className="git-review-actions">
         <button type="button" className="btn-icon" aria-label="Git command" title="Git command" data-tooltip-always="true"
@@ -264,12 +265,39 @@ function GitChanges({ focusDiff, initialSelection, transfer, ...view }: ReviewLo
   />;
 }
 
-function CommitDetails({ commit, scope, initialFile, transferFile, ...view }: ReviewLocation & DiffCommandControl & {
-  commit: GitCommit; scope: string | null; initialFile?: GitFileSelection;
-  transferFile: MutableRefObject<{ oid: string; file: GitFileSelection } | undefined>;
+function RevisionComparison({ base, current, ...view }: ReviewLocation & { base: GitCommit; current: GitCommit }) {
+  const { port, location, repository } = view;
+  const basePath = base.filePath ?? repository.scopePath, currentPath = current.filePath ?? repository.scopePath;
+  const load = useCallback(() => port.compare(location, repository,
+    { oid: base.oid, path: basePath }, { oid: current.oid, path: currentPath }),
+  [port, location, repository, base.oid, current.oid, basePath, currentPath]);
+  const result = useGitQuery(load);
+  const comparison = result?.value;
+  const command = gitCommand(repository, "diff", "--no-ext-diff", "--no-textconv", "-M",
+    base.oid, current.oid, "--", ...new Set([basePath, currentPath]));
+  return <section className="git-review-revision-comparison" aria-label="Compare File Revisions">
+    <GitCommand command={command} />
+    <QueryFeedback result={result} label="file revisions" />
+    {comparison?.summary && <p className="git-review-message">{comparison.summary}</p>}
+    {comparison && !comparison.summary && <TextDiffView language="en"
+      left={comparison.before ?? ""} right={comparison.after ?? ""}
+      leftLabel={base.short + " · " + basePath + (comparison.before === null ? " (absent)" : "")}
+      rightLabel={current.short + " · " + currentPath + (comparison.after === null ? " (absent)" : "")} />}
+  </section>;
+}
+
+function CommitDetails({ commit, scope, initialFile, initialParent, transferFile, compareBase, setCompareBase, ...view }: ReviewLocation & DiffCommandControl & {
+  commit: GitCommit; scope: string | null; initialFile?: GitFileSelection; initialParent?: string;
+  transferFile: MutableRefObject<{ oid: string; file: GitFileSelection; parent?: string } | undefined>;
+  compareBase?: GitCommit;
+  setCompareBase?: (commit?: GitCommit) => void;
 }) {
   const { port, location, repository, revision } = view;
-  const load = useCallback(() => port.commit(location, repository, commit.oid), [port, location, repository, commit.oid]);
+  const [parent, setParent] = useState(() => commit.parents?.includes(initialParent ?? "") ? initialParent : undefined);
+  const [showComparison, setShowComparison] = useState(false);
+  const canCompare = Boolean(compareBase && compareBase.oid !== commit.oid);
+  const comparing = showComparison && canCompare;
+  const load = useCallback(() => port.commit(location, repository, commit.oid, parent), [port, location, repository, commit.oid, parent]);
   const result = useGitQuery(load);
   const [picked, setPicked] = useState<GitChange>();
   const [limit, setLimit] = useState(FILE_PAGE_SIZE);
@@ -278,9 +306,9 @@ function CommitDetails({ commit, scope, initialFile, transferFile, ...view }: Re
   const restored = initialFile && files?.find(change => change.addressable && sameFile(change, initialFile));
   const current = picked ?? restored ?? files?.find(change => change.addressable && (change.path === scope || change.oldPath === scope))
     ?? files?.find(change => change.addressable);
-  const selection: DiffSelection | undefined = current && { mode: "commit", change: current, oid: commit.oid };
+  const selection: DiffSelection | undefined = current && { mode: "commit", change: current, oid: commit.oid, parent };
   useLayoutEffect(() => {
-    transferFile.current = current && { oid: commit.oid, file: selectedFile(current) };
+    transferFile.current = current && { oid: commit.oid, file: selectedFile(current), parent };
     return () => { transferFile.current = undefined; };
   });
   return <section className="git-review-commit" aria-label="Commit Details">
@@ -293,6 +321,20 @@ function CommitDetails({ commit, scope, initialFile, transferFile, ...view }: Re
         </span>
       </div>
     </div>
+    {((commit.parents?.length ?? 0) > 1 || setCompareBase) && <div className="git-review-actions git-review-revision-actions">
+      {(commit.parents?.length ?? 0) > 1 && <label>Compare Parent <select value={parent ?? ""} onChange={event => {
+        setParent(event.target.value || undefined); setPicked(undefined); setLimit(FILE_PAGE_SIZE);
+      }}>{commit.parents!.map((oid, index) => <option key={oid} value={index ? oid : ""}>Parent {index + 1} · {oid.slice(0, 8)}</option>)}</select></label>}
+      {setCompareBase && <button type="button" className="git-review-button" aria-pressed={compareBase?.oid === commit.oid}
+        onClick={() => {
+          setShowComparison(false);
+          setCompareBase(compareBase?.oid === commit.oid ? undefined : commit);
+        }}>{compareBase?.oid === commit.oid ? "Clear Compare Base" : "Set as Compare Base"}</button>}
+      {canCompare && <button type="button" className="git-review-button" aria-pressed={comparing}
+        title={"Compare with " + compareBase!.short} onClick={() => setShowComparison(open => !open)}>Compare with Base</button>}
+    </div>}
+    {comparing && compareBase && <RevisionComparison {...view} base={compareBase} current={commit} />}
+    {!comparing && <>
     <QueryFeedback result={result} label="commit files" />
     {files && files.length === 0 && <p className="git-review-message">{view.singleFile ? "There is no diff at this path in this commit. Open in Editor to inspect earlier paths." : "This commit has no file changes."}</p>}
     {!view.singleFile && files && (files.length > 1 || (files.length > 0 && !selection)) && <details className="git-review-commit-file-picker">
@@ -304,6 +346,7 @@ function CommitDetails({ commit, scope, initialFile, transferFile, ...view }: Re
       </div>
     </details>}
     {selection && <GitDiffView key={selection.change.path} {...view} revision={revision} selection={selection} />}
+    </>}
   </section>;
 }
 
@@ -341,12 +384,13 @@ function GitHistoryView({ initialSelection, transfer, ...view }: ReviewLocation 
   const [reference, setReference] = useState(restored?.reference);
   const [page, setPage] = useState({ offset: restored?.offset ?? 0, anchor: restored?.anchor ?? null, revision });
   const [search, setSearch] = useState(restored?.search);
+  const [compareBase, setCompareBase] = useState<GitCommit>();
   const [picked, setPicked] = useState<{ commit: GitCommit; offset: number; revision: number; search?: GitHistorySearch }>();
   const [showDetails, setShowDetails] = useState(Boolean(restored));
   const [commandOpen, setCommandOpen] = useState(false);
   const last = useRef<GitHistory>();
   const pageLabel = useRef<HTMLSpanElement>(null);
-  const transferFile = useRef<{ oid: string; file: GitFileSelection }>();
+  const transferFile = useRef<{ oid: string; file: GitFileSelection; parent?: string }>();
   const offset = page.revision === revision ? page.offset : 0;
   const anchor = page.revision === revision ? page.anchor : null;
   const load = useCallback(async () => {
@@ -384,7 +428,8 @@ function GitHistoryView({ initialSelection, transfer, ...view }: ReviewLocation 
       if (!current || !historyAnchor) return undefined;
       const file = transferFile.current;
       return { kind: "history", scopeOnly, anchor: historyAnchor, offset: selected?.offset ?? offset, oid: current.oid,
-        reference, file: file?.oid === current.oid ? file.file : undefined, search: selected ? selected.search : search };
+        reference, file: file?.oid === current.oid ? file.file : undefined, search: selected ? selected.search : search,
+        parent: file?.oid === current.oid ? file.parent : undefined };
     };
     return () => { transfer.current = undefined; };
   });
@@ -474,7 +519,9 @@ function GitHistoryView({ initialSelection, transfer, ...view }: ReviewLocation 
       </div>}
     </>}
     details={current ? <CommitDetails key={current.oid} {...view} commit={current} scope={scopeOnly ? current.filePath ?? repository.scopePath : null}
-      initialFile={restored?.oid === current.oid ? restored.file : undefined} transferFile={transferFile}
+      initialFile={restored?.oid === current.oid ? restored.file : undefined} initialParent={restored?.oid === current.oid ? restored.parent : undefined}
+      transferFile={transferFile} compareBase={scopeOnly && !repository.directory ? compareBase : undefined}
+      setCompareBase={scopeOnly && !repository.directory ? setCompareBase : undefined}
       commandOpen={commandOpen} toggleCommand={() => setCommandOpen(open => !open)} />
       : <p className="git-review-message">{result ? "Select a commit to view its details." : "Loading history…"}</p>}
   />;
