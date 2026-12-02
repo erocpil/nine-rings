@@ -50,7 +50,9 @@ function patchRows(patch: string) {
     const context = oldRemaining > 0 && newRemaining > 0 && text.startsWith(" ");
     if (removed || context) oldRemaining--;
     if (added || context) newRemaining--;
-    return { text, kind: added ? "added" : removed ? "removed" : context ? "context" : "metadata",
+    const kind = added ? "added" : removed ? "removed" : context ? "context"
+      : /^(?:diff --git |--- |\+\+\+ )/.test(text) ? "file" : "metadata";
+    return { text, kind,
       before: removed || context ? oldLine++ : undefined,
       after: added || context ? newLine++ : undefined };
   });

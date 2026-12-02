@@ -1,10 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ToolbarIcon } from "../../../components/ToolbarIcon";
-import { gitBranch, gitStatusDetails, type GitLocation } from "../../../features/git-review/model";
+import { gitBranch, gitChangeCounts, gitChangeInScope, gitStatusDetails, type GitLocation } from "../../../features/git-review/model";
 import { useGitQuery } from "../../../features/git-review/useGitQuery";
 import { useGitRefresh } from "../../../features/git-review/useGitRefresh";
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
-import { GitDirectorySummary } from "./GitDirectorySummary";
+import { GitDirectorySummary, GitStatusMarks, gitStatusLabels } from "./GitDirectorySummary";
 import { gitOpenRequest, gitReviewPort, listenGitOpen, type GitOpenRequest } from "./port";
 import { useGitReviewEnabled, useGitReviewWrapping } from "./settings";
 
@@ -175,9 +175,14 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
     fileChange.conflict ? "Merge conflict" : fileChange.working === "?" ? "Untracked" : `Index: ${fileChange.index} · Working tree: ${fileChange.working}`,
     fileChange.oldPath ? `Renamed from: ${fileChange.oldPath}` : "",
   ].filter(Boolean).join("\n") : "Git status: Clean";
+  const counts = gitChangeCounts(details?.repository.directory
+    ? details.status?.changes.filter(change => gitChangeInScope(change, details.repository.scopePath)) ?? []
+    : fileChange ? [fileChange] : []);
+  const statusLabels = gitStatusLabels(counts);
   const tooltip = details?.status ? gitStatusDetails(details.repository, details.status, [
     details.repository.directory ? `Directory: ${details.repository.scopePath || "."}` : `File: ${details.repository.scopePath}`,
     details.repository.directory ? `Repository: ${details.status.changes.length} changed` : fileState,
+    ...statusLabels,
     !directoryReview && hasUnsavedFile ? "Unsaved edits in this tab" : "",
   ].filter(Boolean), details.readAt) : details?.error ?? summary?.error ?? (summary?.value === null ? "This path is outside an authorized Git working tree." : statusLocation?.node);
   const directoryTabs = useMemo(() => enabled ? [...requests].flatMap(([id, review]) => {
@@ -195,11 +200,15 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
     directoryFooter: enabled && !reviewing ? (location: GitLocation, path: string | undefined, revision: number) =>
       <EditorDirectoryGit location={location} revision={revision} open={() => openDirectory(location, path)} /> : undefined,
     button: enabled && (request || activeFile) && <button ref={trigger} type="button" className="git-browser-summary git-editor-summary" lang="en" aria-label="Git Review"
+      aria-description={details?.status && [gitBranch(details.status), ...(statusLabels.length ? statusLabels : ["Clean"])].join(" · ")}
       data-tooltip-label={details?.repository.name ?? "Git Review"} data-tooltip-detail={tooltip} data-tooltip-always="true" aria-expanded={reviewing}
       onClick={() => {
         if (request) close(owner, request);
         else if (activeFile) setRequests(current => new Map(current).set(owner, { sequence: 0, location: activeFile, view: "changes", directory: false }));
-      }}><ToolbarIcon name="history" /><span>Git</span>{details?.status && <span className="git-browser-branch">{gitBranch(details.status)}</span>}</button>,
+      }}><ToolbarIcon name="history" /><span>Git</span>{details?.status && <>
+        <span className="git-browser-branch">{gitBranch(details.status)}</span>
+        <GitStatusMarks counts={counts} singleFile={!details.repository.directory} />
+      </>}</button>,
     notice: enabled && loadError && <div className="git-review-request-notice" lang="en">
       <span role="alert">Could not receive the Git Review request from File Workbench.</span>
       <button type="button" className="btn-icon" aria-label="Dismiss Git Review error" onClick={() => setLoadError(false)}><ToolbarIcon name="close" /></button>

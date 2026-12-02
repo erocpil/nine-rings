@@ -19,10 +19,10 @@ type ReviewLocation = {
   transferPending?: boolean;
 };
 const groups = [
-  { label: "Conflicts", mode: "working", includes: (change: GitChange) => change.conflict },
-  { label: "Staged", mode: "staged", includes: (change: GitChange) => !change.conflict && change.index !== "." },
-  { label: "Unstaged", mode: "working", includes: (change: GitChange) => !change.conflict && change.working !== "." && change.working !== "?" },
-  { label: "Untracked", mode: "untracked", includes: (change: GitChange) => change.working === "?" },
+  { label: "Conflicts", state: "conflict", mode: "working", includes: (change: GitChange) => change.conflict },
+  { label: "Staged", state: "staged", mode: "staged", includes: (change: GitChange) => !change.conflict && change.index !== "." },
+  { label: "Unstaged", state: "working", mode: "working", includes: (change: GitChange) => !change.conflict && change.working !== "." && change.working !== "?" },
+  { label: "Untracked", state: "untracked", mode: "untracked", includes: (change: GitChange) => change.working === "?" },
 ] as const;
 const labels: Record<GitDiffKind, string> = { staged: "HEAD ↔ Index", working: "Index ↔ Working tree", untracked: "Untracked file", commit: "Parent ↔ This commit" };
 const fileStatuses: Record<string, string> = { A: "Added", D: "Deleted", M: "Modified", R: "Renamed", C: "Copied", T: "Type changed", U: "Unmerged", "?": "Untracked", "!": "Conflict" };
@@ -144,7 +144,8 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
       <div className="git-review-diff-title">
         <strong title={name}>{name}</strong>
         {name !== path && <small className="git-review-diff-path" title={path}>{path}</small>}
-        <small className="git-review-diff-comparison" title={change.conflict ? "Conflict diff" : mode === "commit" ? "First parent ↔ This commit" : labels[mode]}>{change.conflict ? "Conflict diff" : labels[mode]}</small>
+        <small className="git-review-diff-comparison" data-git-state={change.conflict ? "conflict" : mode}
+          title={change.conflict ? "Conflict diff" : mode === "commit" ? "First parent ↔ This commit" : labels[mode]}>{change.conflict ? "Conflict diff" : labels[mode]}</small>
       </div>
       <div className="git-review-actions">
         <button type="button" className="btn-icon" aria-label="Git command" title="Git command" data-tooltip-always="true"
@@ -225,7 +226,7 @@ function GitChanges({ focusDiff, initialSelection, transfer, ...view }: ReviewLo
     sidebar={<>
       <div className="git-review-sidebar-tools">
         {result?.value && <strong className="git-review-branch" title={result.value.upstream ?? undefined}>
-          {gitBranch(result.value)}{result.value.upstream && ` · ↑${result.value.ahead} ↓${result.value.behind}`}
+          <span>{gitBranch(result.value)}</span>{result.value.upstream && <small>{` · ↑${result.value.ahead} ↓${result.value.behind}`}</small>}
         </strong>}
         {repository.scopePath && !singleFile && <label className="git-review-scope" title={repository.scopePath}>
           <input type="checkbox" checked={scoped} onChange={event => setScoped(event.target.checked)} />Only this path
@@ -242,7 +243,7 @@ function GitChanges({ focusDiff, initialSelection, transfer, ...view }: ReviewLo
         {entries.map(({ group, items }) => {
           const limit = limits[group.label] ?? FILE_PAGE_SIZE;
           return items.length > 0 && <section key={group.label}>
-            <h3>{group.label} <span>{items.length}</span></h3>
+            <h3 data-git-state={group.state}>{group.label} <span>{items.length}</span></h3>
             {items.slice(0, limit).map((change, index) => <FileRow key={`${change.path}:${index}`} change={change}
               marker={group.mode === "staged" ? change.index : change.conflict ? "!" : change.working}
               selected={selection?.mode === group.mode && selection.change.path === change.path} select={() => {
@@ -287,7 +288,9 @@ function CommitDetails({ commit, scope, initialFile, transferFile, ...view }: Re
       <h2>{commit.subject || "No commit message"}</h2>
       <div className="git-review-commit-meta">
         <CopyGitText text={commit.oid} label="Copy Commit ID" display={commit.short} />
-        <span className="git-review-commit-byline" title={`${commit.author} · ${commit.date}`}>{commit.author} · <time dateTime={commit.date}>{commit.date.slice(0, 10)}</time></span>
+        <span className="git-review-commit-byline" title={`${commit.author} · ${commit.date}`}>
+          <span className="git-review-author">{commit.author}</span> · <time dateTime={commit.date}>{commit.date.slice(0, 10)}</time>
+        </span>
       </div>
     </div>
     <QueryFeedback result={result} label="commit files" />
@@ -399,7 +402,7 @@ function GitHistoryView({ initialSelection, transfer, ...view }: ReviewLocation 
         {history?.commits.map(commit => <GitTextButton key={commit.oid} className="git-review-row git-review-history-row"
           aria-pressed={current?.oid === commit.oid} onActivate={() => { setPicked({ commit, offset, revision }); setShowDetails(true); }}>
           <strong>{commit.subject || "No commit message"}</strong>
-          <small>{commit.short} · {commit.author} · {commit.date.slice(0, 10)}</small>
+          <small><code className="git-review-short-id">{commit.short}</code> · <span className="git-review-author">{commit.author}</span> · <time dateTime={commit.date}>{commit.date.slice(0, 10)}</time></small>
         </GitTextButton>)}
       </div>
       {(anchor || Boolean(history?.commits.length)) && <div className="git-review-history-pages" role="group" aria-label="History Pages">

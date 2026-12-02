@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-02",
     title: "File Workbench Git Review",
     changes: [
+      "File Workbench 底栏精简为项目数量和选中文件大小，详细统计可悬停查看。Git 状态与审阅采用柔和的分色。",
       "Editor 可在关闭或重新读取磁盘文件时放弃未保存的修改，同时清除对应草稿。",
       "文件或 Git 元数据变化后，目录摘要和打开的 Changes 会重新检查。切换到 Editor 时保留所选差异、提交和文件。",
       "Git 大补丁先显示增删摘要，点击 Load Full Diff 可加载最多 1 MiB 的完整补丁。单文件历史可以翻到改名前查看旧路径的差异。",

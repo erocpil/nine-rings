@@ -1,3 +1,26 @@
+:root {
+  --git-berry: #794263;
+  --git-moss: #316642;
+  --git-amber: #81551f;
+  --git-rose: #953f51;
+  --git-slate: #375f79;
+  --git-violet: #654f83;
+}
+
+:root.theme-dark {
+  --git-berry: #dda6c8;
+  --git-moss: #a0c5a6;
+  --git-amber: #e1bb85;
+  --git-rose: #e4a1ac;
+  --git-slate: #a4c5dc;
+  --git-violet: #c6b4df;
+}
+
+[data-git-state="staged"], [data-git-state="clean"] { --git-tone: var(--git-moss); }
+[data-git-state="working"] { --git-tone: var(--git-amber); }
+[data-git-state="untracked"] { --git-tone: var(--git-berry); }
+[data-git-state="conflict"] { --git-tone: var(--git-rose); }
+
 :is(.file-browser-pane-status, .editor-stats) .git-browser-summary {
   display: inline-flex;
   align-items: center;
@@ -11,6 +34,7 @@
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
+  overflow: hidden;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -22,26 +46,27 @@
 .editor-stats .git-editor-summary { max-width: 100%; }
 .git-editor-summary .toolbar-icon { flex: none; width: 12px; height: 12px; }
 .git-browser-branch {
-  color: var(--text);
+  color: var(--git-berry);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.git-browser-count { flex: none; }
-.git-browser-summary [data-git-state], .git-browser-mark { color: color-mix(in srgb, var(--git-state-color) 76%, var(--text)); }
-[data-git-state="staged"] { --git-state-color: var(--success, #258044); }
-[data-git-state="working"] { --git-state-color: var(--warning, #a36a15); }
-[data-git-state="untracked"] { --git-state-color: var(--accent, #3069af); }
-[data-git-state="conflict"] { --git-state-color: var(--danger, #c7353c); font-weight: 650; }
-@container (max-width: 760px) and (min-width: 521px) {
-  .git-browser-summary:has([data-git-state]) .git-browser-total { display: none; }
+.git-browser-total { flex: none; }
+.git-status-marks { display: inline-flex; flex: none; gap: 3px; }
+.git-status-mark {
+  min-width: 1.15em;
+  padding: 1px 3px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--git-tone) 10%, transparent);
+  font-size: .9em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  text-align: center;
 }
-@container (max-width: 520px) {
-  .git-browser-summary:has([data-git-state="conflict"]) .git-browser-total { display: none; }
-  .git-browser-summary [data-git-state]:not([data-git-state="conflict"]) { display: none; }
-}
-@container (max-width: 415px) {
-  .git-browser-branch { display: none; }
+.git-browser-summary [data-git-state], .git-browser-mark { color: var(--git-tone); }
+.git-status-mark[data-git-state="conflict"] { font-weight: 650; }
+@container (max-width: 760px) {
+  .git-browser-summary:has(.git-status-marks) .git-browser-total { display: none; }
 }
 .git-review-worktree {
   display: block;
@@ -199,6 +224,8 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.git-review-branch > span { color: var(--git-berry); }
+.git-review-branch small { color: var(--text-secondary); font-weight: normal; }
 
 .git-review-branch-filter,
 .git-review-scope {
@@ -242,6 +269,7 @@
 
 .git-review-list h3 span,
 .git-review-commit-file-picker summary span { font-variant-numeric: tabular-nums; font-weight: normal; }
+.git-review-list h3[data-git-state] { color: var(--git-tone); }
 
 .git-review :where(.git-review-row) {
   display: flex;
@@ -291,14 +319,15 @@
   min-height: 17px;
   padding-inline: 3px;
   border-radius: 4px;
-  background: var(--bg);
+  color: var(--git-tone, var(--text-secondary));
+  background: color-mix(in srgb, var(--git-tone, var(--text-secondary)) 9%, var(--surface));
 }
 
-.git-review-code[data-status="A"],
-.git-review-code[data-status="?"] { color: var(--success); }
-.git-review-code[data-status="D"],
-.git-review-code[data-status="!"] { color: var(--danger); }
-.git-review-code[data-status="R"] { color: var(--accent); }
+.git-review-code[data-status="A"] { --git-tone: var(--git-moss); }
+.git-review-code:is([data-status="D"], [data-status="!"], [data-status="U"]) { --git-tone: var(--git-rose); }
+.git-review-code[data-status="?"] { --git-tone: var(--git-berry); }
+.git-review-code[data-status="M"] { --git-tone: var(--git-amber); }
+.git-review-code:is([data-status="R"], [data-status="C"], [data-status="T"]) { --git-tone: var(--git-slate); }
 
 .git-review-history-pages {
   flex: none;
@@ -362,14 +391,18 @@
 .git-review-diff > header > .git-review-actions > .btn-icon { width: 24px; height: 24px; padding: 3px; }
 .git-review-diff-title small,
 .git-review-commit-meta { color: var(--text-secondary); }
+.git-review-diff-title .git-review-diff-path { color: var(--git-slate); }
+.git-review-diff-title .git-review-diff-comparison { color: var(--git-tone, var(--git-violet)); }
 .git-review-commit-heading { flex: none; max-height: min(20vh, 10rem); overflow: auto; padding-block: 6px 2px; }
 .git-review-commit-heading h2 { min-width: 0; margin: 0; font-size: 1em; line-height: 1.3; overflow-wrap: anywhere; }
 .git-review-commit-meta { flex-wrap: wrap; gap: 4px; font-size: .85em; line-height: 1.3; }
 .git-review:not([data-single-file]) .git-review-commit-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .git-review:not([data-single-file]) .git-review-commit-meta { max-width: 48%; flex: none; justify-content: flex-end; }
 .git-review-commit-byline { min-width: 0; overflow-wrap: anywhere; }
-.git-review-commit-id { padding: 1px 3px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.git-review-commit-id { padding: 1px 3px; border: 0; border-radius: 4px; background: transparent; color: var(--git-violet); font: inherit; cursor: pointer; }
 .git-review-commit-id:hover, .git-review-commit-id:focus-visible { color: var(--accent); background: var(--hover-bg); }
+.git-review-history-row .git-review-short-id { color: var(--git-violet); font: inherit; font-family: ui-monospace, monospace; }
+.git-review-author { color: var(--git-slate); }
 .git-review :is(.git-review-diff-title, .git-review-commit-heading, .git-review-commit-id, .git-review-history-row > *, .git-review-patch, .git-review-command code) {
   -webkit-user-select: text;
   user-select: text;
@@ -418,19 +451,22 @@
   user-select: none;
 }
 
-.git-review-patch-line code { padding-inline: 8px; font: inherit; }
+.git-review-patch-line code { padding-inline: 8px; color: inherit; font: inherit; }
 .git-review-patch pre { margin: 0; padding: 8px; font: inherit; }
 .git-review-patch[data-wrap] .git-review-patch-lines { width: 100%; }
 .git-review-patch[data-wrap] :is(code, pre) { white-space: pre-wrap; overflow-wrap: anywhere; }
-.git-review-patch [data-patch-kind="added"] { background: color-mix(in srgb, var(--success) 15%, var(--surface)); }
-.git-review-patch [data-patch-kind="removed"] { background: color-mix(in srgb, var(--danger) 15%, var(--surface)); }
+.git-review-patch [data-patch-kind="added"] { background: color-mix(in srgb, var(--git-moss) 10%, var(--surface)); }
+.git-review-patch [data-patch-kind="removed"] { background: color-mix(in srgb, var(--git-rose) 10%, var(--surface)); }
+.git-review-patch [data-patch-kind="added"] code { color: var(--git-moss); }
+.git-review-patch [data-patch-kind="removed"] code { color: var(--git-rose); }
 .git-review-patch [data-patch-kind="range"] {
-  color: var(--accent);
-  background: var(--git-selected);
+  color: var(--git-slate);
+  background: color-mix(in srgb, var(--git-slate) 8%, var(--surface));
 }
+.git-review-patch [data-patch-kind="file"] { color: var(--git-slate); }
 .git-review-patch [data-patch-kind="metadata"] { color: var(--text-secondary); }
 
-.git-review-command { flex: none; min-width: 0; padding: 3px 6px; color: var(--text-secondary); border-bottom: 1px solid var(--git-divider); font-size: .85em; line-height: 1.3; }
+.git-review-command { flex: none; min-width: 0; padding: 3px 6px; color: var(--git-slate); border-bottom: 1px solid var(--git-divider); font-size: .85em; line-height: 1.3; }
 .git-review-command > summary { cursor: pointer; }
 .git-review-command-text { display: flex; align-items: flex-start; gap: 6px; }
 .git-review-command[open] .git-review-command-text { margin-block-start: 4px; }

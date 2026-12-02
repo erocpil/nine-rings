@@ -31,6 +31,21 @@ export interface GitStatus {
   changes: GitChange[];
 }
 
+export type GitChangeCounts = Record<"conflict" | "staged" | "working" | "untracked", number>;
+
+export function gitChangeCounts(changes: readonly GitChange[]): GitChangeCounts {
+  const counts = { conflict: 0, staged: 0, working: 0, untracked: 0 };
+  for (const change of changes) {
+    if (change.conflict) counts.conflict++;
+    else if (change.working === "?") counts.untracked++;
+    else {
+      if (change.index !== ".") counts.staged++;
+      if (change.working !== ".") counts.working++;
+    }
+  }
+  return counts;
+}
+
 export interface GitCommit {
   oid: string;
   short: string;

@@ -1709,6 +1709,31 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
   await page.goto("/file-workbench.html");
 }
 
+test("Workbench 底栏按选中内容精简计数，悬停保留完整统计", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/folder": null, "from/empty.txt": "", "from/size.txt": "x".repeat(2048) });
+  const pane = page.getByRole("region", { name: "左侧目录", exact: true });
+  const count = pane.locator(".file-browser-status-count");
+  await expect(count).toHaveText("3 项");
+  await count.hover();
+  await expect(page.getByRole("tooltip")).toContainText("3 项 · 1 目录 / 2 文件");
+  const folder = pane.getByRole("option", { name: /^folder/ });
+  const empty = pane.getByRole("option", { name: /^empty\.txt/ });
+  const sized = pane.getByRole("option", { name: /^size\.txt/ });
+  await empty.click();
+  await expect(count).toHaveText("选中 1 项 · 0 B");
+  await folder.click();
+  await expect(count).toHaveText("选中 1 项");
+  await sized.click({ modifiers: ["ControlOrMeta"] });
+  await expect(count).toHaveText("选中 2 项 · 已统计 2.0 KB");
+  await count.hover();
+  await expect(page.getByRole("tooltip")).toContainText("2048 B");
+  await expect(page.getByRole("tooltip")).toContainText("1 个目录未统计内部大小");
+  await pane.getByRole("button", { name: "过滤名称", exact: true }).click();
+  await pane.getByRole("searchbox", { name: "过滤文件名称" }).fill("size");
+  await expect(pane.getByText("过滤：size", { exact: true })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "清除名称过滤", exact: true })).toBeVisible();
+});
+
 async function mockFileClipboard(context: BrowserContext) {
   let revision = 0, busy = false;
   let contents: { mode: "copy" | "cut"; rootId: string; parent: string; nodes: string[] } | null = null;
@@ -2341,7 +2366,9 @@ test("大量文件删除后刷新夹紧滚动，剩余条目完整显示并可�
   await page.goto("/file-workbench.html");
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
   const list = left.getByRole("listbox", { name: "文件列表", exact: true });
+  const count = left.locator(".file-browser-status-count");
   await expect(left.locator(".file-browser-pane-status")).toContainText("200 项");
+  await expect(left.getByRole("button", { name: "加载更多", exact: true })).toBeVisible();
   await list.evaluate(element => { element.scrollTop = element.scrollHeight; });
   await expect(left.locator(".file-browser-pane-status")).toContainText("205 项");
   await list.focus(); await list.press("Home");
@@ -2362,9 +2389,9 @@ test("大量文件删除后刷新夹紧滚动，剩余条目完整显示并可�
   // A manual refresh takes the same full-reload path after external deletion.
   await page.evaluate(() => { (window as any).__largeDeletion.names = Array.from({ length: 205 }, (_, n) => `${String(n).padStart(3, "0")}.txt`); });
   await directoryTool(left, "刷新目录");
-  await expect(left.locator(".file-browser-pane-status")).toContainText("200 项");
+  await expect(count).toHaveAttribute("data-tooltip-detail", /^200 项/);
   await list.evaluate(element => { element.scrollTop = element.scrollHeight; });
-  await expect(left.locator(".file-browser-pane-status")).toContainText("205 项");
+  await expect(count).toHaveAttribute("data-tooltip-detail", /^205 项/);
   await list.focus(); await list.press("End");
   await expect.poll(() => list.evaluate(element => element.scrollTop)).toBeGreaterThan(1000);
   await page.evaluate(() => { (window as any).__largeDeletion.names = (window as any).__largeDeletion.names.slice(0, 5); });
@@ -2378,7 +2405,7 @@ test("大量文件删除后刷新夹紧滚动，剩余条目完整显示并可�
   }));
   await expect(tools).toBeVisible();
   await tools.getByRole("menuitem", { name: "刷新目录", exact: true }).click();
-  await expect(left.locator(".file-browser-pane-status")).toContainText("5 项");
+  await expect(count).toHaveAttribute("data-tooltip-detail", /^5 项/);
   await expect(list.getByRole("option")).toHaveCount(5);
   await expect.poll(() => list.evaluate(element => element.scrollTop)).toBe(0);
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("file-workbench:nr:local-file-browser")!).groups[0].tabs[0].history.at(-1).scrollTop)).toBe(0);
@@ -4741,7 +4768,8 @@ test("Editor 单目录 Git 摘要跟随浏览位置并复用目录审阅标签",
   await settings.getByRole("button", { name: "关闭编辑器设置" }).click();
   for (const palette of ["light", "calm"]) {
     await displayWorkbenchPalette(page, palette);
-    await expect(folder).toHaveText("main·2 changed");
+    await expect(folder).toHaveAttribute("aria-description", "main · 2 changed · 1 staged · 1 untracked");
+    await expect(folder.locator(".git-status-mark")).toHaveText(["S1", "?1"]);
     await expect(folder.getByText("main", { exact: true })).toBeVisible();
     const [listBox, statusBox] = await Promise.all([scoped.boundingBox(), folder.boundingBox()]);
     expect(listBox!.y + listBox!.height).toBeLessThanOrEqual(statusBox!.y);
@@ -4753,7 +4781,7 @@ test("Editor 单目录 Git 摘要跟随浏览位置并复用目录审阅标签",
   await expect(tooltip).toContainText("1 staged");
   await expect(tooltip).toContainText("1 untracked");
   await scoped.getByRole("button", { name: ".. 返回上一级", exact: true }).dblclick();
-  await expect(folder).toHaveText("main·3 changed");
+  await expect(folder).toHaveAttribute("aria-description", /^main · 3 changed/);
   await expect(docTab).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".cm-content:visible")).toContainText("original");
   const repoTab = page.getByRole("tab", { name: "Git: docs", exact: true });
@@ -4763,7 +4791,7 @@ test("Editor 单目录 Git 摘要跟随浏览位置并复用目录审阅标签",
   await expect(review.getByRole("button", { name: "Modified: guide.txt" })).toBeVisible();
   await expect(page.getByRole("tab")).toHaveCount(2);
   await docTab.click();
-  await expect(folder).toHaveText("main·3 changed");
+  await expect(folder).toHaveAttribute("aria-description", /^main · 3 changed/);
   await folder.click();
   await expect(repoTab).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tab")).toHaveCount(2);
@@ -4772,7 +4800,7 @@ test("Editor 单目录 Git 摘要跟随浏览位置并复用目录审阅标签",
   await expect.poll(() => discovery.includes("")).toBe(true);
   await expect(folder).toHaveCount(0);
   await tree.getByRole("button", { name: "后退目录", exact: true }).click();
-  await expect(folder).toHaveText("main·3 changed");
+  await expect(folder).toHaveAttribute("aria-description", /^main · 3 changed/);
   await tree.getByRole("button", { name: "返回完整文件树", exact: true }).click();
   await expect(tree.getByRole("list", { name: "已授权目录", exact: true })).toBeVisible();
   await expect(folder).toHaveCount(0);
@@ -10526,7 +10554,8 @@ test("Workbench Git 底栏在同一工作树切换目录时持续显示，统计
       return { key: "worktree", name: "Fixture", repoNode: "from", scopePath: scope.slice(5), directory: true };
     }
     return { kind: "status", value: { branch: "main", head: "a".repeat(40), upstream: null, ahead: 0, behind: 0,
-      changes: [{ ...change, path: "root.c" }, { ...change, path: "nested/changed.c", conflict: true }] } };
+      changes: [{ ...change, path: "root.c", working: "M" }, { ...change, path: "nested/changed.c", conflict: true },
+        { ...change, path: "new.txt", index: ".", working: "?" }] } };
   });
   await setupRoadmapFileBrowser(page, { "from/root.c": "root", "from/nested": null, "from/nested/changed.c": "nested" });
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
@@ -10536,15 +10565,18 @@ test("Workbench Git 底栏在同一工作树切换目录时持续显示，统计
   await settings.getByRole("checkbox", { name: "Enable Git Review" }).check();
   await settings.getByRole("button", { name: "关闭外观设置" }).click();
   const status = left.locator(".file-browser-pane-status").getByRole("button", { name: "Git Review", exact: true });
-  await expect(status).toHaveAttribute("aria-description", /main · 2 changed · 1 conflict/);
+  await expect(status).toHaveAttribute("aria-description", "main · 3 changed · 1 conflict · 1 staged · 1 unstaged · 1 untracked");
   await status.hover();
   await expect(page.getByRole("tooltip")).toContainText("HEAD: " + "a".repeat(40));
   await expect(right.getByRole("button", { name: "Git Review", exact: true })).toHaveCount(0);
-  await expect(status.locator('[data-git-state="conflict"]')).toBeVisible();
-  const colors = () => status.locator("[data-git-state]").evaluateAll(items => items.map(item => getComputedStyle(item).color));
+  const marks = status.locator(".git-status-mark");
+  await expect(marks).toHaveText(["!1", "S1", "W1", "?1"]);
   for (const palette of ["light", "dark", "yugen"]) {
     await displayWorkbenchPalette(page, palette);
-    expect(new Set(await colors()).size).toBe(2);
+    expect(new Set(await marks.evaluateAll(items => items.map(item => getComputedStyle(item).color))).size).toBe(4);
+    const statusBox = (await status.boundingBox())!;
+    const lastMark = (await marks.last().boundingBox())!;
+    expect(lastMark.x + lastMark.width).toBeLessThanOrEqual(statusBox.x + statusBox.width);
   }
   const before = await left.locator(".file-browser-list").boundingBox();
   try {
@@ -10557,7 +10589,7 @@ test("Workbench Git 底栏在同一工作树切换目录时持续显示，统计
     resumeDiscovery();
   }
   await left.getByRole("button", { name: "上级目录", exact: true }).click();
-  await expect(status).toHaveAttribute("aria-description", /main · 2 changed · 1 conflict/);
+  await expect(status).toHaveAttribute("aria-description", /main · 3 changed · 1 conflict/);
 });
 
 test("Workbench 树形视图按标签保存，按需展开且从实际父目录发起文件操作", async ({ page, context }) => {
@@ -10968,7 +11000,7 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   const untracked = { ...item, path: "untracked.txt", index: ".", working: "?" };
   const renamed = { ...item, index: "R", oldPath: `src/${"old".repeat(30)}.c`, path: `src/${"new".repeat(35)}.c` };
   const commitFiles = [item, renamed, ...Array.from({ length: 20 }, (_, index) => ({ ...item, path: `docs/chapter-${index}.md` }))];
-  const samplePatch = (kind: string) => `diff --git a/same.c b/same.c\n--- a/same.c\n+++ b/same.c\n@@ -4,122 +9,122 @@\n-old\n+to ${kind}\n ${"long context ".repeat(30)}\n${" context line\n".repeat(120)}`;
+  const samplePatch = (kind: string) => `diff --git a/same.c b/same.c\nindex aaaa..bbbb 100644\n--- a/same.c\n+++ b/same.c\n@@ -4,122 +9,122 @@\n-old\n+to ${kind}\n ${"long context ".repeat(30)}\n${" context line\n".repeat(120)}`;
   await context.exposeFunction("__workbenchGitFixture", async (command, args) => {
     calls.push(command);
     if (command === "workbench_git_request") {
@@ -11085,6 +11117,13 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   })).toBe(true);
   const sidePatch = sideReview.getByRole("region", { name: "Git Patch", exact: true });
   await expect(sidePatch).toContainText("+to working");
+  for (const palette of ["light", "dark", "yugen"]) {
+    await displayWorkbenchPalette(page, palette);
+    const colors = await sidePatch.locator(":is([data-patch-kind=added], [data-patch-kind=removed], [data-patch-kind=range], [data-patch-kind=metadata]) code")
+      .evaluateAll(rows => rows.map(row => getComputedStyle(row).color));
+    expect(new Set(colors).size).toBe(4);
+  }
+  await displayWorkbenchPalette(page, "light");
   await expect(sideReview.getByRole("button", { name: "Changes", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(browserGit).toHaveAttribute("aria-expanded", "true");
   await checkDiffScrollbars(sidePatch);
@@ -11168,7 +11207,8 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await git.getByRole("region", { name: "Git Diff" }).getByText("Index ↔ Working tree").waitFor();
   await expect(patch.locator('[data-patch-kind="added"] .git-review-line-number').last()).toHaveText("9");
   await expect(patch.locator('[data-patch-kind="removed"] .git-review-line-number').first()).toHaveText("4");
-  await expect(patch.locator('[data-patch-kind="metadata"]')).toHaveCount(3);
+  await expect(patch.locator('[data-patch-kind="file"]')).toHaveCount(3);
+  await expect(patch.locator('[data-patch-kind="metadata"]')).toHaveText("index aaaa..bbbb 100644");
   await expect.poll(() => patch.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
   const diffContent = git.getByRole("region", { name: "Diff Content" });
   await diffContent.evaluate(region => { region.scrollTop = 900; });
