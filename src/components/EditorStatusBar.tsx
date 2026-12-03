@@ -262,7 +262,6 @@ export function EditorStatusBar({
         !items.includes("save") &&
         content.save}
       {items.map((item) => {
-        if (statusActions && item === "block") return null;
         if (
           !state.display &&
           ["position", "characters", "words"].includes(item)
@@ -291,10 +290,9 @@ export function EditorStatusBar({
           </span>
         );
       })}
-      {statusActions && <>
+      {statusActions && (
         <span className={`editor-status-host-actions${firstAction ? "" : " editor-status-actions-start"}`}>{statusActions}</span>
-        {items.includes("block") && <span className="editor-status-item" data-status-item="block">{content.block}</span>}
-      </>}
+      )}
       {state.visible &&
         (sourceViewControls ||
           sourceIndentControls ||

@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-03",
     title: "File Workbench 远程工作区",
     changes: [
+      "Editor 的 Markdown 块号移至状态栏左侧，与 Nine Rings 对齐。",
       "桌面版可连接 SSH 目录，在双栏同时浏览和比较本地与远程目录，复用同一个 Editor 打开和保存远程文本。",
       "远程路径、目录标签、Editor 文件树和文件标签用主机名及独立标记区分来源。保存沿用磁盘版本检查，回执缺失时查验远端内容。",
     ],

@@ -8765,7 +8765,7 @@ test("Web 编辑器 Command+W 只关闭当前文件预览", async ({ page }) => 
 });
 
 for (const readonly of [true, false]) test(`Markdown 渲染状态栏共用块号与折叠设置，保留磁盘原文 readonly=${readonly}`, async ({ page }) => {
-  const original = "## Section\n\nFirst paragraph\n\nSecond paragraph\n\n```c\nint a;\nint b;\n```\n";
+  const original = "## Section\n\nFirst paragraph\n\nSecond paragraph\n\n```c\nint a;\nint b;\n```\n\n> Quoted text\n";
   await setupIndependentEditor(page, { "alpha.c": original });
   const language = page.getByRole("button", { name: "文件格式", exact: true });
   await expect(language).toBeEnabled();
@@ -8777,6 +8777,10 @@ for (const readonly of [true, false]) test(`Markdown 渲染状态栏共用块号
   const view = page.locator(".workbench-rendered-session:visible");
   const body = view.locator(".ProseMirror:visible");
   await expect(body).toHaveAttribute("contenteditable", String(!readonly));
+  const fontSize = (element: Element) => Number.parseFloat(getComputedStyle(element).fontSize);
+  const bodySize = await body.locator(":scope > p").first().evaluate(fontSize);
+  expect(await body.locator(".blockquote-content p").evaluate(fontSize)).toBeCloseTo(bodySize, 2);
+  expect(await body.locator(".code-block-inner pre code").evaluate(fontSize)).toBeCloseTo(bodySize * 0.95, 2);
   const before = await body.evaluate(element => JSON.stringify((element as HTMLElement & { editor: import("@tiptap/core").Editor }).editor.state.doc.toJSON()));
   const trigger = view.getByRole("button", { name: "块号与折叠设置", exact: true });
   expect(await trigger.evaluate(buttonStyle)).toEqual(sourceStyle);
@@ -11548,8 +11552,9 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
       const block = editorStatus.locator('[data-status-item="block"]');
       await expect(block).toBeVisible();
       const box = (await block.boundingBox())!;
-      expect(gitBox!.x + gitBox!.width).toBeLessThanOrEqual(box.x + 1);
-      expect(box.x + box.width).toBeLessThanOrEqual(gutterBox!.x + 1);
+      const secondary = (await editorStatus.locator(".editor-status-secondary").boundingBox())!;
+      expect(box.x).toBeLessThan(statusBox!.x + statusBox!.width / 2);
+      expect(box.x + box.width).toBeLessThanOrEqual(secondary.x + 1);
     }
   };
   await expect(right.locator(".git-browser-mark")).toHaveText(["M", "M"]);
@@ -11889,6 +11894,8 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   const tabReview = editor.getByRole("button", { name: "Git Review", exact: true });
   await expect(tabReview).toHaveAttribute("aria-expanded", "false");
   await expect(editor.locator(".editor-status-bar:visible").getByRole("button", { name: "Git Review" })).toBeVisible();
+  await checkStatusPlacement("块号与折叠设置", true);
+  await displayWorkbenchPalette(editor, "light");
   await checkStatusPlacement("块号与折叠设置", true);
   await editor.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
   await expect(editor.getByRole("button", { name: "点击设为只读", exact: true })).toBeVisible();
