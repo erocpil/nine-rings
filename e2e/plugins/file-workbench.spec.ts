@@ -11041,6 +11041,42 @@ test("Editor 预览 stash 补丁并保留原记录", async ({ page, context }) =
   await expect(view.getByRole("combobox", { name: "Select Stash" })).toHaveValue(oid);
 });
 
+test("Editor 源码跳转已保存的 Git 变更并审阅选中片段", async ({ page, context }) => {
+  const head = "d".repeat(40), file = { path: "alpha.c", index: ".", working: "M", addressable: true, conflict: false };
+  const patch = "@@ -2 +2 @@\n-old second\n+new second\n@@ -4 +4 @@\n-old fourth\n+new fourth\n";
+  let stagedHunk = -1;
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (command === "workbench_git_repository") return { key: "/root", name: "Fixture", repoNode: "", scopePath: "alpha.c", directory: false };
+    if (command === "workbench_git_prepare") {
+      expect(args.action.kind).toBe("stageHunk");
+      return { revision: "reviewed", head, changes: [file], patch: patch.slice(patch.indexOf("@@ -4")) };
+    }
+    if (command === "workbench_git_write") { stagedHunk = args.action.hunk; return {}; }
+    if (args?.query?.kind === "status") return { kind: "status", value: { branch: "main", head, ahead: 0, behind: 0, changes: [file] } };
+    if (args?.query?.kind === "lineChanges") return { kind: "lineChanges", value: [{ start: 2, end: 2, kind: "modified" }, { start: 4, end: 4, kind: "modified" }] };
+    if (args?.query?.kind === "diff") return { kind: "diff", value: { patch, text: null } };
+    return null;
+  });
+  await page.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
+  await setupIndependentEditor(page, { "alpha.c": "// one\n// new second\n// three\n// new fourth" });
+  const area = page.locator(".cm-content:visible");
+  await expect(area.locator("[data-source-line-mark=modified]")).toHaveCount(2);
+  await selectSource(area, 0);
+  await page.getByRole("button", { name: "Next Git Change", exact: true }).click();
+  await expect.poll(async () => (await sourceInfo(area)).selectionStart).toBe(7);
+  await page.getByRole("button", { name: "Git Review", exact: true }).click();
+  const review = page.getByRole("region", { name: "Git Review", exact: true });
+  await review.getByRole("button", { name: "Next Hunk", exact: true }).click();
+  await review.getByRole("button", { name: "Next Hunk", exact: true }).click();
+  await review.getByRole("button", { name: "Stage Selected Hunk" }).click();
+  const confirmation = page.getByRole("dialog", { name: "Stage Hunk", exact: true });
+  await expect(confirmation.locator(".git-workspace-preview")).toContainText("new fourth");
+  await expect(confirmation).not.toContainText("new second");
+  await confirmation.getByRole("button", { name: "Stage Hunk", exact: true }).click();
+  await expect(confirmation).toHaveCount(0);
+  expect(stagedHunk).toBe(1);
+});
+
 test("Workbench Git 底栏在同一工作树切换目录时持续显示，统计跟随目录", async ({ page, context }) => {
   let resumeDiscovery: () => void = () => {};
   let nestedDiscovered = false;

@@ -20,6 +20,7 @@ import { useLocalFileDetails } from "../../hooks/useLocalFileDetails";
 import { useDiskChange } from "../../hooks/useDiskChange";
 import { DiskChangeNotice } from "../../components/DiskChangeNotice";
 import { GitLineBlame, type LineBlamePort } from "./git/GitLineBlame";
+import { useGitQuery } from "../../features/git-review/useGitQuery";
 import { EditorStatusBar } from "../../components/EditorStatusBar";
 import { DiskChanges } from "../../lib/local-files/disk-changes";
 import { useLocalMarkdownImages } from "../../hooks/useLocalMarkdownImages";
@@ -363,7 +364,26 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     : candidate || relocation || replacementPending ? "Finish the pending file operation before checking attribution."
     : base?.lineEnding === "cr" || base?.lineEnding === "mixed" ? "Line attribution requires LF or CRLF line endings."
     : undefined;
+  const markRevision = base?.revision;
+  const readMarks = gitLineBlame?.marks;
+  const loadMarks = useCallback(() => readMarks!(markRevision!), [readMarks, markRevision]);
+  const lineMarks = useGitQuery(active && showSource && !blameBlocked && markRevision && readMarks ? loadMarks : null)?.value;
+  const jumpToChange = (direction: number) => {
+    const editor = handle.current;
+    if (!editor || !lineMarks?.length) return;
+    const { doc, selection } = editor.view.state;
+    const line = doc.lineAt(selection.main.head).number;
+    const previous = [...lineMarks].reverse();
+    const next = direction > 0 ? lineMarks.find(mark => mark.start > line) ?? lineMarks[0]
+      : previous.find(mark => mark.start < line) ?? previous[0];
+    editor.revealOffset(doc.line(Math.min(next.start, doc.lines)).from);
+    editor.focus();
+  };
   const sourceStatusActions = active && showSource && base && gitLineBlame ? <>{statusActions}
+    {!!lineMarks?.length && <>
+      <button type="button" className="btn-icon" title="Previous Git Change" aria-label="Previous Git Change" onClick={() => jumpToChange(-1)}><ToolbarIcon name="arrowUp" /></button>
+      <button type="button" className="btn-icon" title="Next Git Change" aria-label="Next Git Change" onClick={() => jumpToChange(1)}><ToolbarIcon name="arrowDown" /></button>
+    </>}
     <GitLineBlame key={`${identity}:${base.revision}:${blameBlocked ?? ""}`} port={gitLineBlame} revision={base.revision} blocked={blameBlocked} line={() => {
       const state = handle.current?.view.state;
       if (!state || !state.doc.length) return null;
@@ -1085,7 +1105,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
         </Suspense>
       </DocumentImageLibraryContext.Provider>
     </div>}
-    {!loading && base && sourceMounted && <div className="local-file-editor-shell workbench-source-session" style={{ "--editor-font-family": blockFontFamily(typography.source_font_family), "--editor-source-font-family": blockFontFamily(typography.source_font_family) } as React.CSSProperties} hidden={!showSource}><DocumentNavigationWorkspace origin="local" active={active && showSource} revision={sourceNavigation} bookmarkItems={lineBookmarks.map(item => ({ ...item, offset: item.position, blockNumber: source.slice(0, item.position).split("\n").length }))} sourceHandle={position.sourceHandle} onJump={offset => { handle.current?.setSelectionRange(offset, offset); handle.current?.scrollToOffset(offset, true); }} onToggleBookmark={offset => setLineBookmarks(items => items.some(item => item.position === offset) ? items.filter(item => item.position !== offset) : [...items, { id: crypto.randomUUID(), position: offset, label: "", preview: source.slice(offset, offset + 80) }])} onRemoveBookmark={id => setLineBookmarks(items => items.filter(item => item.id !== id))} onRenameBookmark={(id, label) => setLineBookmarks(items => items.map(item => item.id === id ? { ...item, label } : item))}>{controls => <>{showSource && navigationTarget && createPortal(controls, navigationTarget)}<DocumentActiveBoundary active={active && showSource}><DocumentSourceSurface key={renderEpoch} editor={{ value: sourceProjection.current, readonly: readonly || Boolean(relocation) || !showSource || !active, areaRef: handle, session, onChange: change, fontSize: typography.note_font_size, highlightActiveLine: editorSettings.highlight_active_line, showLineNumbers: editorSettings.editor_show_line_numbers, onEditorConfigChange: updateEditorSettings, showStatusBar: editorSettings.editor_show_status_bar, contextMenuEnabled: editorSettings.use_custom_context_menu, onCreateDocument, createDocumentLabel: "新建文件", documentLanguage: language, documentLanguageValue: languageOverride ?? AUTO_DOCUMENT_LANGUAGE, documentLanguageOptions: documentLanguageViewOptions(detectedLanguage), onDocumentLanguageChange: changeFileLanguage, saveStatus: saving ? "saving" : dirty ? "dirty" : "clean", savedLabel: "保存到原文件；不参与数据库备份", navigation: null, statusAlert: showSource ? statusAlert : undefined, statusActions: showSource ? sourceStatusActions : undefined,
+    {!loading && base && sourceMounted && <div className="local-file-editor-shell workbench-source-session" style={{ "--editor-font-family": blockFontFamily(typography.source_font_family), "--editor-source-font-family": blockFontFamily(typography.source_font_family) } as React.CSSProperties} hidden={!showSource}><DocumentNavigationWorkspace origin="local" active={active && showSource} revision={sourceNavigation} bookmarkItems={lineBookmarks.map(item => ({ ...item, offset: item.position, blockNumber: source.slice(0, item.position).split("\n").length }))} sourceHandle={position.sourceHandle} onJump={offset => { handle.current?.setSelectionRange(offset, offset); handle.current?.scrollToOffset(offset, true); }} onToggleBookmark={offset => setLineBookmarks(items => items.some(item => item.position === offset) ? items.filter(item => item.position !== offset) : [...items, { id: crypto.randomUUID(), position: offset, label: "", preview: source.slice(offset, offset + 80) }])} onRemoveBookmark={id => setLineBookmarks(items => items.filter(item => item.id !== id))} onRenameBookmark={(id, label) => setLineBookmarks(items => items.map(item => item.id === id ? { ...item, label } : item))}>{controls => <>{showSource && navigationTarget && createPortal(controls, navigationTarget)}<DocumentActiveBoundary active={active && showSource}><DocumentSourceSurface key={renderEpoch} editor={{ value: sourceProjection.current, readonly: readonly || Boolean(relocation) || !showSource || !active, areaRef: handle, session, onChange: change, fontSize: typography.note_font_size, highlightActiveLine: editorSettings.highlight_active_line, showLineNumbers: editorSettings.editor_show_line_numbers, onEditorConfigChange: updateEditorSettings, showStatusBar: editorSettings.editor_show_status_bar, contextMenuEnabled: editorSettings.use_custom_context_menu, onCreateDocument, createDocumentLabel: "新建文件", documentLanguage: language, documentLanguageValue: languageOverride ?? AUTO_DOCUMENT_LANGUAGE, documentLanguageOptions: documentLanguageViewOptions(detectedLanguage), onDocumentLanguageChange: changeFileLanguage, saveStatus: saving ? "saving" : dirty ? "dirty" : "clean", savedLabel: "保存到原文件；不参与数据库备份", navigation: null, statusAlert: showSource ? statusAlert : undefined, statusActions: showSource ? sourceStatusActions : undefined, lineMarks,
       onReady: bindHandle, onOpenLink: href => void followLink(href), canOpenLink: canFollowMarkdownLink,
     }} renderContent={editor => <DocumentImageLibraryContext.Provider value={false}><DocumentResourceContext.Provider value={resolveResource}>
       <MarkdownSplitPreview enabled={splitVisible} sync={split.sync} revision={sourceNavigation} sourceEditor={position.sourceHandle}

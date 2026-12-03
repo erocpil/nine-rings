@@ -4,7 +4,6 @@ mod repository;
 mod workspace;
 
 pub use repository::Repository;
-pub use workspace::{list_stashes, prepare, write, StashEntry, WorkspaceAction, WorkspacePlan, WorkspaceResult};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -12,6 +11,9 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
+};
+pub use workspace::{
+    list_stashes, prepare, write, StashEntry, WorkspaceAction, WorkspacePlan, WorkspaceResult,
 };
 
 const STATUS_LIMIT: usize = 2 * 1024 * 1024;
@@ -75,6 +77,9 @@ pub enum Query {
         line: usize,
         revision: String,
     },
+    LineChanges {
+        revision: String,
+    },
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct RevisionFile {
@@ -123,6 +128,14 @@ pub enum ResultData {
     Diff(Diff),
     Compare(RevisionComparison),
     Blame(Option<Commit>),
+    LineChanges(Vec<LineChange>),
+}
+
+#[derive(Debug, Serialize)]
+pub struct LineChange {
+    start: usize,
+    end: usize,
+    kind: &'static str,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -304,6 +317,9 @@ impl Reader {
                 compare_versions(repo, &git, &before, &after).map(ResultData::Compare)
             }
             Query::Blame { line, .. } => blame_line(repo, &git, scope, line).map(ResultData::Blame),
+            Query::LineChanges { .. } => {
+                line_changes(repo, &git, scope).map(ResultData::LineChanges)
+            }
             Query::Status { .. } => unreachable!(),
         }
     }
@@ -1068,6 +1084,99 @@ fn blame_line(
     history_commit(row, file.as_deref().map(str::as_bytes)).map(Some)
 }
 
+fn line_changes(repo: &Repository, git: &Path, scope: &Path) -> Result<Vec<LineChange>, String> {
+    let path = repo.path_id(&repo.worktree, scope)?;
+    repo.validate_path(&path)?;
+    let head = current_head(repo, git)?;
+    let tracked = !repo
+        .run(git, &args(["ls-files", "-z", "--", &path]), 32 * 1024)?
+        .is_empty();
+    if head.is_none() || !tracked {
+        if !tracked
+            && repo
+                .run(
+                    git,
+                    &args([
+                        "ls-files",
+                        "--others",
+                        "--exclude-standard",
+                        "-z",
+                        "--",
+                        &path,
+                    ]),
+                    32 * 1024,
+                )?
+                .is_empty()
+        {
+            return Ok(Vec::new());
+        }
+        let Some(bytes) = repository::read_file_limited(scope, PATCH_EXPANDED_LIMIT as u64)? else {
+            return Ok(Vec::new());
+        };
+        return Ok(std::str::from_utf8(&bytes)
+            .ok()
+            .filter(|text| !text.is_empty() && !text.contains('\0'))
+            .map(|text| {
+                vec![LineChange {
+                    start: 1,
+                    end: text.lines().count(),
+                    kind: "added",
+                }]
+            })
+            .unwrap_or_default());
+    }
+    let Some(raw) = repo.run_limited(
+        git,
+        &args([
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=all",
+            "--unified=0",
+            "--inter-hunk-context=0",
+            head.as_deref().unwrap_or("HEAD"),
+            "--",
+            &path,
+        ]),
+        PATCH_EXPANDED_LIMIT,
+    )?
+    else {
+        return Ok(Vec::new());
+    };
+    let patch = String::from_utf8_lossy(&raw);
+    let range = |word: &str| -> Option<(usize, usize)> {
+        let (line, length) = word
+            .get(1..)?
+            .split_once(',')
+            .unwrap_or((word.get(1..)?, "1"));
+        Some((line.parse().ok()?, length.parse().ok()?))
+    };
+    Ok(patch
+        .lines()
+        .filter_map(|line| {
+            let mut tokens = line.strip_prefix("@@ ")?.split_whitespace();
+            let (_, old) = range(tokens.next()?)?;
+            let (start, new) = range(tokens.next()?)?;
+            if tokens.next()? != "@@" {
+                return None;
+            }
+            let start = start.max(1);
+            Some(LineChange {
+                start,
+                end: start + new.saturating_sub(1),
+                kind: if old == 0 {
+                    "added"
+                } else if new == 0 {
+                    "removed"
+                } else {
+                    "modified"
+                },
+            })
+        })
+        .collect())
+}
+
 fn commit_arguments(
     repo: &Repository,
     git: &Path,
@@ -1385,28 +1494,70 @@ mod tests {
     fn file_staging_and_commit_preserve_unstaged_versions_and_reject_stale_reviews() {
         let fixture = Fixture::new();
         let repo = fixture.repo();
-        let stage = WorkspaceAction::Stage { path: "chapter.md".into(), old_path: None };
-        let unstage = WorkspaceAction::Unstage { path: "chapter.md".into(), old_path: None };
+        let stage = WorkspaceAction::Stage {
+            path: "chapter.md".into(),
+            old_path: None,
+        };
+        let unstage = WorkspaceAction::Unstage {
+            path: "chapter.md".into(),
+            old_path: None,
+        };
         fixture.write("chapter.md", "Original\n");
         let preview = prepare(&repo, &stage).unwrap();
         fixture.write("chapter.md", "Reviewed\n");
         assert!(write(&repo, &stage, &preview.revision, None).is_err());
-        write(&repo, &stage, &prepare(&repo, &stage).unwrap().revision, None).unwrap();
-        write(&repo, &unstage, &prepare(&repo, &unstage).unwrap().revision, None).unwrap();
-        assert_eq!(fs::read(fixture.root.join("chapter.md")).unwrap(), b"Reviewed\n");
-        write(&repo, &stage, &prepare(&repo, &stage).unwrap().revision, None).unwrap();
+        write(
+            &repo,
+            &stage,
+            &prepare(&repo, &stage).unwrap().revision,
+            None,
+        )
+        .unwrap();
+        write(
+            &repo,
+            &unstage,
+            &prepare(&repo, &unstage).unwrap().revision,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(fixture.root.join("chapter.md")).unwrap(),
+            b"Reviewed\n"
+        );
+        write(
+            &repo,
+            &stage,
+            &prepare(&repo, &stage).unwrap().revision,
+            None,
+        )
+        .unwrap();
         fixture.write("chapter.md", "Working\n");
         fixture.change("outside.c", "staged outside the review scope\n");
         let preview = prepare(&repo, &WorkspaceAction::Commit).unwrap();
         assert_eq!(preview.changes.len(), 2);
         fixture.change("outside.c", "new version\n");
-        assert!(write(&repo, &WorkspaceAction::Commit, &preview.revision, Some("Stale review")).is_err());
+        assert!(write(
+            &repo,
+            &WorkspaceAction::Commit,
+            &preview.revision,
+            Some("Stale review")
+        )
+        .is_err());
         let preview = prepare(&repo, &WorkspaceAction::Commit).unwrap();
-        let receipt = write(&repo, &WorkspaceAction::Commit, &preview.revision, Some("Reviewed commit")).unwrap();
+        let receipt = write(
+            &repo,
+            &WorkspaceAction::Commit,
+            &preview.revision,
+            Some("Reviewed commit"),
+        )
+        .unwrap();
         assert!(receipt.commit.is_some());
         assert_eq!(fixture.run(&["show", "HEAD:chapter.md"]), b"Reviewed\n");
         assert_eq!(fixture.run(&["show", "HEAD:outside.c"]), b"new version\n");
-        assert_eq!(fs::read(fixture.root.join("chapter.md")).unwrap(), b"Working\n");
+        assert_eq!(
+            fs::read(fixture.root.join("chapter.md")).unwrap(),
+            b"Working\n"
+        );
     }
 
     #[test]
@@ -1417,7 +1568,9 @@ mod tests {
         fixture.run(&["commit", "-qm", "Base"]);
         fixture.write("tracked.md", "Changed\n");
         fixture.write("new.txt", "Untracked\n");
-        let create = WorkspaceAction::CreateStash { include_untracked: true };
+        let create = WorkspaceAction::CreateStash {
+            include_untracked: true,
+        };
         let preview = prepare(&repo, &create).unwrap();
         assert_eq!(preview.changes.len(), 2);
         write(&repo, &create, &preview.revision, Some("Editor stash")).unwrap();
@@ -1425,16 +1578,60 @@ mod tests {
         let stash = list_stashes(&repo).unwrap().into_iter().next().unwrap();
         assert!(stash.title.contains("Editor stash"));
         assert!(stash.untracked.is_some());
-        let apply = WorkspaceAction::ApplyStash { oid: stash.oid.clone() };
+        let apply = WorkspaceAction::ApplyStash {
+            oid: stash.oid.clone(),
+        };
         let preview = prepare(&repo, &apply).unwrap();
         fixture.write("tracked.md", "Concurrent\n");
         assert!(write(&repo, &apply, &preview.revision, None).is_err());
-        assert_eq!(fs::read(fixture.root.join("tracked.md")).unwrap(), b"Concurrent\n");
+        assert_eq!(
+            fs::read(fixture.root.join("tracked.md")).unwrap(),
+            b"Concurrent\n"
+        );
         fixture.write("tracked.md", "Original\n");
-        write(&repo, &apply, &prepare(&repo, &apply).unwrap().revision, None).unwrap();
-        assert_eq!(fs::read(fixture.root.join("tracked.md")).unwrap(), b"Changed\n");
-        assert_eq!(fs::read(fixture.root.join("new.txt")).unwrap(), b"Untracked\n");
+        write(
+            &repo,
+            &apply,
+            &prepare(&repo, &apply).unwrap().revision,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(fixture.root.join("tracked.md")).unwrap(),
+            b"Changed\n"
+        );
+        assert_eq!(
+            fs::read(fixture.root.join("new.txt")).unwrap(),
+            b"Untracked\n"
+        );
         assert_eq!(list_stashes(&repo).unwrap()[0].oid, stash.oid);
+    }
+
+    #[test]
+    fn hunk_staging_and_line_ranges_keep_other_working_changes() {
+        let fixture = Fixture::new();
+        let repo = fixture.repo();
+        let original: String = (1..40).map(|line| format!("line {line}\n")).collect();
+        fixture.change("text.md", &original);
+        fixture.run(&["commit", "-qm", "Base"]);
+        let working = original.replace("line 2\n", "first\n").replace("line 32\n", "second\n");
+        fixture.write("text.md", &working);
+        let git = &fixture.git;
+        let marks = line_changes(&repo, git, &repo.worktree.join("text.md")).unwrap();
+        assert_eq!((marks[0].start, marks[1].start), (2, 32));
+        assert_eq!(marks[1].kind, "modified");
+        let action = WorkspaceAction::StageHunk { path: "text.md".into(), hunk: 1 };
+        let preview = prepare(&repo, &action).unwrap();
+        assert!(preview.patch.unwrap().contains("+second"));
+        fixture.write("text.md", &working.replace("second", "other"));
+        assert!(write(&repo, &action, &preview.revision, None).is_err());
+        fixture.write("text.md", &working);
+        write(&repo, &action, &prepare(&repo, &action).unwrap().revision, None).unwrap();
+        assert_eq!(fixture.run(&["show", ":text.md"]), original.replace("line 32\n", "second\n").as_bytes());
+        let action = WorkspaceAction::UnstageHunk { path: "text.md".into(), hunk: 0 };
+        write(&repo, &action, &prepare(&repo, &action).unwrap().revision, None).unwrap();
+        assert_eq!(fixture.run(&["show", ":text.md"]), original.as_bytes());
+        assert_eq!(fs::read(fixture.root.join("text.md")).unwrap(), working.as_bytes());
     }
 
     #[test]

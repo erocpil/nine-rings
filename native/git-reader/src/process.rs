@@ -1,7 +1,7 @@
 use std::{
     env,
     ffi::{OsStr, OsString},
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -53,6 +53,27 @@ pub fn command_limited(
     args: &[OsString],
     limit: usize,
 ) -> Result<Option<Vec<u8>>, String> {
+    run(git, cwd, args, limit, None)
+}
+
+pub(crate) fn command_with_input(
+    git: &Path,
+    cwd: &Path,
+    args: &[OsString],
+    limit: usize,
+    input: Vec<u8>,
+) -> Result<Vec<u8>, String> {
+    run(git, cwd, args, limit, Some(input))?
+        .ok_or_else(|| "Git output exceeds the review limit.".into())
+}
+
+fn run(
+    git: &Path,
+    cwd: &Path,
+    args: &[OsString],
+    limit: usize,
+    input: Option<Vec<u8>>,
+) -> Result<Option<Vec<u8>>, String> {
     let mut command = Command::new(git);
     command.current_dir(cwd).env_clear();
     for key in ["SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR"] {
@@ -73,7 +94,11 @@ pub fn command_limited(
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("LC_ALL", "C")
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(windows)]
@@ -82,6 +107,10 @@ pub fn command_limited(
         command.creation_flags(0x08000000);
     }
     let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let writer = input.map(|data| {
+        let mut stdin = child.stdin.take().expect("input pipe");
+        thread::spawn(move || stdin.write_all(&data))
+    });
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
     let read = thread::spawn(move || capture(stdout, limit));
@@ -107,6 +136,9 @@ pub fn command_limited(
     let errors = errors
         .join()
         .map_err(|_| "Could not read Git diagnostics")??;
+    let written = writer
+        .map(|worker| worker.join().map_err(|_| "Could not send Git input"))
+        .transpose()?;
     let status = status?;
     if output.len() > limit {
         return Ok(None);
@@ -114,6 +146,9 @@ pub fn command_limited(
     if !status.success() {
         let reason = String::from_utf8_lossy(&errors);
         return Err(format!("Git query failed ({})\n{}", status, reason.trim()));
+    }
+    if let Some(written) = written {
+        written.map_err(|error| error.to_string())?;
     }
     Ok(Some(output))
 }

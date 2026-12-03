@@ -245,7 +245,9 @@ pub async fn workbench_git_read(
             return Err("The Git working tree changed. Reopen Git Review.".into());
         }
         let expected_revision = match &query {
-            Query::Blame { revision, .. } => Some(revision.clone()),
+            Query::Blame { revision, .. } | Query::LineChanges { revision } => {
+                Some(revision.clone())
+            }
             _ => None,
         };
         let verify_source = || -> Result<(), String> {

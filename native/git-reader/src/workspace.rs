@@ -33,6 +33,14 @@ pub enum WorkspaceAction {
     ApplyStash {
         oid: String,
     },
+    StageHunk {
+        path: String,
+        hunk: usize,
+    },
+    UnstageHunk {
+        path: String,
+        hunk: usize,
+    },
 }
 
 impl WorkspaceAction {
@@ -106,6 +114,8 @@ pub struct WorkspacePlan {
     pub revision: String,
     pub head: Option<String>,
     pub changes: Vec<Change>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -300,6 +310,87 @@ fn selection(change: &Change) -> impl Iterator<Item = &str> {
     std::iter::once(change.path.as_str()).chain(change.old_path.as_deref())
 }
 
+fn hunk_patch(
+    repo: &Repository,
+    git: &Path,
+    stage: bool,
+    path: &str,
+    hunk: usize,
+) -> Result<String, String> {
+    repo.validate_path(path)?;
+    let mut options = vec!["diff".into()];
+    if !stage {
+        options.push("--cached".into());
+    }
+    options.extend(args([
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=all",
+        "-M",
+        "--",
+        path,
+    ]));
+    let raw = repo.run(git, &options, super::PATCH_EXPANDED_LIMIT)?;
+    let patch = std::str::from_utf8(&raw).map_err(|_| "Only UTF-8 text hunks can be applied.")?;
+    let start = patch
+        .find("\n@@ -")
+        .ok_or("There are no editable text hunks in this diff.")?
+        + 1;
+    let head = &patch[..start];
+    if patch
+        .lines()
+        .filter(|line| line.starts_with("diff --git "))
+        .count()
+        != 1
+        || head.lines().any(|line| {
+            [
+                "old mode ",
+                "new mode ",
+                "new file mode ",
+                "deleted file mode ",
+                "rename from ",
+                "copy from ",
+            ]
+            .iter()
+            .any(|prefix| line.starts_with(prefix))
+        })
+    {
+        return Err("Stage this file as a whole to include its path or mode change.".into());
+    }
+    let boundaries: Vec<_> = std::iter::once(start)
+        .chain(
+            patch[start..]
+                .match_indices("\n@@ -")
+                .map(|(index, _)| start + index + 1),
+        )
+        .chain(std::iter::once(patch.len()))
+        .collect();
+    let Some(range) = boundaries.windows(2).nth(hunk) else {
+        return Err("The selected hunk changed. Refresh the diff.".into());
+    };
+    Ok(format!("{head}{}", &patch[range[0]..range[1]]))
+}
+
+fn apply_hunk(
+    repo: &Repository,
+    git: &Path,
+    patch: &str,
+    reverse: bool,
+    check: bool,
+) -> Result<(), String> {
+    let mut command = args(["apply", "--cached", "--whitespace=nowarn"]).to_vec();
+    if reverse {
+        command.push("--reverse".into());
+    }
+    if check {
+        command.push("--check".into());
+    }
+    command.push("-".into());
+    repo.run_with_input(git, &command, STATUS_LIMIT, patch.as_bytes().to_vec())?;
+    Ok(())
+}
+
 fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<WorkspacePlan, String> {
     check_write(repo, git)?;
     if action.touches_worktree() {
@@ -315,6 +406,7 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
         );
     }
     let mut revision = format!("{branch}:{}:{index}", head.as_deref().unwrap_or("-"));
+    let mut patch = None;
     let changes = match action {
         WorkspaceAction::Commit => {
             let staged: Vec<_> = status
@@ -366,6 +458,34 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
                 files.extend(super::commit_files(repo, git, &untracked, None)?);
             }
             files
+        }
+        WorkspaceAction::StageHunk { path, hunk } | WorkspaceAction::UnstageHunk { path, hunk } => {
+            let stage = matches!(action, WorkspaceAction::StageHunk { .. });
+            let file = status
+                .changes
+                .into_iter()
+                .find(|file| {
+                    file.addressable
+                        && file.old_path.is_none()
+                        && &file.path == path
+                        && if stage {
+                            file.working == 'M'
+                        } else {
+                            file.index == 'M'
+                        }
+                })
+                .ok_or("The selected text change is unavailable.")?;
+            let selected = hunk_patch(repo, git, stage, path, *hunk)?;
+            let digest = repo.run_with_input(
+                git,
+                &args(["hash-object", "--stdin"]),
+                256,
+                selected.as_bytes().to_vec(),
+            )?;
+            revision.push(':');
+            revision.push_str(oid(text(&digest)?)?);
+            patch = Some(selected);
+            vec![file]
         }
         WorkspaceAction::Stage { path, old_path } | WorkspaceAction::Unstage { path, old_path } => {
             let stage = matches!(action, WorkspaceAction::Stage { .. });
@@ -420,6 +540,7 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
         revision,
         head,
         changes,
+        patch,
     })
 }
 
@@ -539,6 +660,19 @@ pub fn write(
         }
         WorkspaceAction::ApplyStash { oid } => {
             worktree_command(repo, &git, &args(["stash", "apply", oid]))?;
+            None
+        }
+        WorkspaceAction::StageHunk { .. } | WorkspaceAction::UnstageHunk { .. } => {
+            let patch = current
+                .patch
+                .as_deref()
+                .ok_or("The reviewed patch is unavailable.")?;
+            let reverse = matches!(action, WorkspaceAction::UnstageHunk { .. });
+            apply_hunk(repo, &git, patch, reverse, true)?;
+            if plan(repo, &git, action)?.revision != current.revision {
+                return Err("The selected hunk or index changed. Review the current diff.".into());
+            }
+            apply_hunk(repo, &git, patch, reverse, false)?;
             None
         }
     };

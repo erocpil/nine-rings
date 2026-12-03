@@ -6,7 +6,7 @@ import { useGitRefresh } from "../../../features/git-review/useGitRefresh";
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
 import { lockLocalOperation } from "../../../lib/local-files/operation-lock";
 import { GitDirectorySummary, GitStatusMarks, gitStatusLabels } from "./GitDirectorySummary";
-import { gitOpenRequest, gitReviewPort, gitWorkspacePort, listenGitOpen, readGitBlame, type GitOpenRequest } from "./port";
+import { gitOpenRequest, gitReviewPort, gitWorkspacePort, listenGitOpen, readGitBlame, readGitLineMarks, type GitOpenRequest } from "./port";
 import { useGitReviewEnabled, useGitReviewWrapping } from "./settings";
 
 const GitReviewPanel = lazy(() => import("../../../features/git-review/GitReviewPanel").then(module => ({ default: module.GitReviewPanel })));
@@ -184,6 +184,11 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
     if (!repository || blameRoot === undefined || blameNode === undefined) return Promise.reject(new Error("No Git file selected."));
     return readGitBlame({ rootId: blameRoot, node: blameNode }, repository, line, revision);
   }, [blameRoot, blameNode, repository]);
+  const marksKey = details?.status?.head;
+  const readMarks = useCallback((revision: string) => {
+    if (marksKey === undefined || !repository || blameRoot === undefined || blameNode === undefined) return Promise.resolve([]);
+    return readGitLineMarks({ rootId: blameRoot, node: blameNode }, repository, revision);
+  }, [blameRoot, blameNode, repository, marksKey]);
   const openAttributedCommit = (commit: GitCommit) => {
     if (activeFile) setRequests(current => new Map(current).set(owner, {
       sequence: 0, location: activeFile, view: "history", directory: false, attributedCommit: commit,
@@ -226,7 +231,7 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
   return {
     reviewing,
     lineBlame: enabled && !suspended && !reviewing && activeFile && repository && !repository.directory
-      ? { read: readBlame, open: openAttributedCommit } : undefined,
+      ? { read: readBlame, marks: readMarks, open: openAttributedCommit } : undefined,
     activeDirectory,
     directoryTabs,
     selectDirectory,

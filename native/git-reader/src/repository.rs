@@ -310,6 +310,16 @@ impl Repository {
         process::command(git, &self.worktree, &self.command_args(args), cap)
     }
 
+    pub(crate) fn run_with_input(
+        &self,
+        git: &Path,
+        args: &[OsString],
+        cap: usize,
+        input: Vec<u8>,
+    ) -> Result<Vec<u8>, String> {
+        process::command_with_input(git, &self.worktree, &self.command_args(args), cap, input)
+    }
+
     /// Native worktree commands generate pathspecs internally. These calls
     /// only accept typed refs and options, with no user pathspec arguments.
     pub(crate) fn run_worktree_command(

@@ -1,6 +1,7 @@
 import type { GitChange, GitCommit, GitDiff, GitHistory, GitHistoryTip, GitLocation, GitRepository, GitRevisionComparison, GitReviewPort, GitReviewSelection, GitReviewView, GitStatus } from "../../../features/git-review/model";
 import { subscribeNativeFileChanges } from "../../../lib/local-files/file-watch";
 import type { GitWorkspacePort } from "../../../features/git-review/GitWorkspaceActions";
+import type { SourceLineMark } from "../../../lib/source-line-marks";
 
 export interface GitOpenRequest {
   sequence: number;
@@ -60,6 +61,8 @@ export const gitWorkspacePort: GitWorkspacePort = {
 
 export const readGitBlame = (location: GitLocation, repository: GitRepository, line: number, revision: string) =>
   read<GitCommit | null>(location, repository, "blame", { line, revision });
+export const readGitLineMarks = (location: GitLocation, repository: GitRepository, revision: string) =>
+  read<SourceLineMark[]>(location, repository, "lineChanges", { revision });
 
 export async function openGitReview(location: GitLocation, view: GitReviewView, selection?: GitReviewSelection) {
   const { invoke } = await import("@tauri-apps/api/core");

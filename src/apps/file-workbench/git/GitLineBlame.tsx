@@ -1,15 +1,17 @@
 import { useCallback, useRef, useState } from "react";
 import { WorkspaceDialog } from "../../../components/WorkspaceDialog";
 import type { GitCommit } from "../../../features/git-review/model";
+import type { SourceLineMark } from "../../../lib/source-line-marks";
 import { useGitQuery } from "../../../features/git-review/useGitQuery";
 import "../../../features/git-review/git-review.css";
 
 export interface LineBlamePort {
   read: (line: number, revision: string) => Promise<GitCommit | null>;
+  marks: (revision: string) => Promise<SourceLineMark[]>;
   open: (commit: GitCommit) => void;
 }
 
-function LineAttribution({ read, line, revision, open }: LineBlamePort & { line: number; revision: string }) {
+function LineAttribution({ read, line, revision, open }: Pick<LineBlamePort, "read" | "open"> & { line: number; revision: string }) {
   const load = useCallback(() => read(line, revision), [read, line, revision]);
   const result = useGitQuery(load);
   if (!result) return <p role="status">Loading line attribution…</p>;

@@ -63,6 +63,7 @@ import {
   sourceMicroSyntax,
 } from "../lib/source-micro-rendering";
 import { sourceWhitespaceMarkers } from "../lib/source-whitespace-markers";
+import { sourceLineMarks, type SourceLineMark } from "../lib/source-line-marks";
 import { sourceFoldCursor } from "../lib/source-fold-cursor";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { SourceWhitespaceToggle } from "./SourceWhitespaceToggle";
@@ -311,6 +312,7 @@ export function MarkdownSourceEditor({
   fontSize,
   highlightActiveLine,
   showLineNumbers,
+  lineMarks,
   escapeRepair,
   toolbarTarget,
   statusTarget,
@@ -344,6 +346,7 @@ export function MarkdownSourceEditor({
   fontSize: number;
   highlightActiveLine: boolean;
   showLineNumbers: boolean;
+  lineMarks?: readonly SourceLineMark[];
   escapeRepair?: ReactNode;
   toolbarTarget?: HTMLElement | null;
   statusTarget?: HTMLElement | null;
@@ -378,6 +381,7 @@ export function MarkdownSourceEditor({
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const vimCompartment = useRef(new Compartment());
+  const marksCompartment = useRef(new Compartment());
   const [sourceVim, setSourceVim] = useState(() => {
     try { return localStorage.getItem("nr:source-vim") === "true"; } catch { return false; }
   });
@@ -592,6 +596,7 @@ export function MarkdownSourceEditor({
     const extensions = [
       history(),
       vimCompartment.current.of([]),
+      marksCompartment.current.of([]),
       sourceFoldCursor,
       sourceNavigationExtension,
       EditorView.scrollMargins.of((view) => {
@@ -910,6 +915,9 @@ export function MarkdownSourceEditor({
       cancelled = true;
     };
   }, [documentLanguage]);
+  useLayoutEffect(() => {
+    view.current?.dispatch({ effects: marksCompartment.current.reconfigure(lineMarks?.length ? sourceLineMarks(lineMarks) : []) });
+  }, [documentLanguage, lineMarks]);
   useEffect(() => {
     view.current?.dispatch({
       effects: access.current.reconfigure([

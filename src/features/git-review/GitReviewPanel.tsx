@@ -188,7 +188,12 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
       {!summary && mode === "untracked" && text === null && !patch && <p className="git-review-message">This untracked file cannot be displayed as UTF-8 text.</p>}
       {!summary && mode !== "untracked" && patch === "" && <p className="git-review-message">There is no Git diff to display.</p>}
       {mode === "untracked" && text === "" && <p className="git-review-message">This file is empty.</p>}
-      {(patch || text) && <GitPatch key={`${mode}:${change.path}`} patch={patch || undefined} text={text ?? undefined} wrap={wrap} />}
+      {(patch || text) && <GitPatch key={`${mode}:${change.path}`} patch={patch || undefined} text={text ?? undefined} wrap={wrap}
+        hunkAction={onWorkspaceAction && !result?.refreshing && !expansionStale && !change.oldPath && !change.conflict && change.addressable &&
+          ((mode === "working" && change.working === "M") || (mode === "staged" && change.index === "M")) ? {
+            label: mode === "staged" ? "Unstage Selected Hunk" : "Stage Selected Hunk",
+            run: hunk => onWorkspaceAction({ kind: mode === "staged" ? "unstageHunk" : "stageHunk", path: change.path, hunk }),
+          } : undefined} />}
     </div>
   </section>;
 }

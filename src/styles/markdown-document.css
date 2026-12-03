@@ -98,6 +98,14 @@
   --source-eol-gap: 3px;
 }
 .markdown-cm-host .cm-editor .cm-line { padding: 0 var(--source-text-inset); }
+.cm-line[data-source-line-mark] { position: relative; }
+.cm-line[data-source-line-mark]::before {
+  content: ""; position: absolute; inset-block: 2px; inset-inline-start: var(--source-text-inset);
+  inline-size: 2px; background: var(--source-change-color); pointer-events: none;
+}
+.cm-line[data-source-line-mark="added"] { --source-change-color: var(--git-moss, #5c996a); }
+.cm-line[data-source-line-mark="modified"] { --source-change-color: var(--git-amber, #b28853); }
+.cm-line[data-source-line-mark="removed"] { --source-change-color: var(--git-rose, #bd7183); }
 /* Leave room to paint the line ending without changing soft wrap points. */
 .markdown-cm-source .cm-lineWrapping { min-inline-size: 0; }
 .markdown-cm-source .cm-lineWrapping .cm-line {

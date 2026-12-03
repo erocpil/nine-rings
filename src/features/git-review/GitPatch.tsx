@@ -97,7 +97,7 @@ function firstVisiblePatchRow(rows: HTMLCollection, top: number) {
   return rows.item(low) as HTMLElement | null;
 }
 
-export function GitPatch({ patch, text, wrap }: { patch?: string; text?: string; wrap: boolean }) {
+export function GitPatch({ patch, text, wrap, hunkAction }: { patch?: string; text?: string; wrap: boolean; hunkAction?: { label: string; run: (index: number) => void } }) {
   const rows = useMemo(() => patch ? patchRows(patch) : null, [patch]);
   const source = patch ?? text ?? "";
   const hunks = useMemo(() => patch ? Array.from(patch.matchAll(new RegExp(hunkPattern.source, "gm")), match => match.index) : [], [patch]);
@@ -221,6 +221,8 @@ export function GitPatch({ patch, text, wrap }: { patch?: string; text?: string;
         <button type="button" className="btn-icon" title="Previous Hunk" aria-label="Previous Hunk" onClick={() => stepHunk(-1)}><ToolbarIcon name="arrowUp" /></button>
         <button type="button" className="btn-icon" title="Next Hunk" aria-label="Next Hunk" onClick={() => stepHunk(1)}><ToolbarIcon name="arrowDown" /></button>
         <span aria-live="polite">{hunkIndex >= 0 && hunkIndex < hunks.length ? hunkIndex + 1 + "/" : ""}{hunks.length} hunks</span>
+        {hunkAction && <button type="button" className="git-review-button" disabled={hunkIndex < 0 || hunkIndex >= hunks.length}
+          onClick={() => hunkAction.run(hunkIndex)}>{hunkAction.label}</button>}
       </>}
       {rows?.some(row => row.kind === "context") && <button type="button" className="git-review-button"
         aria-pressed={fold} onClick={() => { captureFoldPosition(); setFold(enabled => !enabled); setExpanded(new Set()); }}>Fold Context</button>}

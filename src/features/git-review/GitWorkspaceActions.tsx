@@ -5,12 +5,13 @@ import { GitPatch } from "./GitPatch";
 import { useGitQuery } from "./useGitQuery";
 
 export type GitWorkspaceAction = ({ kind: "stage" | "unstage" } & GitFileSelection) | { kind: "commit" }
-  | { kind: "createStash"; includeUntracked: boolean } | { kind: "applyStash"; oid: string };
+  | { kind: "createStash"; includeUntracked: boolean } | { kind: "applyStash"; oid: string }
+  | { kind: "stageHunk" | "unstageHunk"; path: string; hunk: number };
 
 export interface GitStash { oid: string; date: string; title: string; untracked?: string | null }
 
 export interface GitWorkspacePort {
-  prepare(location: GitLocation, repository: GitRepository, action: GitWorkspaceAction): Promise<{ revision: string; head: string | null; changes: GitChange[] }>;
+  prepare(location: GitLocation, repository: GitRepository, action: GitWorkspaceAction): Promise<{ revision: string; head: string | null; changes: GitChange[]; patch?: string }>;
   write(location: GitLocation, repository: GitRepository, action: GitWorkspaceAction, expected: string, message?: string): Promise<{ commit?: string | null }>;
   stashes(location: GitLocation, repository: GitRepository): Promise<GitStash[]>;
 }
@@ -33,7 +34,8 @@ export function GitWorkspaceDialog({ workspace, location, repository, action, on
   const commit = action.kind === "commit";
   const createStash = action.kind === "createStash";
   const applyStash = action.kind === "applyStash";
-  const title = commit ? "Commit Staged Changes" : createStash ? "Create Stash" : applyStash ? "Apply Stash" : action.kind === "stage" ? "Stage File" : "Unstage File";
+  const title = commit ? "Commit Staged Changes" : createStash ? "Create Stash" : applyStash ? "Apply Stash"
+    : action.kind === "stageHunk" ? "Stage Hunk" : action.kind === "unstageHunk" ? "Unstage Hunk" : action.kind === "stage" ? "Stage File" : "Unstage File";
   const close = () => { if (!busy) onClose(); };
   return <WorkspaceDialog title={title} onClose={close} dismissOnBackdrop={false}>
     <div className="git-workspace-content">
@@ -46,6 +48,7 @@ export function GitWorkspaceDialog({ workspace, location, repository, action, on
       {preview?.value && <ul className="git-workspace-files" aria-label={commit ? "All Staged Files" : "Selected Files"}>
         {preview.value.changes.map(file => <li key={file.path}>{file.oldPath && `${file.oldPath} → `}{file.path}</li>)}
       </ul>}
+      {preview?.value?.patch && <div className="git-workspace-preview"><GitPatch patch={preview.value.patch} wrap /></div>}
       {(commit || createStash) && <label className="git-workspace-field">{commit ? "Commit Message" : "Stash Description"}
         {commit ? <textarea className="settings-input" rows={4} value={message} disabled={busy} onChange={event => setMessage(event.target.value)} />
           : <input className="settings-input" value={message} maxLength={256} disabled={busy} onChange={event => setMessage(event.target.value)} />}
