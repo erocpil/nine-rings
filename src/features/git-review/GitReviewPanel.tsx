@@ -6,6 +6,7 @@ import { CopyGitText, GitPatch, GitTextButton } from "./GitPatch";
 import { gitBranch, gitChangeInScope, gitCommand, worktreeNode, type GitChange, type GitCommit, type GitDiffKind, type GitFileSelection, type GitHistory, type GitHistorySearch, type GitLocation, type GitRepository, type GitReviewPort, type GitReviewSelection, type GitReviewView } from "./model";
 import { useGitQuery } from "./useGitQuery";
 import { useGitRefresh } from "./useGitRefresh";
+import { GitWorkspaceDialog, type GitWorkspaceAction, type GitWorkspacePort } from "./GitWorkspaceActions";
 import "./git-review.css";
 
 type DiffSelection = { mode: GitDiffKind; change: GitChange; oid?: string; parent?: string };
@@ -103,8 +104,8 @@ function FileRow({ change, marker, selected, select }: {
   </button>;
 }
 
-function GitDiffView({ port, location, repository, selection, revision, openFile, wrap, toggleWrap, commandOpen, toggleCommand, transferPending }: Omit<ReviewLocation, "revision"> & DiffCommandControl & {
-  revision: number | string; selection: DiffSelection;
+function GitDiffView({ port, location, repository, selection, revision, openFile, wrap, toggleWrap, commandOpen, toggleCommand, transferPending, onWorkspaceAction }: Omit<ReviewLocation, "revision"> & DiffCommandControl & {
+  revision: number | string; selection: DiffSelection; onWorkspaceAction?: (action: GitWorkspaceAction) => void;
 }) {
   const commandId = useId();
   const { mode, change, oid, parent } = selection;
@@ -150,6 +151,10 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
           title={change.conflict ? "Conflict diff" : parent ? parent + " ↔ This commit" : mode === "commit" ? "First parent ↔ This commit" : labels[mode]}>{change.conflict ? "Conflict diff" : parent ? parent.slice(0, 8) + " ↔ This commit" : labels[mode]}</small>
       </div>
       <div className="git-review-actions">
+        {onWorkspaceAction && mode !== "commit" && change.addressable && !change.conflict && <button type="button" className="git-review-button"
+          disabled={!result?.value || result.refreshing} onClick={() => onWorkspaceAction({ kind: mode === "staged" ? "unstage" : "stage", ...selectedFile(change) })}>
+          {mode === "staged" ? "Unstage File" : "Stage File"}
+        </button>}
         <button type="button" className="btn-icon" aria-label="Git command" title="Git command" data-tooltip-always="true"
           aria-expanded={commandOpen} aria-controls={commandId} onClick={toggleCommand}><ToolbarIcon name="commandPrompt" /></button>
         {displayText !== undefined && <button type="button" className="btn-icon" aria-label="Wrap Lines" title="Wrap Lines"
@@ -188,9 +193,10 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
   </section>;
 }
 
-function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, ...view }: ReviewLocation & ViewTransfer & {
+function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onWorkspaceAction, ...view }: ReviewLocation & ViewTransfer & {
   focusDiff: boolean;
   onAvailability: (available: boolean | undefined) => void;
+  onWorkspaceAction?: (action: GitWorkspaceAction) => void;
 }) {
   const { port, location, repository, revision, singleFile, followSource } = view;
   const initialRevision = useRef(revision);
@@ -243,6 +249,8 @@ function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, ...
         </label>}
         {!singleFile && (!!inScope?.length || needle) && <input className="git-review-filter" type="search" value={filter}
           placeholder="Filter files" aria-label="Filter files" onChange={event => setFilter(event.target.value)} />}
+        {onWorkspaceAction && changes?.some(change => !change.conflict && ![".", "?"].includes(change.index)) &&
+          <button type="button" className="git-review-button" onClick={() => onWorkspaceAction({ kind: "commit" })}>Commit Staged Changes</button>}
       </div>
       <GitCommand command={gitCommand(repository, "status", "--short", "--branch", "--untracked-files=all",
         ...((singleFile || scoped) && repository.scopePath ? ["--", repository.scopePath] : []))} />
@@ -268,7 +276,7 @@ function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, ...
       </div>
     </>}
     details={selection ? <GitDiffView key={`${selection.mode}:${selection.change.path}`} {...view} revision={result?.revision ?? revision} selection={selection}
-      commandOpen={commandOpen} toggleCommand={() => setCommandOpen(open => !open)} />
+      onWorkspaceAction={onWorkspaceAction} commandOpen={commandOpen} toggleCommand={() => setCommandOpen(open => !open)} />
       : <p className="git-review-message">{result?.value && singleFile ? "There are no changes for this file."
         : result ? "Select a changed file to view its diff." : "Loading changes…"}</p>}
   />;
@@ -599,8 +607,9 @@ function GitHistoryView({ initialSelection, transfer, attributedCommit, updateSl
   /></>;
 }
 
-export function GitReviewPanel({ port, location, initialView, initialSelection, attributedCommit, visible, hasUnsavedFile, openFile, returnToBrowser, openInEditor, onClose, wrap, setWrap, singleFile = false, followSource = false, followingSide, transferPending = false, sourceRevision }: {
+export function GitReviewPanel({ port, workspace, location, initialView, initialSelection, attributedCommit, visible, hasUnsavedFile, openFile, returnToBrowser, openInEditor, onClose, wrap, setWrap, singleFile = false, followSource = false, followingSide, transferPending = false, sourceRevision }: {
   port: GitReviewPort; location: GitLocation; initialView: GitReviewView; visible: boolean; hasUnsavedFile: boolean;
+  workspace?: GitWorkspacePort;
   openFile: (location: GitLocation) => Promise<void>; returnToBrowser?: () => Promise<void>; onClose: () => void;
   openInEditor?: (view: GitReviewView, selection?: GitReviewSelection) => Promise<void>;
   initialSelection?: GitReviewSelection;
@@ -625,6 +634,8 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
   const focusRefresh = useCallback(() => refreshButton.current?.focus({ preventScroll: true }), []);
   const [identityRevision, rediscover] = useState(0);
   const [navigationError, setNavigationError] = useState("");
+  const [workspaceAction, setWorkspaceAction] = useState<GitWorkspaceAction>();
+  const [commitNotice, setCommitNotice] = useState<string>();
   const changesSelection = useRef<() => GitReviewSelection | undefined>();
   const historySelection = useRef<() => GitReviewSelection | undefined>();
   const visitedVisible = useRef(visible);
@@ -748,12 +759,13 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
       </div>
     </header>
     {navigationError && <p className="git-review-message" role="alert">{navigationError}</p>}
+    {commitNotice && <p className="git-review-message" role="status">Committed {commitNotice.slice(0, 8)} <CopyGitText text={commitNotice} label="Copy New Commit ID" /></p>}
     {hasUnsavedFile && <p className="git-review-buffer-note">The editor has unsaved changes. Git diffs use the working tree and index.</p>}
     <QueryFeedback result={result} label="working tree" quiet />
     {result?.value === null && <p className="git-review-message">There is no authorized Git working tree for this path.</p>}
     {repository && <>
       {keepChanges && <div className="git-review-view" hidden={active !== "changes"}>
-        <GitChanges {...{ port, location, repository, openFile, wrap, toggleWrap, singleFile, followSource, initialSelection, transferPending }} transfer={changesSelection} revision={revision.changes} focusDiff={singleFile || initialView === "diff"} onAvailability={reportChanges} />
+        <GitChanges {...{ port, location, repository, openFile, wrap, toggleWrap, singleFile, followSource, initialSelection, transferPending }} transfer={changesSelection} revision={revision.changes} focusDiff={singleFile || initialView === "diff"} onAvailability={reportChanges} onWorkspaceAction={workspace ? setWorkspaceAction : undefined} />
       </div>}
       {keepHistory && <div className="git-review-view" hidden={active !== "history"}>
         <GitHistoryView key={JSON.stringify([location.rootId, location.node, repository.key])}
@@ -761,5 +773,11 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
           updateSlot={visible && active === "history" ? historyUpdateSlot : null} transfer={historySelection} revision={revision.history} />
       </div>}
     </>}
+    {visible && repository && workspace && workspaceAction && <GitWorkspaceDialog {...{ workspace, location, repository }} action={workspaceAction}
+      onClose={() => { setWorkspaceAction(undefined); requestAnimationFrame(focusRefresh); }} onDone={commit => {
+        if (commit) setCommitNotice(commit);
+        refresh("changes");
+        checkHistoryTip(value => value + 1);
+      }} />}
   </section>;
 }

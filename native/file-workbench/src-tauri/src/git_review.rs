@@ -1,5 +1,8 @@
 //! Workbench host adapter for the independent read-only Git reader.
-use nine_rings_file_host::local_files::{read_selected_file, LocalFiles};
+use nine_rings_file_host::{
+    local_files::{read_selected_file, LocalFiles},
+    window_access::FileWindowAccess,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -11,7 +14,9 @@ use std::{
     },
 };
 use tauri::{Emitter, Manager, WebviewWindow};
-use workbench_git_reader::{Query, Reader, Repository, ResultData};
+use workbench_git_reader::{
+    Query, Reader, Repository, ResultData, WorkspaceAction, WorkspacePlan, WorkspaceResult,
+};
 
 #[derive(Default)]
 pub struct GitReview {
@@ -244,8 +249,15 @@ pub async fn workbench_git_read(
         };
         let verify_source = || -> Result<(), String> {
             if let Some(expected) = &expected_revision {
-                if read_selected_file(&scope).map_err(|_| "Could not verify the saved file.")?.revision() != expected {
-                    return Err("The file changed on disk. Reload it before checking line attribution.".into());
+                if read_selected_file(&scope)
+                    .map_err(|_| "Could not verify the saved file.")?
+                    .revision()
+                    != expected
+                {
+                    return Err(
+                        "The file changed on disk. Reload it before checking line attribution."
+                            .into(),
+                    );
                 }
             }
             Ok(())
@@ -261,6 +273,60 @@ pub async fn workbench_git_read(
             return Err("The Git working tree or directory grant changed.".into());
         }
         Ok(data)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn writable_repository(
+    window: &WebviewWindow,
+    location: &Location,
+    key: &str,
+) -> Result<Repository, String> {
+    super::editor_window::editor(window)?;
+    let (_, _, repo) = resolve(&window.state::<LocalFiles>(), location)?
+        .ok_or("There is no authorized Git working tree for this path.")?;
+    if repo.worktree.to_string_lossy() != key {
+        return Err("The Git working tree changed. Reopen Git Review.".into());
+    }
+    Ok(repo)
+}
+
+#[tauri::command]
+pub async fn workbench_git_prepare(
+    window: WebviewWindow,
+    location: Location,
+    repository_key: String,
+    action: WorkspaceAction,
+) -> Result<WorkspacePlan, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = writable_repository(&window, &location, &repository_key)?;
+        workbench_git_reader::prepare(&repo, &action)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn workbench_git_write(
+    window: WebviewWindow,
+    location: Location,
+    repository_key: String,
+    action: WorkspaceAction,
+    expected: String,
+    message: Option<String>,
+) -> Result<WorkspaceResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = writable_repository(&window, &location, &repository_key)?;
+        let _lease = window.state::<FileWindowAccess>().begin_paths(
+            window.label(),
+            false,
+            vec![repo.worktree.clone(), repo.common.clone()],
+        )?;
+        if writable_repository(&window, &location, &repository_key)? != repo {
+            return Err("The Git repository changed before the operation.".into());
+        }
+        workbench_git_reader::write(&repo, &action, &expected, message.as_deref())
     })
     .await
     .map_err(|error| error.to_string())?

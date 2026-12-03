@@ -10955,6 +10955,53 @@ test("Workbench Editor 可直接输入待办标记并保存为 Markdown", async 
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.sources["tasks.md"])).toMatch(/^- \[x\] 已完成事项\s*$/);
 });
 
+test("Editor 审阅完整暂存区，发现陈旧索引后重新确认提交", async ({ page, context }) => {
+  const head = "d".repeat(40);
+  let epoch = 0;
+  let touched = false;
+  let staged = false;
+  const files = () => [
+    { path: "alpha.c", index: staged ? "M" : ".", working: staged ? "." : "M", addressable: true, conflict: false },
+    { path: "other/notes.md", index: "M", working: ".", addressable: true, conflict: false },
+  ];
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (command === "workbench_git_repository") return { key: "/root", name: "Fixture", repoNode: "", scopePath: "alpha.c", directory: false };
+    if (command === "workbench_git_prepare") return { revision: String(epoch), head, changes: args.action.kind === "commit" ? files() : files().slice(0, 1) };
+    if (command === "workbench_git_write") {
+      if (args.expected !== String(epoch)) throw new Error("The reviewed Git state changed.");
+      if (args.action.kind === "stage") { staged = true; epoch++; return {}; }
+      expect(args.message).toBe("Commit the reviewed files");
+      touched = true;
+      return { commit: "e".repeat(40) };
+    }
+    if (args?.query?.kind === "diff") return { kind: "diff", value: { patch: "@@ -1 +1 @@\n-int alpha;\n+int review;\n", text: null } };
+    if (args?.query?.kind === "status") return { kind: "status", value: { branch: "main", head, ahead: 0, behind: 0, changes: files() } };
+    return null;
+  });
+  await page.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
+  await setupIndependentEditor(page);
+  await page.getByRole("button", { name: "Git Review", exact: true }).click();
+  const review = page.getByRole("region", { name: "Git Review", exact: true });
+  await review.getByRole("button", { name: "Stage File", exact: true }).click();
+  const stage = page.getByRole("dialog", { name: "Stage File", exact: true });
+  await stage.getByRole("button", { name: "Stage File", exact: true }).click();
+  await expect(review.getByRole("button", { name: "Unstage File", exact: true })).toBeVisible();
+  await review.getByRole("button", { name: "Commit Staged Changes", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Commit Staged Changes", exact: true });
+  await expect(dialog.getByRole("list", { name: "All Staged Files" })).toContainText("other/notes.md");
+  await dialog.getByRole("textbox", { name: "Commit Message", exact: true }).fill("Commit the reviewed files");
+  epoch++;
+  const commit = dialog.getByRole("button", { name: "Commit Staged Changes", exact: true });
+  await commit.click();
+  await expect(dialog.getByRole("alert")).toContainText("reviewed Git state changed");
+  expect(touched).toBe(false);
+  await dialog.getByRole("button", { name: "Review Again" }).click();
+  await commit.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(review.getByText("Committed eeeeeeee", { exact: false })).toBeVisible();
+  expect(touched).toBe(true);
+});
+
 test("Workbench Git 底栏在同一工作树切换目录时持续显示，统计跟随目录", async ({ page, context }) => {
   let resumeDiscovery: () => void = () => {};
   let nestedDiscovered = false;

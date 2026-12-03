@@ -5,7 +5,7 @@ import { useGitQuery } from "../../../features/git-review/useGitQuery";
 import { useGitRefresh } from "../../../features/git-review/useGitRefresh";
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
 import { GitDirectorySummary, GitStatusMarks, gitStatusLabels } from "./GitDirectorySummary";
-import { gitOpenRequest, gitReviewPort, listenGitOpen, readGitBlame, type GitOpenRequest } from "./port";
+import { gitOpenRequest, gitReviewPort, gitWorkspacePort, listenGitOpen, readGitBlame, type GitOpenRequest } from "./port";
 import { useGitReviewEnabled, useGitReviewWrapping } from "./settings";
 
 const GitReviewPanel = lazy(() => import("../../../features/git-review/GitReviewPanel").then(module => ({ default: module.GitReviewPanel })));
@@ -240,7 +240,7 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
     </div>,
     panel: enabled && [...requests].map(([key, review]) => <div key={key} hidden={!reviewing || key !== owner} className="git-review-editor-slot" lang="en">
       <Suspense fallback={<p role="status">Opening Git Review…</p>}>
-        <GitReviewPanel key={`${review.sequence}:${review.location.rootId}:${review.location.node}`} port={gitReviewPort} location={review.location} initialView={review.view} initialSelection={review.selection} attributedCommit={review.attributedCommit}
+        <GitReviewPanel key={`${review.sequence}:${review.location.rootId}:${review.location.node}`} port={gitReviewPort} workspace={gitWorkspacePort} location={review.location} initialView={review.view} initialSelection={review.selection} attributedCommit={review.attributedCommit}
           {...wrapping} visible={reviewing && key === owner} hasUnsavedFile={key === owner && !review.directory && hasUnsavedFile}
           openFile={async location => { const destination = await openFile(location); close(key, review, destination); }}
           returnToBrowser={async () => { await returnToBrowser(); close(key, review); }} onClose={() => {

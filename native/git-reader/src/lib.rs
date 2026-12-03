@@ -1,8 +1,10 @@
 //! Bounded, read-only Git queries. Window grants and presentation belong to the host.
 mod process;
 mod repository;
+mod workspace;
 
 pub use repository::Repository;
+pub use workspace::{prepare, write, WorkspaceAction, WorkspacePlan, WorkspaceResult};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -1377,6 +1379,34 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[test]
+    fn file_staging_and_commit_preserve_unstaged_versions_and_reject_stale_reviews() {
+        let fixture = Fixture::new();
+        let repo = fixture.repo();
+        let stage = WorkspaceAction::Stage { path: "chapter.md".into(), old_path: None };
+        let unstage = WorkspaceAction::Unstage { path: "chapter.md".into(), old_path: None };
+        fixture.write("chapter.md", "Original\n");
+        let preview = prepare(&repo, &stage).unwrap();
+        fixture.write("chapter.md", "Reviewed\n");
+        assert!(write(&repo, &stage, &preview.revision, None).is_err());
+        write(&repo, &stage, &prepare(&repo, &stage).unwrap().revision, None).unwrap();
+        write(&repo, &unstage, &prepare(&repo, &unstage).unwrap().revision, None).unwrap();
+        assert_eq!(fs::read(fixture.root.join("chapter.md")).unwrap(), b"Reviewed\n");
+        write(&repo, &stage, &prepare(&repo, &stage).unwrap().revision, None).unwrap();
+        fixture.write("chapter.md", "Working\n");
+        fixture.change("outside.c", "staged outside the review scope\n");
+        let preview = prepare(&repo, &WorkspaceAction::Commit).unwrap();
+        assert_eq!(preview.changes.len(), 2);
+        fixture.change("outside.c", "new version\n");
+        assert!(write(&repo, &WorkspaceAction::Commit, &preview.revision, Some("Stale review")).is_err());
+        let preview = prepare(&repo, &WorkspaceAction::Commit).unwrap();
+        let receipt = write(&repo, &WorkspaceAction::Commit, &preview.revision, Some("Reviewed commit")).unwrap();
+        assert!(receipt.commit.is_some());
+        assert_eq!(fixture.run(&["show", "HEAD:chapter.md"]), b"Reviewed\n");
+        assert_eq!(fixture.run(&["show", "HEAD:outside.c"]), b"new version\n");
+        assert_eq!(fs::read(fixture.root.join("chapter.md")).unwrap(), b"Working\n");
     }
 
     #[test]

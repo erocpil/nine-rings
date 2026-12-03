@@ -1,5 +1,6 @@
 import type { GitChange, GitCommit, GitDiff, GitHistory, GitHistoryTip, GitLocation, GitRepository, GitRevisionComparison, GitReviewPort, GitReviewSelection, GitReviewView, GitStatus } from "../../../features/git-review/model";
 import { subscribeNativeFileChanges } from "../../../lib/local-files/file-watch";
+import type { GitWorkspacePort } from "../../../features/git-review/GitWorkspaceActions";
 
 export interface GitOpenRequest {
   sequence: number;
@@ -40,6 +41,17 @@ export const gitReviewPort: GitReviewPort = {
     kindOfDiff, path, oldPath, oid, expanded, parent,
   }),
   compare: (location, repository, before, after) => read<GitRevisionComparison>(location, repository, "compare", { before, after }),
+};
+
+export const gitWorkspacePort: GitWorkspacePort = {
+  async prepare(location, repository, action) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke("workbench_git_prepare", { location, repositoryKey: repository.key, action });
+  },
+  async write(location, repository, action, expected, message) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke("workbench_git_write", { location, repositoryKey: repository.key, action, expected, message });
+  },
 };
 
 export const readGitBlame = (location: GitLocation, repository: GitRepository, line: number, revision: string) =>

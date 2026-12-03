@@ -1,6 +1,11 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-04",
+    title: "File Workbench 本地 Git 操作",
+    changes: ["Editor 的 Git Review 支持按文件暂存、取消暂存和审阅整个暂存区后提交。"],
+  },
+  {
     date: "2026-12-03",
     title: "File Workbench 远程工作区",
     changes: [
