@@ -11,14 +11,16 @@ test("磁盘标题在窄栏收起次要操作，源码和渲染均可打开", as
   const { workspace } = await openWritableLocalDirectory(page, { "title.md": "# Section\n\n正文" }, "title.md");
   await page.setViewportSize({ width: 650, height: 820 });
   const show = workspace.getByRole("button", { name: "更多文件操作", exact: true });
-  const copy = workspace.getByRole("button", { name: "另存为副本", exact: true });
+  const copy = page.getByRole("button", { name: "另存为副本", exact: true });
   for (const mode of ["源码", "渲染"]) {
     if (mode === "渲染") await workspace.getByRole("button", { name: "渲染", exact: true }).click();
     await expect(show).toBeVisible();
     await expect(copy).toHaveCount(0);
+    await show.evaluate(button => { button.closest<HTMLElement>(".document-title-bar")!.style.overflow = "hidden"; });
     await show.click();
     await expect(copy).toBeInViewport();
-    await expect(workspace.getByRole("button", { name: "重新读取原文件", exact: true })).toBeVisible();
+    await copy.click({ trial: true });
+    await expect(page.getByRole("button", { name: "重新读取原文件", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(show).toBeFocused();
     await expect(copy).toHaveCount(0);

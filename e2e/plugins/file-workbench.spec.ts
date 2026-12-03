@@ -9517,9 +9517,11 @@ test("Editor 同名文件按路径区分，设置支持按名称查找与分组�
   await expect(sameNames.nth(1)).toHaveAttribute("aria-selected", "true");
   await page.getByRole("button", { name: "文件树", exact: true }).click();
   const fileActions = page.getByRole("button", { name: "更多文件操作", exact: true });
+  await fileActions.evaluate(button => { button.closest<HTMLElement>(".document-title-bar")!.style.overflow = "hidden"; });
   await fileActions.click();
   const exportCopy = page.getByRole("button", { name: "导出副本", exact: true });
   await expect(exportCopy).toBeInViewport();
+  await exportCopy.click({ trial: true });
   expect(await exportCopy.evaluate(button => button.scrollWidth - button.clientWidth)).toBeLessThanOrEqual(1);
   await page.keyboard.press("Escape");
   await expect(fileActions).toHaveAttribute("aria-expanded", "false");
