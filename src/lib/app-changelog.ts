@@ -4,6 +4,8 @@ export const APP_CHANGELOG = [
     date: "2026-12-03",
     title: "File Workbench 远程工作区",
     changes: [
+      "Editor 在后台处理批量关闭，保留当前标签和正文位置，正在处理的标签以独立颜色标示。未保存清单可逐个处理文件。",
+      "Editor 批量展开文件树时继续显示可读目录，权限受限的目录可单独重试。",
       "Nine Rings 和 File Workbench 的渲染状态栏统一使用「块号/折叠」。",
       "File Workbench 可从表头选择显示列，窄栏优先显示文件名，列边界支持按内容调整宽度。",
       "Editor 的 Markdown 块号移至状态栏左侧，与 Nine Rings 对齐。",

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
-import type { WorkbenchCloseAction, WorkbenchCloseProof, WorkbenchCloseStatus } from "./native-lifecycle";
+import type { WorkbenchCloseAction, WorkbenchCloseDecision, WorkbenchCloseProof, WorkbenchCloseStatus } from "./native-lifecycle";
 
 export type CloseBatchRow = {
   id: string;
@@ -10,6 +10,7 @@ export type CloseBatchRow = {
 };
 
 type RowResult = { label: string; error?: string };
+export type CloseBatchDecision = { prepared: WorkbenchCloseProof } | { decision: WorkbenchCloseDecision };
 const statusLabel: Record<WorkbenchCloseStatus, string> = {
   save: "可直接保存",
   untitled: "首次保存需选位置",
@@ -18,17 +19,19 @@ const statusLabel: Record<WorkbenchCloseStatus, string> = {
   waiting: "需要逐项检查",
 };
 
-export function EditorCloseBatch({ rows, inspect, prepare, proceed, cancel }: {
+export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, cancel }: {
   rows: readonly CloseBatchRow[];
   inspect(id: string): WorkbenchCloseStatus | null | undefined;
   prepare(id: string, action: WorkbenchCloseAction): Promise<WorkbenchCloseProof>;
-  proceed(prepared: ReadonlyMap<string, WorkbenchCloseProof>): void;
+  review(id: string): Promise<WorkbenchCloseDecision | null>;
+  proceed(decisions: ReadonlyMap<string, CloseBatchDecision>): void;
   cancel(): void;
 }) {
-  const done = useRef(new Map<string, WorkbenchCloseProof>());
+  const done = useRef(new Map<string, CloseBatchDecision>());
   const running = useRef(false);
   const progress = useRef<HTMLParagraphElement>(null);
   const [action, setAction] = useState<WorkbenchCloseAction>();
+  const [reviewing, setReviewing] = useState(false);
   const [results, setResults] = useState<Record<string, RowResult>>({});
   const [statuses, setStatuses] = useState<Record<string, WorkbenchCloseStatus>>({});
   const run = async (next: WorkbenchCloseAction) => {
@@ -41,7 +44,7 @@ export function EditorCloseBatch({ rows, inspect, prepare, proceed, cancel }: {
         if (done.current.has(row.id) || (next === "save" && (statuses[row.id] ?? row.status) !== "save")) continue;
         try {
           const proof = await prepare(row.id, next);
-          done.current.set(row.id, proof);
+          done.current.set(row.id, { prepared: proof });
           setResults(previous => ({ ...previous, [row.id]: { label: next === "save" ? "已保存" : "已保留草稿" } }));
         } catch (cause) {
           const updated = inspect(row.id);
@@ -58,9 +61,28 @@ export function EditorCloseBatch({ rows, inspect, prepare, proceed, cancel }: {
       setAction(undefined);
     }
   };
+  const reviewRow = async (id: string) => {
+    if (running.current) return;
+    running.current = true;
+    setReviewing(true);
+    try {
+      const decision = await review(id);
+      if (decision) {
+        done.current.set(id, { decision });
+        setResults(previous => ({ ...previous, [id]: { label: decision === "keep" ? "已处理" : "关闭时丢弃" } }));
+        if (done.current.size === rows.length) proceed(done.current);
+      }
+    } catch (cause) {
+      setResults(previous => ({ ...previous, [id]: { label: "处理未完成", error: cause instanceof Error ? cause.message : String(cause) } }));
+    } finally {
+      running.current = false;
+      setReviewing(false);
+    }
+  };
   const cancelIfIdle = () => { if (!running.current) cancel(); };
   const remaining = rows.length - done.current.size;
   const hasSave = rows.some(row => !done.current.has(row.id) && (statuses[row.id] ?? row.status) === "save");
+  if (reviewing) return null;
   return <WorkspaceDialog title={`有 ${rows.length} 个文件尚未保存`} className="workbench-close-batch"
     dismissOnBackdrop={false} onClose={cancelIfIdle}>
     <ul className="workbench-close-batch-list" aria-label="未保存文件">
@@ -71,9 +93,12 @@ export function EditorCloseBatch({ rows, inspect, prepare, proceed, cancel }: {
             <strong>{row.name}</strong>
             {row.directory && <span>{row.directory}</span>}
           </div>
-          <span className="workbench-close-batch-result" data-complete={done.current.has(row.id) || undefined}>
-            {result?.label ?? statusLabel[statuses[row.id] ?? row.status]}
-          </span>
+          <div className="workbench-close-batch-row-actions">
+            <span className="workbench-close-batch-result" data-complete={done.current.has(row.id) || undefined}>
+              {result?.label ?? statusLabel[statuses[row.id] ?? row.status]}
+            </span>
+            {!done.current.has(row.id) && <button type="button" disabled={Boolean(action)} aria-label={`处理 ${row.name}`} onClick={() => void reviewRow(row.id)}>处理…</button>}
+          </div>
           {result?.error && <p role="alert">{result.error}</p>}
         </li>;
       })}

@@ -545,11 +545,13 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     pending?.finish(decision);
   }, []);
   const cancelLeave = () => {
-    if (discarding) return;
+    if (discarding || busy.current) return;
     pendingClose.current = null; setLeave(null); setError(""); setNotice(""); onCloseCancelled?.();
   };
   const requestClose = useCallback<WorkbenchCloseRequest>((afterLeave, allowDiscard = !afterLeave, reason) => {
-    if (busy.current || loading) { setNotice("文件正在加载或保存，请等待完成后再关闭。"); onCloseCancelled?.(); return; }
+    if (busy.current || loading || handle.current?.view.composing || renderedEditor.current?.view.composing) {
+      setNotice("文件正在加载、编辑或保存，请等待完成后再关闭。"); onCloseCancelled?.(); return;
+    }
     const proceed = () => {
       let text: string;
       try {
@@ -717,7 +719,14 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   }, [closeRequest, active]);
   const copy = async () => { try { await exportLocalSource(file.node.name, current(), baseRef.current, host.saveCopy); } catch (cause) { setError(String(cause)); } };
   const keepAndLeave = async () => {
-    try { await checkpoint(); const target = leave; setLeave(null); if (target === "close") finishClose(); else await read(); }
+    const pending = pendingClose.current;
+    try {
+      await checkpoint();
+      if (leave === "close" && pendingClose.current !== pending) return;
+      setLeave(null);
+      if (leave === "close") finishClose();
+      else await read();
+    }
     catch (cause) { setError(String(cause)); }
   };
   const discardAndLeave = async () => {
@@ -1082,13 +1091,14 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     {(statusAlert || statusActions) && (loading || !base) && <EditorStatusBar enabled={false} className="workbench-disk-status-fallback" statusAlert={statusAlert} statusActions={statusActions} />}
     {settingsOpen && active && <WorkbenchEditorSettingsDialog typography={typography} config={editorSettings} standalone={preferences !== settings} store={preferences} workspaceSettings={settings} onClose={() => setSettingsOpen(false)} />}
     {leave && <WorkspaceDialog title="未保存的文件编辑" onClose={cancelLeave}>
-      {discardUntitled && <p><strong>{file.node.name}</strong> 尚未保存。丢弃后，本机草稿也会删除。</p>}
+      {leave === "close" && <p className="workbench-leave-file"><strong>{file.node.name}</strong>{!untitled && documentPath && documentPath !== file.node.name && <><br />{documentPath}</>}</p>}
+      {discardUntitled && <p>丢弃后，本机草稿也会删除。</p>}
       {error && <p role="alert">{error}</p>}
       <p>{untitled ? "首次保存时选择文件位置。保留草稿后，可以在本机继续编辑。" : "保存会写入原文件。保留草稿可在本机继续编辑。放弃修改会清除本次未保存内容和对应草稿。"}</p>
       <div className="workbench-leave-actions">
         {diskChangePending && <p>磁盘版本有变更。可以保留草稿或放弃本次修改。保存前请先处理磁盘变更。</p>}
         <button type="button" disabled={discarding || diskChangePending || saving || !host.canSaveOriginal(file.rootId)} onClick={() => {
-          void save().then(clean => {
+          void save(leave === "close" && !active ? setError : undefined).then(clean => {
             if (!clean) return;
             setLeave(null);
             if (leave === "close") finishClose();
@@ -1103,7 +1113,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
           setLeave(null);
           finishClose("discard");
         }}>丢弃内容并继续</button>}
-        <button type="button" disabled={discarding} onClick={cancelLeave}>取消</button>
+        <button type="button" disabled={discarding || saving} onClick={cancelLeave}>取消</button>
       </div>
     </WorkspaceDialog>}
   </section></EditorFoldIconContext.Provider>;

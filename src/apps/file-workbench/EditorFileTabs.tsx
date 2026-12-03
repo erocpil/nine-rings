@@ -11,8 +11,9 @@ export type EditorTab = { id: string; name: string; path?: string; remoteHost?: 
 type Drop = { anchor: string; after: boolean };
 type Drag = { id: string; pointerId: number; startX: number; startY: number; x: number; y: number; moved: boolean; drop?: Drop };
 
-export function EditorFileTabs({ files, current, previous, dirty, changed, widthChars, shrinkShortTabs, select, close, closeMany, discard, reorder, reveal, report, onHoverProperties, onLeaveProperties, onDismissProperties, onOpenProperties }: {
+export function EditorFileTabs({ files, current, previous, dirty, changed, processing, widthChars, shrinkShortTabs, select, close, closeMany, discard, reorder, reveal, report, onHoverProperties, onLeaveProperties, onDismissProperties, onOpenProperties }: {
   files: EditorTab[]; current: string | null; previous?: string; dirty: Record<string, boolean>; changed: DiskChange[];
+  processing?: string;
   widthChars: number;
   shrinkShortTabs: boolean;
   select: (id: string) => void; close: (id: string) => void; closeMany: (ids: string[]) => void;
@@ -127,6 +128,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
     return true;
   };
   const overflowFiles = files.filter(file => hidden.has(file.id));
+  const overflowProcessing = overflowFiles.find(file => file.id === processing);
   return <>
     <div className="workbench-editor-tab-strip">
     <div className="workbench-editor-tabs" ref={root} role="tablist" aria-label="编辑文件标签"
@@ -147,9 +149,9 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
         const hasDiskChange = changed.some(item => item.id === file.id);
         return <div className="workbench-editor-tab" key={file.id} data-editor-tab-id={file.id}
           data-remote={file.remoteHost} data-directory-review={file.directoryReview || undefined} data-overflow={hidden.has(file.id) || undefined} aria-hidden={hidden.has(file.id) || undefined}
-          data-disk-changed={hasDiskChange || undefined} data-active={file.id === current || undefined} data-drop-edge={drop?.anchor === file.id ? (drop.after ? "after" : "before") : undefined}>
+          data-disk-changed={hasDiskChange || undefined} data-active={file.id === current || undefined} data-close-processing={file.id === processing || undefined} data-drop-edge={drop?.anchor === file.id ? (drop.after ? "after" : "before") : undefined}>
           <button role="tab" type="button" aria-selected={file.id === current} tabIndex={file.id === tabStop ? 0 : -1} onFocus={() => setFocusedTab(file.id)}
-            aria-description={[file.remoteHost && `SSH · ${file.remoteHost}`, hasDiskChange && "磁盘版本有变更"].filter(Boolean).join(" · ") || undefined}
+            aria-description={[file.remoteHost && `SSH · ${file.remoteHost}`, hasDiskChange && "磁盘版本有变更", file.id === processing && "正在处理关闭"].filter(Boolean).join(" · ") || undefined}
             aria-label={`${dirty[file.id] ? "未保存 " : ""}${file.name}`}
             data-tooltip-label={file.gitTooltip ? file.directoryReview ? file.name : `Git Review · ${file.name}` : undefined}
             data-tooltip-detail={file.gitTooltip} data-tooltip-align={file.gitTooltip ? "start" : undefined}
@@ -197,6 +199,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, width
       })}
     </div>
       {overflowFiles.length > 0 && <button type="button" className="btn-icon workbench-tab-overflow" aria-label="更多文件标签" title={`更多文件标签（${overflowFiles.length}）`}
+        data-close-processing={Boolean(overflowProcessing) || undefined} aria-description={overflowProcessing ? `正在处理 ${overflowProcessing.name}` : undefined}
         aria-haspopup="menu" aria-expanded={Boolean(overflowMenu)} onClick={event => {
           const trigger = event.currentTarget, rect = trigger.getBoundingClientRect();
           setOverflowMenu(menu => menu ? null : { id: "overflow", title: "更多文件标签", trigger, x: rect.right - 240, y: rect.bottom });

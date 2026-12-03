@@ -4267,8 +4267,9 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
     const watches = new Map<string, { node: string; file: boolean }>();
     const fileVersions: Record<string, { fileIdentity: string; changeStamp?: string }> = {};
     const fileReads: string[] = [];
+    const directoryDenials = new Map<string, number>();
     Object.assign(fixture, { watches });
-    Object.assign(fixture, { fileVersions, fileReads });
+    Object.assign(fixture, { fileVersions, fileReads, directoryDenials });
     const emit = (event: string, payload: unknown = null) => callbacks.get(handlers.get(event)!)?.({ event, id: 1, payload });
     const requestRelocation = (targetNode: string) => { state.relocation = { id: state.current, token: ++state.revision, targetNode }; emit("workbench:editor-changed"); };
     Object.assign(window, { __editorFixture: fixture, __editorEmit: emit, __editorRequestRelocation: requestRelocation, __editorClose: (quit = false) => { state.revision++; state.closing = { token: state.revision, quit }; emit("workbench:editor-changed"); } });
@@ -4419,7 +4420,10 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           else { rememberClosed(args.id); closeFiles([args.id]); persistSession(); }
           state.revision++; emit("workbench:editor-changed"); return;
         }
-        if (command === "workbench_editor_confirm_file") { persistSession(); return; }
+        if (command === "workbench_editor_confirm_file") {
+          await (window as any).__beforeEditorConfirm?.(args.id);
+          persistSession(); return;
+        }
         if (command === "workbench_editor_finish_close") {
           fixture.finished.push(args);
           if (!args.cancelled) {
@@ -4479,6 +4483,11 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
         }
         if (command === "local_files_list") {
           fixture.directoryReads.push({ node: args.node, offset: args.offset ?? 0 });
+          const denials = directoryDenials.get(args.node) ?? 0;
+          if (denials > 0) {
+            directoryDenials.set(args.node, denials - 1);
+            throw new Error("Operation not permitted (os error 1)");
+          }
           if (fixture.failedDirectory && args.node === fixture.failedDirectory) throw new Error("目录暂时不可读");
           const prefix = args.node ? `${args.node}/` : "";
           const files = args.rootId === "destination" ? fixture.targetFiles : sources;
@@ -10017,6 +10026,35 @@ test("文件树标题与文档标题等高，折叠其它目录保留当前分�
   await expect.poll(thumb).toBe("transparent");
 });
 
+test("Editor 展开所有目录时重试授权读取，保留其它分支并可单独重试被拒绝的目录", async ({ page }) => {
+  await setupIndependentEditor(page, {
+    "alpha.c": "current", "Documents/note.txt": "readable after consent",
+    "Downloads/file.txt": "initially denied", "Other/sub/leaf.txt": "unaffected",
+  }, "alpha.c", {}, true, 2);
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  await expect(tree.getByRole("button", { name: "alpha.c", exact: true })).toBeVisible();
+  await tree.getByRole("button", { name: "折叠所有目录", exact: true }).click();
+  await page.evaluate(() => {
+    const { directoryDenials } = (window as any).__editorFixture;
+    directoryDenials.set("Documents", 1);
+    directoryDenials.set("Downloads", 10);
+  });
+  await tree.getByRole("button", { name: "展开所有目录", exact: true }).click();
+  await expect(tree.getByRole("button", { name: "note.txt", exact: true })).toBeVisible();
+  await expect(tree.getByRole("button", { name: "leaf.txt", exact: true })).toBeVisible();
+  const downloads = tree.getByRole("button", { name: "Downloads", exact: true }).locator("..");
+  await expect(downloads.getByRole("status")).toHaveText("无法读取目录。请检查该目录的访问权限后重试。");
+  await expect(tree.getByRole("status")).toHaveCount(1);
+  const deniedReads = await page.evaluate(() => [...(window as any).__editorFixture.directoryDenials.entries()]);
+  expect(deniedReads).toEqual([["Documents", 0], ["Downloads", 8]]);
+  await page.evaluate(() => (window as any).__editorFixture.directoryDenials.delete("Downloads"));
+  await downloads.getByRole("button", { name: "重试读取目录", exact: true }).click();
+  await expect(downloads.getByRole("button", { name: "file.txt", exact: true })).toBeVisible();
+  await expect(downloads.getByRole("status")).toHaveCount(0);
+  await expect(tree.getByRole("button", { name: "leaf.txt", exact: true })).toBeVisible();
+});
+
 test("外观可独立设置界面字体和字号并在重开后恢复", async ({ page }) => {
   await page.goto("/file-workbench.html");
   await page.getByRole("button", { name: "外观设置", exact: true }).click();
@@ -10550,6 +10588,65 @@ test("批量关闭应用确认所有草稿后才允许退出", async ({ page }) 
   await summary.getByRole("button", { name: "全部保留草稿并继续", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished)).toEqual([{ token: expect.any(Number), cancelled: false }]);
   expect(await page.evaluate(() => Object.values((window as any).__editorFixture.records).map((record: any) => record.source))).toEqual(["first at quit", "second at quit"]);
+});
+
+test("Editor 后台关闭窗口时高亮正在确认的标签，保持文档和选中状态", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "active source", "beta.c": "background source", "gamma.c": "third source" });
+  const tabs = page.getByRole("tablist", { name: "编辑文件标签" });
+  const active = tabs.getByRole("tab", { name: "alpha.c", exact: true });
+  const processing = tabs.getByRole("tab", { name: "beta.c", exact: true });
+  await expect(page.locator(".cm-content:visible")).toHaveText("active source");
+  await page.evaluate(() => {
+    const fixture = (window as any).__editorFixture;
+    (window as any).__beforeEditorConfirm = (id: string) => {
+      if (id === "/root/beta.c") return new Promise(resolve => { fixture.continueClose = resolve; });
+    };
+    (window as any).__editorClose();
+  });
+  await expect(processing).toHaveAccessibleDescription("正在处理关闭");
+  await expect(processing).toHaveAttribute("aria-selected", "false");
+  await expect(active).toHaveAttribute("aria-selected", "true");
+  const background = await processing.locator("..").evaluate(element => getComputedStyle(element).backgroundColor);
+  expect(background).not.toBe(await active.locator("..").evaluate(element => getComputedStyle(element).backgroundColor));
+  await expect(processing.locator("..")).toHaveCSS("outline-width", "2px");
+  await expect(page.locator(".cm-content:visible")).toHaveText("active source");
+  await page.evaluate(() => (window as any).__editorFixture.continueClose());
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished)).toEqual([{ token: expect.any(Number), cancelled: false }]);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fixture-editor-session")!).current)).toBe("/root/alpha.c");
+});
+
+test("Editor 批量关闭清单可处理单个未保存标签，整体取消时保留待放弃的内容", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "alpha", "beta.c": "beta", "gamma.c": "active gamma" });
+  await displayWorkbenchPalette(page, "calm");
+  const tab = (name: string) => page.getByRole("tab", { name: new RegExp(`${name}\\.c$`) });
+  const source = page.locator(".cm-content:visible");
+  for (const name of ["alpha", "beta"]) {
+    await tab(name).click();
+    await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+    await replaceSource(source, `changed ${name}`);
+  }
+  await tab("gamma").click();
+  await page.evaluate(() => (window as any).__editorClose());
+  const summary = page.getByRole("dialog", { name: "有 2 个文件尚未保存", exact: true });
+  const individual = page.getByRole("dialog", { name: "未保存的文件编辑", exact: true });
+  await summary.getByRole("button", { name: "处理 beta.c", exact: true }).click();
+  await expect(individual).toContainText("/root/beta.c");
+  await expect(tab("beta")).toHaveAccessibleDescription("正在处理关闭");
+  await expect(tab("beta").locator("..")).toHaveCSS("outline-width", "2px");
+  await expect(tab("gamma")).toHaveAttribute("aria-selected", "true");
+  await expect(source).toHaveText("active gamma");
+  await individual.getByRole("button", { name: "放弃未保存修改", exact: true }).click();
+  await expect(summary.getByRole("listitem").filter({ hasText: "beta.c" })).toContainText("关闭时丢弃");
+  await summary.getByRole("button", { name: "处理 alpha.c", exact: true }).click();
+  await expect(individual).toContainText("/root/alpha.c");
+  await individual.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(summary).toBeVisible();
+  await expect(summary.getByRole("button", { name: "保存可直接保存的文件", exact: true })).toBeEnabled();
+  await summary.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(tab("gamma")).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished)).toEqual([{ token: expect.any(Number), cancelled: true }]);
+  await tab("beta").click();
+  await expect(source).toHaveText("changed beta");
 });
 
 test("重开 Editor 自动恢复仍打开文件的草稿、渲染模式与源码位置", async ({ page }) => {

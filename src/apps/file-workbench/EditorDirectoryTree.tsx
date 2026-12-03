@@ -40,6 +40,12 @@ function readExpanded(settings: BrowserSettingsStore): Set<string> {
   return new Set();
 }
 
+const directoryPermissionDenied = (cause: unknown) =>
+  /operation not permitted|permission denied|access is denied|\b(?:EPERM|EACCES)\b/i.test(String(cause));
+const directoryReadError = (cause: unknown) => directoryPermissionDenied(cause)
+  ? "无法读取目录。请检查该目录的访问权限后重试。"
+  : String(cause);
+
 function readExtents(settings: BrowserSettingsStore) {
   const result = new Map<string, number>();
   try {
@@ -187,6 +193,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
 
   useEffect(() => { closeMenu(); }, [active, browsedKey, closeMenu, locating]);
   useEffect(() => workspace.subscribeMutations(change => {
+    expandRequest.current?.abort();
     setBrowsing(current => {
       if (!current || change.kind === "refresh") return current;
       const location = browserLocation(current.pane);
@@ -257,14 +264,20 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
       return extendLocalFilePage(page, cursor => readTreePage(rootId, node, cursor), current => current.nodes.length < count);
     };
     void restorePageExtent().then(page => {
+      setFailures(previous => {
+        if (!(token in previous)) return previous;
+        const next = { ...previous };
+        delete next[token];
+        return next;
+      });
       setPages(previous => {
         const before = previous[key];
-        if (offset === 0 && before?.listingKey === page.listingKey && before.nodes.length >= page.nodes.length) return previous;
+        if (restoreExtent && offset === 0 && before?.listingKey === page.listingKey && before.nodes.length >= page.nodes.length) return previous;
         if (offset > 0 && (before?.listingKey !== page.listingKey || before.next !== offset)) return previous;
         return { ...previous, [key]: offset ? { ...page, nodes: appendLocalFileNodes(before!.nodes, page.nodes) } : page };
       });
     }).catch(cause => {
-      if (!(cause instanceof DOMException && cause.name === "AbortError")) setFailures(previous => ({ ...previous, [token]: String(cause) }));
+      if (!(cause instanceof DOMException && cause.name === "AbortError")) setFailures(previous => ({ ...previous, [token]: directoryReadError(cause) }));
     }).finally(() => pending.delete(token));
   }, [extents, filter, listingKey, pending, readTreePage, setPages]);
 
@@ -398,28 +411,58 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     setExpanding(true);
     setError("");
     const visited: Record<string, ListedFilePage> = {};
+    const attempted = new Set<string>();
+    const failed: Record<string, string> = {};
+    const opened = new Set<string>();
     const queue = roots.map(root => ({ rootId: root.id, node: "" }));
     // Avoid scanning an unbounded filesystem from a single toolbar action.
     let remainingPages = 300;
+    const read = (rootId: string, node: string, offset: number) => {
+      operation.signal.throwIfAborted();
+      remainingPages--;
+      return readTreePage(rootId, node, offset);
+    };
     try {
       for (let index = 0; index < queue.length && remainingPages > 0; index++) {
         const { rootId, node } = queue[index];
         const key = directoryKey(rootId, node);
+        const token = `${listingKey}\0${key}`;
+        attempted.add(token);
+        opened.add(key);
         let offset: number | null = 0;
         let nodes: FileNode[] = [];
         while (offset !== null && remainingPages > 0) {
+          const cursor: number = offset;
+          let page: ListedFilePage;
+          try {
+            page = await read(rootId, node, cursor).catch(cause => {
+              // A privacy prompt can resolve between the first request and its retry.
+              if (!remainingPages || !directoryPermissionDenied(cause)) throw cause;
+              return read(rootId, node, cursor);
+            });
+          } catch (cause) {
+            if (operation.signal.aborted || (cause instanceof DOMException && cause.name === "AbortError")) return;
+            failed[token] = directoryReadError(cause);
+            break;
+          }
           operation.signal.throwIfAborted();
-          const page = await readTreePage(rootId, node, offset);
-          operation.signal.throwIfAborted();
-          remainingPages--;
           nodes = appendLocalFileNodes(nodes, page.nodes);
           visited[key] = { ...page, nodes };
           offset = page.next;
         }
         for (const child of nodes) if (child.directory && !child.link) queue.push({ rootId, node: child.id });
       }
-      setPages(current => ({ ...current, ...visited }));
-      setExpanded(new Set(Object.keys(visited)));
+      setPages(current => {
+        const next = { ...current, ...visited };
+        for (const key of opened) {
+          const previous = current[key];
+          if (failed[`${listingKey}\0${key}`] && previous?.listingKey === listingKey &&
+              (!visited[key] || previous.nodes.length > visited[key].nodes.length)) next[key] = previous;
+        }
+        return next;
+      });
+      setFailures(previous => ({ ...Object.fromEntries(Object.entries(previous).filter(([key]) => !attempted.has(key))), ...failed }));
+      setExpanded(opened);
       if (!remainingPages) showMessage("已展开可读取的目录，可继续逐个展开其余目录。");
     } catch (cause) {
       if (!operation.signal.aborted) setError(String(cause));
@@ -485,6 +528,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
   };
 
   const refreshTree = () => {
+    expandRequest.current?.abort();
     setError("");
     setFailures({});
     setRootRefresh(value => value + 1);
@@ -612,10 +656,11 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
           </button>}
         </li>;
       })}
-      {failure && <li role="status">{failure}</li>}
-      {page?.next != null && <li><button type="button" className="workbench-tree-row" onClick={() => fetchPage(key, page.next!)}>加载更多</button></li>}
+      {failure && <li className="workbench-tree-note"><p role="status">{failure}</p>
+        <button type="button" onClick={() => fetchPage(key, page?.next ?? 0, false)}>重试读取目录</button></li>}
+      {!failure && page?.next != null && <li><button type="button" className="workbench-tree-row" onClick={() => fetchPage(key, page.next!)}>加载更多</button></li>}
       {!page && !failure && <li className="workbench-tree-note" role="status">正在读取…</li>}
-      {page && !page.nodes.length && <li className="workbench-tree-note">没有匹配项</li>}
+      {page && !page.nodes.length && !failure && <li className="workbench-tree-note">没有匹配项</li>}
     </>;
   };
 
