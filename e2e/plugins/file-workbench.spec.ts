@@ -7,7 +7,7 @@ import { documentRailScrollbar, expectCodeCopyBeforeLineNumbers, expectCompactCo
 import { readFileRecoveryDrafts } from "../helpers/local-files";
 import { expectFoldContextSubmenu } from "../helpers/context-submenu";
 import { settingsBackdropFilter } from "../helpers/settings";
-import { clickSourceLineNumber, replaceSource, sourceInfo, selectDocumentLanguage, selectSource } from "../helpers/source-editor";
+import { clickSourceLineNumber, expectSourceWhitespaceWrapping, replaceSource, sourceInfo, selectDocumentLanguage, selectSource, wrappedSourceSample } from "../helpers/source-editor";
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, open, writeFile, readFile, rm, utimes } from "node:fs/promises";
@@ -3619,8 +3619,8 @@ test("内置源码行号与折叠样式即时生效，重开保留且不影响�
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
   const row = left.getByRole("option", { name: /alpha.c/ });
   await row.dblclick();
-  const trigger = page.getByRole("button", { name: "行号与折叠设置", exact: true });
-  const menu = page.getByRole("menu", { name: "行号与折叠设置", exact: true });
+  const trigger = page.getByRole("button", { name: "行号/折叠", exact: true });
+  const menu = page.getByRole("menu", { name: "行号/折叠", exact: true });
   await trigger.click();
   await menu.getByRole("menuitemcheckbox", { name: "显示行号", exact: true }).click();
   await expect(page.locator(".cm-lineNumbers")).toHaveCount(0);
@@ -8902,13 +8902,24 @@ test("Web 编辑器 Command+W 只关闭当前文件预览", async ({ page }) => 
   await expect(left.getByRole("option", { name: /^alpha.c/ })).toBeVisible();
 });
 
+for (const readonly of [true, false]) test(`Editor Markdown 在软换行时显示不可见字符，不增加横向滚动 readonly=${readonly}`, async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("file-workbench:interface-style", "nine-rings"));
+  await setupIndependentEditor(page, { "wrap.md": wrappedSourceSample }, "wrap.md");
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  if (!readonly) await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  const area = page.getByRole("textbox", { name: "Markdown 源码", exact: true });
+  await expect(area).toHaveAttribute("contenteditable", String(!readonly));
+  await expect(page.locator("html")).toHaveAttribute("data-interface-style", "nine-rings");
+  await expectSourceWhitespaceWrapping(area);
+});
+
 for (const readonly of [true, false]) test(`Markdown 渲染状态栏共用块号与折叠设置，保留磁盘原文 readonly=${readonly}`, async ({ page }) => {
   const original = "## Section\n\nFirst paragraph\n\nSecond paragraph\n\n```c\nint a;\nint b;\n```\n\n> Quoted text\n";
   await setupIndependentEditor(page, { "alpha.c": original });
   const language = page.getByRole("button", { name: "文件格式", exact: true });
   await expect(language).toBeEnabled();
   const buttonStyle = (element: HTMLElement) => { const css = getComputedStyle(element); return { height: element.getBoundingClientRect().height, font: css.fontSize, border: css.borderTopWidth, radius: css.borderRadius, padding: css.padding, background: css.backgroundColor, color: css.color }; };
-  const sourceStyle = await page.getByRole("button", { name: "行号与折叠设置", exact: true }).evaluate(buttonStyle);
+  const sourceStyle = await page.getByRole("button", { name: "行号/折叠", exact: true }).evaluate(buttonStyle);
   await selectDocumentLanguage(page, "markdown");
   if (!readonly) await page.getByRole("button", { name: "允许编辑", exact: true }).click();
   await page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true }).click();
@@ -8951,9 +8962,9 @@ for (const readonly of [true, false]) test(`Markdown 渲染状态栏共用块号
   await expect(view.locator(".editor-block-insert")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
-  await page.getByRole("button", { name: "行号与折叠设置", exact: true }).click();
-  await expect(page.getByRole("menu", { name: "行号与折叠设置", exact: true }).getByRole("menuitemcheckbox", { name: "显示行号", exact: true })).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByRole("menu", { name: "行号与折叠设置", exact: true }).getByRole("menuitemcheckbox", { name: "显示折叠图标", exact: true })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("button", { name: "行号/折叠", exact: true }).click();
+  await expect(page.getByRole("menu", { name: "行号/折叠", exact: true }).getByRole("menuitemcheckbox", { name: "显示行号", exact: true })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("menu", { name: "行号/折叠", exact: true }).getByRole("menuitemcheckbox", { name: "显示折叠图标", exact: true })).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   await page.reload();
   // The last explicit source/render choice survives restart as well.
@@ -8995,7 +9006,7 @@ test("块号与行号设置同步保留的文件会话，不清空编辑状态",
   await page.getByRole("button", { name: "beta.c", exact: true }).click();
   await expect(page.locator(".cm-content:visible")).toContainText("int beta;");
   await expect(page.locator(".cm-lineNumbers:visible")).toHaveCount(0);
-  await page.getByRole("button", { name: "行号与折叠设置", exact: true }).click();
+  await page.getByRole("button", { name: "行号/折叠", exact: true }).click();
   await page.getByRole("menuitemcheckbox", { name: "显示行号", exact: true }).click();
   await expect(page.locator(".cm-lineNumbers:visible")).toHaveCount(1);
   await page.keyboard.press("Escape");
@@ -9272,9 +9283,9 @@ test("退出保留磁盘标签及顺序，主动关闭才移除，并恢复状�
   await page.getByRole("button", { name: "缩进方式", exact: true }).click();
   await page.getByRole("menuitemcheckbox", { name: "Spaces", exact: true }).click();
   await page.getByRole("button", { name: "显示不可见字符", exact: true }).click();
-  const gutter = page.getByRole("button", { name: "行号与折叠设置", exact: true });
+  const gutter = page.getByRole("button", { name: "行号/折叠", exact: true });
   await gutter.click();
-  const menu = page.getByRole("menu", { name: "行号与折叠设置", exact: true });
+  const menu = page.getByRole("menu", { name: "行号/折叠", exact: true });
   await menu.getByRole("menuitemcheckbox", { name: "相对行号", exact: true }).click();
   await menu.getByRole("menuitemcheckbox", { name: "显示折叠图标", exact: true }).click();
   await menu.getByRole("menuitemcheckbox", { name: "显示行号", exact: true }).click();
@@ -11835,7 +11846,7 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await expect(right.locator('.git-browser-mark[data-git-state="working"]')).toHaveAttribute("aria-label", "Unstaged changes");
   await expect(editor.getByRole("button", { name: "Git Review", exact: true })).toBeVisible();
   await displayWorkbenchPalette(editor, "calm");
-  await checkStatusPlacement("行号与折叠设置");
+  await checkStatusPlacement("行号/折叠");
   const openGitItem = async (item: Locator) => {
     await item.click({ button: "right" });
     await expect(page.getByRole("menuitem", { name: /Git|File History/ })).toHaveCount(1);
@@ -11942,7 +11953,7 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   await expect(sideReview).toHaveCount(0);
   await expect(left.getByRole("listbox")).toBeVisible();
   await editor.getByRole("button", { name: "允许编辑", exact: true }).click();
-  await checkStatusPlacement("行号与折叠设置");
+  await checkStatusPlacement("行号/折叠");
   await replaceSource(editor.locator(".cm-content:visible"), "int unsaved;\n");
   await openGitItem(rightFile);
   await expect(sideReview).toHaveCount(0);

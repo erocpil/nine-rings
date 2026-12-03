@@ -17,7 +17,6 @@ class EndOfLineMarker extends WidgetType {
     const marker = document.createElement("span");
     marker.className = "cm-source-whitespace-eol";
     marker.setAttribute("aria-hidden", "true");
-    marker.textContent = "↵";
     return marker;
   }
 

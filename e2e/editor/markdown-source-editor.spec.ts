@@ -5,6 +5,8 @@ import {
   selectSource,
   replaceSource,
   scrollSourceTo,
+  expectSourceWhitespaceWrapping,
+  wrappedSourceSample,
 } from "../helpers/source-editor";
 
 test("源码编辑高亮、列表续写、Tab、搜索替换和视图切换撤销", async ({
@@ -111,6 +113,14 @@ test("源码不可见字符切换显示空格、Tab 与行尾标记但不修改�
   await page.getByRole("button", { name: "隐藏不可见字符", exact: true }).click();
   await expect(area.locator(".cm-source-whitespace-space")).toHaveCount(0);
   await expect(area.locator(".cm-source-whitespace-tab")).toHaveCount(0);
+});
+
+test("资料库 Markdown 在软换行时显示不可见字符，不增加横向滚动", async ({ page }) => {
+  await createBlankDocument(page);
+  await page.getByRole("button", { name: "源码", exact: true }).click();
+  const area = page.getByRole("textbox", { name: "Markdown 源码", exact: true });
+  await replaceSource(area, wrappedSourceSample);
+  await expectSourceWhitespaceWrapping(area);
 });
 
 test("状态栏隐藏时源码不可见字符按钮留在源码工具栏", async ({ page }) => {

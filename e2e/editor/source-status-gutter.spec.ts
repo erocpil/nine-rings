@@ -9,8 +9,9 @@ test("源码状态栏管理行号与折叠，保存偏好且尊重插件接管",
   const area = page.getByRole("textbox", { name: "Markdown 源码", exact: true });
   const source = "# A\n\none\n\n## B\n\ntwo\n\n# C\n\nthree";
   await replaceSource(area, source);
-  const trigger = page.getByRole("button", { name: "行号与折叠设置", exact: true });
-  const menu = page.getByRole("menu", { name: "行号与折叠设置", exact: true });
+  const trigger = page.getByRole("button", { name: "行号/折叠", exact: true });
+  const menu = page.getByRole("menu", { name: "行号/折叠", exact: true });
+  await expect(trigger).toHaveAttribute("title", "行号/折叠");
   await expect(page.locator(".cm-lineNumbers")).toHaveCount(1);
   await page.keyboard.press("Alt+,");
   await page.getByRole("button", { name: /^编辑器.*字体排版/ }).click();

@@ -338,7 +338,7 @@ test("只读文件夹入口按需展开、源码查找和符号跳转，不创�
   await expect(
     viewer.getByRole("button", { name: "源码符号", exact: true }),
   ).toBeEnabled();
-  await viewer.getByRole("button", { name: "行号与折叠设置" }).click();
+  await viewer.getByRole("button", { name: "行号/折叠" }).click();
   const lineNumbers = page.getByRole("menuitemcheckbox", { name: "显示行号", exact: true });
   if (await lineNumbers.getAttribute("aria-checked") !== "true") await lineNumbers.click();
   await page.keyboard.press("Escape");

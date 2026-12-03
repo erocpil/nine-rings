@@ -94,8 +94,15 @@
   --source-gutter-divider-width: var(--editor-source-gutter-divider-width, 1px);
   --source-gutter-divider-left-space: var(--editor-source-gutter-divider-left-space, 5px);
   --source-text-inset: var(--editor-source-gutter-divider-right-space, 6px);
+  --source-eol-scale: .72;
+  --source-eol-gap: 3px;
 }
 .markdown-cm-host .cm-editor .cm-line { padding: 0 var(--source-text-inset); }
+/* Leave room to paint the line ending without changing soft wrap points. */
+.markdown-cm-source .cm-lineWrapping { min-inline-size: 0; }
+.markdown-cm-source .cm-lineWrapping .cm-line {
+  padding-inline-end: max(var(--source-text-inset), calc(1em * var(--source-eol-scale) + var(--source-eol-gap)));
+}
 /* Absolute percentages use the gutter's padding box, excluding its border.
    Start after that border so the opaque inset cannot cover the divider. */
 .markdown-cm-source .cm-editor .cm-gutters-before::after {
@@ -142,7 +149,26 @@
   background-position: left center, right center, right center;
   color: color-mix(in srgb, var(--text-secondary) 72%, transparent);
 }
-.markdown-cm-host .cm-source-whitespace-eol { margin-left: 3px; color: var(--text-secondary); opacity: .58; font-size: .72em; user-select: none; }
+.markdown-cm-host .cm-source-whitespace-eol {
+  color: var(--text-secondary);
+  opacity: .58;
+  font-size: calc(1em * var(--source-eol-scale));
+  user-select: none;
+  pointer-events: none;
+}
+.markdown-cm-host .cm-source-whitespace-eol::after {
+  content: "↵";
+  margin-inline-start: var(--source-eol-gap);
+}
+.markdown-cm-source .cm-lineWrapping .cm-source-whitespace-eol { position: relative; }
+.markdown-cm-source .cm-lineWrapping .cm-source-whitespace-eol::after {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 0;
+  inline-size: 1em;
+  line-height: 1;
+  overflow: clip;
+}
 .markdown-cm-host .cm-editor .cm-gutters { background: var(--bg); color: var(--text-secondary); border-color: var(--border); border-right-style: solid; border-right-width: var(--source-gutter-divider-width); font-size: min(.85em, 16px); line-height: calc(var(--source-font-size, 16px) * var(--editor-line-height, 1.7)); }
 .markdown-cm-host .cm-activeLine, .markdown-cm-host .cm-activeLineGutter { background: color-mix(in srgb, var(--activeline-bg) 55%, transparent); }
 .note-editor.no-active-line .markdown-cm-host .cm-activeLine,

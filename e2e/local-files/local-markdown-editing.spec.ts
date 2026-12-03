@@ -3,8 +3,14 @@ import { readFile } from "node:fs/promises";
 import { test, expect, type Locator } from "@playwright/test";
 import { createBlankDocument, documentRailScrollbar, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
 import { openWritableLocalDirectory, readFileRecoveryDrafts } from "../helpers/local-files";
-import { replaceSource, selectSource, sourceInfo } from "../helpers/source-editor";
+import { expectSourceWhitespaceWrapping, replaceSource, selectSource, sourceInfo, wrappedSourceSample } from "../helpers/source-editor";
 import { viewDocumentImage } from "../helpers/document-image";
+
+test("九环磁盘 Markdown 在软换行时显示不可见字符，不增加横向滚动", async ({ page }) => {
+  await createBlankDocument(page);
+  const { workspace } = await openWritableLocalDirectory(page, { "wrap.md": wrappedSourceSample }, "wrap.md");
+  await expectSourceWhitespaceWrapping(workspace.getByRole("textbox", { name: "Markdown 源码", exact: true }));
+});
 
 test("磁盘书签多处源码修改后跳转到原内容并保存新位置", async ({ page }) => {
   const before = "first\n\nbefore\n\ntarget bookmark\n\nafter\n\nlast\n";

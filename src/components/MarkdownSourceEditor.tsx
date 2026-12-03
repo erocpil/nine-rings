@@ -1154,13 +1154,14 @@ export function MarkdownSourceEditor({
   const sourceNumbersVisible = numbering?.visible ?? showLineNumbers;
   const sourceNumbersRelative =
     numbering?.relative ?? preferences.relativeSourceLineNumbers === true;
+  const gutterSettingsLabel = "行号/折叠";
   const gutterControls = (
     <>
       <button
         type="button"
         className="editor-status-select source-gutter-settings"
-        aria-label="行号与折叠设置"
-        title="行号与折叠设置"
+        aria-label={gutterSettingsLabel}
+        title={gutterSettingsLabel}
         aria-haspopup="menu"
         aria-expanded={Boolean(gutterMenu)}
         onMouseDown={(event) => event.preventDefault()}
@@ -1177,7 +1178,7 @@ export function MarkdownSourceEditor({
         <BlockActionMenu
           trigger={gutterMenu}
           placement="below"
-          title="行号与折叠设置"
+          title={gutterSettingsLabel}
           onClose={() => setGutterMenu(null)}
           actions={[
             ...(numbering

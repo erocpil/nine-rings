@@ -1,6 +1,66 @@
 import { expect, type Locator } from "@playwright/test";
 import { DOCUMENT_LANGUAGE_OPTIONS } from "../../src/lib/document-language";
 
+export const wrappedSourceSample = [
+  "更多信息请参考[课程说明](course-overview.md)。",
+  "  \t阅读[讨论课程安排的对话](Education_Practical_Life_Skills_Dialogue.mp3)，" +
+    "听一遍作答。再听一遍，找出两位说话人达成一致的地方。".repeat(4),
+].join("\n");
+
+export async function expectSourceWhitespaceWrapping(area: Locator) {
+  const page = area.page();
+  const source = await sourceInfo(area);
+  const wrap = page.getByRole("button", { name: "软换行", exact: true });
+  await expect(wrap).toHaveAttribute("aria-pressed", "true");
+  await selectSource(area, source.value.indexOf("\n"));
+
+  // Fit the first row against the right inset to exercise the wrap boundary
+  // with each platform's actual source font, gutter and scrollbar widths.
+  await area.evaluate(element => {
+    const scroller = element.closest<HTMLElement>(".cm-scroller")!;
+    const line = element.querySelector(".cm-activeLine")!;
+    const text = document.createRange();
+    text.selectNodeContents(line);
+    const right = text.getBoundingClientRect().right;
+    const inset = parseFloat(getComputedStyle(line).paddingInlineEnd);
+    const gutter = scroller.offsetWidth - scroller.clientWidth;
+    scroller.style.width = `${Math.ceil(right - scroller.getBoundingClientRect().left + inset + gutter)}px`;
+  });
+  const measure = () => area.evaluate(element => {
+    const scroller = element.closest<HTMLElement>(".cm-scroller")!;
+    const lines = [...element.querySelectorAll(".cm-line")];
+    return {
+      heights: lines.map(line => line.getBoundingClientRect().height),
+      overflow: scroller.scrollWidth - scroller.clientWidth,
+      left: scroller.scrollLeft,
+      outsideHighlight: lines.some(line => {
+        const text = document.createRange();
+        text.selectNodeContents(line);
+        return text.getBoundingClientRect().right > line.getBoundingClientRect().right + 1;
+      }),
+    };
+  });
+
+  const baseline = await measure();
+  expect(baseline.heights[1]).toBeGreaterThan(baseline.heights[0]);
+  expect(baseline.overflow).toBeLessThanOrEqual(1);
+  expect(baseline.left).toBe(0);
+  expect(baseline.outsideHighlight).toBe(false);
+  await page.getByRole("button", { name: "显示不可见字符", exact: true }).click();
+  await expect(area.locator(".cm-activeLine .cm-source-whitespace-eol")).toHaveCount(1);
+  await expect(area.locator(".cm-source-whitespace-tab")).toHaveCount(1);
+  await expect.poll(measure).toEqual(baseline);
+
+  await selectSource(area, source.value.length);
+  await expect(area.locator(".cm-activeLine")).toContainText("找出两位说话人");
+  await expect.poll(measure).toEqual(baseline);
+  await wrap.click();
+  await expect.poll(async () => (await measure()).overflow).toBeGreaterThan(100);
+  await wrap.click();
+  await expect.poll(measure).toEqual(baseline);
+  expect((await sourceInfo(area)).value).toBe(source.value);
+}
+
 export async function selectDocumentLanguage(page: import("@playwright/test").Page, language: string) {
   const picker = page.getByRole("combobox", { name: "文件格式", exact: true });
   if (await picker.isVisible().catch(() => false)) {
