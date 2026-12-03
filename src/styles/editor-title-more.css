@@ -1,0 +1,20 @@
+.local-file-view { container: file-document / inline-size; }
+.editor-title-secondary, .editor-title-extra { display: flex; align-items: center; flex: none; gap: 2px; }
+.editor-title-secondary > .editor-title-more { display: none; }
+@container file-document (max-width: 700px) {
+  .editor-title-secondary { position: relative; }
+  .editor-title-secondary > .editor-title-more { display: inline-flex; }
+  .editor-title-extra {
+    display: none; position: absolute; inset-block-start: 100%; inset-inline-end: 0; z-index: 25;
+    inline-size: 13em; max-inline-size: calc(100vw - 24px);
+    padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+    box-shadow: var(--ui-shadow-popover, 0 3px 12px #0002);
+  }
+  .editor-title-secondary[data-open] > .editor-title-extra { display: grid; justify-items: stretch; }
+  .editor-title-extra .workbench-link-navigation { display: contents; }
+  .local-file-view .document-title-bar .editor-title-extra :is(.btn-icon, .focus-btn) {
+    inline-size: 100%; min-inline-size: 0; padding-inline: 6px;
+    justify-content: flex-start; gap: 6px; font-size: inherit; white-space: nowrap;
+  }
+  .editor-title-extra button::after { content: attr(aria-label); }
+}

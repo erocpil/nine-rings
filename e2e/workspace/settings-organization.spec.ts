@@ -9,6 +9,22 @@ async function settings(page: Page) {
   await expect(page.getByRole("textbox", { name: "查找设置", exact: true })).toBeVisible();
 }
 
+test("九环编辑器设置按关键词筛选并支持分组跳转", async ({ page }) => {
+  await page.goto("/");
+  await page.keyboard.press("Alt+,");
+  await page.getByRole("button", { name: /^编辑器.*字体排版/ }).click();
+  const dialog = page.getByRole("dialog", { name: "编辑器设置", exact: true });
+  const search = dialog.getByRole("searchbox", { name: "查找编辑器设置" });
+  await search.fill("相对行号");
+  await expect(dialog.getByRole("group", { name: "相对行号", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("group", { name: "正文右键菜单", exact: true })).toHaveCount(0);
+  await search.fill("找不到的设置");
+  await expect(dialog.getByText("没有匹配的设置。", { exact: true })).toBeVisible();
+  await search.clear();
+  await dialog.getByRole("navigation", { name: "编辑器设置分组" }).getByRole("button", { name: "代码块", exact: true }).click();
+  await expect(dialog.getByRole("group", { name: "代码块 Vim", exact: true })).toBeInViewport();
+});
+
 for (const width of [390, 1280]) test(`设置提示不改变主题和折叠选项布局 ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 844 });
   await page.goto("/");

@@ -1,0 +1,9 @@
+.editor-settings-navigation { display: grid; gap: 8px; flex: none; padding: 10px 16px; border-block-end: 1px solid var(--border); }
+.editor-settings-navigation nav { display: flex; flex-wrap: wrap; gap: 5px; }
+.editor-settings-navigation[data-sticky] { position: sticky; inset-block-start: 0; z-index: 2; padding-inline: 0; margin-block-end: 12px; background: var(--bg); }
+.editor-settings-groups[data-scroll] { min-block-size: 0; overflow: auto; padding: 12px 16px 16px; }
+.editor-settings-groups > section:not([hidden]) ~ section:not([hidden]) { margin-block-start: 20px; }
+.editor-settings-groups > section > h3 { margin: 0 0 6px; font-size: 1em; color: var(--accent); }
+.editor-settings-groups :is(section, .settings-field)[hidden] { display: none; }
+.editor-settings-groups .settings-field > :is(.settings-desc, .settings-control) { min-width: 0; }
+.editor-settings-groups .settings-control > select { max-width: 100%; color: var(--text); background: var(--surface); }

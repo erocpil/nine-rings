@@ -1,4 +1,5 @@
 import { localFileLinkLabel } from "../lib/local-files/file-model";
+import { directoryReadError } from "../lib/local-files/directory-read-error";
 import { watchWindowHoverDismiss } from "../lib/window-hover-lifecycle";
 import { LOCAL_FILE_RENAMED_EVENT, type LocalFileRename } from "../lib/local-files/rename";
 import { FILE_BROWSER_MUTATION_EVENT, type BrowserMutation } from "../lib/local-files/browser-operations";
@@ -97,6 +98,7 @@ export function LocalFilesPanel({ active, onBack, onCloseFiles }: {
     () => new Set(restored.expanded),
   );
   const [busy, setBusy] = useState<Set<string>>(new Set());
+  const [branchFailures, setBranchFailures] = useState<Record<string, { listingKey: string; offset: number; message: string }>>({});
   const [error, setError] = useState("");
   const [preferences, setPreferences] = useState(readLocalFileTreePreferences);
   const [query, setQuery] = useState("");
@@ -492,6 +494,25 @@ export function LocalFilesPanel({ active, onBack, onCloseFiles }: {
       },
     }));
   };
+  const readBranch = (rootId: string, node: string, offset = 0) => {
+    const key = `${rootId}:${node}`;
+    const version = revision.current.value;
+    void run(key, async () => {
+      try {
+        await load(rootId, node, offset);
+        if (!mounted.current || version !== revision.current.value) return;
+        setBranchFailures(current => {
+          if (!current[key]) return current;
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+      } catch (cause) {
+        if (!mounted.current || version !== revision.current.value || (cause instanceof DOMException && cause.name === "AbortError")) return;
+        setBranchFailures(current => ({ ...current, [key]: { listingKey, offset, message: directoryReadError(cause) } }));
+      }
+    });
+  };
   const toggle = (rootId: string, node: string) => {
     const key = rootId + ":" + node;
     if (busy.has(key)) return;
@@ -501,7 +522,7 @@ export function LocalFilesPanel({ active, onBack, onCloseFiles }: {
       else next.add(key);
       return next;
     });
-    if (!pages[key]) void run(key, () => load(rootId, node));
+    if (!expanded.has(key) && !pages[key]) readBranch(rootId, node);
   };
   const addRoot = (root: FileRoot | null) => {
     if (!root || !mounted.current) return;
@@ -661,6 +682,9 @@ export function LocalFilesPanel({ active, onBack, onCloseFiles }: {
   ): React.ReactNode => {
     const key = rootId + ":" + node,
       page = pages[key];
+    const failedRead = branchFailures[key];
+    const failure = failedRead?.listingKey === listingKey &&
+      (page?.listingKey !== listingKey || page.next === failedRead.offset) ? failedRead : null;
     const visibleNodes = page ? localFileTreeNodes(page.nodes, { ...preferences, query }) : [];
     if (!expanded.has(key)) return null;
     return (
@@ -726,16 +750,20 @@ export function LocalFilesPanel({ active, onBack, onCloseFiles }: {
           );
         })}
         {busy.has(key) && <p className="local-files-message">正在读取目录…</p>}
-        {page?.next != null && (
+        {failure && <div className="local-files-message local-files-branch-error">
+          <p role="status">{failure.message}</p>
+          <button type="button" disabled={busy.has(key) || query !== appliedQuery} onClick={() => readBranch(rootId, node, failure.offset)}>重试读取目录</button>
+        </div>}
+        {!failure && page?.next != null && (
           <button
             type="button"
             disabled={busy.has(key) || page.listingKey !== listingKey || query !== appliedQuery}
-            onClick={() => void run(key, () => load(rootId, node, page.next!))}
+            onClick={() => readBranch(rootId, node, page.next!)}
           >
             加载更多
           </button>
         )}
-        {page && !visibleNodes.length && (
+        {page && !visibleNodes.length && !failure && (
           <p className="local-files-message">{query.trim() ? "没有匹配的文件" : "空目录"}</p>
         )}
       </div>
@@ -927,6 +955,7 @@ export function LocalFilesPanel({ active, onBack, onCloseFiles }: {
                     setRoots((value) =>
                       value.filter((item) => item.id !== root.id),
                     );
+                    setBranchFailures(value => Object.fromEntries(Object.entries(value).filter(([key]) => !key.startsWith(`${root.id}:`))));
                     setPages((value) =>
                       Object.fromEntries(
                         Object.entries(value).filter(

@@ -1,5 +1,42 @@
 import { expect, test } from "@playwright/test";
 import { createBlankDocument, waitForSavedText } from "../helpers/document";
+import { openWritableLocalDirectory } from "../helpers/local-files";
+
+test("专注标签按路径区分同名文档并查找资料库和磁盘标签", async ({ page }) => {
+  await createBlankDocument(page, "标签搜索入口");
+  await page.evaluate(async () => {
+    const { api } = await import("/src/lib/api.ts");
+    const { rememberRecentNote } = await import("/src/lib/quick-switcher.ts");
+    for (const directory of ["examples", "guides"]) {
+      const note = await api.notes.create({ title: "README.md", storagePath: `${directory}/project`, date: "2026-12-03", docType: "note", content: { ops: [{ insert: `${directory} 的正文\n` }] } });
+      rememberRecentNote(note.id);
+    }
+  });
+  const { workspace } = await openWritableLocalDirectory(page, { "README.md": "磁盘正文" }, "README.md");
+  await page.getByRole("button", { name: "专注模式", exact: true }).click();
+  const tabs = page.getByRole("tablist", { name: "最近文档", exact: true });
+  const sameNames = tabs.getByRole("tab", { name: "README.md", exact: true });
+  await expect(sameNames).toHaveCount(3);
+  await expect(sameNames.filter({ hasText: "examples/project" })).toHaveAccessibleDescription("examples/project");
+  await expect(sameNames.filter({ hasText: "guides/project" })).toHaveAccessibleDescription("guides/project");
+  await expect(sameNames.filter({ hasText: "canonical-fixture" })).toHaveAttribute("aria-selected", "true");
+  const trigger = page.getByRole("button", { name: "查找已打开文档" });
+  const picker = page.getByRole("dialog", { name: "切换文档" });
+  const search = picker.getByRole("textbox", { name: "按名称或路径查找" });
+  await trigger.click();
+  await expect(search).toBeFocused();
+  await search.fill("examples/project/readme");
+  await expect(picker.getByRole("group", { name: "匹配结果" }).getByRole("button")).toHaveCount(1);
+  await search.press("Enter");
+  await expect(page.locator(".ProseMirror:visible")).toContainText("examples 的正文");
+  await trigger.click();
+  await search.fill("canonical-fixture/readme");
+  await search.press("Enter");
+  await expect(workspace.locator(".cm-content")).toContainText("磁盘正文");
+  await trigger.click();
+  await search.press("Escape");
+  await expect(trigger).toBeFocused();
+});
 
 test("专注标签切换先保存、独立重排关闭、双击标题显隐和无痕横向滚动", async ({ page }) => {
   await createBlankDocument(page, "标签当前文档较长名称");

@@ -14,7 +14,8 @@ import { blockWorkspacePreferences, saveBlockWorkspacePreferences, BLOCK_WORKSPA
 import { useConfirmation } from "./ConfirmationDialog";
 import { useGitHubPushJob } from "../lib/sync/push-job";
 import { DisclosureIcon } from "./DisclosureIcon";
-import { EditorSettingsContent } from "./EditorSettingsContent";
+import { EditorAppearanceField, EditorSettingsContent } from "./EditorSettingsContent";
+import { EditorSettingsGroups } from "./EditorSettingsGroups";
 import { SettingsWorkspaceLayout } from "./SettingsWorkspaceLayout";
 import { SettingsSidebarPresentation } from "./SettingsSidebarPresentation";
 import { HotkeyConfig } from "./SettingsHotkeys";
@@ -233,6 +234,8 @@ export function SettingsPanel({ open, onClose, onConfigChange, onImport, onMarkd
     restoreScrollPage.current = null;
   }, [settingsPage]);
   const [settingsQuery, setSettingsQuery] = useState("");
+  const [editorSettingsQuery, setEditorSettingsQuery] = useState("");
+  useEffect(() => { if (settingsPage !== "editor") setEditorSettingsQuery(""); }, [settingsPage]);
   const [settingsSearchOpen, setSettingsSearchOpen] = useState(false);
   const [searchReturnPage, setSearchReturnPage] = useState<SettingsPage | null>(null);
   const settingsSearchOrigin = useRef<SettingsPage>("root");
@@ -899,21 +902,23 @@ export function SettingsPanel({ open, onClose, onConfigChange, onImport, onMarkd
               </div>
             </Field>
 
-            {settingsPage === "editor" && <EditorSettingsContent config={config} update={update} openAppearance={() => {
-              setEditorAppearanceDraft({ ...config });
-              setEditorAppearanceSearch("");
-              setEditorAppearanceOpen(true);
-            }} />}
-
-            <Field label="代码块 Vim" desc="仅在代码块独立编辑弹层中使用 Vim 键位" visible={settingsPage === "editor"}>
-              <button className="editor-appearance-entry" type="button" onClick={() => setSettingsPage("vim")}>
-                <span>
-                  <strong>Vim 设置</strong>
-                  <small>代码块 Vim 开关与 Tab 显示宽度</small>
-                </span>
-                <span className="editor-appearance-entry-action">打开 Vim 设置 →</span>
-              </button>
-            </Field>
+            {settingsPage === "editor" && <EditorSettingsGroups query={editorSettingsQuery} onQuery={setEditorSettingsQuery} scrollOwner={settingsBodyRef} sections={[
+              { name: "排版", content: <EditorAppearanceField config={config} openAppearance={() => {
+                setEditorAppearanceDraft({ ...config });
+                setEditorAppearanceSearch("");
+                setEditorAppearanceOpen(true);
+              }} /> },
+              { name: "编辑行为", content: <EditorSettingsContent config={config} update={update} /> },
+              { name: "代码块", content: <Field label="代码块 Vim" desc="仅在代码块独立编辑弹层中使用 Vim 键位">
+                <button className="editor-appearance-entry" type="button" onClick={() => setSettingsPage("vim")}>
+                  <span>
+                    <strong>Vim 设置</strong>
+                    <small>代码块 Vim 开关与 Tab 显示宽度</small>
+                  </span>
+                  <span className="editor-appearance-entry-action">打开 Vim 设置 →</span>
+                </button>
+              </Field> },
+            ]} />}
 
             <Field label="层次展示" desc="分别设置文档树路径和文档目录标题的层级颜色" visible={settingsPage === "appearance"}>
               <button className="editor-appearance-entry" type="button" onClick={() => setSettingsPage("hierarchy")}>

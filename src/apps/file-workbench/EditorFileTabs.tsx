@@ -5,22 +5,17 @@ import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { copyToClipboard } from "../../lib/clipboard";
 import { containingDirectory } from "./file-path-state";
+import { documentTabLocations } from "../../lib/document-tab-locations";
 
 export type EditorTab = { id: string; name: string; path?: string; remoteHost?: string; draft?: boolean; directoryReview?: boolean; gitTooltip?: string; locationHint?: string };
 
 export function distinguishEditorTabs(files: readonly EditorTab[]): EditorTab[] {
-  const locations = files.map(file => (containingDirectory(file.path) ?? "").split(/[\\/]/).filter(Boolean));
-  return files.map((file, index) => {
-    const peers = files.flatMap((other, at) => at !== index && other.name === file.name ? [at] : []);
-    if (!peers.length) return file;
-    const parts = locations[index];
-    const suffix = (path: string[], length: number) => path.slice(-length).join("/");
-    for (let length = 1; length <= parts.length; length++) {
-      const label = suffix(parts, length);
-      if (peers.every(at => suffix(locations[at], length) !== label)) return { ...file, locationHint: label };
-    }
-    return { ...file, locationHint: file.remoteHost ?? (parts.length ? parts.join("/") : file.path ? "/" : "草稿") };
-  });
+  const locations = documentTabLocations(files.map(file => {
+    const directory = containingDirectory(file.path);
+    const normalized = directory?.split(/[\\/]/).filter(Boolean).join("/");
+    return { id: file.id, name: file.name, directory, fallback: file.remoteHost ?? (normalized || (file.path ? "/" : "草稿")) };
+  }));
+  return files.map(file => locations.has(file.id) ? { ...file, locationHint: locations.get(file.id) } : file);
 }
 
 type Drop = { anchor: string; after: boolean };

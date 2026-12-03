@@ -16,6 +16,7 @@ import { browserFullPath } from "../../lib/local-files/browser-preferences";
 import { browserLocation, emptyBrowserPane, moveBrowserHistory, navigateBrowserPane, reconcileBrowserPaneMutation, type BrowserPaneState } from "../../lib/local-files/browser-state";
 import type { BrowserSettingsStore, BrowserWorkspaceHost } from "../../lib/local-files/browser-workspace-contract";
 import { localFileLinkLabel, type FileNode, type FileRoot } from "../../lib/local-files/file-model";
+import { directoryPermissionDenied, directoryReadError } from "../../lib/local-files/directory-read-error";
 import { isRemoteRoot, workbenchFiles } from "./remote-files";
 import { appendLocalFileNodes, extendLocalFilePage, localFileListKey, visibleLocalFileDirectories, type ListedFilePage, type LocalFileListOptions } from "../../lib/local-files/tree";
 import { EditorTreeDirectoryPath } from "./EditorTreeDirectoryPath";
@@ -39,12 +40,6 @@ function readExpanded(settings: BrowserSettingsStore): Set<string> {
   } catch { /* The file tree also works with session-only state. */ }
   return new Set();
 }
-
-const directoryPermissionDenied = (cause: unknown) =>
-  /operation not permitted|permission denied|access is denied|\b(?:EPERM|EACCES)\b/i.test(String(cause));
-const directoryReadError = (cause: unknown) => directoryPermissionDenied(cause)
-  ? "无法读取目录。请检查该目录的访问权限后重试。"
-  : String(cause);
 
 function readExtents(settings: BrowserSettingsStore) {
   const result = new Map<string, number>();

@@ -28,6 +28,7 @@ import type { Editor } from "@tiptap/core";
 import { patchReadingState, readReadingState } from "../lib/reading-state";
 import { LocalMarkdownWorkspace, type LocalLineBookmark, type LocalRenderedFlush } from "./LocalMarkdownWorkspace";
 import { DocumentTitleBar, DocumentAccessToggle } from "./DocumentChrome";
+import { EditorTitleMore } from "./EditorTitleMore";
 import { NavigationButtons } from "./NavigationButtons";
 import { LocalFilePropertiesPanel } from "./LocalFilePropertiesPanel";
 import { DocumentNavigationWorkspace } from "./DocumentNavigationWorkspace";
@@ -789,6 +790,15 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
     {error && <p role="alert" className="local-files-message">{error}</p>}
   </>;
   const propertiesPanel = propertiesOpen ? <LocalFilePropertiesPanel info={fileInfo} onClose={() => setPropertiesOpen(false)} /> : null;
+  const secondaryTitleActions = <EditorTitleMore>
+    <button type="button" className="btn-icon" aria-label="另存为副本" title="另存为副本" onClick={saveCopy}><ToolbarIcon name="download" /></button>
+    <button type="button" className="btn-icon" aria-label="重新读取原文件" title="重新读取原文件" disabled={loading} onClick={() => {
+      renderedFlush.current?.flush();
+      manualReloadAnchor.current = virtualReader.current?.capture();
+      editorSession.current = null;
+      setReload(value => value + 1);
+    }}><ToolbarIcon name="refresh" /></button>
+  </EditorTitleMore>;
   if (preview && isMarkdown && baseSnapshot && !loading) return <section ref={localViewRef} className="local-file-view" data-properties-open={propertiesOpen || undefined} aria-label="本地文件工作区">
     {fileNotices}
     <LocalMarkdownWorkspace separateTitle afterTitle={diskNoticeSlot} key={`${identity}:${renderEpoch}`} identity={identity} source={source} title={data.name} active={active}
@@ -810,8 +820,7 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
       viewToggle={<button type="button" className="focus-btn" aria-label="显示源码" title="切换到源码模式" onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} onClick={changeView}><ToolbarIcon name="code" /></button>}
       titleActions={<>
         {editing && <button type="button" className="focus-btn" aria-label="保存文件" title="保存到原文件" disabled={!localFileService.canSaveOriginal(data.rootId) || saveState === "saving" || (source === baseSnapshot.source && !renderedFlush.current?.pending())} onClick={() => void save()}><ToolbarIcon name="save" /></button>}
-        <button type="button" className="focus-btn" aria-label="另存为副本" title="另存为副本" onClick={saveCopy}><ToolbarIcon name="download" /></button>
-        <button type="button" className="focus-btn" aria-label="重新读取原文件" title="重新读取原文件" onClick={() => { renderedFlush.current?.flush(); manualReloadAnchor.current = virtualReader.current?.capture(); editorSession.current = null; setReload(value => value + 1); }}><ToolbarIcon name="refresh" /></button>
+        {secondaryTitleActions}
         <button type="button" className="focus-btn" aria-label="返回原视图" title="返回原视图" onClick={onClose}><ToolbarIcon name="chevronLeft" /></button>
       </>}
     />
@@ -829,12 +838,11 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
     <DocumentTitleBar className="local-files-toolbar local-file-titlebar"><DocumentAccessToggle readonly={readOnly} disabled={operationLocked} title={operationLocked ? "正在执行文件操作，暂时只读" : editing ? "设为只读" : "允许编辑"} aria-label={editing ? "设为只读" : "允许编辑"} onClick={() => setLocalFileReadOnly(data.rootId, data.nodeId, !readOnly)} /><DocumentTitleField title={data.name} value={titleDraft.draft} inputRef={titleInput} preview={readOnly || !canRename} readonly={readOnly}
       onValueChange={titleDraft.setDraft} onFinish={titleDraft.finish} onCommit={rename} onEnter={() => sourceHandle.current?.focus()} onOpenProperties={() => setPropertiesOpen(value => !value)} info={fileInfo} /><span>{saveState === "saving" ? "正在保存…" : saveState === "dirty" ? "未保存" : saveState === "saved" ? "已保存" : saveState === "error" ? "保存失败" : "本地文件 · 不参与备份"}</span>
       {editing && <button type="button" className="btn-icon" title={localFileService.canSaveOriginal(data.rootId) ? "保存到原文件（⌘S / Ctrl+S）" : "目录快照不能覆盖原文件，请另存为"} aria-label="保存文件" disabled={!baseSnapshot || !localFileService.canSaveOriginal(data.rootId) || saveState === "saving" || source === baseSnapshot.source} onClick={() => void save()}><ToolbarIcon name="save" /></button>}
-      <button type="button" className="btn-icon" title="另存为副本" aria-label="另存为副本" onClick={saveCopy}><ToolbarIcon name="download" /></button>
       {(isMarkdown || isMermaid || isFlow) && <button type="button" className="btn-icon" title={preview ? "切换到源码模式" : "切换到渲染模式（编辑请使用源码）"} aria-label={preview ? "显示源码" : "渲染"} aria-pressed={preview} onClick={isMarkdown ? changeView : () => setPreview(value => !value)}><ToolbarIcon name={preview ? "code" : "eye"} /></button>}
       {(!preview || isMarkdown) && <MoreToolsButton className="btn-icon" title={shortcutTitle("view.tools", "更多工具")} expanded={moreTools} onToggle={() => setMoreTools(!moreTools)} />}
       {!preview && !mobile && (isMarkdown || isMermaid || isFlow) && <DocumentPreviewControls state={previewState} />}
       {!preview && controls}
-      <button type="button" className="btn-icon" title="重新读取原文件" aria-label="重新读取原文件" disabled={loading} onClick={() => { editorSession.current = null; setReload(value => value + 1); }}><ToolbarIcon name="refresh" /></button>
+      {secondaryTitleActions}
       <button type="button" className="btn-icon" title="返回原视图" aria-label="返回原视图" onClick={onClose}><ToolbarIcon name="chevronLeft" /></button>
     </DocumentTitleBar>
     {diskNoticeSlot}

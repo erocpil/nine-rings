@@ -40,7 +40,7 @@ import { DocumentImageLibraryContext, DocumentResourceContext } from "../../comp
 import { handoffReadingAnchor, type VirtualReadingHandle } from "../../lib/readonly-rendering";
 import type { Editor } from "@tiptap/core";
 import type { LocalRenderedFlush } from "../../components/LocalMarkdownWorkspace";
-import { EditorTitleMore } from "./EditorTitleMore";
+import { EditorTitleMore } from "../../components/EditorTitleMore";
 import { EditorFoldIconContext } from "../../components/EditorFoldIconContext";
 import { readWorkbenchEditorSettings, saveWorkbenchEditorSettings, readWorkbenchFileLanguage, saveWorkbenchFileLanguage, readWorkbenchFileView, saveWorkbenchFileView, useWorkbenchEditorSettings } from "./editor-settings";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";

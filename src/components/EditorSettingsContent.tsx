@@ -22,10 +22,9 @@ export function EditorAppearanceField({ config, openAppearance }: { config: AppC
   </Field>;
 }
 
-export function EditorSettingsContent({ config, update, openAppearance }: {
+export function EditorSettingsContent({ config, update }: {
   config: AppConfig;
   update: (patch: Partial<AppConfig>) => void;
-  openAppearance?: () => void;
 }) {
   const numberingPlugins = useNumberingDisplay();
   const relativeNumbering = useRelativeNumbering();
@@ -33,8 +32,6 @@ export function EditorSettingsContent({ config, update, openAppearance }: {
   const statusPlugin = statusBarPreference.display;
 
   return <>
-    {openAppearance && <EditorAppearanceField config={config} openAppearance={openAppearance} />}
-
     {/* ── 高亮当前行 ── */}
     <Field label="高亮当前行" desc="正文与 Markdown 源码中，光标所在行显示浅色背景">
       <label className="settings-toggle editor-settings-toggle">

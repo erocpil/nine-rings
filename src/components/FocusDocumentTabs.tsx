@@ -24,11 +24,18 @@ import {
 import type { Note } from "../types/models";
 import { LOCAL_FILE_RECENT_CHANGED_EVENT, LOCAL_FILE_REVEAL_EVENT, localFileIdentity, readRecentLocalFiles, type RecentLocalFile } from "../lib/local-files/recent";
 import { ToolbarIcon } from "./ToolbarIcon";
+import { FileBrowserCommandPalette } from "./FileBrowserCommandPalette";
+import { documentTabLocations } from "../lib/document-tab-locations";
 
 // Keep a short ambiguity window for pointer clicks so a double-click closes a
 // background tab without briefly opening it first. The second mouse-down
 // cancels the pending activation before the browser emits its double-click.
 const TAB_DOUBLE_CLICK_GUARD_MS = 280;
+
+function compactTabName(name: string) {
+  const characters = Array.from(name);
+  return characters.length > 8 ? `${characters.slice(0, 8).join("")}...` : name;
+}
 
 export function FocusDocumentTabs({
   noteId,
@@ -69,6 +76,8 @@ export function FocusDocumentTabs({
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const switcherTrigger = useRef<HTMLButtonElement>(null);
   const [dragOrder, setDragOrder] = useState<string[] | null>(null);
   const [localDragOrder, setLocalDragOrder] = useState<string[] | null>(null);
   const drag = useRef<{
@@ -279,6 +288,12 @@ export function FocusDocumentTabs({
     await onOpen(note);
     activeId.current = id;
   };
+  const openLocal = async (file: RecentLocalFile) => {
+    const identity = localFileIdentity(file);
+    if (activeLocalId.current === identity) return;
+    await onOpenLocal(file);
+    activeLocalId.current = identity;
+  };
   const close = (closing: string[]) => {
     cancelClick();
     setMenu(null);
@@ -333,6 +348,19 @@ export function FocusDocumentTabs({
     });
   };
   if (!prefs.visible) return null;
+  const documentTabs = ids.map(id => {
+    const note = byId.get(id)!;
+    return { id, name: note.title || "未命名文档", directory: note.storagePath || "", path: note.fullPath, fallback: "资料库", run: () => void run(() => open(id)) };
+  });
+  const localTabs = (localFilesAvailable ? localDragOrder ?? localIds : []).flatMap(id => {
+    const file = localById.get(id);
+    if (!file) return [];
+    const path = `${file.rootName}/${file.nodeId}`;
+    const directory = path.slice(0, path.lastIndexOf("/"));
+    return [{ id, name: file.name, directory, path, fallback: "本地文件", run: () => void run(() => openLocal(file)) }];
+  });
+  const tabs = [...documentTabs, ...localTabs];
+  const locations = documentTabLocations(tabs);
   return (
     <>
       <div
@@ -372,6 +400,7 @@ export function FocusDocumentTabs({
               role="tab"
               aria-selected={id === noteId}
               aria-label={note.title || "未命名文档"}
+              aria-description={locations.get(id)}
               className="focus-document-tab"
               title={`${note.title || "未命名文档"}\n${note.storagePath || ""}`}
               aria-busy={busy || undefined}
@@ -479,10 +508,8 @@ export function FocusDocumentTabs({
                 });
               }}
             >
-              {Array.from(note.title || "未命名文档")
-                .slice(0, 8)
-                .join("")}
-              {Array.from(note.title || "未命名文档").length > 8 ? "..." : ""}
+              <span>{compactTabName(note.title || "未命名文档")}</span>
+              {locations.has(id) && <small className="focus-document-tab-location" aria-hidden="true">{locations.get(id)}</small>}
             </button>
           );
         })}
@@ -496,7 +523,7 @@ export function FocusDocumentTabs({
             role="tab"
             aria-selected={identity === activeLocalIdentity}
             aria-label={file.name}
-            aria-description={hasDiskChange ? "磁盘版本有变更" : undefined}
+            aria-description={[locations.get(identity), hasDiskChange && "磁盘版本有变更"].filter(Boolean).join(" · ") || undefined}
             data-disk-changed={hasDiskChange || undefined}
             className="focus-document-tab focus-document-tab-local"
             title={`${file.rootName}/${file.nodeId}`}
@@ -541,7 +568,7 @@ export function FocusDocumentTabs({
               if (activeLocalId.current === identity) return;
               const intent = { id: identity, canceled: false };
               clickOrigin.current = intent;
-              const activate = () => { clickTimer.current = null; void run(async () => { await onOpenLocal(file); activeLocalId.current = identity; }); };
+              const activate = () => { clickTimer.current = null; void run(() => openLocal(file)); };
               if (event.detail === 0) activate();
               else clickTimer.current = setTimeout(activate, TAB_DOUBLE_CLICK_GUARD_MS);
             }}
@@ -550,10 +577,18 @@ export function FocusDocumentTabs({
           >
             <ToolbarIcon name="disk" />
             {hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}
-            <span>{Array.from(file.name).slice(0, 8).join("")}{Array.from(file.name).length > 8 ? "..." : ""}</span>
+            <span>{compactTabName(file.name)}</span>
+            {locations.has(identity) && <small className="focus-document-tab-location" aria-hidden="true">{locations.get(identity)}</small>}
           </button>;
         })}
       </div>
+      {tabs.length > 1 && <button ref={switcherTrigger} type="button" className="titlebar-btn focus-tabs-switcher"
+        aria-label="查找已打开文档" title="按名称或路径查找已打开文档" aria-haspopup="dialog" aria-expanded={switcherOpen}
+        data-tauri-drag-region="false" onClick={() => { cancelClick(); setMenu(null); setSwitcherOpen(true); }}><ToolbarIcon name="chevronDown" /></button>}
+      {switcherOpen && tabs.length > 1 && <FileBrowserCommandPalette onClose={() => setSwitcherOpen(false)}
+        picker={{ title: "切换文档", placeholder: "按名称或路径查找", emptyMessage: "没有匹配的打开文档。", current: activeLocalIdentity ?? noteId, trigger: switcherTrigger }}
+        commands={tabs.map(tab => ({ ...tab, label: tab.name, detail: tab.directory || tab.fallback, keywords: tab.path,
+          state: diskChanges.some(change => change.id === tab.id) ? "磁盘版本有变更" : undefined }))} />}
       {error && (
         <span className="focus-tabs-error" role="alert" title={error}>
           标签操作失败

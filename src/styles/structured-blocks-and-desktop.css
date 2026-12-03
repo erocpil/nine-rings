@@ -703,6 +703,8 @@
   overscroll-behavior-x: contain; align-items: center;
 }
 .focus-document-tabs::-webkit-scrollbar { display: none; }
+.focus-tabs-switcher.titlebar-btn { flex: 0 0 28px; width: 28px; }
+.focus-tabs-switcher .toolbar-icon { width: 14px; height: 14px; }
 .focus-document-tab {
   position: relative;
   flex: 0 0 auto; max-width: 130px; padding: 5px 9px; border: 0;
@@ -715,6 +717,12 @@
 .focus-document-tab-local { display: inline-flex; align-items: center; gap: 5px; }
 .focus-document-tab-local svg { width: 13px; height: 13px; flex: 0 0 13px; color: var(--text-secondary); }
 .focus-document-tab-local[aria-selected="true"] svg { color: var(--accent); }
+.focus-document-tab-location {
+  display: inline-block; max-inline-size: 54px; margin-inline-start: 4px;
+  color: var(--text-secondary); font-size: .83em; vertical-align: bottom;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.focus-document-tab-local .focus-document-tab-location { margin-inline-start: 0; }
 .focus-document-tabs-divider { flex: 0 0 1px; height: 15px; margin: 0 4px; background: color-mix(in srgb, var(--text-secondary) 30%, transparent); }
 .focus-tabs-window-space { flex: 0 0 36px; height: 100%; -webkit-app-region: drag; }
 .focus-tabs-context.editor-dropdown-list { position: fixed; z-index: 10000; min-width: 180px; }

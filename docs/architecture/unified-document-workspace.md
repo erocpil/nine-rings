@@ -125,6 +125,8 @@ File Workbench 在编辑器设置中复用 Nine Rings 的文档／紧凑布局�
 
 Nine Rings 设置页和 File Workbench 的编辑器弹层使用 `EditorSettingsContent`，排版都由 `EditorAppearancePanel` 提供。共享内容包括当前行高亮、编号、折叠、状态栏、右键菜单和排版。Workbench 在弹层提供源码字体和四种配色，编辑器标题栏只保留设置入口，文件浏览窗口保留配色入口。
 
+两款应用复用 `EditorSettingsGroups` 的分组跳转和关键词筛选，各宿主装配自己的设置项。专注模式标签与 Workbench 文件标签共用路径提示和可查找的切换弹层。磁盘文件的源码与渲染标题共用 `EditorTitleMore`，窄栏将另存与重新读取等次要操作放入「更多文件操作」。
+
 Nine Rings 的专注模式与代码块 Vim 继续由其宿主配置。Workbench 的排版与编辑选项保存在应用自己的设置存储，支持读取原有字号、字体、间距及折叠偏好。共享块显示读写使用各应用的独立存储环境。排版更改先在预览中显示，应用时保存，取消保留上一次配置。
 
 ## File Workbench 的 Markdown 编辑

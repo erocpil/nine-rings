@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type RefObject } from "react";
 import { WorkspaceDialog } from "./WorkspaceDialog";
+import "../styles/file-browser-command-palette.css";
 
 export interface FileBrowserCommand {
   id: string;

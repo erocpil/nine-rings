@@ -6,6 +6,45 @@ import { openWritableLocalDirectory, readFileRecoveryDrafts } from "../helpers/l
 import { expectSourceWhitespaceWrapping, replaceSource, selectSource, sourceInfo, wrappedSourceSample } from "../helpers/source-editor";
 import { viewDocumentImage } from "../helpers/document-image";
 
+test("磁盘标题在窄栏收起次要操作，源码和渲染均可打开", async ({ page }) => {
+  await createBlankDocument(page);
+  const { workspace } = await openWritableLocalDirectory(page, { "title.md": "# Section\n\n正文" }, "title.md");
+  await page.setViewportSize({ width: 650, height: 820 });
+  const show = workspace.getByRole("button", { name: "更多文件操作", exact: true });
+  const copy = workspace.getByRole("button", { name: "另存为副本", exact: true });
+  for (const mode of ["源码", "渲染"]) {
+    if (mode === "渲染") await workspace.getByRole("button", { name: "渲染", exact: true }).click();
+    await expect(show).toBeVisible();
+    await expect(copy).toHaveCount(0);
+    await show.click();
+    await expect(copy).toBeInViewport();
+    await expect(workspace.getByRole("button", { name: "重新读取原文件", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(show).toBeFocused();
+    await expect(copy).toHaveCount(0);
+  }
+});
+
+test("本地文件树可单独重试权限受限目录，其他分支仍可以打开", async ({ page }) => {
+  await createBlankDocument(page);
+  const { tree } = await openWritableLocalDirectory(page, { "current.md": "当前", "locked/recovered.md": "恢复", "readable/other.md": "正常" }, "current.md");
+  await page.evaluate(() => {
+    const branch = (window as any).__localWorkspaceFixture.root.children.get("locked");
+    const list = branch.values.bind(branch);
+    branch.values = async function* () { if (!branch.allowed) throw new Error("Operation not permitted (os error 1)"); yield* list(); };
+  });
+  await tree.getByRole("button", { name: "locked", exact: true }).click();
+  const retry = tree.getByRole("button", { name: "重试读取目录", exact: true });
+  await expect(retry).toBeEnabled();
+  await expect(tree.getByText("无法读取目录。请检查该目录的访问权限后重试。", { exact: true })).toBeVisible();
+  await tree.getByRole("button", { name: "readable", exact: true }).click();
+  await expect(tree.getByRole("button", { name: "other.md", exact: true })).toBeVisible();
+  await page.evaluate(() => { (window as any).__localWorkspaceFixture.root.children.get("locked").allowed = true; });
+  await retry.click();
+  await expect(tree.getByRole("button", { name: "recovered.md", exact: true })).toBeVisible();
+  await expect(retry).toHaveCount(0);
+});
+
 test("九环磁盘 Markdown 在软换行时显示不可见字符，不增加横向滚动", async ({ page }) => {
   await createBlankDocument(page);
   const { workspace } = await openWritableLocalDirectory(page, { "wrap.md": wrappedSourceSample }, "wrap.md");
