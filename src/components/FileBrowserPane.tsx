@@ -20,7 +20,7 @@ import { browserNavigationIndex, browserRowScroll, browserTypeahead, type Browse
 import { compileFileListFilter, DEFAULT_FILE_LIST_FILTER_INPUT, type FileListFilterInput } from "../lib/local-files/file-list-filter";
 import { FileBrowserLocations } from "./FileBrowserLocations";
 import { FileBrowserContextMenu, type FileBrowserMenuAction } from "./FileBrowserContextMenu";
-import { browserFullPath, clampBrowserColumn, DEFAULT_BROWSER_COLUMNS, parseBrowserColumns, type BrowserColumn } from "../lib/local-files/browser-preferences";
+import { BROWSER_COLUMN_ACTION_WIDTH, BROWSER_COLUMN_LABELS, browserColumnInsets, browserFullPath, clampBrowserColumn, DEFAULT_BROWSER_COLUMNS, fitNarrowBrowserColumns, parseBrowserColumns, type BrowserColumn } from "../lib/local-files/browser-preferences";
 import { copyToClipboard } from "../lib/clipboard";
 import { useTransientMessage } from "../hooks/useTransientMessage";
 import { appendLocalFileNodes, sameLocalFilePage, type LocalFileSort, localFileTypeLabel } from "../lib/local-files/tree";
@@ -47,6 +47,7 @@ interface Props {
   revealNode?: string;
   row?: number;
   target?: boolean;
+  prioritizeNames?: boolean;
   rowControl?: { count: number; change(count: number): void };
   tabBar?: ReactNode;
   previewRef: Ref<BrowserPreviewNavigation>;
@@ -77,7 +78,7 @@ interface Props {
   canDrop: (parent: string, moving: boolean) => boolean;
   onDrop: (event: DragEvent, parent: string) => void;
 }
-export function FileBrowserPane({ extension, row = 0, rowControl, target, side, tabId, onCurrentChange, preservePreviewOnContext = false, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, onClipboardPasteQueued, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell, applicationMenu = false }: Props) {
+export function FileBrowserPane({ extension, row = 0, rowControl, target, side, tabId, onCurrentChange, preservePreviewOnContext = false, prioritizeNames = false, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, onClipboardPasteQueued, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell, applicationMenu = false }: Props) {
   const workspace = useFileBrowserHost();
   const { display, inherited, change: changeDisplay } = useBrowserDisplay(workspace.settings, side);
   const ROW = display.rowHeight;
@@ -149,10 +150,16 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     () => scrollRef.current?.focus({ preventScroll: true }));
   const pendingReveal = useRef<number | null>(null);
   const measuredModifiedWidth = useBrowserModifiedWidth(scrollRef, nodes, metadata, display);
-  const layoutColumns = { ...columns, modified: columns.autoModified ? measuredModifiedWidth : columns.modified };
   const visibleColumns = browserDisplayColumns(display, compact);
-  const columnsMinWidth = visibleColumns.reduce((sum, column) => sum + layoutColumns[column], 20 + (visibleColumns.length - 1) * 8);
-  const columnStyle = { "--browser-columns": visibleColumns.map(column => column === "name" && columns.autoName ? `minmax(${columns.name}px, 1fr)` : `${layoutColumns[column]}px`).join(" "), "--browser-columns-min": `${columnsMinWidth}px`, "--browser-row-height": `${ROW}px`, "--browser-font-size": `${display.fontSize}px`, "--browser-list-font-family": BROWSER_LIST_FONTS.find(font => font.value === display.fontFamily)?.family ?? "inherit" } as CSSProperties;
+  const preferredColumns = { ...columns, modified: columns.autoModified ? measuredModifiedWidth : columns.modified };
+  const layoutColumns = prioritizeNames ? fitNarrowBrowserColumns(preferredColumns, visibleColumns, width) : preferredColumns;
+  const columnsMinWidth = visibleColumns.reduce((sum, column) => sum + layoutColumns[column], browserColumnInsets(visibleColumns.length, compact));
+  const columnStyle = { "--browser-columns": visibleColumns.map(column => column === "name" && layoutColumns.autoName ? `minmax(${layoutColumns.name}px, 1fr)` : `${layoutColumns[column]}px`).join(" "), "--browser-columns-min": `${columnsMinWidth}px`, "--browser-column-actions": compact ? `${BROWSER_COLUMN_ACTION_WIDTH}px` : undefined, "--browser-row-height": `${ROW}px`, "--browser-font-size": `${display.fontSize}px`, "--browser-list-font-family": BROWSER_LIST_FONTS.find(font => font.value === display.fontFamily)?.family ?? "inherit" } as CSSProperties;
+  useLayoutEffect(() => {
+    if (!prioritizeNames || !scrollRef.current) return;
+    scrollRef.current.scrollLeft = 0;
+    setScrollLeft(0);
+  }, [prioritizeNames]);
   const previousRowHeight = useRef(ROW);
   useLayoutEffect(() => {
     const previous = previousRowHeight.current; previousRowHeight.current = ROW;
@@ -527,7 +534,33 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     ...(onShelf ? [{ label: "加入文件暂存架", disabled: menuSelectionParent === undefined || !shelfNodes.length || shelfNodes.length !== menu.selection.length, run: stageFiles }] : []),
     ...(["copy", "move", "rename", "batch-rename", "trash"] as const).filter(kind => !compact || (workspace.canWrite(rootId) && (!(kind === "copy" || kind === "move") || workspace.canTransfer()) && (kind !== "trash" || workspace.canTrash()) && (kind !== "rename" || menu.selection.length === 1))).map(kind => ({ label: { copy: "复制到另一栏", move: "移动到另一栏", rename: "重命名", "batch-rename": "批量重命名", trash: "移入系统回收站" }[kind], separator: kind === "copy" || kind === "trash", danger: kind === "trash", disabled: menuSelectionParent === undefined || hasLink(menu.selection) || operationDisabled(kind, menu.selection.length, menu.selection) || (compact && kind === "rename" && !canRename(menu.item)), run: () => compact && kind === "rename" ? beginRename(menu.item) : onOperation(kind, menu.selection) })),
   ] : [];
-  const changeColumn = (column: BrowserColumn, value: number) => setColumns(current => ({ ...current, [column]: clampBrowserColumn(column, value), autoName: column === "name" ? false : current.autoName, autoModified: column === "modified" ? false : current.autoModified }));
+  const changeColumn = (column: BrowserColumn, value: number) => {
+    setColumns(current => ({ ...current, [column]: clampBrowserColumn(column, value), autoName: column === "name" ? false : current.autoName, autoModified: column === "modified" ? false : current.autoModified }));
+  };
+  const resetColumn = (column: BrowserColumn) => setColumns(current => ({ ...current, [column]: DEFAULT_BROWSER_COLUMNS[column], autoName: column === "name" || current.autoName, autoModified: column === "modified" || current.autoModified }));
+  const itemSize = (item: FileNode) => item.directory ? "—" : metadata[item.id] ? sizeText(metadata[item.id].size) : item.size ? sizeText(item.size) : "…";
+  const fitColumn = (column: BrowserColumn) => {
+    if (column === "modified") { resetColumn(column); return; }
+    const list = scrollRef.current;
+    const header = list?.parentElement?.querySelector(`[data-browser-header="${column}"] > button`);
+    const context = document.createElement("canvas").getContext("2d");
+    if (!list || !header || !context) { resetColumn(column); return; }
+    const headerStyle = getComputedStyle(header);
+    context.font = headerStyle.font || `${headerStyle.fontSize} ${headerStyle.fontFamily}`;
+    let widest = context.measureText(`${BROWSER_COLUMN_LABELS[column]} ↓`).width + 8;
+    const sample = list.querySelector(`[data-browser-column="${column}"]`) ?? list;
+    const style = getComputedStyle(sample);
+    context.font = style.font || `${style.fontSize} ${style.fontFamily}`;
+    const spacing = parseFloat(style.letterSpacing) || 0;
+    const listingNode = listedLocation.current?.node ?? node;
+    for (const item of nodes) {
+      const text = column === "name" ? item.name : column === "type" ? localFileTypeLabel(item) : itemSize(item);
+      const indent = column === "name" && treeView ? (item.id.slice(listingNode ? listingNode.length + 1 : 0).split("/").length - 1) * 14 + 23 : 0;
+      const decoration = column === "name" ? 23 + indent : 0;
+      widest = Math.max(widest, context.measureText(text).width + spacing * Math.max(0, text.length - 1) + decoration + 8);
+    }
+    setColumns(current => ({ ...current, [column]: clampBrowserColumn(column, Math.ceil(widest)), autoName: column === "name" || current.autoName }));
+  };
   const sortColumn = (column: BrowserColumn) => { const sort: LocalFileSort = pane.sort === column ? `${column}-desc` : column; onChange(current => ({ ...updateBrowserLocation(current, { scrollTop: 0 }), sort })); };
   const pieces = node ? node.split("/") : [];
   const parent = pieces.slice(0, -1).join("/");
@@ -613,7 +646,11 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
       <label><input type="checkbox" checked={pane.showHidden} onChange={event => { const showHidden = event.target.checked; onChange(current => ({ ...updateBrowserLocation(current, { selected: [], scrollTop: 0 }), showHidden })); }} />隐藏项</label>
     </div>}
     {compact && tabBar}
-    <FileBrowserColumnHeaders visibleColumns={visibleColumns} showType={compact} columns={layoutColumns} sort={pane.sort} width={width} scrollLeft={scrollLeft} onSort={sortColumn} onResize={changeColumn} onReset={column => setColumns(current => ({ ...current, [column]: DEFAULT_BROWSER_COLUMNS[column], autoName: column === "name" ? true : current.autoName, autoModified: column === "modified" ? true : current.autoModified }))} />
+    <FileBrowserColumnHeaders visibleColumns={visibleColumns} compact={compact} columns={layoutColumns} preferredColumns={preferredColumns} sort={pane.sort} width={width} scrollLeft={scrollLeft}
+      onScrollLeft={left => { if (scrollRef.current) scrollRef.current.scrollLeft = left; }} onSort={sortColumn} onResize={changeColumn} onReset={resetColumn} onFit={compact ? fitColumn : undefined}
+      columnSettings={compact && visible ? { inherited, toggle: (column, shown) => {
+        try { changeDisplay({ [column]: shown }); } catch (cause) { showMessage(String(cause), "error"); }
+      } } : undefined} />
     {!compact && canGoUp && <ParentDirectoryButton className="file-browser-parent-directory file-browser-name" onUp={() => navigate(parent)} />}
     {drop && <div className="file-browser-drop-hint" role="status">{drop.moving ? "移动" : "复制"}到：{root?.name}/{drop.parent} · 松开后确认（Shift 切换移动）</div>}
     <div ref={scrollRef} className="file-browser-list" data-drop-target={Boolean(drop)}
@@ -710,12 +747,12 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
             onDoubleClick={event => event.stopPropagation()}>
             <ToolbarIcon name={branch.open ? "chevronDown" : "chevronRight"} />
           </button> : <span className="file-browser-tree-toggle-space" aria-hidden="true" />)}
-          <FileEntryIcon item={item} />{rename.entry?.item.id === item.id ? <InlineFileRename rename={rename} /> : <span className="file-browser-name-text" data-file-rename-name>{item.name}</span>}{extension?.fileBadge?.({ rootId, node }, item)}
+          <FileEntryIcon item={item} />{rename.entry?.item.id === item.id ? <InlineFileRename rename={rename} /> : <span className="file-browser-name-text" data-browser-column="name" data-file-rename-name>{item.name}</span>}{extension?.fileBadge?.({ rootId, node }, item)}
           {branch?.more && <button type="button" className="file-browser-tree-more" aria-label={`加载更多 ${item.name}`}
             disabled={loading || loadedKey.current !== key} onClick={event => { event.stopPropagation(); branch.more?.(); }} onDoubleClick={event => event.stopPropagation()}>…</button>}
         </span>
-        {compact && display.type && <span className="file-browser-type">{localFileTypeLabel(item)}</span>}
-        {display.size && <span aria-label={item.directory ? "目录内部大小尚未统计" : undefined}>{item.directory ? "—" : metadata[item.id] ? sizeText(metadata[item.id].size) : item.size ? sizeText(item.size) : "…"}</span>}
+        {compact && display.type && <span className="file-browser-type" data-browser-column="type">{localFileTypeLabel(item)}</span>}
+        {display.size && <span data-browser-column="size" aria-label={item.directory ? "目录内部大小尚未统计" : undefined}>{itemSize(item)}</span>}
         {display.modified && <span data-browser-column="modified">{browserDateText(metadata[item.id]?.modifiedMs ?? item.modifiedMs, display.dateFormat)}</span>}
       </div>; })}
       <div style={{ height: Math.max(0, nodes.length - end) * ROW }} aria-hidden="true" />

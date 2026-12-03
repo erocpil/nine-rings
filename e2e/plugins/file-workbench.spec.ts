@@ -3043,6 +3043,86 @@ test("点击列头空白可排序，拖动列边界只调整宽度", async ({ pa
   }
 });
 
+test("表头显示列即时生效，保留隐藏列排序和滚动时的入口", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "from/long.txt": "longer", "to/b.txt": "b" });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  const button = left.getByRole("button", { name: "显示列", exact: true });
+  const menu = page.getByRole("menu", { name: "显示列", exact: true });
+  const column = (label: string) => menu.getByRole("menuitemcheckbox", { name: new RegExp(`^${label}`) });
+  const sorted = left.getByRole("button", { name: "按大小排序", exact: true });
+  await sorted.click();
+  await sorted.click();
+  await button.click();
+  await expect(menu).toContainText("应用于使用统一默认设置的栏");
+  await expect(column("名称")).toBeChecked();
+  await expect(column("名称")).toBeDisabled();
+  for (const label of ["类型", "大小", "修改时间"]) await column(label).click();
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText("当前按大小降序");
+  await expect(left.locator(".file-browser-column > button")).toHaveText(["名称"]);
+  await expect(right.locator(".file-browser-column > button")).toHaveText(["名称 ↑"]);
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
+  await page.reload();
+  const name = left.getByRole("button", { name: "按名称排序", exact: true });
+  await name.click({ button: "right" });
+  await expect(column("大小")).not.toBeChecked();
+  for (const label of ["类型", "大小", "修改时间"]) await column(label).click();
+  await expect(sorted).toHaveAttribute("aria-pressed", "true");
+  await expect(sorted).toHaveText("大小 ↓");
+  await page.keyboard.press("Escape");
+  const handle = left.getByRole("separator", { name: "调整名称列宽", exact: true });
+  for (let index = 0; index < 8; index++) await handle.press("ArrowRight");
+  const position = (await button.boundingBox())!.x;
+  const list = left.getByRole("listbox");
+  await list.evaluate(element => { element.scrollLeft = 300; });
+  await expect.poll(() => list.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  expect((await button.boundingBox())!.x).toBeCloseTo(position, 0);
+  await button.click();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await right.getByRole("button", { name: "按修改时间排序", exact: true }).click();
+  await right.getByRole("button", { name: "显示列", exact: true }).click();
+  await column("修改时间").click();
+  await expect(menu).toContainText("当前按修改时间升序");
+  await expect.poll(() => menu.evaluate(element => element.getBoundingClientRect().right)).toBeLessThanOrEqual(page.viewportSize()!.width - 7);
+});
+
+test("双击分隔条后窄栏优先显示名称，等宽后恢复手动列宽", async ({ page }) => {
+  const long = "这是一个特别长的文件名称".repeat(6) + ".txt";
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "left", ["to/" + long]: "long", "to/build-results.md": "medium" });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  const name = right.getByRole("separator", { name: "调整名称列宽", exact: true });
+  const size = right.getByRole("separator", { name: "调整大小列宽", exact: true });
+  const width = async () => Number(await name.getAttribute("aria-valuenow"));
+  await expect(right.getByRole("option", { name: /^build-results/ })).toBeVisible();
+  await size.press("ArrowRight");
+  const originalSize = Number(await size.getAttribute("aria-valuenow"));
+  const originalName = await width();
+  const splitter = page.getByRole("separator", { name: "双栏宽度", exact: true });
+  await splitter.dblclick();
+  await expect(splitter).toHaveAttribute("aria-valuenow", "75");
+  await expect.poll(async () => Number(await size.getAttribute("aria-valuenow"))).toBeLessThan(originalSize);
+  const list = right.getByRole("listbox");
+  const nameText = (prefix: string) => right.getByRole("option", { name: new RegExp(`^${prefix}`) }).locator(".file-browser-name-text");
+  await expect.poll(() => nameText("build-results").evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+  expect(await nameText("这是一个").evaluate(element => element.scrollWidth - element.clientWidth)).toBeGreaterThan(0);
+  expect(await list.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+  await splitter.dblclick();
+  await expect(splitter).toHaveAttribute("aria-valuenow", "50");
+  await expect(size).toHaveAttribute("aria-valuenow", String(originalSize));
+  await expect(name).toHaveAttribute("aria-valuenow", String(originalName));
+  await name.dblclick();
+  await expect.poll(width).toBeGreaterThan(originalName);
+  await right.getByRole("button", { name: "按名称排序", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  await expect(name).toBeFocused();
+  await expect.poll(() => list.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  await name.press("Home");
+  await expect(name).toHaveAttribute("aria-valuenow", String(originalName));
+});
+
 for (const locale of ["en-US", "de-DE"]) test.describe(`日期列测量 ${locale}`, () => {
   test.use({ locale });
   test("修改时间按实际文本收紧，表头行对齐且手动宽度优先", async ({ page }) => {

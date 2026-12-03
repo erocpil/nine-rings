@@ -11,7 +11,11 @@ export function useBrowserModifiedWidth(list: RefObject<HTMLDivElement>, nodes: 
     const measure = () => {
       if (display?.modified === false) return;
       const host = list.current?.closest(".file-browser-pane");
-      const cell = host?.querySelector<HTMLElement>('.file-browser-row > [data-browser-column="modified"]');
+      const modified = '> [data-browser-column="modified"]';
+      // Browser snapshots may have no date for directories. Prefer a file as
+      // the reference so the measured DOM text contains the actual date glyphs.
+      const cell = host?.querySelector<HTMLElement>(`.file-browser-row[data-directory="false"] ${modified}`)
+        ?? host?.querySelector<HTMLElement>(`.file-browser-row ${modified}`);
       const header = host?.querySelector<HTMLElement>(".file-browser-column:last-child > button");
       const context = document.createElement("canvas").getContext("2d");
       if (!host || !header || !context) return;
@@ -23,7 +27,12 @@ export function useBrowserModifiedWidth(list: RefObject<HTMLDivElement>, nodes: 
         return maximum;
       };
       let maximum = textWidth(["修改时间 ↑", "修改时间 ↓"], header, "12px sans-serif");
-      if (cell) maximum = Math.max(maximum, textWidth(new Set(nodes.map(node => browserDateText(metadata[node.id]?.modifiedMs ?? node.modifiedMs, display?.dateFormat))), cell, "11px sans-serif"));
+      if (cell) {
+        maximum = Math.max(maximum, textWidth(new Set(nodes.map(node => browserDateText(metadata[node.id]?.modifiedMs ?? node.modifiedMs, display?.dateFormat))), cell, "11px sans-serif"));
+        const sample = document.createRange();
+        sample.selectNodeContents(cell);
+        maximum = Math.max(maximum, sample.getBoundingClientRect().width);
+      }
       if (live) setWidth(Math.ceil(maximum) + 8); // Room for the resize handle and glyph rounding.
     };
     measure();

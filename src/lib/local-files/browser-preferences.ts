@@ -4,6 +4,31 @@ import { fileSegments } from "./file-model";
 export interface BrowserColumns { name: number; type: number; size: number; modified: number; autoName: boolean; autoModified: boolean }
 export const DEFAULT_BROWSER_COLUMNS: BrowserColumns = { name: 110, type: 90, size: 72, modified: 145, autoName: true, autoModified: true };
 export type BrowserColumn = "name" | "type" | "size" | "modified";
+export const BROWSER_COLUMN_LABELS: Record<BrowserColumn, string> = { name: "名称", type: "类型", size: "大小", modified: "修改时间" };
+export const OPTIONAL_BROWSER_COLUMNS = ["type", "size", "modified"] as const;
+export const BROWSER_COLUMN_ACTION_WIDTH = 28;
+export const browserColumnInsets = (count: number, actions: boolean) => 20 + (count - 1) * 8 + (actions ? BROWSER_COLUMN_ACTION_WIDTH : 0);
+
+export function fitNarrowBrowserColumns(columns: BrowserColumns, visible: readonly BrowserColumn[], width: number): BrowserColumns {
+  const details = visible.filter(column => column !== "name");
+  const available = width - browserColumnInsets(visible.length, true);
+  const preferred = details.reduce((sum, column) => sum + columns[column], 0);
+  const minimum = 26;
+  const detailsFloor = details.length * minimum;
+  if (available >= columns.name + preferred && available - preferred >= available * 0.6) {
+    return columns.autoName ? columns : { ...columns, autoName: true };
+  }
+  // Leave an absolute floor for the file name and keep the remaining columns
+  // accessible by horizontal scrolling in exceptionally narrow views.
+  const rowWidth = Math.max(available, DEFAULT_BROWSER_COLUMNS.name + detailsFloor);
+  const name = Math.min(rowWidth - detailsFloor, Math.max(columns.name, Math.ceil(rowWidth * .6), rowWidth - preferred));
+  const extra = rowWidth - name - detailsFloor;
+  const fitted = { ...columns, name, autoName: true };
+  for (const column of details) {
+    fitted[column] = minimum + Math.floor(extra * (columns[column] - minimum) / Math.max(1, preferred - detailsFloor));
+  }
+  return fitted;
+}
 export function clampBrowserColumn(column: BrowserColumn, width: number) { const min = { name: 110, type: 64, size: 56, modified: 100 }[column]; return Number.isFinite(width) ? Math.round(Math.max(min, Math.min(column === "name" ? 1000 : 400, width))) : DEFAULT_BROWSER_COLUMNS[column]; }
 export function parseBrowserColumns(raw: string | null): BrowserColumns {
   try { const value = JSON.parse(raw ?? "{}"); return { name: clampBrowserColumn("name", value.name), type: clampBrowserColumn("type", value.type), size: clampBrowserColumn("size", value.size), modified: clampBrowserColumn("modified", value.modified), autoName: value.autoName !== false, autoModified: typeof value.autoModified === "boolean" ? value.autoModified : value.modified === undefined || value.modified === DEFAULT_BROWSER_COLUMNS.modified }; }

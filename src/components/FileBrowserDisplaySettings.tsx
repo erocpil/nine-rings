@@ -1,4 +1,5 @@
 import { BROWSER_LIST_FONTS, type BrowserDisplay } from "../lib/local-files/browser-display";
+import { BROWSER_COLUMN_LABELS, OPTIONAL_BROWSER_COLUMNS } from "../lib/local-files/browser-preferences";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 export function FileBrowserDisplaySettings({ display, inherited, treeView, onTreeView, onChange, onClose }: {
   treeView?: boolean; onTreeView?: (tree: boolean) => void;
@@ -14,7 +15,7 @@ export function FileBrowserDisplaySettings({ display, inherited, treeView, onTre
     }}>{BROWSER_LIST_FONTS.map(font => <option key={font.value} value={font.value}>{font.label}</option>)}</select></label>
     <label>字号<input className="settings-input" type="number" aria-label="列表字号" min={12} max={20} value={display.fontSize} onChange={event => { if (event.target.value) onChange({ fontSize: Number(event.target.value) }); }} />px</label>
     <label>行高<input className="settings-input" type="number" aria-label="列表行高" min={Math.max(28, display.fontSize + 12)} max={48} value={display.rowHeight} onChange={event => { if (event.target.value) onChange({ rowHeight: Number(event.target.value) }); }} />px</label>
-    <fieldset><legend>显示列（名称始终显示）</legend>{([['type', '类型'], ['size', '大小'], ['modified', '修改时间']] as const).map(([key, label]) => <label key={key}><input type="checkbox" checked={display[key]} onChange={event => onChange({ [key]: event.target.checked })} />{label}</label>)}</fieldset>
+    <fieldset><legend>显示列（名称始终显示）</legend>{OPTIONAL_BROWSER_COLUMNS.map(key => <label key={key}><input type="checkbox" checked={display[key]} onChange={event => onChange({ [key]: event.target.checked })} />{BROWSER_COLUMN_LABELS[key]}</label>)}</fieldset>
     <label>日期格式<select className="settings-input" aria-label="列表日期格式" value={display.dateFormat} onChange={event => onChange({ dateFormat: event.target.value as BrowserDisplay['dateFormat'] })}><option value="local">跟随系统</option><option value="iso">YYYY-MM-DD HH:mm:ss</option><option value="date">YYYY-MM-DD</option></select></label>
   </div></WorkspaceDialog>;
 }
