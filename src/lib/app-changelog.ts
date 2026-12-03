@@ -4,6 +4,9 @@ export const APP_CHANGELOG = [
     date: "2026-12-03",
     title: "File Workbench 远程工作区",
     changes: [
+      "File Workbench 窄窗保留常用工具、当前目录和文件名。复制与移动确认显示实际路径，队列按钮显示待完成数量。",
+      "Editor 可按文件名、路径或主机查找已打开的标签，同名标签显示目录。编辑器设置支持分组跳转和查找。",
+      "快速预览、PDF／EPUB 和对侧 Git Review 优先显示当前文件或目录，并标出跟随的来源栏。",
       "Editor 在后台处理批量关闭，保留当前标签和正文位置，正在处理的标签以独立颜色标示。未保存清单可逐个处理文件。",
       "Editor 批量展开文件树时继续显示可读目录，权限受限的目录可单独重试。",
       "Nine Rings 和 File Workbench 的渲染状态栏统一使用「块号/折叠」。",

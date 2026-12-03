@@ -30,9 +30,10 @@ function remember<T>(current: Map<string, T>, key: string, value: T, limit: numb
   return next;
 }
 
-function FollowingGitReview({ initial, source, revision, close, wrap, setWrap }: {
+function FollowingGitReview({ initial, source, side, revision, close, wrap, setWrap }: {
   initial: ReviewTarget;
   source: FileBrowserPreviewSource;
+  side: 0 | 1;
   revision: number;
   close: () => void;
   wrap: boolean;
@@ -59,7 +60,7 @@ function FollowingGitReview({ initial, source, revision, close, wrap, setWrap }:
     <button type="button" className="git-review-button" onClick={close}>Close Git Review</button>
   </div>;
   return <Suspense fallback={<p role="status">Opening Git Review…</p>}>
-    <GitReviewPanel port={gitReviewPort} location={target.location} initialView="changes" visible singleFile={target.singleFile} followSource
+    <GitReviewPanel port={gitReviewPort} location={target.location} initialView="changes" visible singleFile={target.singleFile} followSource followingSide={side}
       transferPending={followed.sourceKey !== sourceKey} sourceRevision={revision}
       wrap={wrap} setWrap={setWrap} hasUnsavedFile={false} openInEditor={(view, selection) => openGitReview(target.location, view, selection)} onClose={close}
       openFile={({ rootId, node }) => openWorkbenchEditor({ rootId, rootName: "", node: { id: node, name: node.split("/").pop() ?? node, directory: false, size: 0 } })} />
@@ -177,7 +178,7 @@ export function useBrowserGit({ settings, subscribeMutations }: Pick<BrowserWork
   };
   return {
     oppositePane: review && { source: review.source, close: closeReview, content: source =>
-      <FollowingGitReview key={review.id} initial={review.target} source={source} revision={revision} close={closeReview} {...wrapping} /> },
+      <FollowingGitReview key={review.id} initial={review.target} source={source} side={review.source} revision={revision} close={closeReview} {...wrapping} /> },
     directory: (location, revision, side, reportError) => !isRemoteRoot(location.rootId) && <GitDirectory {...{ location, revision, load, reportError }} worktree={findWorktree(location)}
       reviewOpen={review?.source === side}
       toggleReview={() => review?.source === side ? closeReview() : openReview(side, location, false)} />,

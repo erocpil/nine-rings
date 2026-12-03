@@ -6,10 +6,26 @@ import { saveBlockWorkspacePreferences } from "../lib/block-display-settings";
 import { Field } from "./SettingsFields";
 import { SettingsFoldIcons } from "./SettingsFoldIcons";
 
+export function EditorAppearanceField({ config, openAppearance }: { config: AppConfig; openAppearance(): void }) {
+  return <Field label="编辑器排版" desc="集中调整字体、行距、缩进和搜索高亮">
+    <button
+      className="editor-appearance-entry"
+      type="button"
+      onClick={openAppearance}
+    >
+      <span>
+        <strong>{config.interface_style === "classic" ? `${config.note_font_size}px` : `${config.interface_font_size}px`}</strong>
+        <small>{config.interface_style === "classic" ? `${config.editor_font_family === "system" ? "系统字体" : config.editor_font_family} · ${config.editor_line_height.toFixed(1)} 行距` : `非经典风格排版 · ${config.interface_line_height.toFixed(1)} 行距`}</small>
+      </span>
+      <span className="editor-appearance-entry-action">打开排版设置 →</span>
+    </button>
+  </Field>;
+}
+
 export function EditorSettingsContent({ config, update, openAppearance }: {
   config: AppConfig;
   update: (patch: Partial<AppConfig>) => void;
-  openAppearance: () => void;
+  openAppearance?: () => void;
 }) {
   const numberingPlugins = useNumberingDisplay();
   const relativeNumbering = useRelativeNumbering();
@@ -17,19 +33,7 @@ export function EditorSettingsContent({ config, update, openAppearance }: {
   const statusPlugin = statusBarPreference.display;
 
   return <>
-    <Field label="编辑器排版" desc="集中调整字体、行距、缩进和搜索高亮">
-      <button
-        className="editor-appearance-entry"
-        type="button"
-        onClick={openAppearance}
-      >
-        <span>
-          <strong>{config.interface_style === "classic" ? `${config.note_font_size}px` : `${config.interface_font_size}px`}</strong>
-          <small>{config.interface_style === "classic" ? `${config.editor_font_family === "system" ? "系统字体" : config.editor_font_family} · ${config.editor_line_height.toFixed(1)} 行距` : `非经典风格排版 · ${config.interface_line_height.toFixed(1)} 行距`}</small>
-        </span>
-        <span className="editor-appearance-entry-action">打开排版设置 →</span>
-      </button>
-    </Field>
+    {openAppearance && <EditorAppearanceField config={config} openAppearance={openAppearance} />}
 
     {/* ── 高亮当前行 ── */}
     <Field label="高亮当前行" desc="正文与 Markdown 源码中，光标所在行显示浅色背景">

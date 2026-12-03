@@ -22,6 +22,7 @@ import { browserJobSettled } from "../lib/local-files/browser-queue-core";
 import { FileBrowserQueueDialog } from "./FileBrowserQueueDialog";
 import { FileBrowserOperationDialog } from "./FileBrowserOperationDialog";
 import { FileBrowserTabs } from "./FileBrowserTabs";
+import { FileBrowserToolbar } from "./FileBrowserToolbar";
 import { FileBrowserPane } from "./FileBrowserPane";
 import type { FileBrowserCurrentItem, FileBrowserPaneExtension, FileBrowserPreviewSource } from "./FileBrowserPaneExtension";
 import { ToolbarIcon } from "./ToolbarIcon";
@@ -238,7 +239,11 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     if (opening) return "正在打开文件";
     if (!source) return "请先选择目录";
     if (!workspace.canWrite(source.rootId)) return "来源目录只读";
-    if ((kind === "copy" || kind === "move") && (!workspace.canTransfer() || !target || !workspace.canWrite(target.rootId))) return "对侧需要可写目录和传输权限";
+    if (kind === "copy" || kind === "move") {
+      if (!workspace.canTransfer()) return "当前工作区不支持双栏传输";
+      if (!target) return "请先选择对侧的目标目录";
+      if (!workspace.canWrite(target.rootId)) return "目标目录只读";
+    }
     if (kind === "trash" && !workspace.canTrash()) return "系统回收站不可用";
     if (kind === "rename" && count !== 1) return "请选择一个文件或目录";
     if (["copy", "move", "trash", "batch-rename"].includes(kind) && !count) return "请先选择文件或目录";
@@ -442,6 +447,29 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     }
     return [...list, { id: "layouts", label: "命名工作区", detail: "浏览窗口", run: () => setLayoutsOpen(true) }, ...commands, ...fixed, ...recent];
   };
+
+  const operationButton = (kind: BrowserOperation["kind"]) => {
+    const label = { copy: "复制到另一栏", move: "移动到另一栏", rename: "重命名", "batch-rename": "批量重命名", file: "新建文件", directory: "新建文件夹", trash: "移入系统回收站" }[kind];
+    const icons = { copy: "copy", move: "move", rename: "rename", "batch-rename": "batchRename", file: "newFile", directory: "newFolder", trash: "trash" } as const;
+    const shortcut = shortcuts[kind].map(key => displayBrowserShortcut(key, mac)).join(" / ");
+    const short = { copy: "复制", move: "移动", rename: "改名", "batch-rename": "批量", file: "新建", directory: "目录", trash: "回收站" }[kind];
+    const unavailable = operationUnavailable(kind);
+    return <button key={kind} type="button" aria-label={label} disabled={Boolean(unavailable)} aria-description={unavailable} title={unavailable ? `${label}（${unavailable}）` : `${label}${shortcut ? `（${shortcut}，列表焦点内）` : ""}`} onClick={() => startOperation(kind)}><ToolbarIcon name={icons[kind]} />{!compact && <><span>{short}</span>{shortcut && <kbd>{shortcut}</kbd>}</>}</button>;
+  };
+  const pendingCount = jobs.filter(job => !browserJobSettled(job)).length;
+  const waitingJobs = jobs.some(job => job.status === "waiting");
+  const rootsButton = workspace.revokeRoot && <button type="button" className="btn-icon" aria-label="管理授权目录" title="管理授权目录" disabled={!manageRoots} onClick={showRoots}><ToolbarIcon name="shield" /></button>;
+  const queueButton = <button className="file-browser-queue-tool" type="button" aria-label="操作队列" title={waitingJobs ? "操作队列有待处理事项" : "查看操作队列与逐项结果"} aria-description={pendingCount ? `${pendingCount} 项待完成${waitingJobs ? "，有事项等待决定" : ""}` : undefined} onClick={() => setQueueOpen(true)}><ToolbarIcon name="operationQueue" />{compact && pendingCount > 0 && <span className="file-browser-queue-count" aria-hidden="true" data-waiting={waitingJobs || undefined}>{pendingCount}</span>}{!compact && <span>队列{jobs.length ? ` ${jobs.filter(job => !browserJobSettled(job)).length}/${jobs.length}` : ""}{jobs.some(job => job.status === "waiting") ? " · 等待决定" : ""}</span>}</button>;
+  const previewButton = <button type="button" aria-label="快速预览" title={`快速预览${shortcuts.preview.length ? `（${shortcuts.preview.map(key => displayBrowserShortcut(key, mac)).join(" / ")}，列表焦点内）` : ""}`} aria-pressed={quickPreview} onClick={() => setQuickPreview(value => !value)}><ToolbarIcon name="eye" />{!compact && <span>预览</span>}</button>;
+  const searchButton = <button type="button" aria-label="搜索正文" title="搜索活动目录的正文" disabled={!currentLocation} onClick={() => runListCommand("search")}><ToolbarIcon name="search" />{!compact && <span>搜索</span>}</button>;
+  const directoryButtons = <>
+    <button type="button" aria-label="比较目录" title="比较两栏当前目录" disabled={!currentLocation || !targetLocation} onClick={() => runListCommand("compare")}><ToolbarIcon name="compare" />{!compact && <span>比较</span>}</button>
+    <button type="button" aria-label="交换两栏" title="交换两栏及其目录标签" onClick={() => runListCommand("exchange")}><ToolbarIcon name="switchViews" /></button>
+    <button type="button" aria-label="两栏同路径" title="将另一栏切换到活动栏的目录" disabled={!currentLocation} onClick={() => runListCommand("mirror")}><ToolbarIcon name="samePath" /></button>
+  </>;
+  const sizeButton = <button type="button" aria-label="统计当前目录大小" title="统计当前目录大小（手动递归，包含隐藏项）" disabled={!currentLocation || queueBusy} onClick={showDirectorySize}><ToolbarIcon name="folderSize" /></button>;
+  const shortcutsTool = <button ref={shortcutsButton} type="button" aria-label="文件浏览快捷键" title="文件浏览快捷键" onClick={showShortcuts}><ToolbarIcon name="keyboard" /></button>;
+  const hostTools = toolbarExtras && <div className="file-browser-action-group file-browser-host-tools" role="group" aria-label="工作台工具">{toolbarExtras}</div>;
   return <FileBrowserDragContext.Provider value={{
     current: () => active ? drag.current?.source ?? null : null,
     take: token => { const value = drag.current; if (!active || !value || token !== value.token) return null; drag.current = null; return value.source; },
@@ -479,32 +507,26 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
       } finally { rootRevoking.current = false; }
     }} /></WorkspaceDialog>}
     <div className="file-browser-mobile-tabs" role="group" aria-label="切换目录栏">{([0, 1] as const).map(side => <button key={side} type="button" aria-pressed={state.active === side} onClick={() => { oppositePane?.close(); setQuickPreview(false); setState(current => ({ ...current, active: side })); }}>{side === 0 ? "左栏" : "右栏"}</button>)}</div>
-    <div className="file-browser-actions" role={compact ? "toolbar" : "group"} aria-label="双栏文件操作">
-      <span className="file-browser-direction" aria-label="操作方向">{state.active === 0 ? "左" : "右"} → {state.active === 0 ? "右" : "左"}</span>
-      {workspace.revokeRoot && <button type="button" className="btn-icon" aria-label="管理授权目录" title="管理授权目录" disabled={!manageRoots} onClick={showRoots}><ToolbarIcon name="shield" /></button>}
+    {compact ? <FileBrowserToolbar primary={<>
+      {operationButton("copy")}{operationButton("move")}{queueButton}{previewButton}{searchButton}
+      <button type="button" aria-label="命令面板" title={`命令面板（${displayBrowserShortcut("Mod+Shift+P", mac)}）`} onClick={showPalette}><ToolbarIcon name="commandPrompt" /></button>
+    </>} secondary={<>
       <div className="file-browser-action-group" role="group" aria-label="文件操作">
-      {(["copy", "move", "rename", "batch-rename", "file", "directory", "trash"] as const).map(kind => {
-        const label = { copy: "复制到另一栏", move: "移动到另一栏", rename: "重命名", "batch-rename": "批量重命名", file: "新建文件", directory: "新建文件夹", trash: "移入系统回收站" }[kind];
-        const icons = { copy: "copy", move: "move", rename: "rename", "batch-rename": "batchRename", file: "newFile", directory: "newFolder", trash: "trash" } as const;
-        const shortcut = shortcuts[kind].map(key => displayBrowserShortcut(key, mac)).join(" / ");
-        const short = { copy: "复制", move: "移动", rename: "改名", "batch-rename": "批量", file: "新建", directory: "目录", trash: "回收站" }[kind];
-        return <button key={kind} type="button" aria-label={label} disabled={operationDisabled(kind)} title={compact && operationDisabled(kind) ? `${label}（当前工作台尚未开放此操作）` : (kind === "copy" || kind === "move") && !workspace.canTransfer() ? "双栏传输需要桌面版" : `${label}${shortcut ? `（${shortcut}，列表焦点内）` : ""}`} onClick={() => startOperation(kind)}><ToolbarIcon name={icons[kind]} />{!compact && <><span>{short}</span>{shortcut && <kbd>{shortcut}</kbd>}</>}</button>;
-      })}
-      </div><div className="file-browser-action-group" role="group" aria-label="浏览工具">
-      <button type="button" aria-label="操作队列" title="查看操作队列与逐项结果" onClick={() => setQueueOpen(true)}><ToolbarIcon name="operationQueue" />{!compact && <span>队列{jobs.length ? ` ${jobs.filter(job => !browserJobSettled(job)).length}/${jobs.length}` : ""}{jobs.some(job => job.status === "waiting") ? " · 等待决定" : ""}</span>}</button>
-      <button type="button" aria-label="快速预览" title={`快速预览${shortcuts.preview.length ? `（${shortcuts.preview.map(key => displayBrowserShortcut(key, mac)).join(" / ")}，列表焦点内）` : ""}`} aria-pressed={quickPreview} onClick={() => setQuickPreview(value => !value)}><ToolbarIcon name="eye" />{!compact && <span>预览</span>}</button>
-      <button type="button" aria-label="比较目录" title="比较两栏当前目录" disabled={!currentLocation || !targetLocation} onClick={() => runListCommand("compare")}><ToolbarIcon name="compare" />{!compact && <span>比较</span>}</button>
-      <button type="button" aria-label="搜索正文" title="搜索活动目录的正文" disabled={!currentLocation} onClick={() => runListCommand("search")}><ToolbarIcon name="search" />{!compact && <span>搜索</span>}</button>
-      <button type="button" aria-label="交换两栏" title="交换两栏及其目录标签" onClick={() => runListCommand("exchange")}><ToolbarIcon name="switchViews" /></button>
-      <button type="button" aria-label="两栏同路径" title="将另一栏切换到活动栏的目录" disabled={!currentLocation} onClick={() => runListCommand("mirror")}><ToolbarIcon name="samePath" /></button>
+        {rootsButton}{(["rename", "batch-rename", "file", "directory", "trash"] as const).map(operationButton)}
       </div>
-      <button type="button" aria-label="统计当前目录大小" title="统计当前目录大小（手动递归，包含隐藏项）" disabled={!currentLocation || queueBusy} onClick={showDirectorySize}><ToolbarIcon name="folderSize" /></button>
-      <button ref={shortcutsButton} type="button" aria-label="文件浏览快捷键" title="文件浏览快捷键" onClick={showShortcuts}><ToolbarIcon name="keyboard" /></button>
-      {compact && <button type="button" aria-label="命名工作区" title="命名工作区" onClick={showLayouts}><ToolbarIcon name="workspaceLayout" /></button>}
-      {compact && <button type="button" aria-label="文件暂存架" title={`文件暂存架（${shelf.length} 项）`} onClick={showShelf}><ToolbarIcon name="inbox" /></button>}
-      {compact && <button type="button" aria-label="命令面板" title={`命令面板（${displayBrowserShortcut("Mod+Shift+P", mac)}）`} onClick={showPalette}><ToolbarIcon name="commandPrompt" /></button>}
-      {toolbarExtras && <div className="file-browser-action-group file-browser-host-tools" role="group" aria-label="工作台工具">{toolbarExtras}</div>}
-    </div>
+      <div className="file-browser-action-group" role="group" aria-label="浏览工具">
+        {directoryButtons}{sizeButton}{shortcutsTool}
+        <button type="button" aria-label="命名工作区" title="命名工作区" onClick={showLayouts}><ToolbarIcon name="workspaceLayout" /></button>
+        <button type="button" aria-label="文件暂存架" title={`文件暂存架（${shelf.length} 项）`} onClick={showShelf}><ToolbarIcon name="inbox" /></button>
+      </div>
+      {hostTools}
+    </>} /> : <div className="file-browser-actions" role="group" aria-label="双栏文件操作">
+      <span className="file-browser-direction" aria-label="操作方向">{state.active === 0 ? "左" : "右"} → {state.active === 0 ? "右" : "左"}</span>
+      {rootsButton}
+      <div className="file-browser-action-group" role="group" aria-label="文件操作">{(["copy", "move", "rename", "batch-rename", "file", "directory", "trash"] as const).map(operationButton)}</div>
+      <div className="file-browser-action-group" role="group" aria-label="浏览工具">{queueButton}{previewButton}{searchButton}{directoryButtons}</div>
+      {sizeButton}{shortcutsTool}{hostTools}
+    </div>}
     {error && <div className="file-browser-error" role="alert">{error}<button type="button" aria-label="关闭浏览错误" onClick={() => setError("")}>×</button></div>}
     {opening && <p role="status" className="file-browser-opening">正在打开文件…</p>}
     <div className="file-browser-panes" style={{ gridTemplateColumns: previewWide ? "minmax(0, 1fr)" : `minmax(0, ${state.ratio}fr) 5px minmax(0, ${1 - state.ratio}fr)` }}>
@@ -529,7 +551,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
           setQuickPreview(false);
           focusTab(targetSide);
         }} onSelect={(index, close, confirmed) => { setState(current => selectBrowserTab(activate(current), side, index, close, confirmed)); focusTab(side); }} onAdd={() => { tabCause.current = "new-tab-button"; setState(current => addBrowserTab(activate(current), side)); focusTab(side); }} onAction={(id, action, confirmed) => { setState(current => modifyBrowserTabs(activate(current), side, id, action, confirmed)); focusTab(side); }} onReorder={(id, target) => setState(current => reorderBrowserTab(activate(current), side, id, target))} />} />; })}</div>{oppositePane && oppositePane.source !== side && <div className="file-browser-opposite-pane">{oppositePane.content(previewSource(oppositePane.source))}</div>}{quickPreview && state.active !== side && <FileBrowserQuickPreview settings={workspace.settings} rootId={currentLocation?.rootId ?? ""} node={previewNode} provider={provider} active={active} revision={compact ? 0 : listingRevision + previewRevision} onNavigate={direction => previewNavigation.current[state.active]?.step(direction) ?? false} onClose={closePreview}
-      navigationAfterInfo={compact}
+      navigationAfterInfo={compact} followSide={compact ? state.active : undefined}
       watchDisk={compact && Boolean(currentLocation && workspace.supportsDirectoryChanges(currentLocation.rootId))}
       panelSide={compact ? side === 0 ? "left" : "right" : undefined}
       headerActions={compact && <button type="button" className="btn-icon file-browser-preview-list-toggle"
@@ -582,7 +604,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     {paletteOpen && active && <FileBrowserCommandPalette commands={paletteCommands()} onClose={() => setPaletteOpen(false)} />}
     {sizeScope && active && <FileBrowserToolDialog title="目录大小" onClose={() => setSizeScope(null)}><FileBrowserDirectorySize {...sizeScope} provider={provider} cache={sizeCache.current} /></FileBrowserToolDialog>}
     {shortcutsOpen && active && <FileBrowserShortcuts value={shortcuts} mac={mac} reservations={reservations} restoreFocusRef={shortcutsButton} onClose={() => setShortcutsOpen(false)} onSave={next => saveBrowserShortcuts(workspace.settings, next, mac, workspace.shortcutReservations?.())} />}
-    {operation && active && <FileBrowserOperationDialog operation={operation} workspace={workspace} allowOpenAfterCreate={Boolean(onOpenCreatedFile)} onConfirm={(snapshot, name) => { queue.enqueue(snapshot, name); setOperation(null); setQueueOpen(true); }} onClose={() => setOperation(null)} />}
+    {operation && active && <FileBrowserOperationDialog operation={operation} workspace={workspace} displayPath={compact ? workspace.displayPath : undefined} allowOpenAfterCreate={Boolean(onOpenCreatedFile)} onConfirm={(snapshot, name) => { queue.enqueue(snapshot, name); setOperation(null); setQueueOpen(true); }} onClose={() => setOperation(null)} />}
     {queueOpen && active && <FileBrowserQueueDialog queue={queue} showHistory={workspace.showQueueHistory} onClose={() => { setQueueOpen(false); setListingRevision(value => value + 1); }} />}
     {tool && active && <FileBrowserToolDialog title={tool.kind === "search" ? "目录搜索" : "目录比较"} onClose={() => setTool(null)}>{tool.kind === "search" ? <LocalFileSearch search={workspace.search} embedded roots={roots} showHidden={panes[state.active].showHidden} active={active} initialScope={tool.scope} onClose={() => setTool(null)} onOpen={hit => { setTool(null); void open(hit.rootId, roots.find(root => root.id === hit.rootId)?.name ?? hit.rootId, { id: hit.node, name: hit.node.split("/").pop()!, directory: false, size: 0 }, { from: hit.from, to: hit.to, revision: hit.revision }); }} /> : <FileBrowserComparison directories={tool.directories} names={tool.names} provider={provider}
       copyPlan={workspace.canTransfer() && tool.directories.every(directory => workspace.canWrite(directory.rootId)) ? {

@@ -599,7 +599,7 @@ function GitHistoryView({ initialSelection, transfer, attributedCommit, updateSl
   /></>;
 }
 
-export function GitReviewPanel({ port, location, initialView, initialSelection, attributedCommit, visible, hasUnsavedFile, openFile, returnToBrowser, openInEditor, onClose, wrap, setWrap, singleFile = false, followSource = false, transferPending = false, sourceRevision }: {
+export function GitReviewPanel({ port, location, initialView, initialSelection, attributedCommit, visible, hasUnsavedFile, openFile, returnToBrowser, openInEditor, onClose, wrap, setWrap, singleFile = false, followSource = false, followingSide, transferPending = false, sourceRevision }: {
   port: GitReviewPort; location: GitLocation; initialView: GitReviewView; visible: boolean; hasUnsavedFile: boolean;
   openFile: (location: GitLocation) => Promise<void>; returnToBrowser?: () => Promise<void>; onClose: () => void;
   openInEditor?: (view: GitReviewView, selection?: GitReviewSelection) => Promise<void>;
@@ -608,6 +608,7 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
   wrap: boolean; setWrap: (value: boolean) => void;
   singleFile?: boolean;
   followSource?: boolean;
+  followingSide?: 0 | 1;
   transferPending?: boolean;
   sourceRevision?: number;
 }) {
@@ -718,13 +719,14 @@ export function GitReviewPanel({ port, location, initialView, initialSelection, 
   const scopeLabel = repository
     ? (singleFile || (repository.directory && repository.scopePath) ? repository.scopePath : repository.name)
     : followSource ? location.node : "";
+  const scopeName = scopeLabel.split("/").filter(Boolean).slice(-1)[0] ?? scopeLabel;
   return <section ref={panel} tabIndex={-1} className="git-review" data-single-file={singleFile || undefined} aria-label={singleFile ? "File Git Review" : "Git Review"} onKeyDown={event => {
     if (!followSource && event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); onClose(); }
   }}>
     <header className="git-review-heading">
       <div className="git-review-identity">
-        <strong>Git Review</strong>
-        {scopeLabel && <span className="git-review-worktree" title={repository ? [repository.key, repository.scopePath].filter(Boolean).join("\n") : scopeLabel}>{scopeLabel}</span>}
+        <strong className="git-review-worktree" title={repository ? [repository.key, repository.scopePath].filter(Boolean).join("\n") : scopeLabel}>{scopeName || "Git Review"}</strong>
+        {scopeLabel && <span className="git-review-context">{followingSide === undefined ? "Git Review" : followingSide === 0 ? "Following left pane" : "Following right pane"}</span>}
       </div>
       <div className="git-review-actions">
         {(repository || followSource) && <nav className="git-review-nav" aria-label="Git Views">

@@ -68,6 +68,7 @@ const labels = { outline: "目录", bookmark: "书签" };
 
 export interface PreviewReaderHeader {
   title: ReactNode;
+  context?: ReactNode;
   fileActions: ReactNode;
   focusActions: ReactNode;
   close: ReactNode;
@@ -557,7 +558,7 @@ export function FileBrowserReaderChrome({
           className="file-browser-reader-bar-layout"
           data-tools-hidden={hidden || undefined}
         >
-          <div className="file-browser-reader-heading">{header.title}</div>
+          <div className="file-browser-reader-heading">{header.title}{header.context}</div>
           {!hidden && (
             <div className="file-browser-reader-middle">
               <div className="file-browser-reader-step">{navigation}</div>

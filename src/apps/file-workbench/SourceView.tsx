@@ -40,6 +40,7 @@ import { DocumentImageLibraryContext, DocumentResourceContext } from "../../comp
 import { handoffReadingAnchor, type VirtualReadingHandle } from "../../lib/readonly-rendering";
 import type { Editor } from "@tiptap/core";
 import type { LocalRenderedFlush } from "../../components/LocalMarkdownWorkspace";
+import { EditorTitleMore } from "./EditorTitleMore";
 import { EditorFoldIconContext } from "../../components/EditorFoldIconContext";
 import { readWorkbenchEditorSettings, saveWorkbenchEditorSettings, readWorkbenchFileLanguage, saveWorkbenchFileLanguage, readWorkbenchFileView, saveWorkbenchFileView, useWorkbenchEditorSettings } from "./editor-settings";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
@@ -76,7 +77,7 @@ function matchesDraftBase(draft: LocalFileDraft, identity: string, disk: LocalFi
     && draft.baseSource === disk.source && draft.bom === disk.bom && draft.lineEnding === disk.lineEnding;
 }
 
-export function WorkbenchSourceView({ file, host, provider, settings, preferences = settings, onClose, closeRequest, onNavigate, headerActions, previous = false, next = false, active = true, closeLabel = "返回文件浏览", onCloseCancelled, onDirtyChange, navigationRequest, beforeCloseActions, onCreateDocument, untitled = false, initialReadonly = true, documentPath, persistDocument = false, onFollowFile, linkRequest, onLinkHistory, linkHistory, linkOrigin, relocation, relocationReply, diskChanges, diskChangeId, diskChangePending = false, replacementPending = false, restoreDraftOnOpen = false, initialDraftPosition, titleProperties, onInspectProperties, gitStatus, gitLineBlame }: {
+export function WorkbenchSourceView({ file, host, provider, settings, preferences = settings, onClose, closeRequest, onNavigate, headerActions, previous = false, next = false, active = true, closeLabel = "返回文件浏览", onCloseCancelled, onDirtyChange, navigationRequest, beforeCloseActions, secondaryActions, onCreateDocument, untitled = false, initialReadonly = true, documentPath, persistDocument = false, onFollowFile, linkRequest, onLinkHistory, linkHistory, linkOrigin, relocation, relocationReply, diskChanges, diskChangeId, diskChangePending = false, replacementPending = false, restoreDraftOnOpen = false, initialDraftPosition, titleProperties, onInspectProperties, gitStatus, gitLineBlame }: {
   diskChangePending?: boolean;
   replacementPending?: boolean;
   restoreDraftOnOpen?: boolean;
@@ -93,6 +94,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   onLinkHistory?: (direction: -1 | 1, origin: LinkViewPosition, leave: (next: () => void) => void) => void;
   linkHistory?: { back: boolean; forward: boolean };
   beforeCloseActions?: ReactNode;
+  secondaryActions?: ReactNode;
   onCreateDocument?: () => void;
   untitled?: boolean; initialReadonly?: boolean; documentPath?: string; persistDocument?: boolean;
   navigationRequest?: number;
@@ -962,15 +964,18 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     "workbench.check-links": { run: checkLinks, enabled: canCheckLinks },
   }, active && Boolean(base) && !loading);
   const titleActions = <>
-    {historyControls}
-    {canCheckLinks && <button type="button" className="btn-icon" aria-label="检查文档链接" title="检查文档链接" disabled={!base || loading} onClick={checkLinks}><ToolbarIcon name="linkCheck" /></button>}
     <button className="btn-icon" type="button" aria-label="编辑器设置" title="编辑器设置" onClick={showSettings}><ToolbarIcon name="sliders" /></button>
     {onNavigate && <><button className="btn-icon" type="button" aria-label="上一文件" title="上一文件（←，只读预览）" disabled={!previous} onClick={() => requestClose(() => onNavigate(-1))}><ToolbarIcon name="filePrevious" /></button><button className="btn-icon" type="button" aria-label="下一文件" title="下一文件（→，只读预览）" disabled={!next} onClick={() => requestClose(() => onNavigate(1))}><ToolbarIcon name="fileNext" /></button></>}
     <button className="btn-icon" type="button" aria-label="保存文件" title={accessLocked ? "此目录已设置为只读" : diskChangePending ? "保存前处理磁盘变更（⌘/Ctrl+S）" : "保存文件（⌘/Ctrl+S）"} disabled={!canSave} onClick={() => void save()}><ToolbarIcon name="save" /></button>
-    <button className="btn-icon" type="button" aria-label="导出副本" title="导出副本" disabled={loading || !base} onClick={() => void copy()}><ToolbarIcon name="download" /></button>
-    <button className="btn-icon" type="button" aria-label="重新读取原文件" title="重新读取原文件" disabled={!canReload} onClick={reload}><ToolbarIcon name="refresh" /></button>
     {headerActions}
-    {beforeCloseActions}
+    <EditorTitleMore>
+      {historyControls}
+      {canCheckLinks && <button type="button" className="btn-icon" aria-label="检查文档链接" title="检查文档链接" disabled={!base || loading} onClick={checkLinks}><ToolbarIcon name="linkCheck" /></button>}
+      <button className="btn-icon" type="button" aria-label="导出副本" title="导出副本" disabled={loading || !base} onClick={() => void copy()}><ToolbarIcon name="download" /></button>
+      <button className="btn-icon" type="button" aria-label="重新读取原文件" title="重新读取原文件" disabled={!canReload} onClick={reload}><ToolbarIcon name="refresh" /></button>
+      {beforeCloseActions}
+      {secondaryActions}
+    </EditorTitleMore>
     <button className="btn-icon workbench-file-close" type="button" aria-label={closeLabel} title={closeLabel === "返回文件浏览" ? "关闭预览，返回文件浏览" : closeLabel} onClick={() => requestClose()}><ToolbarIcon name="close" /></button>
   </>;
   return <EditorFoldIconContext.Provider value={editorSettings}><section ref={previewRoot} style={workbenchTypographyVariables(typography) as React.CSSProperties} tabIndex={-1} className="local-file-view workbench-source-view" data-remote={file.remoteHost} data-source-tools-hidden={!moreTools || undefined} data-readonly-edit-attempt={active && editorLocked && readonlyFeedback || undefined} aria-label="文件源码工作区" onScrollCapture={event => {

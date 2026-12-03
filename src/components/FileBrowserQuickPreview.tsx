@@ -19,7 +19,7 @@ const TextReader = lazy(() => import("./FileBrowserTextReader").then(module => (
 const EpubPreview = lazy(() => import("./FileBrowserPreviewEpub").then(module => ({ default: module.FileBrowserPreviewEpub })));
 const PdfPreview = lazy(() => import("./FileBrowserPreviewPdf").then(module => ({ default: module.FileBrowserPreviewPdf })));
 const MarkdownPreview = lazy(() => import("./FileBrowserPreviewMarkdown").then(module => ({ default: module.FileBrowserPreviewMarkdown })));
-export function FileBrowserQuickPreview({ rootId, node, provider, active, revision, onClose, onNavigate, headerActions, panelSide, allowReaderDock = false, watchDisk = false, navigationAfterInfo = false, closeLabel = "关闭快速预览", autoFocus = false, navigationAxis = "vertical", previous = true, next = true, settings: suppliedSettings }: { settings?: BrowserSettingsStore; headerActions?: ReactNode; panelSide?: DockSide; allowReaderDock?: boolean; watchDisk?: boolean; navigationAfterInfo?: boolean; rootId: string; node?: string; provider: BrowserDirectoryProvider; active: boolean; revision: number; onClose: () => void; closeLabel?: string; autoFocus?: boolean; navigationAxis?: "vertical" | "horizontal"; previous?: boolean; next?: boolean; onNavigate?: (direction: -1 | 1) => boolean }) {
+export function FileBrowserQuickPreview({ rootId, node, provider, active, revision, onClose, onNavigate, headerActions, panelSide, followSide, allowReaderDock = false, watchDisk = false, navigationAfterInfo = false, closeLabel = "关闭快速预览", autoFocus = false, navigationAxis = "vertical", previous = true, next = true, settings: suppliedSettings }: { settings?: BrowserSettingsStore; headerActions?: ReactNode; panelSide?: DockSide; followSide?: 0 | 1; allowReaderDock?: boolean; watchDisk?: boolean; navigationAfterInfo?: boolean; rootId: string; node?: string; provider: BrowserDirectoryProvider; active: boolean; revision: number; onClose: () => void; closeLabel?: string; autoFocus?: boolean; navigationAxis?: "vertical" | "horizontal"; previous?: boolean; next?: boolean; onNavigate?: (direction: -1 | 1) => boolean }) {
   const defaultSettings = useMemo(() => browserSettings(), []);
   const settings = suppliedSettings ?? defaultSettings;
   const textReader = useRef<TextReaderHandle | null>(null);
@@ -151,11 +151,13 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
     <button type="button" className="btn-icon" aria-label={horizontalNavigation ? "下一文件" : "预览下一文件"}
       disabled={!next} title={`下一文件（${horizontalNavigation ? "→" : "↓"}，当前已加载范围）`} onClick={() => step(1)}><ToolbarIcon name="chevronRight" /></button>
   </>;
-  const previewTitle = <strong className="file-browser-preview-title" title={shownNode}><span>{!media && "预览 · "}{filename || "未选择文件"}</span>{preview && <small> · 已保存 · 只读</small>}{status && <small className={stale || refreshFailed ? "is-stale" : undefined} role="status" title={status}> · {status}</small>}</strong>;
+  const previewTitle = <strong className="file-browser-preview-title" title={shownNode}><span>{!media && <span className="file-browser-preview-prefix">预览 · </span>}{filename || "未选择文件"}</span>{preview && <small> · 已保存 · 只读</small>}{status && <small className={stale || refreshFailed ? "is-stale" : undefined} role="status" title={status}> · {status}</small>}</strong>;
   const refreshButton = (stale || refreshFailed) && <button type="button" className="btn-icon file-browser-preview-refresh" title="刷新预览，读取当前磁盘版本" aria-label="刷新预览" onClick={refreshPreview}><ToolbarIcon name="refresh" /></button>;
   const propertiesButton = node && <button type="button" className="btn-icon" title="文件信息" aria-label="预览文件信息" disabled={Boolean(retaining)} onClick={() => setProperties(true)}><ToolbarIcon name="info" /></button>;
   const closeButton = <button type="button" className="btn-icon" aria-label={closeLabel} title="关闭预览，返回文件浏览" onClick={onClose}><ToolbarIcon name="close" /></button>;
+  const follow = followSide !== undefined && <small className="file-browser-preview-follow">跟随{followSide === 0 ? "左栏" : "右栏"}</small>;
   const readerHeader = {
+    context: follow,
     title: previewTitle,
     fileActions: <>{refreshButton}{!navigationAfterInfo && navigation}{propertiesButton}{navigationAfterInfo && navigation}{headerActions}</>,
     close: closeButton,
@@ -171,7 +173,7 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
       <ToolbarIcon name={readerFocus ? "compress" : "expandDiagonal"} />
     </button>}</>,
   };
-  const loadingReader = (format: string) => <><header>{previewTitle}{readerHeader.fileActions}{closeButton}</header><p role="status">正在加载 {format} 预览…</p></>;
+  const loadingReader = (format: string) => <><header className="file-browser-preview-bar">{previewTitle}<div className="file-browser-preview-actions">{follow}{readerHeader.fileActions}</div>{closeButton}</header><p role="status">正在加载 {format} 预览…</p></>;
   return <section ref={host} tabIndex={0} className="file-browser-quick-preview" aria-label="快速预览"
     data-preview-panel-side={panelSide} data-reader-focus={readerFocus ? media : undefined} data-reader-tools={focusTools} onKeyDown={event => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
@@ -183,13 +185,13 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
     const keys = navigationAxis === "horizontal" ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
     if (onNavigate && keys.includes(event.key)) { event.preventDefault(); event.stopPropagation(); step(event.key === keys[0] ? -1 : 1); }
   }}>
-    {!media && <header>{previewTitle}{refreshButton}{!navigationAfterInfo && navigation}{preview?.kind === "text" && markdown && <FileBrowserMarkdownMode rendered={renderMarkdown} disabled={!ready} onChange={changeMarkdownMode} />}{preview?.kind === "text" && markdown && <button type="button" className="btn-icon" aria-label="预览自动换行" title="自动换行" disabled={!ready} aria-pressed={wrap} onClick={() => setWrap(value => !value)}><ToolbarIcon name="wrap" /></button>}{preview?.kind === "text" && markdown && <button type="button" className="btn-icon" aria-label="查找预览" title="查找预览（⌘/Ctrl+F）" aria-pressed={findOpen} disabled={!ready} onClick={() => findOpen ? closeFind() : find()}><ToolbarIcon name="search" /></button>}{preview?.kind === "text" && !markdown && <span className="file-browser-text-tools" ref={setTextTools} />}{((preview?.kind === "text" && (!markdown || preview.truncated)) || (markdown && error)) && <button type="button" className="btn-icon" title="打开完整文件" aria-label={markdown ? "打开完整 Markdown" : "打开完整文本"} disabled={(!ready && !error) || opening} onClick={() => {
+    {!media && <header className="file-browser-preview-bar">{previewTitle}<div className="file-browser-preview-actions">{follow}{refreshButton}{!navigationAfterInfo && navigation}{preview?.kind === "text" && markdown && <FileBrowserMarkdownMode rendered={renderMarkdown} disabled={!ready} onChange={changeMarkdownMode} />}{preview?.kind === "text" && markdown && <button type="button" className="btn-icon" aria-label="预览自动换行" title="自动换行" disabled={!ready} aria-pressed={wrap} onClick={() => setWrap(value => !value)}><ToolbarIcon name="wrap" /></button>}{preview?.kind === "text" && markdown && <button type="button" className="btn-icon" aria-label="查找预览" title="查找预览（⌘/Ctrl+F）" aria-pressed={findOpen} disabled={!ready} onClick={() => findOpen ? closeFind() : find()}><ToolbarIcon name="search" /></button>}{preview?.kind === "text" && !markdown && <span className="file-browser-text-tools" ref={setTextTools} />}{((preview?.kind === "text" && (!markdown || preview.truncated)) || (markdown && error)) && <button type="button" className="btn-icon" title="打开完整文件" aria-label={markdown ? "打开完整 Markdown" : "打开完整文本"} disabled={(!ready && !error) || opening} onClick={() => {
       if (!node) return;
       const controller = request.current;
       if (!controller || controller.signal.aborted) return;
       setOpening(true);
       void provider.properties(rootId, node, controller.signal).then(details => provider.open(rootId, "本地文件", { id: node, name: node.split("/").pop()!, directory: false, ...details }, controller.signal)).catch(cause => { if (!controller.signal.aborted) setNavigationMessage(String(cause)); }).finally(() => { if (!controller.signal.aborted && request.current === controller) setOpening(false); });
-    }}><ToolbarIcon name="document" /></button>}{propertiesButton}{navigationAfterInfo && navigation}{headerActions}{closeButton}</header>}
+    }}><ToolbarIcon name="document" /></button>}{propertiesButton}{navigationAfterInfo && navigation}{headerActions}</div>{closeButton}</header>}
     {preview?.truncated && <p>{markdown && renderMarkdown ? "预览部分正文，完整内容请打开文件" : "仅显示前 65536 字符"}</p>}
     {properties && node && <WorkspaceDialog title="预览文件信息" onClose={() => setProperties(false)}><FileBrowserFileDetails rootId={rootId} node={node} provider={provider} /></WorkspaceDialog>}
     {loading && !ready && <p className={preview ? "file-browser-preview-pending" : undefined} role={preview ? undefined : "status"}>{!preview && "正在加载预览，大文件可能需要较长时间… "} <button type="button" onClick={() => { request.current?.abort(); setLoading(false); if (!sameSelection) setPreview(null); setCancelled(true); }}>中断加载</button></p>}

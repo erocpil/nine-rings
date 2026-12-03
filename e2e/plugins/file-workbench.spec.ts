@@ -1712,6 +1712,52 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
   await page.goto("/file-workbench.html");
 }
 
+test("Workbench 窄栏保留常用工具、当前路径与文件名，复制确认显示实际目标", async ({ page }) => {
+  await page.setViewportSize({ width: 860, height: 690 });
+  const folder = "from/documents/long-release-archive/2026-12-03";
+  const file = `${folder}/release-notes.md`;
+  await setupRoadmapFileBrowser(page, {
+    "from/documents": null, "from/documents/long-release-archive": null, [folder]: null, [file]: "# Release notes\n\nText",
+  });
+  const toolbar = page.getByRole("toolbar", { name: "双栏文件操作" });
+  const moreTools = toolbar.getByRole("button", { name: "更多工具", exact: true });
+  const copy = toolbar.getByRole("button", { name: "复制到另一栏", exact: true });
+  await expect(copy).toHaveAccessibleDescription("请先选择文件或目录");
+  await expect(toolbar.getByRole("button", { name: "用户手册", exact: true })).toHaveCount(0);
+  await moreTools.click();
+  await expect(toolbar.getByRole("button", { name: "用户手册", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(moreTools).toHaveAttribute("aria-expanded", "false");
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  for (const node of ["from/documents", "from/documents/long-release-archive", folder]) {
+    await left.locator(`[data-node-id="${node}"]`).dblclick();
+  }
+  const path = left.getByRole("navigation", { name: "目录路径" });
+  const current = path.getByRole("button", { name: "2026-12-03" });
+  await expect(current).toHaveAttribute("aria-current", "location");
+  await expect.poll(async () => (await current.boundingBox())!.x + (await current.boundingBox())!.width).toBeLessThanOrEqual((await path.boundingBox())!.x + (await path.boundingBox())!.width);
+  await path.getByRole("button", { name: "中间路径" }).click();
+  await expect(page.getByRole("menuitem", { name: "documents", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await left.locator(`[data-node-id="${file}"]`).click();
+  const header = left.locator('[data-browser-header="name"]');
+  expect((await header.boundingBox())!.width).toBeGreaterThan(180);
+  await toolbar.getByRole("button", { name: "快速预览", exact: true }).click();
+  const preview = page.getByRole("region", { name: "快速预览", exact: true });
+  await expect(preview).toContainText("跟随左栏");
+  const filename = preview.locator(".file-browser-preview-title > span");
+  await expect(filename).toContainText("release-notes.md");
+  expect(await filename.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+  await copy.click();
+  const transfer = page.getByRole("dialog", { name: /复制/ });
+  await expect(transfer).toContainText("/fixture/to");
+  await expect(transfer).toContainText(`/fixture/${folder}`);
+  await transfer.getByRole("button", { name: "取消", exact: true }).click();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(moreTools).toHaveCount(0);
+  await expect(toolbar.getByRole("button", { name: "用户手册", exact: true })).toBeInViewport();
+});
+
 test("Workbench 底栏按选中内容精简计数，悬停保留完整统计", async ({ page }) => {
   await setupRoadmapFileBrowser(page, { "from/folder": null, "from/empty.txt": "", "from/size.txt": "x".repeat(2048) });
   const pane = page.getByRole("region", { name: "左侧目录", exact: true });
@@ -2911,6 +2957,7 @@ for (const { width, height, palette } of [{ width: 1280, height: 800, palette: "
     });
     await page.goto("/file-workbench.html");
     await displayWorkbenchPalette(page, palette);
+    if (width < 600) await page.getByRole("button", { name: "更多工具", exact: true }).click();
     const open = page.getByRole("button", { name: "添加工具", exact: true });
     await open.click();
     const dialog = page.getByRole("dialog", { name: "工具栏工具", exact: true });
@@ -2960,6 +3007,7 @@ for (const { width, height, palette } of [{ width: 1280, height: 800, palette: "
     await expect(field).toHaveValue("未保存的名称");
     await stable();
     await page.reload();
+    if (width < 600) await page.getByRole("button", { name: "更多工具", exact: true }).click();
     await open.click();
     await expect.poll(order).toEqual(["separator", "last", "first"]);
     await expect(field).toHaveValue("");
@@ -2974,6 +3022,7 @@ test("工具栏工具列表拖拽靠近底边时可滚动至后续工具", async
     localStorage.setItem("file-workbench:custom-tools-v1", JSON.stringify(tools));
   });
   await page.goto("/file-workbench.html");
+  await page.getByRole("button", { name: "更多工具", exact: true }).click();
   await page.getByRole("button", { name: "添加工具", exact: true }).click();
   const list = page.getByRole("complementary", { name: "已配置工具", exact: true }).locator(".workbench-tool-config-list");
   const first = list.getByRole("button", { name: "工具 0", exact: true });
@@ -6686,18 +6735,18 @@ test("Markdown 源码右键打开标题链接并检查断链", async ({ page }) 
 test("独立编辑器保留多标签正文与撤销，保存只作用于活动文档，关闭可取消并逐项确认", async ({ page }) => {
   await setupIndependentEditor(page);
   const files = page.getByRole("button", { name: "切换编辑文件", exact: true });
-  const fileMenu = page.getByRole("menu", { name: "切换编辑文件", exact: true });
+  const fileMenu = page.getByRole("dialog", { name: "切换编辑文件", exact: true });
   const selectFile = async (name: string) => {
-    await files.click(); await fileMenu.getByRole("menuitemcheckbox", { name, exact: true }).click();
+    await files.click(); await fileMenu.getByRole("button", { name, exact: true }).click();
   };
   const editor = page.locator(".cm-content[contenteditable=true]");
-  await files.click(); await expect(fileMenu.getByRole("menuitemcheckbox")).toHaveCount(2); await page.keyboard.press("Escape");
+  await files.click(); await expect(fileMenu.locator("[data-command]")).toHaveCount(2); await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "允许编辑", exact: true }).click();
   await editor.click(); await page.keyboard.press("ControlOrMeta+End"); await page.keyboard.type("// changed");
   await editor.evaluate(element => { element.setAttribute("data-retained-check", "alpha-instance"); });
   await selectFile("beta.c");
   await expect(page.locator(".cm-content")).toContainText("int beta");
-  await selectFile("● alpha.c");
+  await selectFile("alpha.c");
   await expect(editor).toContainText("// changed");
   await expect(editor).toHaveAttribute("data-retained-check", "alpha-instance");
   await expect(editor).toBeFocused();
@@ -6729,7 +6778,7 @@ test("独立编辑器保留多标签正文与撤销，保存只作用于活动�
   await expect(page.locator(".cm-content:visible")).toHaveAttribute("contenteditable", "false");
   await leave.getByRole("button", { name: "取消", exact: true }).click();
   await expect(page.locator(".cm-content:visible")).toHaveAttribute("contenteditable", "true");
-  await files.click(); await expect(fileMenu.getByRole("menuitemcheckbox")).toHaveCount(2); await page.keyboard.press("Escape");
+  await files.click(); await expect(fileMenu.locator("[data-command]")).toHaveCount(2); await page.keyboard.press("Escape");
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.state.closing)).toBeNull();
   await page.evaluate(() => (window as any).__editorClose());
   await expect(leave).toBeVisible(); await leave.getByRole("button", { name: "保留草稿后继续", exact: true }).click();
@@ -6885,7 +6934,7 @@ test.describe("独立编辑器单标题与边缘滚动条", () => {
     await checkPanelHeader(false);
     await checkScrollbar(page.locator(".document-source-matches-list:visible"), true);
     await page.getByRole("button", { name: "切换编辑文件", exact: true }).click();
-    await page.getByRole("menu", { name: "切换编辑文件" }).getByRole("menuitemcheckbox", { name: "guide.md", exact: true }).click();
+    await page.getByRole("dialog", { name: "切换编辑文件" }).getByRole("button", { name: "guide.md", exact: true }).click();
     await expect(page.getByRole("heading", { name: /Section 0$/ })).toBeVisible();
     for (const palette of ["柔和浅色", "柔和深色", "清雅", "物哀"]) { await choosePalette(palette); await checkRow(); await checkScrollbar(page.locator(".note-editor-scroll:visible")); }
     const outlineButton = page.getByRole("button", { name: "文档目录", exact: true });
@@ -7108,7 +7157,7 @@ for (const independent of [false, true]) for (const styled of [false, true]) tes
   if (independent) {
     await setupIndependentEditor(page, { "alpha.c": "int alpha;", "guide.md": "Start\n" });
     await page.getByRole("button", { name: "切换编辑文件", exact: true }).click();
-    await page.getByRole("menuitemcheckbox", { name: "guide.md", exact: true }).click();
+    await page.getByRole("button", { name: "guide.md", exact: true }).click();
   } else {
     await page.goto("/file-workbench.html");
     await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
@@ -8223,7 +8272,7 @@ for (const style of ["light", "calm"]) test(`独立编辑器右键标题级别�
   await page.addInitScript(style => localStorage.setItem("file-workbench:palette", style), style);
   await setupIndependentEditor(page, { "alpha.c": "int alpha;", "guide.md": "# 一级\n\n正文\n\n## 二级\n\n正文\n\n### 三级\n\n正文\n" });
   await page.getByRole("button", { name: "切换编辑文件", exact: true }).click();
-  await page.getByRole("menuitemcheckbox", { name: "guide.md", exact: true }).click();
+  await page.getByRole("button", { name: "guide.md", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", style);
   const content = page.locator(".ProseMirror:visible");
   await expect(content).toContainText("一级");
@@ -8375,7 +8424,7 @@ for (const palette of ["light", "calm"]) test(`编辑器排版独立保存并同
   expect(await source.evaluate(element => getComputedStyle(element).fontFamily)).toContain("Noto Sans SC");
   const selectFile = async (name: string) => {
     await page.getByRole("button", { name: "切换编辑文件", exact: true }).click();
-    await page.getByRole("menuitemcheckbox", { name, exact: true }).click();
+    await page.getByRole("button", { name, exact: true }).click();
   };
   await selectFile("guide.md");
   const paragraph = page.locator(".ProseMirror:visible > p").first();
@@ -8627,7 +8676,7 @@ for (const palette of ["light", "calm"]) test(`查找跳转浮层在源码和渲
   await jump.click();
   await expect(page.locator(".source-tool-panel")).toHaveCount(0);
   await page.getByRole("button", { name: "切换编辑文件", exact: true }).click();
-  await page.getByRole("menuitemcheckbox", { name: "guide.md", exact: true }).click();
+  await page.getByRole("button", { name: "guide.md", exact: true }).click();
   const blockButton = page.getByRole("button", { name: "跳转块", exact: true });
   await blockButton.click();
   box = (await blockButton.boundingBox())!;
@@ -8943,7 +8992,7 @@ test("块号与行号设置同步保留的文件会话，不清空编辑状态",
   await page.getByRole("menuitemcheckbox", { name: "显示块号", exact: true }).click();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "切换编辑文件", exact: true }).click();
-  await page.getByRole("menuitemcheckbox", { name: "beta.c", exact: true }).click();
+  await page.getByRole("button", { name: "beta.c", exact: true }).click();
   await expect(page.locator(".cm-content:visible")).toContainText("int beta;");
   await expect(page.locator(".cm-lineNumbers:visible")).toHaveCount(0);
   await page.getByRole("button", { name: "行号与折叠设置", exact: true }).click();
@@ -8951,7 +9000,7 @@ test("块号与行号设置同步保留的文件会话，不清空编辑状态",
   await expect(page.locator(".cm-lineNumbers:visible")).toHaveCount(1);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "切换编辑文件", exact: true }).click();
-  await page.getByRole("menuitemcheckbox", { name: "alpha.c", exact: true }).click();
+  await page.getByRole("button", { name: "alpha.c", exact: true }).click();
   await expect(page.locator(".workbench-rendered-session:visible .note-editor")).toHaveClass(/show-line-numbers/);
   await expect(page.getByLabel("未保存修改", { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
@@ -9433,6 +9482,49 @@ test("Editor 标签可以移到首尾、按 Vim 位置移动并保留活动文�
   await expect(tab("delta.c")).toHaveAttribute("aria-selected", "true");
 });
 
+test("Editor 同名文件按路径区分，设置支持按名称查找与分组跳转", async ({ page }) => {
+  await page.setViewportSize({ width: 860, height: 690 });
+  await setupIndependentEditor(page, { "alpha.c": "int alpha;", "docs/README.md": "# Docs", "src/README.md": "# Source" });
+  await page.evaluate(() => {
+    const { state } = (window as any).__editorFixture;
+    for (const item of state.files) item.file.node.name = item.file.node.id.split("/").at(-1);
+    state.revision++;
+    (window as any).__editorEmit("workbench:editor-changed");
+  });
+  await displayWorkbenchPalette(page, "calm");
+  const strip = page.getByRole("tablist", { name: "编辑文件标签" });
+  const sameNames = strip.getByRole("tab", { name: "README.md", exact: true });
+  await expect(sameNames).toHaveCount(2);
+  await expect(sameNames.nth(0)).toHaveAccessibleDescription("docs");
+  await expect(sameNames.nth(1)).toHaveAccessibleDescription("src");
+  await page.getByRole("button", { name: "切换编辑文件", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "切换编辑文件" });
+  const search = picker.getByRole("textbox", { name: "按名称、路径或主机查找" });
+  await search.fill("src/readme");
+  await expect(picker.locator("[data-command]")).toHaveCount(1);
+  await search.press("Enter");
+  await expect(sameNames.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const fileActions = page.getByRole("button", { name: "更多文件操作", exact: true });
+  await fileActions.click();
+  const exportCopy = page.getByRole("button", { name: "导出副本", exact: true });
+  await expect(exportCopy).toBeInViewport();
+  expect(await exportCopy.evaluate(button => button.scrollWidth - button.clientWidth)).toBeLessThanOrEqual(1);
+  await page.keyboard.press("Escape");
+  await expect(fileActions).toHaveAttribute("aria-expanded", "false");
+  await page.getByRole("button", { name: "编辑器设置", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "编辑器设置", exact: true });
+  const filter = settings.getByRole("searchbox", { name: "查找编辑器设置" });
+  await filter.fill("默认停靠位置");
+  await expect(settings.getByRole("group", { name: "默认停靠位置", exact: true })).toBeVisible();
+  await expect(settings.getByRole("group", { name: "文件标签宽度", exact: true })).toHaveCount(0);
+  await filter.fill("不存在的设置项");
+  await expect(settings.getByRole("status")).toHaveText("没有匹配的设置。");
+  await filter.clear();
+  await settings.getByRole("navigation", { name: "编辑器设置分组" }).getByRole("button", { name: "文件标签", exact: true }).click();
+  await expect(settings.getByRole("group", { name: "文件标签宽度", exact: true })).toBeInViewport();
+});
+
 test("编辑标签溢出时通过更多菜单切换，保留活动标签和原有顺序", async ({ page }) => {
   const files = Object.fromEntries(["alpha.c", ...Array.from({ length: 13 }, (_, i) => "file-" + (i + 1) + ".c")].map(name => [name, "/* " + name + " */"]));
   await page.setViewportSize({ width: 600, height: 800 });
@@ -9442,8 +9534,11 @@ test("编辑标签溢出时通过更多菜单切换，保留活动标签和原�
   await expect(more).toBeVisible();
   await expect(strip.getByRole("tab", { name: "file-13.c" })).toHaveCount(0);
   await more.click();
-  const menu = page.getByRole("menu", { name: "更多文件标签" });
-  await menu.getByRole("menuitem", { name: "file-13.c", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "切换编辑文件" });
+  const query = picker.getByRole("textbox", { name: "按名称、路径或主机查找" });
+  await expect(query).toBeFocused();
+  await query.fill("file-13");
+  await query.press("Enter");
   await expect(page.locator(".cm-content:visible")).toContainText("file-13.c");
   await expect(strip.getByRole("tab", { name: "file-13.c" })).toHaveAttribute("aria-selected", "true");
   const result = await strip.evaluate(element => ({
@@ -10946,7 +11041,7 @@ test("Workbench 树形视图按标签保存，按需展开且从实际父目录�
   await child.click({ button: "right" });
   await page.getByRole("menuitem", { name: "复制到另一栏", exact: true }).click();
   const transfer = page.getByRole("dialog", { name: "复制到另一栏", exact: true });
-  await expect(transfer.getByText("Root/from/nested", { exact: true })).toBeVisible();
+  await expect(transfer.getByText("/fixture/from/nested", { exact: true })).toBeVisible();
   await transfer.getByRole("button", { name: "确认", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__roadmapFiles["to/child.txt"])).toBe("child");
   await page.getByRole("dialog", { name: "文件操作队列" }).getByRole("button", { name: "收起操作队列" }).click();

@@ -17,6 +17,13 @@
 .file-browser-breadcrumb { display: flex; gap: 2px; padding: 2px 8px; overflow-x: auto; flex-shrink: 0; }
 .file-browser-breadcrumb button { color: var(--text-secondary); background: none; border: 0; white-space: nowrap; cursor: pointer; padding: 3px; }
 .file-browser-breadcrumb button + button::before { content: '/'; margin-right: 6px; opacity: .5; }
+.file-browser-breadcrumb-trail { display: flex; gap: 2px; inline-size: max-content; flex: none; }
+.file-browser-breadcrumb-trail[data-measure-only] { position: absolute; visibility: hidden; pointer-events: none; }
+.file-browser-breadcrumb[data-compact-path] { position: relative; overflow: hidden; }
+.file-browser-breadcrumb-short, .file-browser-breadcrumb[data-compact-path] .file-browser-breadcrumb-trail:has(> button:only-child):not([data-measure-only]) { inline-size: 100%; min-inline-size: 0; }
+.file-browser-breadcrumb-short > button:first-child { max-inline-size: 35%; }
+.file-browser-breadcrumb-short > button:last-child { font-weight: 600; color: var(--text); }
+.file-browser-breadcrumb[data-compact-path] button { overflow: hidden; text-overflow: ellipsis; }
 .file-browser-path { display: flex; gap: 2px; padding: 3px 8px; min-width: 0; }
 .file-browser-path input { width: 100%; flex: 1; min-width: 0; font-size: 12px; }
 .file-browser-path .btn-icon { flex-shrink: 0; width: 23px; height: 28px; min-width: 23px; }
@@ -244,6 +251,37 @@
 .file-browser-compact .file-browser-actions button:hover:enabled { background: var(--hover); }
 .file-browser-compact .file-browser-actions button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
 .file-browser-host-tools { margin-left: auto; }
+.file-browser-compact .file-browser-priority-toolbar { position: relative; overflow: visible; }
+.file-browser-toolbar-primary, .file-browser-toolbar-secondary { display: flex; align-items: center; gap: 8px; }
+.file-browser-toolbar-primary { min-inline-size: 0; }
+.file-browser-toolbar-secondary-slot { margin-inline-start: auto; flex: none; }
+.file-browser-toolbar-secondary { inline-size: max-content; }
+.file-browser-priority-toolbar[data-overflow] .file-browser-toolbar-primary { overflow-x: auto; scrollbar-width: thin; }
+.file-browser-toolbar-more { margin-inline-start: auto; }
+.file-browser-priority-toolbar[data-overflow] .file-browser-toolbar-secondary-slot {
+  position: absolute; inset-block-start: 100%; inset-inline-end: 8px; z-index: 25;
+  visibility: hidden; pointer-events: none;
+}
+.file-browser-priority-toolbar[data-overflow] .file-browser-toolbar-secondary-slot[data-open] {
+  inline-size: min(460px, calc(100% - 16px)); max-block-size: 65dvh; overflow: auto;
+  padding: 8px; box-sizing: border-box; visibility: visible; pointer-events: auto;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  box-shadow: var(--ui-shadow-popover, 0 3px 12px #0002);
+}
+.file-browser-toolbar-secondary-slot[data-open] .file-browser-toolbar-secondary { display: grid; inline-size: auto; }
+.file-browser-toolbar-secondary-slot[data-open] .file-browser-action-group { flex-wrap: wrap; margin: 0; padding: 0; border: 0; }
+.file-browser-toolbar-secondary-slot[data-open] .file-browser-action-group::before {
+  content: attr(aria-label); flex: 0 0 100%; color: var(--text-secondary); padding-inline: 4px;
+}
+.file-browser-compact .file-browser-toolbar-secondary-slot[data-open] .file-browser-action-group > button {
+  inline-size: auto; justify-content: flex-start; padding-inline: 8px; max-inline-size: 100%;
+}
+.file-browser-toolbar-secondary-slot[data-open] .file-browser-action-group > button::after {
+  content: attr(aria-label); overflow: hidden; text-overflow: ellipsis;
+}
+.file-browser-queue-tool { position: relative; }
+.file-browser-queue-count { position: absolute; inset-block-start: 0; inset-inline-end: 0; pointer-events: none; padding: 0 3px; border-radius: 8px; background: var(--surface); color: var(--accent); font-size: .75em; }
+.file-browser-queue-count[data-waiting] { color: var(--warning, var(--danger)); }
 .file-browser-path-input { display: flex; flex: 1; min-width: 0; }
 .file-browser-address { display: flex; flex: 1; min-width: 0; align-items: center; min-height: 28px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-secondary, var(--bg)); }
 .file-browser-address-breadcrumbs { flex: 1; min-width: 0; cursor: text; }
@@ -395,6 +433,7 @@
 .file-browser-command-results > button[data-current="true"] { background: var(--active-bg); border-color: var(--accent); }
 .file-browser-command-results > button[aria-disabled="true"] { opacity: .68; cursor: default; }
 .file-browser-command-results small { grid-column: 1 / -1; color: var(--text-secondary); overflow-wrap: anywhere; }
+.file-browser-command-state { color: var(--text-secondary); font-size: .85em; }
 .file-browser-command-results span { overflow-wrap: anywhere; }
 
 .file-browser-plan-items { display: grid; gap: 6px; max-height: 45dvh; overflow: auto; padding: 0 6px; list-style: none; }
@@ -601,12 +640,24 @@
 .file-browser-reader-outline-link[aria-current] { background: var(--active-bg); color: var(--accent); }
 .file-browser-reader-outline > p { margin: 8px; }
 .file-browser-preview-zoom .reader-pdf-page-label { width: min(9em, 36vw); }
+.file-browser-quick-preview { container: file-preview / inline-size; }
 .file-browser-quick-preview > header { flex-shrink: 0; }
+.file-browser-quick-preview > .file-browser-preview-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 6px; }
+.file-browser-preview-actions { display: flex; align-items: center; gap: 4px; min-inline-size: 0; }
+.file-browser-preview-follow { flex: none; white-space: nowrap; color: var(--text-secondary); font-size: .8em; }
+.file-browser-reader-heading .file-browser-preview-title { flex: 1; }
+@container file-preview (max-width: 560px) {
+  .file-browser-quick-preview > .file-browser-preview-bar { grid-template-columns: minmax(0, 1fr) auto; }
+  .file-browser-preview-bar > :last-child { grid-area: 1 / 2; }
+  .file-browser-preview-actions { grid-area: 2 / 1 / 3 / -1; flex-wrap: wrap; }
+  .file-browser-preview-prefix { display: none; }
+  .file-browser-quick-preview > .file-browser-preview-pending { --preview-pending-offset: 70px; }
+}
 .file-browser-quick-preview .file-browser-preview-title { display: flex; align-items: baseline; min-width: 0; }
 .file-browser-preview-title > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-browser-preview-title > small { flex: none; white-space: pre; color: var(--text-secondary); font-size: .82em; font-weight: 500; }
 .file-browser-preview-title > .is-stale, .file-browser-preview-refresh { color: var(--warning, var(--accent)); }
-.file-browser-quick-preview > .file-browser-preview-pending { position: absolute; inset-block-start: 42px; inset-inline-end: 8px; z-index: 3; margin: 0; }
+.file-browser-quick-preview > .file-browser-preview-pending { position: absolute; inset-block-start: var(--preview-pending-offset, 42px); inset-inline-end: 8px; z-index: 3; margin: 0; }
 .file-browser-pane-slot[hidden], .file-browser-splitter[hidden] { display: none; }
 /* Dragging browser chrome must not create a text range across both panes. */
 .file-browser-compact :is(.file-browser-actions, .file-browser-panes, .file-browser-mobile-tabs) {

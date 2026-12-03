@@ -22,7 +22,7 @@ export function FileBrowserRootManager({ roots, displayPath, revoke }: {
     finally { pending.current = false; if (live.current) setBusy(false); }
   };
   return <div ref={container} className="file-browser-root-manager">
-    <p>仅移除此项授权，不删除磁盘文件。父、子目录各自授权时互不影响：撤销子目录后仍可通过已授权的父目录访问。</p>
+    <p>已授权目录可以请求保存原文件。撤销授权只移除访问权限，相关文件保留在磁盘上。父目录和子目录的授权各自有效。</p>
     {!roots.length && <p>没有已授权的目录。</p>}
     {roots.map(root => <article key={root.id}><div><strong>{root.name}</strong><p className="file-browser-root-path">{paths[root.id] ?? root.name}</p></div><button type="button" disabled={busy} onClick={() => { setCandidate(root.id); setError(""); }}>撤销授权</button>{candidate === root.id && <div className="file-browser-root-confirm"><p>撤销此目录授权？相关目录标签和历史将移除此授权引用；其它独立授权保留。</p><button type="button" disabled={busy} onClick={() => void confirm()}>{busy ? "正在撤销…" : "确认撤销授权"}</button><button type="button" disabled={busy} onClick={() => setCandidate(null)}>取消</button></div>}</article>)}
     {error && <p role="alert">{error}</p>}

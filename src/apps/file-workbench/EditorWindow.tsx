@@ -5,13 +5,13 @@ import { useDiskChanges } from "../../hooks/useDiskChange";
 import { DiskChanges } from "../../lib/local-files/disk-changes";
 import { LinkHistory, type LinkDestination, type LinkRequest, type LinkViewPosition } from "./link-navigation";
 import type { LocalMarkdownLink } from "../../lib/local-files/markdown-links";
-import { EditorFileTabs } from "./EditorFileTabs";
+import { distinguishEditorTabs, EditorFileTabs } from "./EditorFileTabs";
 import { EditorCloseBatch, type CloseBatchDecision, type CloseBatchRow } from "./EditorCloseBatch";
 import { bufferDocumentPort } from "./buffer-documents";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { useEdgeScrollbars } from "../../hooks/useEdgeScrollbars";
 import { useMobileViewport } from "../../hooks/useEdgeDrawer";
-import { NotesContextMenu, type NotesMenuTarget } from "../../components/NotesContextMenu";
+import { FileBrowserCommandPalette } from "../../components/FileBrowserCommandPalette";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
 import { createPortal } from "react-dom";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
@@ -56,7 +56,8 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   const pendingDiskChanges = useDiskChanges(diskChanges);
   const [discard, setDiscard] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
-  const [fileMenu, setFileMenu] = useState<NotesMenuTarget | null>(null);
+  const [fileSwitcherOpen, setFileSwitcherOpen] = useState(false);
+  const fileSwitcherTrigger = useRef<HTMLElement | null>(null);
   const [state, setState] = useState<WorkbenchEditorState>({ files: [], current: null, revision: -1, closing: null });
   const previousFiles = useRef<WorkbenchEditorState["files"]>([]);
   const relocatedViews = useRef(new Map<string, string>());
@@ -238,7 +239,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       return [{ id: item.id, name: item.file.node.name, directory: containingDirectory(path) ?? undefined, status }];
     });
     closeProperties();
-    setFileMenu(null);
+    setFileSwitcherOpen(false);
     if (rows.length < 2) { proceed(new Map()); return; }
     setCloseBatch({ rows, proceed, cancel });
   };
@@ -501,11 +502,11 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   };
   const treeVisible = treeLayout.visible && !treeBehindTab;
   const toggleTree = () => showTree(!treeVisible);
-  const toggleFileMenu = (trigger: HTMLElement | null) => {
-    if (fileMenu) { setFileMenu(null); return; }
-    if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    setFileMenu({ id: "workbench-editor-files", title: "切换编辑文件", x: rect.left, y: rect.bottom, trigger });
+  const openFileSwitcher = (trigger: HTMLElement | null) => {
+    if (closing.current || tabClosing.current) return;
+    fileSwitcherTrigger.current = trigger;
+    closeProperties();
+    setFileSwitcherOpen(true);
   };
   const openExternal = () => {
     if (activeFile && !activeFile.file.bufferId && !isRemoteRoot(activeFile.file.rootId))
@@ -531,11 +532,11 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   });
   const reviewingGit = git.reviewing;
   const showBrowser = () => port.showBrowser(git.activeDirectory || activeFile?.file.bufferId ? undefined : activeFile?.id).catch(report);
-  const editorTabs = [...state.files.map(item => {
+  const editorTabs = distinguishEditorTabs([...state.files.map(item => {
     const { id, file } = item;
     const path = file.bufferId ? file.bufferPath : file.remotePath ?? id;
     return { id, name: file.node.name, path, draft: Boolean(file.bufferId), remoteHost: file.remoteHost, gitTooltip: git.tabTooltip(editorSessionKey(item), path) };
-  }), ...git.directoryTabs.map(tab => ({ ...tab, gitTooltip: git.tabTooltip(tab.id, tab.path) }))];
+  }), ...git.directoryTabs.map(tab => ({ ...tab, gitTooltip: git.tabTooltip(tab.id, tab.path) }))]);
   const selectedTab = git.activeDirectory ?? current;
   const select = (id: string) => {
     if (closing.current || tabClosing.current || visitRequest.current) return;
@@ -568,7 +569,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     body.current?.toggleAttribute("inert", reviewingGit);
     if (reviewingGit) {
       closeProperties();
-      setFileMenu(null);
+      setFileSwitcherOpen(false);
     }
   }, [closeProperties, reviewingGit]);
   useNativeMenuActions({
@@ -584,7 +585,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     "workbench.file-tree": { run: toggleTree, checked: treeVisible, enabled: !reviewingGit },
     "workbench.tab-back": { run: () => navigateTabVisit(-1), enabled: Boolean(tabVisit(-1)) && !visitPending },
     "workbench.tab-forward": { run: () => navigateTabVisit(1), enabled: Boolean(tabVisit(1)) && !visitPending },
-    "workbench.switch-tab": { run: () => toggleFileMenu(treeToggle.current), enabled: editorTabs.length > 1 },
+    "workbench.switch-tab": { run: () => openFileSwitcher(treeToggle.current), enabled: editorTabs.length > 1 },
     ...(!activeFile || git.activeDirectory ? { "workbench.settings": { run: () => setSettingsOpen(true) } } : {}),
   }, !state.closing && !closingFileTabs && !replacingTab);
   return <main className="file-workbench-app workbench-editor-window">
@@ -595,7 +596,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     <div className="workbench-editor-tabbar">
       <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title={reviewingGit ? "Close Git Review to use the file tree" : "显示或隐藏文件树"} data-tooltip-always="true" aria-expanded={treeVisible && !reviewingGit} aria-controls="workbench-editor-tree" disabled={reviewingGit} onClick={toggleTree}><ToolbarIcon name="folder" /></button>
       <EditorFileTabs files={editorTabs} current={selectedTab} previous={state.files.find(file => editorSessionKey(file) === tabAccess.current.previous)?.id} dirty={dirty} changed={pendingDiskChanges} processing={processingTab} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report}
-        onHoverProperties={properties.hover} onLeaveProperties={properties.leave} onDismissProperties={properties.dismissHover} onOpenProperties={properties.toggle} />
+        switcherOpen={fileSwitcherOpen} openSwitcher={openFileSwitcher} onHoverProperties={properties.hover} onLeaveProperties={properties.leave} onDismissProperties={properties.dismissHover} onOpenProperties={properties.toggle} />
       <div className="workbench-tab-history" role="group" aria-label="最近访问的文件">
         <button type="button" className="btn-icon" aria-label="上一个访问的文件" title={tabVisit(-1)?.file.node.name || "上一个访问的文件"}
           disabled={!tabVisit(-1) || visitPending || Boolean(state.closing)} onClick={() => navigateTabVisit(-1)}><ToolbarIcon name="chevronLeft" /></button>
@@ -660,7 +661,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       const View = item.file.bufferId ? BufferView : SourceView;
       const activeDocument = current === item.id && (!git.activeDirectory || closingFileTabs || Boolean(state.closing));
       return <ParkedDocument key={editorSessionKey(item)} active={activeDocument} host={container}>
-        <Suspense fallback={<p role="status">正在加载编辑工作区…</p>}><View diskChanges={diskChanges} diskChangePending={pendingDiskChanges.some(change => change.id === item.id)} diskChangeId={item.id} bufferId={item.file.bufferId!} onCreateDocument={createDocument} beforeCloseActions={<><button type="button" className="btn-icon" aria-label="在文件浏览中显示" title="显示文件浏览窗口；保留当前编辑" onClick={showBrowser}><ToolbarIcon name="folder" /></button></>} headerActions={<><button type="button" className="btn-icon" aria-label="切换编辑文件" title={`切换编辑文件（${state.files.length}）`} aria-haspopup="menu" aria-expanded={Boolean(fileMenu)} onClick={event => toggleFileMenu(event.currentTarget)}><ToolbarIcon name="fileStack" /></button>{!item.file.bufferId && !isRemoteRoot(item.file.rootId) && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用系统默认应用打开磁盘原文件" onClick={openExternal}><ToolbarIcon name="externalOpen" /></button>}</>} file={item.file}
+        <Suspense fallback={<p role="status">正在加载编辑工作区…</p>}><View diskChanges={diskChanges} diskChangePending={pendingDiskChanges.some(change => change.id === item.id)} diskChangeId={item.id} bufferId={item.file.bufferId!} onCreateDocument={createDocument} beforeCloseActions={<><button type="button" className="btn-icon" aria-label="在文件浏览中显示" title="显示文件浏览窗口；保留当前编辑" onClick={showBrowser}><ToolbarIcon name="folder" /></button></>} headerActions={<><button type="button" className="btn-icon" aria-label="切换编辑文件" title={`切换编辑文件（${state.files.length}）`} aria-haspopup="dialog" aria-expanded={fileSwitcherOpen} onClick={event => openFileSwitcher(event.currentTarget)}><ToolbarIcon name="fileStack" /></button></>} secondaryActions={!item.file.bufferId && !isRemoteRoot(item.file.rootId) && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用系统默认应用打开磁盘原文件" onClick={openExternal}><ToolbarIcon name="externalOpen" /></button>} file={item.file}
           documentPath={item.file.bufferId ? item.file.bufferPath : item.file.remotePath ?? item.id}
           titleProperties={{ open: propertyTarget?.id === item.id && propertyTarget.mode === "click" && propertyTarget.anchor.matches(".note-title"), toggle: anchor => properties.toggle(item.id, anchor) }}
           onInspectProperties={propertyTarget?.id === item.id ? properties.publish : undefined}
@@ -691,7 +692,14 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       if (!id) { setDiscard(null); return; }
       setDiscarding(true); void bufferDocumentPort.discard(id).then(() => setDiscard(null), report).finally(() => setDiscarding(false));
     }}>确认删除</button></WorkspaceDialog>}
-    {fileMenu && <NotesContextMenu label="切换编辑文件" ignoreTrigger target={fileMenu} close={() => setFileMenu(null)} actions={editorTabs.map(item => ({ label: `${dirty[item.id] ? "● " : ""}${item.name}`, checked: selectedTab === item.id, run: () => select(item.id) }))} />}
+    {fileSwitcherOpen && <FileBrowserCommandPalette onClose={() => setFileSwitcherOpen(false)}
+      picker={{ title: "切换编辑文件", placeholder: "按名称、路径或主机查找", emptyMessage: "没有匹配的打开文件。", current: selectedTab, trigger: fileSwitcherTrigger }}
+      commands={editorTabs.map(item => ({
+        id: item.id, label: item.name, detail: [item.remoteHost, item.locationHint ?? containingDirectory(item.path)].filter(Boolean).join(" · "),
+        keywords: item.path,
+        state: [dirty[item.id] && "未保存", pendingDiskChanges.some(change => change.id === item.id) && "磁盘版本有变更", processingTab === item.id && "正在处理关闭"].filter(Boolean).join(" · "),
+        run: () => select(item.id),
+      }))} />}
     {!state.files.length && !reviewingGit && <div className="workbench-editor-empty">
       <span role="status">从文件浏览窗口打开现有文件。</span>
       <button type="button" onClick={createDocument}>新建文件</button>

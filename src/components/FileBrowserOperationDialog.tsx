@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "../hooks/useDialogFocus";
 import { operationTarget, type BrowserOperation } from "../lib/local-files/browser-operation-contract";
@@ -10,13 +10,25 @@ import { FileBrowserRenameFields } from "./FileBrowserRenameFields";
 import { useFileBrowserRenamePreview } from "./useFileBrowserRenamePreview";
 
 /** Review only: the activation-owned queue owns confirmed disk operations. */
-export function FileBrowserOperationDialog({ operation, workspace, onConfirm, onClose, requireClosed = false, allowOpenAfterCreate = false }: { operation: BrowserOperation; workspace: Pick<BrowserWorkspaceHost, "provider" | "settings">; onConfirm: (operation: BrowserOperation, name: string) => void; onClose: () => void; requireClosed?: boolean; allowOpenAfterCreate?: boolean }) {
+export function FileBrowserOperationDialog({ operation, workspace, onConfirm, onClose, requireClosed = false, allowOpenAfterCreate = false, displayPath }: { operation: BrowserOperation; workspace: Pick<BrowserWorkspaceHost, "provider" | "settings">; onConfirm: (operation: BrowserOperation, name: string) => void; onClose: () => void; requireClosed?: boolean; allowOpenAfterCreate?: boolean; displayPath?: BrowserWorkspaceHost["displayPath"] }) {
   const nameId = useId();
   const dialog = useRef<HTMLDialogElement>(null), first = useRef<HTMLInputElement>(null), close = useRef<HTMLButtonElement>(null);
   const submitted = useRef(false);
   const [name, setName] = useState(operation.kind === "file" ? "未命名.txt" : operation.kind === "directory" ? "新建文件夹" : operation.nodes[0]?.split("/").pop() ?? "");
   const [error, setError] = useState("");
   const [openAfterCreate, setOpenAfterCreate] = useState(false);
+  const [paths, setPaths] = useState<{ operation: BrowserOperation; source?: string; target?: string }>();
+  const transfer = operation.kind === "copy" || operation.kind === "move";
+  useEffect(() => {
+    if (!transfer || !displayPath) return;
+    let live = true;
+    void Promise.all([
+      displayPath(operation.rootId, operation.parent).catch(() => undefined),
+      displayPath(operation.targetRootId, operation.targetParent).catch(() => undefined),
+    ]).then(([source, target]) => { if (live) setPaths({ operation, source, target }); });
+    return () => { live = false; };
+  }, [displayPath, operation, transfer]);
+  const resolved = paths?.operation === operation ? paths : undefined;
   const [rules, setRules] = useState(defaultBrowserRenameRules);
   const preview = useFileBrowserRenamePreview(operation, rules, workspace.provider);
   const batch = operation.kind === "batch-rename";
@@ -39,11 +51,11 @@ export function FileBrowserOperationDialog({ operation, workspace, onConfirm, on
       <header><strong>{title}</strong><button ref={close} type="button" className="btn-icon" aria-label="关闭文件操作" onClick={onClose}><ToolbarIcon name="close" /></button></header>
       <div className="file-browser-operation-fields">
         <span>来源：</span>
-        <span className="local-operation-path">{[operation.rootName, operation.parent].filter(Boolean).join("/")}</span>
+        <span className="local-operation-path">{resolved?.source ?? [operation.rootName, operation.parent].filter(Boolean).join("/")}</span>
         {operation.nodes.length > 0 && <p className="local-operation-path">选中 {operation.nodes.length} 项：{operation.nodes.slice(0, 8).map(node => node.split("/").pop()).join("、")}{operation.nodes.length > 8 ? "…" : ""}</p>}
-        {(operation.kind === "copy" || operation.kind === "move") && <>
+        {transfer && <>
           <span>目标：</span>
-          <span className="local-operation-path">{operationTarget(operation)}</span>
+          <span className="local-operation-path">{resolved?.target ?? operationTarget(operation)}</span>
         </>}
         {needsName && <>
           <label htmlFor={nameId}>名称<span aria-hidden="true">：</span></label>

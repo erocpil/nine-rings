@@ -130,8 +130,10 @@
 
 .git-review-identity strong { white-space: nowrap; }
 .git-review-worktree {
-  padding-inline: 7px;
-  border-inline-start: 1px solid var(--git-divider);
+  color: var(--text);
+}
+.git-review-context {
+  flex: none; white-space: nowrap; font-size: .84em;
   color: var(--text-secondary);
 }
 
@@ -591,12 +593,14 @@
     margin: 9px 14px 0;
   }
 }
+@container git-review (max-width: 560px) {
+  .git-review-heading { grid-template-columns: minmax(0, 1fr); }
+  .git-review-heading > .git-review-actions { justify-content: flex-end; flex-wrap: wrap; }
+}
 @container git-review (max-width: 360px) {
-  .git-review-identity .git-review-worktree { display: none; }
   .git-review-nav .git-review-button { padding-inline: 3px; }
 }
 @container git-review (max-width: 280px) {
   .git-review-heading { padding-inline: 4px; overflow-x: auto; }
   .git-review-heading > .git-review-actions > .btn-icon { width: 22px; height: 22px; padding: 2px; }
-  .git-review-identity { visibility: hidden; }
 }

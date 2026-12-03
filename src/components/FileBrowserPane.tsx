@@ -19,6 +19,7 @@ import { ToolbarIcon } from "./ToolbarIcon";
 import { browserNavigationIndex, browserRowScroll, browserTypeahead, type BrowserTypeahead } from "../lib/local-files/browser-keyboard";
 import { compileFileListFilter, DEFAULT_FILE_LIST_FILTER_INPUT, type FileListFilterInput } from "../lib/local-files/file-list-filter";
 import { FileBrowserLocations } from "./FileBrowserLocations";
+import { FileBrowserBreadcrumbs } from "./FileBrowserBreadcrumbs";
 import { FileBrowserContextMenu, type FileBrowserMenuAction } from "./FileBrowserContextMenu";
 import { BROWSER_COLUMN_ACTION_WIDTH, BROWSER_COLUMN_LABELS, browserColumnInsets, browserFullPath, clampBrowserColumn, DEFAULT_BROWSER_COLUMNS, fitNarrowBrowserColumns, parseBrowserColumns, type BrowserColumn } from "../lib/local-files/browser-preferences";
 import { copyToClipboard } from "../lib/clipboard";
@@ -152,14 +153,15 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const measuredModifiedWidth = useBrowserModifiedWidth(scrollRef, nodes, metadata, display);
   const visibleColumns = browserDisplayColumns(display, compact);
   const preferredColumns = { ...columns, modified: columns.autoModified ? measuredModifiedWidth : columns.modified };
-  const layoutColumns = prioritizeNames ? fitNarrowBrowserColumns(preferredColumns, visibleColumns, width) : preferredColumns;
+  const namePriority = compact && (prioritizeNames || width < 520);
+  const layoutColumns = namePriority ? fitNarrowBrowserColumns(preferredColumns, visibleColumns, width) : preferredColumns;
   const columnsMinWidth = visibleColumns.reduce((sum, column) => sum + layoutColumns[column], browserColumnInsets(visibleColumns.length, compact));
   const columnStyle = { "--browser-columns": visibleColumns.map(column => column === "name" && layoutColumns.autoName ? `minmax(${layoutColumns.name}px, 1fr)` : `${layoutColumns[column]}px`).join(" "), "--browser-columns-min": `${columnsMinWidth}px`, "--browser-column-actions": compact ? `${BROWSER_COLUMN_ACTION_WIDTH}px` : undefined, "--browser-row-height": `${ROW}px`, "--browser-font-size": `${display.fontSize}px`, "--browser-list-font-family": BROWSER_LIST_FONTS.find(font => font.value === display.fontFamily)?.family ?? "inherit" } as CSSProperties;
   useLayoutEffect(() => {
-    if (!prioritizeNames || !scrollRef.current) return;
+    if (!namePriority || !scrollRef.current) return;
     scrollRef.current.scrollLeft = 0;
     setScrollLeft(0);
-  }, [prioritizeNames]);
+  }, [namePriority]);
   const previousRowHeight = useRef(ROW);
   useLayoutEffect(() => {
     const previous = previousRowHeight.current; previousRowHeight.current = ROW;
@@ -611,10 +613,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     ...(onShell && !root?.remoteHost ? [{ label: "在当前目录执行命令", disabled: !root, run: () => onShell(rootId, node) }] : []),
   ];
   const badge = <span className="file-browser-pane-badge">{side === 0 ? "左栏" : "右栏"} · {active ? "来源" : target === false ? "待选" : "目标"}</span>;
-  const breadcrumbs = <nav className="file-browser-breadcrumb" aria-label="目录路径">
-      <button type="button" disabled={!rootId} onClick={() => navigate("")}>{root?.name ?? "未选择目录"}</button>
-      {pieces.map((part, index) => <button key={index} type="button" onClick={() => navigate(pieces.slice(0, index + 1).join("/"))}>{part}</button>)}
-    </nav>;
+  const breadcrumbs = <FileBrowserBreadcrumbs root={root?.name ?? "未选择目录"} parts={pieces} enabled={Boolean(rootId)} compact={compact} navigate={navigate} />;
   return <section style={columnStyle} className={`file-browser-pane${active ? " is-active" : ""}`} aria-label={`${side === 0 ? "左侧目录" : "右侧目录"}${row ? ` ${row + 1}` : ""}`} data-browser-side={side} data-browser-row={row} data-remote={root?.remoteHost}
     onPointerDown={event => { if (!preservePreviewOnContext || !(event.button === 2 || (event.ctrlKey && isMacPlatform()))) onActivate(); }}
     onFocusCapture={event => {

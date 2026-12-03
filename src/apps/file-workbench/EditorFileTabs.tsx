@@ -6,12 +6,27 @@ import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { copyToClipboard } from "../../lib/clipboard";
 import { containingDirectory } from "./file-path-state";
 
-export type EditorTab = { id: string; name: string; path?: string; remoteHost?: string; draft?: boolean; directoryReview?: boolean; gitTooltip?: string };
+export type EditorTab = { id: string; name: string; path?: string; remoteHost?: string; draft?: boolean; directoryReview?: boolean; gitTooltip?: string; locationHint?: string };
+
+export function distinguishEditorTabs(files: readonly EditorTab[]): EditorTab[] {
+  const locations = files.map(file => (containingDirectory(file.path) ?? "").split(/[\\/]/).filter(Boolean));
+  return files.map((file, index) => {
+    const peers = files.flatMap((other, at) => at !== index && other.name === file.name ? [at] : []);
+    if (!peers.length) return file;
+    const parts = locations[index];
+    const suffix = (path: string[], length: number) => path.slice(-length).join("/");
+    for (let length = 1; length <= parts.length; length++) {
+      const label = suffix(parts, length);
+      if (peers.every(at => suffix(locations[at], length) !== label)) return { ...file, locationHint: label };
+    }
+    return { ...file, locationHint: file.remoteHost ?? (parts.length ? parts.join("/") : file.path ? "/" : "草稿") };
+  });
+}
 
 type Drop = { anchor: string; after: boolean };
 type Drag = { id: string; pointerId: number; startX: number; startY: number; x: number; y: number; moved: boolean; drop?: Drop };
 
-export function EditorFileTabs({ files, current, previous, dirty, changed, processing, widthChars, shrinkShortTabs, select, close, closeMany, discard, reorder, reveal, report, onHoverProperties, onLeaveProperties, onDismissProperties, onOpenProperties }: {
+export function EditorFileTabs({ files, current, previous, dirty, changed, processing, widthChars, shrinkShortTabs, select, close, closeMany, discard, reorder, reveal, report, onHoverProperties, onLeaveProperties, onDismissProperties, onOpenProperties, openSwitcher, switcherOpen }: {
   files: EditorTab[]; current: string | null; previous?: string; dirty: Record<string, boolean>; changed: DiskChange[];
   processing?: string;
   widthChars: number;
@@ -23,6 +38,8 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
   onLeaveProperties(): void;
   onDismissProperties(): void;
   onOpenProperties(id: string, anchor: HTMLElement): void;
+  openSwitcher(trigger: HTMLElement): void;
+  switcherOpen: boolean;
 }) {
   const [menu, setMenu] = useState<NotesMenuTarget | null>(null);
   const [move, setMove] = useState<{ id: string; address: string; error?: string }>();
@@ -30,7 +47,6 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
   const moveTrigger = useRef<HTMLElement | null>(null);
   const [focusedTab, setFocusedTab] = useState<string>();
   const [overflow, setOverflow] = useState<string[]>([]);
-  const [overflowMenu, setOverflowMenu] = useState<NotesMenuTarget | null>(null);
   const hidden = new Set(overflow);
   const tabStop = files.some(file => file.id === focusedTab && !hidden.has(file.id)) ? focusedTab : current;
   const root = useRef<HTMLDivElement>(null);
@@ -65,9 +81,6 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
   const suppressClick = useRef(false);
   const clickTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(clickTimer.current), []);
-  useEffect(() => {
-    if (!overflow.length) setOverflowMenu(null);
-  }, [overflow.length]);
 
   const locateDrop = (pointer: Drag, list: HTMLDivElement) => {
     const target = document.elementFromPoint(pointer.x, pointer.y)?.closest<HTMLElement>("[data-editor-tab-id]");
@@ -151,7 +164,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
           data-remote={file.remoteHost} data-directory-review={file.directoryReview || undefined} data-overflow={hidden.has(file.id) || undefined} aria-hidden={hidden.has(file.id) || undefined}
           data-disk-changed={hasDiskChange || undefined} data-active={file.id === current || undefined} data-close-processing={file.id === processing || undefined} data-drop-edge={drop?.anchor === file.id ? (drop.after ? "after" : "before") : undefined}>
           <button role="tab" type="button" aria-selected={file.id === current} tabIndex={file.id === tabStop ? 0 : -1} onFocus={() => setFocusedTab(file.id)}
-            aria-description={[file.remoteHost && `SSH · ${file.remoteHost}`, hasDiskChange && "磁盘版本有变更", file.id === processing && "正在处理关闭"].filter(Boolean).join(" · ") || undefined}
+            aria-description={[file.remoteHost && `SSH · ${file.remoteHost}`, file.locationHint, hasDiskChange && "磁盘版本有变更", file.id === processing && "正在处理关闭"].filter(Boolean).join(" · ") || undefined}
             aria-label={`${dirty[file.id] ? "未保存 " : ""}${file.name}`}
             data-tooltip-label={file.gitTooltip ? file.directoryReview ? file.name : `Git Review · ${file.name}` : undefined}
             data-tooltip-detail={file.gitTooltip} data-tooltip-align={file.gitTooltip ? "start" : undefined}
@@ -192,7 +205,11 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
               moveTo(file.id, address);
             }}
             onContextMenu={event => { onDismissProperties(); event.preventDefault(); setMenu({ id: file.id, x: event.clientX, y: event.clientY, title: file.name, trigger: event.currentTarget }); }}>
-            {file.remoteHost && <ToolbarIcon name="remoteConnection" />}{dirty[file.id] && <span aria-hidden="true">●</span>}{hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}<span className="workbench-editor-tab-name">{file.name}</span>
+            {file.remoteHost && <ToolbarIcon name="remoteConnection" />}{dirty[file.id] && <span aria-hidden="true">●</span>}{hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}
+            <span className="workbench-editor-tab-label">
+              <span className="workbench-editor-tab-name">{file.name}</span>
+              {file.locationHint && <small className="workbench-editor-tab-location">{file.locationHint}</small>}
+            </span>
           </button>
           <button type="button" className="btn-icon" aria-label={`关闭 ${file.name}`} onClick={() => close(file.id)}><ToolbarIcon name="close" /></button>
         </div>;
@@ -200,17 +217,8 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
     </div>
       {overflowFiles.length > 0 && <button type="button" className="btn-icon workbench-tab-overflow" aria-label="更多文件标签" title={`更多文件标签（${overflowFiles.length}）`}
         data-close-processing={Boolean(overflowProcessing) || undefined} aria-description={overflowProcessing ? `正在处理 ${overflowProcessing.name}` : undefined}
-        aria-haspopup="menu" aria-expanded={Boolean(overflowMenu)} onClick={event => {
-          const trigger = event.currentTarget, rect = trigger.getBoundingClientRect();
-          setOverflowMenu(menu => menu ? null : { id: "overflow", title: "更多文件标签", trigger, x: rect.right - 240, y: rect.bottom });
-        }}><ToolbarIcon name="chevronDown" /></button>}
+        aria-haspopup="dialog" aria-expanded={switcherOpen} onClick={event => openSwitcher(event.currentTarget)}><ToolbarIcon name="chevronDown" /></button>}
     </div>
-    {overflowMenu && overflowFiles.length > 0 && <NotesContextMenu label="更多文件标签" target={overflowMenu} ignoreTrigger close={() => setOverflowMenu(null)}
-      actions={overflowFiles.map(file => ({
-        label: `${dirty[file.id] ? "● " : ""}${changed.some(change => change.id === file.id) ? "↻ " : ""}${file.name}${file.remoteHost ? ` · ${file.remoteHost}` : ""}`,
-        key: file.id, hint: file.path,
-        run: () => { select(file.id); overflowMenu.trigger.focus({ preventScroll: true }); },
-      }))} />}
     {menu && menuFile && <NotesContextMenu label="编辑文件标签菜单" target={menu} close={() => setMenu(null)} actions={[
       ...(!menuFile.directoryReview ? [
         { label: "文档属性", run: () => { if (menu.trigger) onOpenProperties(menuFile.id, menu.trigger); } },
