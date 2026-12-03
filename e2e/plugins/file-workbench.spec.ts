@@ -9543,6 +9543,57 @@ test("Editor 同名文件按路径区分，设置支持按名称查找与分组�
   await expect(settings.getByRole("group", { name: "文件标签宽度", exact: true })).toBeInViewport();
 });
 
+test("Editor 文件操作在宽栏仅显示行内按钮，窄栏展开时标题和触发按钮不移动", async ({ page }) => {
+  const file = "01_Education_Practical_Life_Skills_And_School_Curriculum.md";
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await setupIndependentEditor(page, { [file]: "# Education\n\n## School\n\nExample" }, file);
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const outline = page.getByRole("button", { name: "文档目录", exact: true });
+  if (await outline.getAttribute("data-pinned") !== "true") await outline.click();
+  await expect(page.getByRole("complementary", { name: "固定阅读面板" })).toBeVisible();
+
+  const bar = page.locator(".document-title-bar:visible");
+  const trigger = bar.getByRole("button", { name: "更多文件操作", exact: true });
+  const copy = page.getByRole("button", { name: "导出副本", exact: true });
+  const inlineCopy = bar.getByRole("button", { name: "导出副本", exact: true });
+  const menu = page.getByRole("group", { name: "文件操作", exact: true }).filter({ has: copy });
+  for (const view of ["渲染", "源码"]) {
+    if (view === "源码") await bar.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+    for (const [style, editable] of [["light", false], ["mono-aware", true]] as const) {
+      await displayWorkbenchPalette(page, style);
+      const unlock = bar.getByRole("button", { name: /允许编辑|点击设为可编辑/ });
+      const lock = bar.getByRole("button", { name: /设为只读/ });
+      if (editable && await unlock.isVisible()) await unlock.click();
+      if (!editable && await lock.isVisible()) await lock.click();
+      await expect(editable ? lock : unlock).toBeVisible();
+      await expect(inlineCopy).toBeVisible();
+      await expect(trigger).toBeHidden();
+
+      await page.setViewportSize({ width: 860, height: 800 });
+      await expect(trigger).toBeVisible();
+      await expect(copy).toBeHidden();
+      const title = bar.getByText(file, { exact: true });
+      const bounds = () => Promise.all([title.boundingBox(), trigger.boundingBox()]);
+      const before = await bounds();
+      await trigger.click();
+      await expect(menu.getByRole("button", { name: "导出副本", exact: true })).toBeInViewport();
+      await copy.click({ trial: true });
+      expect(await bounds()).toEqual(before);
+
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+      await expect(copy).toBeHidden();
+      expect(await bounds()).toEqual(before);
+      await trigger.click();
+      await expect(copy).toBeVisible();
+      await page.setViewportSize({ width: 1100, height: 800 });
+      await expect(trigger).toBeHidden();
+      await expect(inlineCopy).toBeVisible();
+      await expect(copy).toHaveCount(1);
+    }
+  }
+});
+
 test("编辑标签溢出时通过更多菜单切换，保留活动标签和原有顺序", async ({ page }) => {
   const files = Object.fromEntries(["alpha.c", ...Array.from({ length: 13 }, (_, i) => "file-" + (i + 1) + ".c")].map(name => [name, "/* " + name + " */"]));
   await page.setViewportSize({ width: 600, height: 800 });

@@ -1,8 +1,9 @@
 .local-file-view { container: file-document / inline-size; }
 .editor-title-secondary, .editor-title-extra { display: flex; align-items: center; flex: none; gap: 2px; }
-.editor-title-secondary > .editor-title-more { display: none; }
+/* Title chrome gives the buttons an inline-flex display of their own. */
+.editor-title-compact { display: none; }
 @container file-document (max-width: 700px) {
-  .editor-title-secondary > .editor-title-more { display: inline-flex; }
+  .editor-title-compact { display: flex; }
   .editor-title-extra { display: none; }
 }
 .editor-title-popup {

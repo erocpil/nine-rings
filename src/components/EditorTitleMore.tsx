@@ -31,10 +31,12 @@ export function EditorTitleMore({ children }: { children: ReactNode }) {
     if (!open || event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus();
   }}>
-    <button ref={trigger} type="button" className="btn-icon editor-title-more" aria-label="更多文件操作" title="更多文件操作"
-      aria-expanded={open} aria-controls={id} onClick={event => {
-        event.currentTarget.focus({ preventScroll: true }); setOpen(value => !value);
-      }}><ToolbarIcon name="chevronDown" /></button>
+    <div className="editor-title-compact">
+      <button ref={trigger} type="button" className="btn-icon" aria-label="更多文件操作" title="更多文件操作"
+        aria-expanded={open} aria-controls={id} onClick={event => {
+          event.currentTarget.focus({ preventScroll: true }); setOpen(value => !value);
+        }}><ToolbarIcon name="chevronDown" /></button>
+    </div>
     {open ? createPortal(<div ref={popup} id={id} style={position} className="editor-title-popup" role="group" aria-label="文件操作"
       onClick={event => {
         if (event.target instanceof Element && event.target.closest("button:not(:disabled)")) setOpen(false);
