@@ -13,7 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 pub use workspace::{
-    list_stashes, prepare, write, StashEntry, WorkspaceAction, WorkspacePlan, WorkspaceResult,
+    list_branches, list_stashes, prepare, write, LocalBranch, StashEntry, WorkspaceAction,
+    WorkspacePlan, WorkspaceResult,
 };
 
 const STATUS_LIMIT: usize = 2 * 1024 * 1024;
@@ -2223,6 +2224,102 @@ mod tests {
         assert!(over.patch.is_empty() && over.text.is_none());
         assert_eq!(over.limit_bytes, Some(PATCH_EXPANDED_LIMIT));
         assert!(over.summary.unwrap().contains("1 insertion"));
+    }
+
+    #[test]
+    fn local_branches_and_worktrees_validate_targets_before_writing() {
+        let grant = Fixture::new();
+        let project = grant.root.join("project");
+        fs::create_dir(&project).unwrap();
+        fs::rename(grant.root.join(".git"), project.join(".git")).unwrap();
+        let fixture = Fixture {
+            root: project,
+            git: grant.git.clone(),
+        };
+        fixture.change("tracked.md", "first\n");
+        fixture.change(".gitignore", "local.txt\n");
+        fixture.run(&["commit", "-qm", "base"]);
+        let repo = fixture.repo();
+        let create = WorkspaceAction::CreateBranch {
+            branch: "topic/feature".into(),
+        };
+        let plan = prepare(&repo, &create).unwrap();
+        write(&repo, &create, &plan.revision, None).unwrap();
+        assert!(prepare(&repo, &create).is_err());
+        assert!(prepare(
+            &repo,
+            &WorkspaceAction::CreateBranch {
+                branch: "-bad".into()
+            }
+        )
+        .is_err());
+        assert_eq!(list_branches(&repo).unwrap().current, "main");
+        let switch = WorkspaceAction::SwitchBranch {
+            branch: "topic/feature".into(),
+        };
+        fixture.write("tracked.md", "dirty\n");
+        assert!(prepare(&repo, &switch)
+            .unwrap_err()
+            .contains("clean working tree"));
+        fixture.write("tracked.md", "first\n");
+        let stale = prepare(&repo, &switch).unwrap();
+        fixture.run(&["switch", "-q", "topic/feature"]);
+        fixture.change("tracked.md", "target\n");
+        fixture.write("local.txt", "tracked on branch\n");
+        fixture.run(&["add", "-f", "local.txt"]);
+        fixture.run(&["commit", "-qm", "topic"]);
+        fixture.run(&["switch", "-q", "main"]);
+        assert!(write(&repo, &switch, &stale.revision, None).is_err());
+        fixture.write("local.txt", "ignored local contents\n");
+        let plan = prepare(&repo, &switch).unwrap();
+        assert!(write(&repo, &switch, &plan.revision, None).is_err());
+        assert_eq!(
+            fs::read_to_string(fixture.root.join("local.txt")).unwrap(),
+            "ignored local contents\n"
+        );
+        fs::remove_file(fixture.root.join("local.txt")).unwrap();
+        write(
+            &repo,
+            &switch,
+            &prepare(&repo, &switch).unwrap().revision,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(fixture.root.join("tracked.md")).unwrap(),
+            "target\n"
+        );
+        fixture.run(&["switch", "-q", "main"]);
+        let destination = grant.root.join("topic worktree");
+        let add = WorkspaceAction::AddWorktree {
+            branch: "topic/feature".into(),
+            path: destination.to_str().unwrap().into(),
+        };
+        let reviewed = prepare(&repo, &add).unwrap();
+        fs::create_dir(&destination).unwrap();
+        assert!(write(&repo, &add, &reviewed.revision, None).is_err());
+        fs::remove_dir(&destination).unwrap();
+        write(&repo, &add, &prepare(&repo, &add).unwrap().revision, None).unwrap();
+        assert_eq!(
+            fs::read_to_string(destination.join("tracked.md")).unwrap(),
+            "target\n"
+        );
+        assert_eq!(
+            fs::read_to_string(fixture.root.join("tracked.md")).unwrap(),
+            "first\n"
+        );
+        let state = list_branches(&repo).unwrap();
+        assert_eq!(state.current, "main");
+        assert!(state
+            .worktrees
+            .iter()
+            .any(
+                |tree| tree.path.canonicalize().ok().as_deref() == Some(destination.as_path())
+                    && tree.branch.as_deref() == Some("topic/feature")
+            ));
+        assert!(prepare(&repo, &switch)
+            .unwrap_err()
+            .contains("already checked out"));
     }
 
     #[test]

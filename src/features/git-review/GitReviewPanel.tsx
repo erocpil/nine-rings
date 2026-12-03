@@ -6,7 +6,7 @@ import { CopyGitText, GitPatch, GitTextButton } from "./GitPatch";
 import { gitBranch, gitChangeInScope, gitCommand, worktreeNode, type GitChange, type GitCommit, type GitDiffKind, type GitFileSelection, type GitHistory, type GitHistorySearch, type GitLocation, type GitRepository, type GitReviewPort, type GitReviewSelection, type GitReviewView } from "./model";
 import { useGitQuery } from "./useGitQuery";
 import { useGitRefresh } from "./useGitRefresh";
-import { GitStashDialog, GitWorkspaceDialog, type GitWorkspaceAction, type GitWorkspacePort } from "./GitWorkspaceActions";
+import { GitBranchesDialog, GitStashDialog, GitWorkspaceDialog, type GitWorkspaceAction, type GitWorkspacePort } from "./GitWorkspaceActions";
 import "./git-review.css";
 
 type DiffSelection = { mode: GitDiffKind; change: GitChange; oid?: string; parent?: string };
@@ -641,7 +641,9 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
   const [navigationError, setNavigationError] = useState("");
   const [workspaceAction, setWorkspaceAction] = useState<GitWorkspaceAction>();
   const [showStashes, setShowStashes] = useState(false);
+  const [showBranches, setShowBranches] = useState(false);
   const [commitNotice, setCommitNotice] = useState<string>();
+  const [branchNotice, setBranchNotice] = useState("");
   const changesSelection = useRef<() => GitReviewSelection | undefined>();
   const historySelection = useRef<() => GitReviewSelection | undefined>();
   const visitedVisible = useRef(visible);
@@ -754,6 +756,7 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
         </nav>}
         {active === "history" && <span className="git-review-history-update-slot" ref={setHistoryUpdateSlot} />}
         {workspace && repository && <button type="button" className="git-review-button" onClick={() => setShowStashes(true)}>Stashes</button>}
+        {workspace && repository && <button type="button" className="git-review-button" onClick={() => setShowBranches(true)}>Branches</button>}
         <button ref={refreshButton} type="button" className="btn-icon" title="Refresh Git" aria-label="Refresh Git" onClick={() => {
           rediscover(value => value + 1);
           if (repository) refresh(active);
@@ -767,6 +770,7 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
     </header>
     {navigationError && <p className="git-review-message" role="alert">{navigationError}</p>}
     {commitNotice && <p className="git-review-message" role="status">Committed {commitNotice.slice(0, 8)} <CopyGitText text={commitNotice} label="Copy New Commit ID" /></p>}
+    {branchNotice && <p className="git-review-message" role="status">{branchNotice}</p>}
     {hasUnsavedFile && <p className="git-review-buffer-note">The editor has unsaved changes. Git diffs use the working tree and index.</p>}
     <QueryFeedback result={result} label="working tree" quiet />
     {result?.value === null && <p className="git-review-message">There is no authorized Git working tree for this path.</p>}
@@ -782,9 +786,17 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
     </>}
     {visible && repository && workspace && showStashes && <GitStashDialog {...{ port, workspace, location, repository }} onClose={() => setShowStashes(false)}
       onAction={action => { setShowStashes(false); setWorkspaceAction(action); }} />}
+    {visible && repository && workspace && showBranches && <GitBranchesDialog {...{ workspace, location, repository }} onClose={() => { setShowBranches(false); requestAnimationFrame(focusRefresh); }}
+      onAction={action => { setShowBranches(false); setBranchNotice(""); setWorkspaceAction(action); }} />}
     {visible && repository && workspace && workspaceAction && <GitWorkspaceDialog {...{ workspace, location, repository }} action={workspaceAction}
-      onClose={() => { setWorkspaceAction(undefined); requestAnimationFrame(focusRefresh); }} onDone={commit => {
+      onClose={() => { setWorkspaceAction(undefined); requestAnimationFrame(focusRefresh); }} onDone={({ commit, notice }) => {
         if (commit) setCommitNotice(commit);
+        if (workspaceAction.kind === "createBranch") setBranchNotice(`Created branch ${workspaceAction.branch}.`);
+        if (workspaceAction.kind === "addWorktree") setBranchNotice(`Created worktree for ${workspaceAction.branch}.`);
+        if (workspaceAction.kind === "switchBranch") {
+          setBranchNotice([`Switched to ${workspaceAction.branch}.`, notice].filter(Boolean).join(" "));
+          refresh("history");
+        }
         refresh("changes");
         checkHistoryTip(value => value + 1);
       }} />}

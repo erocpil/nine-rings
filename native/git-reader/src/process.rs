@@ -1,12 +1,14 @@
 use std::{
     env,
     ffi::{OsStr, OsString},
-    io::{Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
+
+const QUERY_TIMEOUT: Duration = Duration::from_secs(8);
 
 pub fn executable(worktree: &Path) -> Result<PathBuf, String> {
     let from_path = env::var_os("PATH").unwrap_or_default();
@@ -53,7 +55,7 @@ pub fn command_limited(
     args: &[OsString],
     limit: usize,
 ) -> Result<Option<Vec<u8>>, String> {
-    run(git, cwd, args, limit, None)
+    run(git, cwd, args, limit, None, Some(QUERY_TIMEOUT))
 }
 
 pub(crate) fn command_with_input(
@@ -63,8 +65,19 @@ pub(crate) fn command_with_input(
     limit: usize,
     input: Vec<u8>,
 ) -> Result<Vec<u8>, String> {
-    run(git, cwd, args, limit, Some(input))?
+    run(git, cwd, args, limit, Some(input), Some(QUERY_TIMEOUT))?
         .ok_or_else(|| "Git output exceeds the review limit.".into())
+}
+
+pub(crate) fn change_worktree(
+    git: &Path,
+    cwd: &Path,
+    args: &[OsString],
+    limit: usize,
+) -> Result<Vec<u8>, String> {
+    run(git, cwd, args, limit, None, None)?.ok_or_else(|| {
+        "Git completed with additional output. Refresh Git Review to inspect its result.".into()
+    })
 }
 
 fn run(
@@ -73,6 +86,7 @@ fn run(
     args: &[OsString],
     limit: usize,
     input: Option<Vec<u8>>,
+    timeout: Option<Duration>,
 ) -> Result<Option<Vec<u8>>, String> {
     let mut command = Command::new(git);
     command.current_dir(cwd).env_clear();
@@ -113,24 +127,30 @@ fn run(
     });
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
-    let read = thread::spawn(move || capture(stdout, limit));
-    let errors = thread::spawn(move || capture(stderr, 16 * 1024));
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
-            Ok(None) if start.elapsed() < Duration::from_secs(8) => {
-                thread::sleep(Duration::from_millis(8));
-            }
-            result => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break Err(match result {
-                    Err(error) => error.to_string(),
-                    _ => "The Git query timed out. Try a smaller scope.".into(),
-                });
+    let drain = timeout.is_none();
+    let read = thread::spawn(move || capture(stdout, limit, drain));
+    let errors = thread::spawn(move || capture(stderr, 16 * 1024, drain));
+    let status = if let Some(timeout) = timeout {
+        let start = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) if start.elapsed() < timeout => {
+                    thread::sleep(Duration::from_millis(8));
+                }
+                result => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Err(match result {
+                        Err(error) => error.to_string(),
+                        _ => "The Git query timed out. Try a smaller scope.".into(),
+                    });
+                }
             }
         }
+    } else {
+        // A checkout may still be writing files when a read deadline would expire.
+        child.wait().map_err(|error| error.to_string())
     };
     let output = read.join().map_err(|_| "Could not read Git output")??;
     let errors = errors
@@ -153,11 +173,15 @@ fn run(
     Ok(Some(output))
 }
 
-fn capture(pipe: impl Read, limit: usize) -> Result<Vec<u8>, String> {
+fn capture(mut pipe: impl Read, limit: usize, drain: bool) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    pipe.take(limit as u64 + 1)
+    (&mut pipe)
+        .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
+    if drain {
+        io::copy(&mut pipe, &mut io::sink()).map_err(|error| error.to_string())?;
+    }
     Ok(bytes)
 }
 

@@ -330,7 +330,7 @@ impl Repository {
     ) -> Result<Vec<u8>, String> {
         let mut command = self.command_args(args);
         command.remove(1); // --literal-pathspecs
-        process::command(git, &self.worktree, &command, cap)
+        process::change_worktree(git, &self.worktree, &command, cap)
     }
 
     pub fn run_limited(
@@ -343,7 +343,7 @@ impl Repository {
     }
 }
 
-fn git_path(path: &Path) -> OsString {
+pub(crate) fn git_path(path: &Path) -> OsString {
     #[cfg(windows)]
     {
         let text = path.to_string_lossy();

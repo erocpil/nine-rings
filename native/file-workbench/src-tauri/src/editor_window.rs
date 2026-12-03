@@ -1103,6 +1103,52 @@ pub fn workbench_editor_remove(
     };
     remove_file(window, id, removal)
 }
+
+/// Temporarily release clean disk tabs for a checkout without adding entries
+/// to Recently Closed or starting window shutdown when the last tab is parked.
+pub(super) fn park_git_tabs(
+    window: &tauri::WebviewWindow,
+    worktree: &Path,
+    revision: u64,
+    ids: &[String],
+) -> Result<(), String> {
+    editor(window)?;
+    let owner = window.state::<EditorWindows>();
+    let mut state = owner
+        .0
+        .lock()
+        .map_err(|_| "Could not read the Editor session.")?;
+    if state.revision != revision
+        || state.closing.is_some()
+        || state.relocation.is_some()
+        || state.unsynced_move.is_some()
+    {
+        return Err("The Editor tabs changed. Review the branch switch again.".into());
+    }
+    let mut next = state.clone();
+    for id in ids {
+        let path = Path::new(id);
+        if !path.starts_with(worktree)
+            || !next
+                .files
+                .iter()
+                .any(|file| file.id == *id && file.file["bufferId"].is_null())
+        {
+            return Err("Only local disk tabs within this worktree can be parked.".into());
+        }
+        next.close(id)?;
+    }
+    next.persist(window.app_handle())?;
+    *state = next;
+    let access = window.state::<FileWindowAccess>();
+    for id in ids {
+        access.release_editor_path(window.label(), Path::new(id));
+    }
+    drop(state);
+    changed(window.app_handle());
+    Ok(())
+}
+
 #[tauri::command]
 pub fn workbench_editor_reorder(
     window: tauri::WebviewWindow,

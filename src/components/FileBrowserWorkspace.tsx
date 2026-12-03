@@ -41,7 +41,7 @@ import { BROWSER_DRAG_TYPE, planBrowserDrop, type BrowserDragSource } from "../l
 
 const FileBrowserArchive = lazy(() => import("./FileBrowserArchive").then(module => ({ default: module.FileBrowserArchive })));
 
-interface Props { paneExtension?: FileBrowserPaneExtension; onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string }; openDirectory?: { root: FileRoot; side: 0 | 1 }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void; onOpenCreatedFile?: (file: BrowserFileOpen) => Promise<void>; applicationMenu?: boolean }
+interface Props { paneExtension?: FileBrowserPaneExtension; onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string; directory?: boolean }; openDirectory?: { root: FileRoot; side: 0 | 1 }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void; onOpenCreatedFile?: (file: BrowserFileOpen) => Promise<void>; applicationMenu?: boolean }
 export function FileBrowserWorkspace(props: Props) {
   return <FileBrowserHostContext.Provider value={props.workspace}><FileBrowserWorkspaceBody {...props} /></FileBrowserHostContext.Provider>;
 }
@@ -75,7 +75,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
   }, [state, workspace]);
   const handledReveal = useRef<typeof revealFile>();
   useEffect(() => {
-    if (!revealFile || !active || handledReveal.current === revealFile) return;
+    if (!revealFile || revealFile.directory || !active || handledReveal.current === revealFile) return;
     handledReveal.current = revealFile;
     tabCause.current = "reveal-file";
     setState(current => revealBrowserFile(current, revealFile.rootId, revealFile.node));
@@ -159,6 +159,30 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
   const latestState = useRef(state); latestState.current = state;
   const handledDirectory = useRef<typeof openDirectory>();
   const closeOppositePane = oppositePane?.close;
+  useEffect(() => {
+    if (!active || !revealFile?.directory || handledReveal.current === revealFile) return;
+    handledReveal.current = revealFile;
+    const { rootId, node } = revealFile;
+    const snapshot = latestState.current;
+    const side = snapshot.active === 0 ? 1 : 0;
+    const group = snapshot.groups[side];
+    const existing = group.tabs.findIndex(tab => {
+      const location = browserLocation(tab);
+      return location?.rootId === rootId && location.node === node;
+    });
+    if (existing < 0 && group.tabs.length >= MAX_BROWSER_TABS) {
+      setError("对侧目录标签已满，请关闭一个标签再打开工作树。");
+      return;
+    }
+    setPreviewOpen(false);
+    setHidePreviewList(false);
+    closeOppositePane?.();
+    tabCause.current = "reveal-directory";
+    setState(current => {
+      const target = existing < 0 ? addBrowserTab(current, side) : selectBrowserTab(current, side, existing);
+      return { ...updateBrowserTab(target, side, pane => navigateBrowserPane(pane, rootId, node)), active: current.active };
+    });
+  }, [active, revealFile, closeOppositePane]);
   useEffect(() => {
     if (!active || !openDirectory || handledDirectory.current === openDirectory) return;
     handledDirectory.current = openDirectory;

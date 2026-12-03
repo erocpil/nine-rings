@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-04",
     title: "File Workbench 本地 Git 操作",
     changes: [
+      "Editor 的 Git Review 支持创建、切换本地分支，查看和创建关联工作树，并在浏览窗口对侧打开已授权的工作树。",
       "Editor 源码可显示已保存文件相对 HEAD 的变更，支持跳转以及按补丁片段暂存和取消暂存。",
       "Editor 的 Git Review 支持查看 stash 文件及差异，可创建和应用 stash。",
       "Editor 的 Git Review 支持按文件暂存、取消暂存和审阅整个暂存区后提交。",

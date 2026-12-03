@@ -41,11 +41,24 @@ pub enum WorkspaceAction {
         path: String,
         hunk: usize,
     },
+    CreateBranch {
+        branch: String,
+    },
+    SwitchBranch {
+        branch: String,
+    },
+    AddWorktree {
+        branch: String,
+        path: String,
+    },
 }
 
 impl WorkspaceAction {
     pub fn touches_worktree(&self) -> bool {
-        matches!(self, Self::CreateStash { .. } | Self::ApplyStash { .. })
+        matches!(
+            self,
+            Self::CreateStash { .. } | Self::ApplyStash { .. } | Self::SwitchBranch { .. }
+        )
     }
 }
 
@@ -116,12 +129,142 @@ pub struct WorkspacePlan {
     pub changes: Vec<Change>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceResult {
     pub commit: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct LocalBranch {
+    pub name: String,
+    pub oid: String,
+}
+
+pub struct WorktreeEntry {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+}
+
+pub struct BranchInventory {
+    pub current: String,
+    pub branches: Vec<LocalBranch>,
+    pub worktrees: Vec<WorktreeEntry>,
+}
+
+fn inventory(repo: &Repository, git: &Path) -> Result<BranchInventory, String> {
+    let refs = command(
+        repo,
+        git,
+        &args([
+            "for-each-ref",
+            "--format=%(refname)%00%(objectname)",
+            "refs/heads",
+        ]),
+    )?;
+    let mut branches = Vec::new();
+    for row in text(&refs)?.lines() {
+        let (name, id) = row
+            .split_once('\0')
+            .ok_or("Git returned an invalid local branch.")?;
+        branches.push(LocalBranch {
+            name: name
+                .strip_prefix("refs/heads/")
+                .ok_or("Invalid local ref")?
+                .to_owned(),
+            oid: oid(id)?.to_owned(),
+        });
+    }
+    let trees = command(repo, git, &args(["worktree", "list", "--porcelain", "-z"]))?;
+    let mut worktrees = Vec::new();
+    for field in trees.split(|byte| *byte == 0) {
+        if let Some(path) = field.strip_prefix(b"worktree ") {
+            worktrees.push(WorktreeEntry {
+                path: PathBuf::from(
+                    std::str::from_utf8(path).map_err(|_| "A worktree path is not UTF-8")?,
+                ),
+                branch: None,
+                head: None,
+            });
+        } else if let Some(tree) = worktrees.last_mut() {
+            if let Some(branch) = field.strip_prefix(b"branch refs/heads/") {
+                tree.branch = Some(text(branch)?.into());
+            } else if let Some(head) = field.strip_prefix(b"HEAD ") {
+                tree.head = Some(oid(text(head)?)?.to_owned());
+            }
+        }
+    }
+    Ok(BranchInventory {
+        current: current_branch(repo, git)?,
+        branches,
+        worktrees,
+    })
+}
+
+pub fn list_branches(repo: &Repository) -> Result<BranchInventory, String> {
+    let git = process::executable(&repo.worktree)?;
+    repo.check_configuration(&git)?;
+    inventory(repo, &git)
+}
+
+fn validate_branch(repo: &Repository, git: &Path, branch: &str) -> Result<(), String> {
+    if branch.is_empty()
+        || branch.len() > 1024
+        || branch.starts_with('-')
+        || branch == "HEAD"
+        || branch.contains('\0')
+    {
+        return Err("Enter a valid local branch name.".into());
+    }
+    command(
+        repo,
+        git,
+        &args(["check-ref-format", &format!("refs/heads/{branch}")]),
+    )
+    .map(|_| ())
+}
+
+fn available_tip(repo: &Repository, git: &Path, branch: &str) -> Result<String, String> {
+    validate_branch(repo, git, branch)?;
+    let state = inventory(repo, git)?;
+    if state
+        .worktrees
+        .iter()
+        .any(|tree| tree.branch.as_deref() == Some(branch))
+    {
+        return Err("This branch is already checked out in a worktree.".into());
+    }
+    state
+        .branches
+        .into_iter()
+        .find(|item| item.name == branch)
+        .map(|item| item.oid)
+        .ok_or_else(|| "The local branch no longer exists.".into())
+}
+
+fn new_worktree_path<'a>(repo: &Repository, path: &'a str) -> Result<&'a Path, String> {
+    let path = Path::new(path);
+    let parent = path
+        .parent()
+        .ok_or("Choose an existing parent directory.")?;
+    if !path.is_absolute()
+        || path.starts_with(&repo.worktree)
+        || path.starts_with(&repo.common)
+        || parent.canonicalize().ok().as_deref() != Some(parent)
+        || !parent.is_dir()
+    {
+        return Err("Choose an existing parent outside this worktree.".into());
+    }
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(path),
+        Err(error) => Err(error.to_string()),
+        Ok(_) => Err("The worktree destination already exists.".into()),
+    }
 }
 
 fn command(repo: &Repository, git: &Path, options: &[OsString]) -> Result<Vec<u8>, String> {
@@ -393,7 +536,7 @@ fn apply_hunk(
 
 fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<WorkspacePlan, String> {
     check_write(repo, git)?;
-    if action.touches_worktree() {
+    if action.touches_worktree() || matches!(action, WorkspaceAction::AddWorktree { .. }) {
         check_worktree_write(repo, git)?;
     }
     let head = current_head(repo, git)?;
@@ -407,6 +550,7 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
     }
     let mut revision = format!("{branch}:{}:{index}", head.as_deref().unwrap_or("-"));
     let mut patch = None;
+    let mut detail = None;
     let changes = match action {
         WorkspaceAction::Commit => {
             let staged: Vec<_> = status
@@ -487,6 +631,39 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
             patch = Some(selected);
             vec![file]
         }
+        WorkspaceAction::CreateBranch { branch } => {
+            validate_branch(repo, git, branch)?;
+            let start = head
+                .as_deref()
+                .ok_or("Create a first commit before creating a branch.")?;
+            if inventory(repo, git)?
+                .branches
+                .iter()
+                .any(|existing| &existing.name == branch)
+            {
+                return Err("This local branch already exists.".into());
+            }
+            revision.push_str(&format!(":create:{branch}"));
+            detail = Some(format!("{branch} · {start}"));
+            Vec::new()
+        }
+        WorkspaceAction::SwitchBranch { branch } => {
+            if !status.changes.is_empty() {
+                return Err("Switch branches with a clean working tree and index.".into());
+            }
+            let target = available_tip(repo, git, branch)?;
+            revision.push_str(&format!(":switch:{branch}:{target}"));
+            detail = Some(format!("{branch} · {target}"));
+            Vec::new()
+        }
+        WorkspaceAction::AddWorktree { branch, path } => {
+            check_metadata_tree(&repo.common.join("worktrees"), true)?;
+            let destination = new_worktree_path(repo, path)?;
+            let target = available_tip(repo, git, branch)?;
+            revision.push_str(&format!(":worktree:{branch}:{target}:{path}"));
+            detail = Some(format!("{branch} · {target}\n{}", destination.display()));
+            Vec::new()
+        }
         WorkspaceAction::Stage { path, old_path } | WorkspaceAction::Unstage { path, old_path } => {
             let stage = matches!(action, WorkspaceAction::Stage { .. });
             let change = status
@@ -541,6 +718,7 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
         head,
         changes,
         patch,
+        detail,
     })
 }
 
@@ -603,6 +781,51 @@ pub fn write(
         return Err("The reviewed Git state changed. Review it again before proceeding.".into());
     }
     let commit = match action {
+        WorkspaceAction::CreateBranch { branch } => {
+            let head = current.head.as_deref().ok_or("HEAD is unavailable.")?;
+            command(repo, &git, &args(["branch", "--", branch, head]))?;
+            None
+        }
+        WorkspaceAction::SwitchBranch { branch } => {
+            worktree_command(
+                repo,
+                &git,
+                &args([
+                    "switch",
+                    "--no-guess",
+                    "--no-overwrite-ignore",
+                    "--no-recurse-submodules",
+                    "--",
+                    branch,
+                ]),
+            )?;
+            let actual_head = current_head(repo, &git)?.ok_or("The new HEAD is unavailable.")?;
+            if current_branch(repo, &git)? != *branch
+                || !current.revision.ends_with(&format!(":{actual_head}"))
+            {
+                return Err("Switched branches, but the target advanced during checkout. Inspect the current HEAD.".into());
+            }
+            None
+        }
+        WorkspaceAction::AddWorktree { branch, path } => {
+            let destination = Path::new(path);
+            let mut options = args(["worktree", "add", "--no-guess-remote", "--"]).to_vec();
+            options.push(super::repository::git_path(destination));
+            options.push(branch.into());
+            worktree_command(repo, &git, &options)?;
+            let created = inventory(repo, &git)?.worktrees.into_iter().any(|tree| {
+                tree.branch.as_ref() == Some(branch)
+                    && tree.path.canonicalize().ok().as_deref() == Some(destination)
+                    && tree
+                        .head
+                        .as_deref()
+                        .is_some_and(|head| current.revision.ends_with(&format!(":{head}:{path}")))
+            });
+            if !created {
+                return Err("Created a worktree, but its branch or HEAD differs from the review. Inspect the new checkout.".into());
+            }
+            None
+        }
         WorkspaceAction::Stage { .. } => {
             let mut arguments = args(["add", "-A", "--"]).to_vec();
             arguments.extend(selection(&current.changes[0]).map(OsString::from));

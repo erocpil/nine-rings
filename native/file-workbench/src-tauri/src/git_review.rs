@@ -1,4 +1,4 @@
-//! Workbench host adapter for the independent read-only Git reader.
+//! Workbench host adapter for Git queries and explicit workspace actions.
 use nine_rings_file_host::{
     local_files::{read_selected_file, LocalFiles},
     window_access::FileWindowAccess,
@@ -15,7 +15,7 @@ use std::{
 };
 use tauri::{Emitter, Manager, WebviewWindow};
 use workbench_git_reader::{
-    Query, Reader, Repository, ResultData, StashEntry, WorkspaceAction, WorkspacePlan,
+    LocalBranch, Query, Reader, Repository, ResultData, StashEntry, WorkspaceAction, WorkspacePlan,
     WorkspaceResult,
 };
 
@@ -295,6 +295,158 @@ fn writable_repository(
     Ok(repo)
 }
 
+fn authorized_action(
+    window: &WebviewWindow,
+    location: &Location,
+    action: &WorkspaceAction,
+) -> Result<WorkspaceAction, String> {
+    let WorkspaceAction::AddWorktree { branch, path } = action else {
+        return Ok(action.clone());
+    };
+    if path.contains(['\0', '\\', ':'])
+        || path.split('/').any(|part| {
+            part.is_empty()
+                || matches!(part, "." | "..")
+                || part.eq_ignore_ascii_case(".git")
+                || (cfg!(windows) && part.ends_with(['.', ' ']))
+        })
+    {
+        return Err("Enter a relative worktree path inside the authorized directory.".into());
+    }
+    let (parent, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
+    let (grant, directory) = window
+        .state::<LocalFiles>()
+        .authorized_scope(&location.root_id, parent)?;
+    if grant.join(parent) != directory || !directory.is_dir() {
+        return Err(
+            "Choose an existing parent directory within the grant, without symbolic links.".into(),
+        );
+    }
+    let destination = directory.join(name);
+    Ok(WorkspaceAction::AddWorktree {
+        branch: branch.clone(),
+        path: destination
+            .to_str()
+            .ok_or("The destination is not a Unicode path.")?
+            .to_owned(),
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchesView {
+    current: String,
+    branches: Vec<LocalBranch>,
+    worktrees: Vec<WorktreeView>,
+}
+
+#[derive(Serialize)]
+struct WorktreeView {
+    location: Option<Location>,
+    path: Option<String>,
+    branch: Option<String>,
+    head: Option<String>,
+}
+
+#[tauri::command]
+pub async fn workbench_git_branches(
+    window: WebviewWindow,
+    location: Location,
+    repository_key: String,
+) -> Result<BranchesView, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = writable_repository(&window, &location, &repository_key)?;
+        let files = window.state::<LocalFiles>();
+        let (grant, _) = files.authorized_scope(&location.root_id, &location.node)?;
+        let result = workbench_git_reader::list_branches(&repo)?;
+        let worktrees = result
+            .worktrees
+            .into_iter()
+            .map(|tree| {
+                let path = tree
+                    .path
+                    .canonicalize()
+                    .ok()
+                    .filter(|path| path.starts_with(&grant) && path.is_dir());
+                let peer = path
+                    .as_deref()
+                    .and_then(|path| Repository::discover(&grant, path).ok().flatten());
+                let path = path.filter(|path| {
+                    peer.as_ref()
+                        .is_some_and(|peer| peer.worktree == *path && peer.common == repo.common)
+                });
+                let node = path
+                    .as_deref()
+                    .and_then(|path| repo.path_id(&grant, path).ok());
+                WorktreeView {
+                    location: node.map(|node| Location {
+                        root_id: location.root_id.clone(),
+                        node,
+                    }),
+                    path: path.and_then(|path| path.into_os_string().into_string().ok()),
+                    branch: tree.branch,
+                    head: tree.head,
+                }
+            })
+            .collect();
+        Ok(BranchesView {
+            current: result.current,
+            branches: result.branches,
+            worktrees,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn workbench_git_reveal_worktree(
+    window: WebviewWindow,
+    location: Location,
+    repository_key: String,
+    node: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = writable_repository(&window, &location, &repository_key)?;
+        let files = window.state::<LocalFiles>();
+        let (grant, path) = files.authorized_scope(&location.root_id, &node)?;
+        let peer = Repository::discover(&grant, &path)?.ok_or("This worktree is unavailable.")?;
+        if peer.worktree != path
+            || peer.common != repo.common
+            || !workbench_git_reader::list_branches(&repo)?
+                .worktrees
+                .into_iter()
+                .any(|tree| tree.path.canonicalize().ok().as_deref() == Some(path.as_path()))
+        {
+            return Err("This directory is no longer a worktree of the current repository.".into());
+        }
+        let node = peer.path_id(&grant, &path)?;
+        window
+            .emit_to(
+                "main",
+                "workbench:reveal-directory",
+                Location { node, ..location },
+            )
+            .map_err(|error| error.to_string())?;
+        super::show_workbench(window.app_handle());
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn workbench_git_park_tabs(
+    window: WebviewWindow,
+    location: Location,
+    repository_key: String,
+    revision: u64,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    let repo = writable_repository(&window, &location, &repository_key)?;
+    super::editor_window::park_git_tabs(&window, &repo.worktree, revision, &ids)
+}
+
 #[tauri::command]
 pub async fn workbench_git_prepare(
     window: WebviewWindow,
@@ -304,7 +456,7 @@ pub async fn workbench_git_prepare(
 ) -> Result<WorkspacePlan, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let repo = writable_repository(&window, &location, &repository_key)?;
-        workbench_git_reader::prepare(&repo, &action)
+        workbench_git_reader::prepare(&repo, &authorized_action(&window, &location, &action)?)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -340,15 +492,33 @@ pub async fn workbench_git_write(
 ) -> Result<WorkspaceResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let repo = writable_repository(&window, &location, &repository_key)?;
-        let _lease = window.state::<FileWindowAccess>().begin_paths(
+        let resolved_action = authorized_action(&window, &location, &action)?;
+        let access = window.state::<FileWindowAccess>();
+        let _lease = access.begin_paths(
             window.label(),
             action.touches_worktree(),
             vec![repo.worktree.clone(), repo.common.clone()],
         )?;
+        let _destination_lease = if let WorkspaceAction::AddWorktree { path, .. } = &resolved_action
+        {
+            Some(access.begin_paths(window.label(), true, vec![PathBuf::from(path)])?)
+        } else {
+            None
+        };
         if writable_repository(&window, &location, &repository_key)? != repo {
             return Err("The Git repository changed before the operation.".into());
         }
-        workbench_git_reader::write(&repo, &action, &expected, message.as_deref())
+        let rechecked = authorized_action(&window, &location, &action)?;
+        if let (
+            WorkspaceAction::AddWorktree { path: before, .. },
+            WorkspaceAction::AddWorktree { path: after, .. },
+        ) = (&resolved_action, &rechecked)
+        {
+            if before != after {
+                return Err("The worktree destination changed before the operation.".into());
+            }
+        }
+        workbench_git_reader::write(&repo, &rechecked, &expected, message.as_deref())
     })
     .await
     .map_err(|error| error.to_string())?

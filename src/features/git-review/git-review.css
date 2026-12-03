@@ -607,7 +607,10 @@
 .git-workspace-content { display: grid; gap: 10px; overflow: auto; padding: 12px 16px 16px; }
 .git-workspace-content p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .git-workspace-path { color: var(--text-secondary); }
+.git-workspace-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
 .git-workspace-files { overflow: auto; max-block-size: 35vh; margin: 0; padding-inline-start: 24px; overflow-wrap: anywhere; }
+.git-worktree-list { display: grid; gap: 10px; padding-inline-start: 0; }
+.git-worktree-list > li { display: grid; justify-items: start; gap: 4px; min-inline-size: 0; }
 .git-workspace-field { display: grid; gap: 4px; }
 .git-workspace-field .settings-input { min-inline-size: 0; resize: vertical; }
 .git-workspace-preview { max-block-size: 38vh; min-inline-size: 0; overflow: auto; }

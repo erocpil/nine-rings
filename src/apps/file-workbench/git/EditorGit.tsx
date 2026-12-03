@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ToolbarIcon } from "../../../components/ToolbarIcon";
-import { gitBranch, gitChangeCounts, gitChangeInScope, gitStatusDetails, type GitCommit, type GitLocation } from "../../../features/git-review/model";
+import { gitBranch, gitChangeCounts, gitChangeInScope, gitStatusDetails, type GitCommit, type GitLocation, type GitRepository } from "../../../features/git-review/model";
+import type { GitWorkspaceReceipt } from "../../../features/git-review/GitWorkspaceActions";
 import { useGitQuery } from "../../../features/git-review/useGitQuery";
 import { useGitRefresh } from "../../../features/git-review/useGitRefresh";
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
@@ -38,7 +39,7 @@ function EditorDirectoryGit({ location, revision, open }: { location: GitLocatio
   </footer>;
 }
 
-export function useEditorGit({ settings, activeTab, documentSelection, tabs, suspended, hasUnsavedFile, openFile, returnToBrowser, assertPathClean }: {
+export function useEditorGit({ settings, activeTab, documentSelection, tabs, suspended, hasUnsavedFile, openFile, returnToBrowser, assertPathClean, withWorktreeTabs, holdDirectorySelection }: {
   settings: BrowserSettingsStore;
   activeTab?: string;
   documentSelection?: string;
@@ -48,17 +49,21 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
   openFile: (location: GitLocation) => Promise<string>;
   returnToBrowser: () => Promise<void>;
   assertPathClean: (rootId: string, node: string) => Promise<void>;
+  withWorktreeTabs: (location: GitLocation, repository: GitRepository, run: () => Promise<GitWorkspaceReceipt>) => Promise<GitWorkspaceReceipt>;
+  holdDirectorySelection: boolean;
 }) {
   const enabled = useGitReviewEnabled(settings);
   const wrapping = useGitReviewWrapping(settings);
   const workspace = useMemo<typeof gitWorkspacePort>(() => ({ ...gitWorkspacePort, async write(location, repository, action, expected, message) {
-    if (action.kind !== "createStash" && action.kind !== "applyStash") return gitWorkspacePort.write(location, repository, action, expected, message);
-    const lease = lockLocalOperation(location.rootId, repository.repoNode);
+    const node = action.kind === "addWorktree" ? action.path : repository.repoNode;
+    const write = () => gitWorkspacePort.write(location, repository, action, expected, message);
+    if (!["createStash", "applyStash", "switchBranch", "addWorktree"].includes(action.kind)) return write();
+    const lease = lockLocalOperation(location.rootId, node);
     try {
-      await assertPathClean(location.rootId, repository.repoNode);
-      return await gitWorkspacePort.write(location, repository, action, expected, message);
+      await assertPathClean(location.rootId, node);
+      return await (action.kind === "switchBranch" ? withWorktreeTabs(location, repository, write) : write());
     } finally { lease.release(); }
-  } }), [assertPathClean]);
+  } }), [assertPathClean, withWorktreeTabs]);
   const [{ requests, selectedDirectory }, setReviews] = useState<{ requests: Map<string, GitOpenRequest>; selectedDirectory?: string }>(() => ({ requests: new Map() }));
   const setRequests = useCallback((update: (current: Map<string, GitOpenRequest>) => Map<string, GitOpenRequest>) => {
     setReviews(current => {
@@ -91,11 +96,11 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
   const seen = useRef(0);
   const trigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (!suspended && previousSelection.current !== undefined && previousSelection.current !== documentSelection) {
+    if (!suspended && !holdDirectorySelection && previousSelection.current !== undefined && previousSelection.current !== documentSelection) {
       selectDirectory();
     }
     previousSelection.current = documentSelection;
-  }, [documentSelection, selectDirectory, suspended]);
+  }, [documentSelection, selectDirectory, suspended, holdDirectorySelection]);
   useEffect(() => {
     if (!incoming || !enabled) return;
     const target = tabs.find(tab => tab.id === incoming.fileId);

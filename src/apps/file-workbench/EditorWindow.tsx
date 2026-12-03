@@ -1,5 +1,7 @@
 import { useEditorGit } from "./git/EditorGit";
-import type { GitLocation } from "../../features/git-review/model";
+import type { GitLocation, GitRepository } from "../../features/git-review/model";
+import type { GitWorkspaceReceipt } from "../../features/git-review/GitWorkspaceActions";
+import { parkGitTabs } from "./git/port";
 import { EditorStatusBar } from "../../components/EditorStatusBar";
 import { useDiskChanges } from "../../hooks/useDiskChange";
 import { DiskChanges } from "../../lib/local-files/disk-changes";
@@ -13,7 +15,8 @@ import { useEdgeScrollbars } from "../../hooks/useEdgeScrollbars";
 import { useMobileViewport } from "../../hooks/useEdgeDrawer";
 import { FileBrowserCommandPalette } from "../../components/FileBrowserCommandPalette";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
+import { protectedPathsOverlap } from "../../lib/local-files/workbench-path-protection";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { ParkedDocument } from "../../components/RetainedDocument";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
@@ -82,6 +85,8 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   const individualClose = useRef<{ id: string; cancel: () => void }>();
   const [processingTab, setProcessingTab] = useState<string>();
   const [closingFileTabs, setClosingFileTabs] = useState(false);
+  const [gitParking, setGitParking] = useState<ReadonlySet<string>>();
+  const [gitSelectionRevision, setGitSelectionRevision] = useState(-1);
   const [tabVisits, setTabVisits] = useState<{ keys: string[]; cursor: number }>({ keys: [], cursor: -1 });
   const tabAccess = useRef<{ current?: string; previous?: string }>({});
   const [visitPending, setVisitPending] = useState(false);
@@ -517,9 +522,77 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     try { return await port.openTreeFile(location.rootId, location.node); }
     catch { throw new Error("Could not open the working copy. Check that the file still exists and is accessible."); }
   }, [port]);
+  const withWorktreeTabs = useCallback(async (location: GitLocation, repository: GitRepository, run: () => Promise<GitWorkspaceReceipt>) => {
+    if (closing.current || tabClosing.current || host.operations.busy()) {
+      throw new Error("Finish the active Editor operation before switching branches.");
+    }
+    tabClosing.current = true;
+    try {
+      const snapshot = await port.read();
+      if (snapshot.closing || snapshot.relocation) throw new Error("The Editor is handling another file operation.");
+      const affected = snapshot.files.filter(({ id, file }) => {
+        const path = file.bufferId ? file.bufferPath : id;
+        return path && !isRemoteRoot(file.rootId) && protectedPathsOverlap(path, repository.key);
+      });
+      if (!affected.length) return await run();
+      const pending = new Set(diskChanges.snapshot().map(change => change.id));
+      const blocked = affected.filter(({ id, file }) => file.bufferId || pending.has(id) || diskChanges.conflict()?.id === id
+        || closeRefs.current.get(id)?.current?.batch?.inspect() !== null);
+      if (blocked.length) {
+        const names = blocked.map(item => item.file.node.name).join(", ");
+        throw new Error(`Resolve changes in ${names} before switching. Close any disk-bound draft tabs to release them.`);
+      }
+      if (!port.openTreeFile) throw new Error("This Editor cannot reopen the worktree tabs.");
+      const ids = affected.map(item => item.id);
+      await parkGitTabs(location, repository, snapshot.revision, ids);
+      flushSync(() => setGitParking(new Set(ids)));
+      const notes: string[] = [];
+      let result: GitWorkspaceReceipt;
+      let failure: unknown;
+      try {
+        result = await run();
+      } catch (cause) {
+        failure = cause;
+        result = {};
+      } finally {
+        const unavailable: string[] = [];
+        const reopened = new Map<string, string>();
+        for (const item of affected) {
+          try { reopened.set(item.id, await port.openTreeFile(item.file.rootId, item.file.node.id)); }
+          catch { unavailable.push(item.file.node.name); }
+        }
+        try {
+          let anchor: string | undefined;
+          const present = (await port.read()).files.map(item => item.id);
+          const restoreOrder = snapshot.files.flatMap(item => {
+            const id = reopened.get(item.id) ?? item.id;
+            return present.includes(id) ? [id] : [];
+          });
+          for (const id of restoreOrder) {
+            if (anchor) await port.reorder(id, anchor, true);
+            else if (present[0] && id !== present[0]) await port.reorder(id, present[0], false);
+            anchor = id;
+          }
+          const previous = snapshot.current && (reopened.get(snapshot.current) ?? snapshot.current);
+          if (previous && present.includes(previous)) await port.select(previous);
+        } catch (cause) { notes.push(`Could not restore the previous tab order. ${String(cause)}`); }
+        if (unavailable.length) notes.push(`Could not reopen ${unavailable.join(", ")}.`);
+        // Session events can arrive after the mutation's promise has resolved.
+        try { setGitSelectionRevision((await port.read()).revision); }
+        catch (cause) { notes.push(`Could not verify the updated tab list. ${String(cause)}`); }
+        setGitParking(undefined);
+      }
+      if (failure !== undefined) throw new Error([String(failure), ...notes].join(" "));
+      return { ...result, notice: notes.join(" ") };
+    } finally {
+      tabClosing.current = false;
+    }
+  }, [diskChanges, host, port]);
   const git = useEditorGit({
     settings,
     assertPathClean: host.operations.assertPathClean,
+    withWorktreeTabs,
+    holdDirectorySelection: Boolean(gitParking) || state.revision <= gitSelectionRevision,
     activeTab: activeFile ? editorSessionKey(activeFile) : undefined,
     documentSelection: state.revision < 0 ? undefined : JSON.stringify([state.current, state.files.find(file => file.id === state.current)?.openRevision]),
     tabs: state.files.map(item => ({ id: item.id, key: editorSessionKey(item), file: item.file.bufferId || isRemoteRoot(item.file.rootId) ? undefined : { rootId: item.file.rootId, node: item.file.node.id } })),
@@ -656,7 +729,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       {git.panel}
     </div>
     {reviewingGit && <EditorStatusBar enabled={false} statusActions={git.button} />}
-    <DocumentDockFileTreeContext.Provider value={fileTreeDock}>{state.files.map(item => {
+    <DocumentDockFileTreeContext.Provider value={fileTreeDock}>{state.files.filter(item => !gitParking?.has(item.id)).map(item => {
       let closeRequest = closeRefs.current.get(item.id);
       if (!closeRequest) { closeRequest = { current: null }; closeRefs.current.set(item.id, closeRequest); }
       const View = item.file.bufferId ? BufferView : SourceView;

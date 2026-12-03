@@ -57,12 +57,25 @@ export const gitWorkspacePort: GitWorkspacePort = {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke("workbench_git_stashes", { location, repositoryKey: repository.key });
   },
+  async branches(location, repository) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke("workbench_git_branches", { location, repositoryKey: repository.key });
+  },
+  async revealWorktree(location, repository, node) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke("workbench_git_reveal_worktree", { location, repositoryKey: repository.key, node });
+  },
 };
 
 export const readGitBlame = (location: GitLocation, repository: GitRepository, line: number, revision: string) =>
   read<GitCommit | null>(location, repository, "blame", { line, revision });
 export const readGitLineMarks = (location: GitLocation, repository: GitRepository, revision: string) =>
   read<SourceLineMark[]>(location, repository, "lineChanges", { revision });
+
+export async function parkGitTabs(location: GitLocation, repository: GitRepository, revision: number, ids: readonly string[]) {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("workbench_git_park_tabs", { location, repositoryKey: repository.key, revision, ids });
+}
 
 export async function openGitReview(location: GitLocation, view: GitReviewView, selection?: GitReviewSelection) {
   const { invoke } = await import("@tauri-apps/api/core");

@@ -4333,6 +4333,11 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
       transformCallback(callback: (event: unknown) => void) { const id = next++; callbacks.set(id, callback); return id; },
       unregisterCallback(id: number) { callbacks.delete(id); },
       async invoke(command: string, args: any) {
+        if (command === "workbench_git_park_tabs") {
+          if (args.revision !== state.revision) throw new Error("The Editor tabs changed.");
+          Object.assign(fixture, { parkedGitTabs: args.ids });
+          closeFiles(args.ids); persistSession(); state.revision++; emit("workbench:editor-changed"); return;
+        }
         if (command.startsWith("workbench_git_") && (window as any).__workbenchGitFixture) return (window as any).__workbenchGitFixture(command, args);
         if (command.startsWith("workbench_remote_") && (window as any).__workbenchRemoteFixture) return (window as any).__workbenchRemoteFixture(command, args);
         if (command === "open_pdf_print_preview") {
@@ -11075,6 +11080,83 @@ test("Editor 源码跳转已保存的 Git 变更并审阅选中片段", async ({
   await confirmation.getByRole("button", { name: "Stage Hunk", exact: true }).click();
   await expect(confirmation).toHaveCount(0);
   expect(stagedHunk).toBe(1);
+});
+
+test("Editor 切换 Git 分支后恢复可用标签，并在浏览窗口对侧打开工作树", async ({ page, context }) => {
+  const head = "a".repeat(40), target = "b".repeat(40);
+  const editor = await context.newPage();
+  let switched = false;
+  const location = { rootId: "root", node: "repo" };
+  const worktree = { rootId: "root", node: "peer" };
+  await context.exposeFunction("__workbenchGitFixture", async (command, args) => {
+    const branch = switched ? "next" : "main";
+    const oid = switched ? target : head;
+    if (command === "workbench_git_request") return { sequence: 1, location, view: "changes", directory: true };
+    if (command === "workbench_git_watch") return false;
+    if (command === "workbench_git_repository") return args.location.node.startsWith("repo")
+      ? { key: "/root/repo", name: "repo", repoNode: "repo", scopePath: "", directory: args.location.node === "repo" } : null;
+    if (command === "workbench_git_branches") return { current: branch,
+      branches: [{ name: "main", oid: head }, { name: "next", oid: target }, { name: "peer", oid: head }, { name: "protected", oid: head }],
+      worktrees: [
+        { location, path: "/root/repo", branch, head: oid },
+        { location: worktree, path: "/root/peer", branch: "peer", head },
+        { location: null, path: null, branch: "protected", head },
+      ] };
+    if (command === "workbench_git_prepare") {
+      expect(args.action).toEqual({ kind: "switchBranch", branch: "next" });
+      return { revision: "reviewed", head, changes: [], detail: `next · ${target}` };
+    }
+    if (command === "workbench_git_write") {
+      expect(args.expected).toBe("reviewed");
+      await editor.evaluate(() => {
+        const fixture = (window as any).__editorFixture;
+        if (fixture.state.files.some((item: { id: string }) => item.id.startsWith("/root/repo/"))) throw new Error("Worktree tabs were not parked.");
+        fixture.sources["repo/keep.c"] = "checked out source";
+        delete fixture.sources["repo/removed.c"];
+      });
+      switched = true;
+      return {};
+    }
+    if (command === "workbench_git_reveal_worktree") {
+      expect(args.node).toBe(worktree.node);
+      await page.evaluate(loc => (window as any).__roadmapEmit("workbench:reveal-directory", loc), worktree);
+      return;
+    }
+    if (args?.query?.kind === "status") return { kind: "status", value: { branch, head: oid, ahead: 0, behind: 0, changes: [] } };
+    if (args?.query?.kind === "history") return { kind: "history", value: { commits: [], references: [], anchor: oid, totalCommits: 0 } };
+    return null;
+  });
+  await setupRoadmapFileBrowser(page, { "from/retained.txt": "untouched", peer: null, "peer/worktree.c": "side" });
+  await editor.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
+  await setupIndependentEditor(editor, { "alpha.c": "other repository", "repo/keep.c": "original", "repo/removed.c": "will be gone" });
+  const review = editor.getByRole("region", { name: "Git Review", exact: true });
+  const open = review.getByRole("button", { name: "Branches", exact: true });
+  const branches = editor.getByRole("dialog", { name: "Branches and Worktrees" });
+  await open.click();
+  await expect(branches.getByText("Current Branch · main")).toBeVisible();
+  const branch = branches.getByRole("combobox", { name: "Local Branch" });
+  const switchBranch = branches.getByRole("button", { name: "Switch Branch", exact: true });
+  await branch.selectOption("peer");
+  await expect(switchBranch).toBeDisabled();
+  await branch.selectOption("next");
+  await switchBranch.click();
+  const confirmation = editor.getByRole("dialog", { name: "Switch Branch", exact: true });
+  await expect(confirmation).toContainText(target);
+  await confirmation.getByRole("button", { name: "Switch Branch", exact: true }).click();
+  await expect(review.getByText("Switched to next. Could not reopen repo/removed.c.")).toBeVisible();
+  await expect.poll(() => editor.evaluate(() => (window as any).__editorFixture.state.files.map((item: { id: string }) => item.id))).toEqual(["/root/alpha.c", "/root/repo/keep.c"]);
+  await expect.poll(() => editor.evaluate(() => JSON.parse(localStorage.getItem("fixture-editor-session")!).recent)).toEqual([]);
+  await open.click();
+  await expect(branches.getByText("Current Branch · next")).toBeVisible();
+  const worktrees = branches.getByRole("list", { name: "Worktrees", exact: true });
+  await expect(worktrees.getByRole("button", { name: "Open in Opposite Pane" })).toHaveCount(2);
+  await expect(worktrees.getByText("Unavailable within the current directory grant")).toBeVisible();
+  await worktrees.getByRole("listitem").filter({ hasText: "/root/peer" }).getByRole("button", { name: "Open in Opposite Pane" }).click();
+  await expect(page.getByRole("region", { name: "右侧目录" }).getByRole("option", { name: /^worktree\.c/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: "左侧目录" }).getByRole("option", { name: /^retained\.txt/ })).toBeVisible();
+  await review.getByRole("button", { name: "Close Git Review", exact: true }).click();
+  await editor.locator('.workbench-editor-tabs [role="tab"]').filter({ hasText: "keep.c" }).click();
+  await expect(editor.locator(".cm-content:visible")).toHaveText("checked out source");
 });
 
 test("Workbench Git 底栏在同一工作树切换目录时持续显示，统计跟随目录", async ({ page, context }) => {

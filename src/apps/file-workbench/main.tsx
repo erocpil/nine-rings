@@ -59,7 +59,8 @@ const SourceView = lazy(() => import("./SourceView").then(module => ({ default: 
 let nativeClose: ((confirm: () => void) => void) | null = null;
 let nativeHint: ((message: string) => void) | null = null;
 let nativeError: ((cause: unknown) => void) | null = null;
-let revealFile: ((file: { rootId: string; node: string }) => void) | undefined;
+type DirectoryReveal = { rootId: string; node: string; directory?: boolean };
+let revealFile: ((file: DirectoryReveal) => void) | undefined;
 let nativeViewMenuAvailable = false;
 let removeNativeViewMenu: (() => void) | undefined;
 let removeNativeApplicationMenu: (() => void) | undefined;
@@ -88,7 +89,7 @@ function Workbench() {
     window.addEventListener("beforeunload", guard);
     return () => window.removeEventListener("beforeunload", guard);
   }, []);
-  const [reveal, setReveal] = useState<{ rootId: string; node: string }>();
+  const [reveal, setReveal] = useState<DirectoryReveal>();
   revealFile = setReveal;
   const [file, setFile] = useState<BrowserFileOpen | null>(null);
   const [remoteDialog, setRemoteDialog] = useState(false);
@@ -387,6 +388,7 @@ async function bootstrap() {
       try { applyPresence(await readEditorPresence()); } catch (cause) { console.error("Editor presence unavailable", cause); }
     }
     removeNativeFileEvents.push(await listen<{ rootId: string; node: string }>("workbench:reveal-file", event => { revealFile?.(event.payload); }));
+    removeNativeFileEvents.push(await listen<{ rootId: string; node: string }>("workbench:reveal-directory", event => { revealFile?.({ ...event.payload, directory: true }); }));
     removeNativeFileEvents.push(await listen<import("../../lib/local-files/browser-operation-contract").BrowserMutation>("workbench:files-changed", event => { host.receiveMutation(event.payload); }));
   }
   if (isTauriRuntime()) {
