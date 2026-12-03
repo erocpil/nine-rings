@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-03",
     title: "File Workbench 远程工作区",
     changes: [
+      "Nine Rings 和 File Workbench 的渲染状态栏统一使用「块号/折叠」。",
       "File Workbench 可从表头选择显示列，窄栏优先显示文件名，列边界支持按内容调整宽度。",
       "Editor 的 Markdown 块号移至状态栏左侧，与 Nine Rings 对齐。",
       "桌面版可连接 SSH 目录，在双栏同时浏览和比较本地与远程目录，复用同一个 Editor 打开和保存远程文本。",

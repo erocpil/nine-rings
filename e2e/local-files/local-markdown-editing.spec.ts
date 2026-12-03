@@ -136,7 +136,7 @@ for (const style of ["classic", "calm", "paper"]) test(`磁盘 Markdown 状态�
   await createBlankDocument(page);
   const { workspace } = await openWritableLocalDirectory(page, { "status.md": "# Heading\n\nFirst paragraph\n" }, "status.md");
   await workspace.getByRole("button", { name: "渲染", exact: true }).click();
-  const settings = workspace.getByRole("button", { name: "块号与折叠设置", exact: true });
+  const settings = workspace.getByRole("button", { name: "块号/折叠", exact: true });
   for (const width of [1280, 900, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     if (width === 900) {

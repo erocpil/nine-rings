@@ -10,6 +10,8 @@ import { BlockActionMenu } from "./BlockActionMenu";
 import { EditorFoldIconContext } from "./EditorFoldIconContext";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 
+const GUTTER_SETTINGS_LABEL = "块号/折叠";
+
 /** Both full and virtual readers use the host's existing settings authority.
  * Rendering controls never expose source-only whitespace or indentation. */
 export function RenderedGutterSettings({ visible, onConfigChange }: {
@@ -34,12 +36,12 @@ export function RenderedGutterSettings({ visible, onConfigChange }: {
     finally { busy.current = false; setSaving(false); }
   };
   return <>
-    <button type="button" className="editor-status-select source-gutter-settings" aria-label="块号与折叠设置" title="块号与折叠设置"
+    <button type="button" className="editor-status-select source-gutter-settings" aria-label={GUTTER_SETTINGS_LABEL} title={GUTTER_SETTINGS_LABEL}
       aria-haspopup="menu" aria-expanded={Boolean(trigger)} onMouseDown={event => event.preventDefault()}
       onClick={event => { const target = editorCommandTrigger(event.currentTarget); setTrigger(previous => previous ? null : target); }}>
       # <span aria-hidden="true">▾</span>
     </button>
-    {trigger && <BlockActionMenu trigger={trigger} placement="below" title="块号与折叠设置" onClose={() => setTrigger(null)} actions={[
+    {trigger && <BlockActionMenu trigger={trigger} placement="below" title={GUTTER_SETTINGS_LABEL} onClose={() => setTrigger(null)} actions={[
       ...(sharedOwned ? [{ label: "编号与默认折叠图标由编号展示插件管理", disabled: true, run: () => {} }] : []),
       { label: "显示块号", group: "块号", checked: visible, disabled: sharedOwned || saving || !onConfigChange, keepOpen: true,
         run: () => { void save({ editor_show_line_numbers: !visible }); } },

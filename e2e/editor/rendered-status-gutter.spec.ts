@@ -28,8 +28,9 @@ for (const { virtual, style, mobile } of layouts) test(`渲染状态栏管理块
     return JSON.stringify((await api.notes.get(localStorage.getItem("nr:lastNote")!))?.content);
   });
   const before = await savedContent();
-  const trigger = page.getByRole("button", { name: "块号与折叠设置", exact: true });
-  const menu = page.getByRole("menu", { name: "块号与折叠设置", exact: true });
+  const trigger = page.getByRole("button", { name: "块号/折叠", exact: true });
+  await expect(trigger).toHaveAttribute("title", "块号/折叠");
+  const menu = page.getByRole("menu", { name: "块号/折叠", exact: true });
   await trigger.click();
   await expect(menu.getByRole("menuitem", { name: /不可见字符|Tab Size|缩进方式|显示行号/ })).toHaveCount(0);
   const visible = menu.getByRole("menuitemcheckbox", { name: "显示块号", exact: true });

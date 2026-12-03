@@ -481,7 +481,7 @@ for (const [readonly, virtual] of [[false, false], [true, false], [true, true]])
 
 for (const [readonly, virtual] of [[false, false], [true, false], [true, true]]) test(`关闭折叠和块号后释放左栏，标题栏仍可操作当前块 readonly=${readonly} virtual=${virtual}`, async ({ page }) => {
   await setup(page, readonly, virtual, false, false);
-  const settings = page.getByRole("button", { name: "块号与折叠设置", exact: true });
+  const settings = page.getByRole("button", { name: "块号/折叠", exact: true });
   await settings.click();
   await page.getByRole("menuitemcheckbox", { name: "显示折叠图标", exact: true }).click();
   await page.keyboard.press("Escape");
@@ -506,7 +506,7 @@ test("编辑时关闭折叠后用块号菜单插入段落，重新启用后恢�
   await page.setViewportSize({ width: 390, height: 844 });
   const body = page.locator(".ProseMirror:visible");
   const left = () => body.evaluate(element => parseFloat(getComputedStyle(element).paddingLeft));
-  const button = page.getByRole("button", { name: "块号与折叠设置", exact: true });
+  const button = page.getByRole("button", { name: "块号/折叠", exact: true });
   const folds = page.getByRole("menuitemcheckbox", { name: "显示折叠图标", exact: true });
   const shortcut = page.locator(".document-editing-tools").getByTitle("在当前块后插入空白块", { exact: true });
   await expect(shortcut).toBeAttached();

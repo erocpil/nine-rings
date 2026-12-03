@@ -6073,7 +6073,7 @@ for (const style of ["classic", "yugen"]) test(`Editor 磁盘版本状态栏跨�
   expect(button!.x).toBeGreaterThanOrEqual(bar!.x);
   expect(button!.y).toBeGreaterThan(content!.y);
   expect(button!.y + button!.height).toBeLessThanOrEqual(bar!.y + bar!.height);
-  await expect(renderedBar.getByRole("button", { name: "块号与折叠设置", exact: true })).toHaveCount(0);
+  await expect(renderedBar.getByRole("button", { name: "块号/折叠", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
   await expect(renderedNotice).toHaveCount(0);
   const sourceNotice = notice(sourceBar);
@@ -8862,9 +8862,10 @@ for (const readonly of [true, false]) test(`Markdown 渲染状态栏共用块号
   expect(await body.locator(".blockquote-content p").evaluate(fontSize)).toBeCloseTo(bodySize, 2);
   expect(await body.locator(".code-block-inner pre code").evaluate(fontSize)).toBeCloseTo(bodySize * 0.95, 2);
   const before = await body.evaluate(element => JSON.stringify((element as HTMLElement & { editor: import("@tiptap/core").Editor }).editor.state.doc.toJSON()));
-  const trigger = view.getByRole("button", { name: "块号与折叠设置", exact: true });
+  const trigger = view.getByRole("button", { name: "块号/折叠", exact: true });
+  await expect(trigger).toHaveAttribute("title", "块号/折叠");
   expect(await trigger.evaluate(buttonStyle)).toEqual(sourceStyle);
-  const menu = page.getByRole("menu", { name: "块号与折叠设置", exact: true });
+  const menu = page.getByRole("menu", { name: "块号/折叠", exact: true });
   await trigger.click();
   await menu.getByRole("menuitemcheckbox", { name: "显示块号", exact: true }).click();
   await expect(view.locator(".note-editor")).not.toHaveClass(/show-line-numbers/);
@@ -8929,7 +8930,7 @@ test("块号与行号设置同步保留的文件会话，不清空编辑状态",
   await expect(page.getByRole("button", { name: "文件格式", exact: true })).toBeEnabled();
   await selectDocumentLanguage(page, "markdown");
   await page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true }).click();
-  await page.getByRole("button", { name: "块号与折叠设置", exact: true }).click();
+  await page.getByRole("button", { name: "块号/折叠", exact: true }).click();
   await page.getByRole("menuitemcheckbox", { name: "显示块号", exact: true }).click();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "切换编辑文件", exact: true }).click();
@@ -9834,8 +9835,8 @@ test("磁盘 Markdown 的渲染与源码工具按相同顺序呈现代码块、�
   await expect.poll(() => render.evaluate(order)).toEqual(group);
   const body = view.locator(".ProseMirror");
   await body.getByText("First paragraph", { exact: true }).click();
-  await view.getByRole("button", { name: "块号与折叠设置", exact: true }).click();
-  const gutter = page.getByRole("menu", { name: "块号与折叠设置", exact: true });
+  await view.getByRole("button", { name: "块号/折叠", exact: true }).click();
+  const gutter = page.getByRole("menu", { name: "块号/折叠", exact: true });
   for (const name of ["显示块号", "显示折叠图标"]) {
     const setting = gutter.getByRole("menuitemcheckbox", { name, exact: true });
     if (await setting.getAttribute("aria-checked") === "true") await setting.click();
@@ -11974,12 +11975,12 @@ test("Workbench Git 开关与双栏仓库隔离，Editor 保留正文并查看�
   const tabReview = editor.getByRole("button", { name: "Git Review", exact: true });
   await expect(tabReview).toHaveAttribute("aria-expanded", "false");
   await expect(editor.locator(".editor-status-bar:visible").getByRole("button", { name: "Git Review" })).toBeVisible();
-  await checkStatusPlacement("块号与折叠设置", true);
+  await checkStatusPlacement("块号/折叠", true);
   await displayWorkbenchPalette(editor, "light");
-  await checkStatusPlacement("块号与折叠设置", true);
+  await checkStatusPlacement("块号/折叠", true);
   await editor.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
   await expect(editor.getByRole("button", { name: "点击设为只读", exact: true })).toBeVisible();
-  await checkStatusPlacement("块号与折叠设置", true);
+  await checkStatusPlacement("块号/折叠", true);
   await expect(tabReview).toHaveAttribute("data-tooltip-detail", /File: guide\.md/);
   await tabReview.hover();
   await expect(editor.getByRole("tooltip")).toContainText("HEAD: " + after);
