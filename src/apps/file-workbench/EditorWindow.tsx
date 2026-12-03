@@ -519,6 +519,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   }, [port]);
   const git = useEditorGit({
     settings,
+    assertPathClean: host.operations.assertPathClean,
     activeTab: activeFile ? editorSessionKey(activeFile) : undefined,
     documentSelection: state.revision < 0 ? undefined : JSON.stringify([state.current, state.files.find(file => file.id === state.current)?.openRevision]),
     tabs: state.files.map(item => ({ id: item.id, key: editorSessionKey(item), file: item.file.bufferId || isRemoteRoot(item.file.rootId) ? undefined : { rootId: item.file.rootId, node: item.file.node.id } })),

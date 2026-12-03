@@ -6,7 +6,7 @@ import { CopyGitText, GitPatch, GitTextButton } from "./GitPatch";
 import { gitBranch, gitChangeInScope, gitCommand, worktreeNode, type GitChange, type GitCommit, type GitDiffKind, type GitFileSelection, type GitHistory, type GitHistorySearch, type GitLocation, type GitRepository, type GitReviewPort, type GitReviewSelection, type GitReviewView } from "./model";
 import { useGitQuery } from "./useGitQuery";
 import { useGitRefresh } from "./useGitRefresh";
-import { GitWorkspaceDialog, type GitWorkspaceAction, type GitWorkspacePort } from "./GitWorkspaceActions";
+import { GitStashDialog, GitWorkspaceDialog, type GitWorkspaceAction, type GitWorkspacePort } from "./GitWorkspaceActions";
 import "./git-review.css";
 
 type DiffSelection = { mode: GitDiffKind; change: GitChange; oid?: string; parent?: string };
@@ -635,6 +635,7 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
   const [identityRevision, rediscover] = useState(0);
   const [navigationError, setNavigationError] = useState("");
   const [workspaceAction, setWorkspaceAction] = useState<GitWorkspaceAction>();
+  const [showStashes, setShowStashes] = useState(false);
   const [commitNotice, setCommitNotice] = useState<string>();
   const changesSelection = useRef<() => GitReviewSelection | undefined>();
   const historySelection = useRef<() => GitReviewSelection | undefined>();
@@ -747,6 +748,7 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
           <button type="button" className="git-review-button" aria-pressed={active === "history"} onClick={() => selectView("history")}>History</button>
         </nav>}
         {active === "history" && <span className="git-review-history-update-slot" ref={setHistoryUpdateSlot} />}
+        {workspace && repository && <button type="button" className="git-review-button" onClick={() => setShowStashes(true)}>Stashes</button>}
         <button ref={refreshButton} type="button" className="btn-icon" title="Refresh Git" aria-label="Refresh Git" onClick={() => {
           rediscover(value => value + 1);
           if (repository) refresh(active);
@@ -773,6 +775,8 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
           updateSlot={visible && active === "history" ? historyUpdateSlot : null} transfer={historySelection} revision={revision.history} />
       </div>}
     </>}
+    {visible && repository && workspace && showStashes && <GitStashDialog {...{ port, workspace, location, repository }} onClose={() => setShowStashes(false)}
+      onAction={action => { setShowStashes(false); setWorkspaceAction(action); }} />}
     {visible && repository && workspace && workspaceAction && <GitWorkspaceDialog {...{ workspace, location, repository }} action={workspaceAction}
       onClose={() => { setWorkspaceAction(undefined); requestAnimationFrame(focusRefresh); }} onDone={commit => {
         if (commit) setCommitNotice(commit);

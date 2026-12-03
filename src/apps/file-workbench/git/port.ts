@@ -52,6 +52,10 @@ export const gitWorkspacePort: GitWorkspacePort = {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke("workbench_git_write", { location, repositoryKey: repository.key, action, expected, message });
   },
+  async stashes(location, repository) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke("workbench_git_stashes", { location, repositoryKey: repository.key });
+  },
 };
 
 export const readGitBlame = (location: GitLocation, repository: GitRepository, line: number, revision: string) =>

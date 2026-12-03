@@ -370,6 +370,7 @@ fn main() {
             git_review::workbench_git_repository,
             git_review::workbench_git_read,
             git_review::workbench_git_prepare,
+            git_review::workbench_git_stashes,
             git_review::workbench_git_write,
             git_review::workbench_git_watch,
             git_review::workbench_git_open,

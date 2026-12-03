@@ -11002,6 +11002,45 @@ test("Editor 审阅完整暂存区，发现陈旧索引后重新确认提交", a
   expect(touched).toBe(true);
 });
 
+test("Editor 预览 stash 补丁并保留原记录", async ({ page, context }) => {
+  const oid = "b".repeat(40);
+  let applied = false;
+  const file = { path: "alpha.c", index: "M", working: ".", addressable: true, conflict: false };
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (command === "workbench_git_repository") return { key: "/root", name: "Fixture", repoNode: "", scopePath: "alpha.c", directory: false };
+    if (command === "workbench_git_stashes") return [{ oid, title: "WIP on main", date: "2026-12-04" }];
+    if (command === "workbench_git_prepare") {
+      expect(args.action).toEqual({ kind: "applyStash", oid });
+      return { revision: "reviewed", head: oid, changes: [file] };
+    }
+    if (command === "workbench_git_write") {
+      expect(args.action).toEqual({ kind: "applyStash", oid });
+      expect(args.expected).toBe("reviewed");
+      applied = true;
+      return {};
+    }
+    if (args?.query?.kind === "status") return { kind: "status", value: { branch: "main", head: oid, ahead: 0, behind: 0, changes: [file] } };
+    if (args?.query?.kind === "commit") return { kind: "commit", value: [file] };
+    if (args?.query?.kind === "diff") return { kind: "diff", value: { patch: "@@ -1 +1 @@\n-int alpha;\n+int stash_review;\n", text: null } };
+    return null;
+  });
+  await page.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
+  await setupIndependentEditor(page);
+  await page.getByRole("button", { name: "Git Review", exact: true }).click();
+  const view = page.getByRole("dialog", { name: "Stashes", exact: true });
+  const open = page.getByRole("button", { name: "Stashes", exact: true });
+  await open.click();
+  await view.getByRole("list", { name: "Stash Files" }).getByRole("button", { name: "alpha.c" }).click();
+  await expect(view.locator(".git-workspace-preview")).toContainText("stash_review");
+  await view.getByRole("button", { name: "Apply Stash", exact: true }).click();
+  const confirmation = page.getByRole("dialog", { name: "Apply Stash", exact: true });
+  await confirmation.getByRole("button", { name: "Apply Stash", exact: true }).click();
+  await expect(confirmation).toHaveCount(0);
+  expect(applied).toBe(true);
+  await open.click();
+  await expect(view.getByRole("combobox", { name: "Select Stash" })).toHaveValue(oid);
+});
+
 test("Workbench Git 底栏在同一工作树切换目录时持续显示，统计跟随目录", async ({ page, context }) => {
   let resumeDiscovery: () => void = () => {};
   let nestedDiscovered = false;

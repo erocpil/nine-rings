@@ -4,7 +4,7 @@ mod repository;
 mod workspace;
 
 pub use repository::Repository;
-pub use workspace::{prepare, write, WorkspaceAction, WorkspacePlan, WorkspaceResult};
+pub use workspace::{list_stashes, prepare, write, StashEntry, WorkspaceAction, WorkspacePlan, WorkspaceResult};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -1407,6 +1407,34 @@ mod tests {
         assert_eq!(fixture.run(&["show", "HEAD:chapter.md"]), b"Reviewed\n");
         assert_eq!(fixture.run(&["show", "HEAD:outside.c"]), b"new version\n");
         assert_eq!(fs::read(fixture.root.join("chapter.md")).unwrap(), b"Working\n");
+    }
+
+    #[test]
+    fn stash_previews_tracks_and_keeps_the_record_after_application() {
+        let fixture = Fixture::new();
+        let repo = fixture.repo();
+        fixture.change("tracked.md", "Original\n");
+        fixture.run(&["commit", "-qm", "Base"]);
+        fixture.write("tracked.md", "Changed\n");
+        fixture.write("new.txt", "Untracked\n");
+        let create = WorkspaceAction::CreateStash { include_untracked: true };
+        let preview = prepare(&repo, &create).unwrap();
+        assert_eq!(preview.changes.len(), 2);
+        write(&repo, &create, &preview.revision, Some("Editor stash")).unwrap();
+        assert_eq!(fixture.run(&["status", "--short"]), b"");
+        let stash = list_stashes(&repo).unwrap().into_iter().next().unwrap();
+        assert!(stash.title.contains("Editor stash"));
+        assert!(stash.untracked.is_some());
+        let apply = WorkspaceAction::ApplyStash { oid: stash.oid.clone() };
+        let preview = prepare(&repo, &apply).unwrap();
+        fixture.write("tracked.md", "Concurrent\n");
+        assert!(write(&repo, &apply, &preview.revision, None).is_err());
+        assert_eq!(fs::read(fixture.root.join("tracked.md")).unwrap(), b"Concurrent\n");
+        fixture.write("tracked.md", "Original\n");
+        write(&repo, &apply, &prepare(&repo, &apply).unwrap().revision, None).unwrap();
+        assert_eq!(fs::read(fixture.root.join("tracked.md")).unwrap(), b"Changed\n");
+        assert_eq!(fs::read(fixture.root.join("new.txt")).unwrap(), b"Untracked\n");
+        assert_eq!(list_stashes(&repo).unwrap()[0].oid, stash.oid);
     }
 
     #[test]

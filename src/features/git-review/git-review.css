@@ -610,3 +610,4 @@
 .git-workspace-files { overflow: auto; max-block-size: 35vh; margin: 0; padding-inline-start: 24px; overflow-wrap: anywhere; }
 .git-workspace-field { display: grid; gap: 4px; }
 .git-workspace-field .settings-input { min-inline-size: 0; resize: vertical; }
+.git-workspace-preview { max-block-size: 38vh; min-inline-size: 0; overflow: auto; }

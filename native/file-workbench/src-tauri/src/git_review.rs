@@ -15,7 +15,8 @@ use std::{
 };
 use tauri::{Emitter, Manager, WebviewWindow};
 use workbench_git_reader::{
-    Query, Reader, Repository, ResultData, WorkspaceAction, WorkspacePlan, WorkspaceResult,
+    Query, Reader, Repository, ResultData, StashEntry, WorkspaceAction, WorkspacePlan,
+    WorkspaceResult,
 };
 
 #[derive(Default)]
@@ -308,6 +309,25 @@ pub async fn workbench_git_prepare(
 }
 
 #[tauri::command]
+pub async fn workbench_git_stashes(
+    window: WebviewWindow,
+    location: Location,
+    repository_key: String,
+) -> Result<Vec<StashEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        caller(&window)?;
+        let (_, _, repo) = resolve(&window.state::<LocalFiles>(), &location)?
+            .ok_or("There is no authorized Git working tree for this path.")?;
+        if repo.worktree.to_string_lossy() != repository_key {
+            return Err("The Git working tree changed.".into());
+        }
+        workbench_git_reader::list_stashes(&repo)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn workbench_git_write(
     window: WebviewWindow,
     location: Location,
@@ -320,7 +340,7 @@ pub async fn workbench_git_write(
         let repo = writable_repository(&window, &location, &repository_key)?;
         let _lease = window.state::<FileWindowAccess>().begin_paths(
             window.label(),
-            false,
+            action.touches_worktree(),
             vec![repo.worktree.clone(), repo.common.clone()],
         )?;
         if writable_repository(&window, &location, &repository_key)? != repo {

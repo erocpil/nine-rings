@@ -4,6 +4,7 @@ import { gitBranch, gitChangeCounts, gitChangeInScope, gitStatusDetails, type Gi
 import { useGitQuery } from "../../../features/git-review/useGitQuery";
 import { useGitRefresh } from "../../../features/git-review/useGitRefresh";
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
+import { lockLocalOperation } from "../../../lib/local-files/operation-lock";
 import { GitDirectorySummary, GitStatusMarks, gitStatusLabels } from "./GitDirectorySummary";
 import { gitOpenRequest, gitReviewPort, gitWorkspacePort, listenGitOpen, readGitBlame, type GitOpenRequest } from "./port";
 import { useGitReviewEnabled, useGitReviewWrapping } from "./settings";
@@ -37,7 +38,7 @@ function EditorDirectoryGit({ location, revision, open }: { location: GitLocatio
   </footer>;
 }
 
-export function useEditorGit({ settings, activeTab, documentSelection, tabs, suspended, hasUnsavedFile, openFile, returnToBrowser }: {
+export function useEditorGit({ settings, activeTab, documentSelection, tabs, suspended, hasUnsavedFile, openFile, returnToBrowser, assertPathClean }: {
   settings: BrowserSettingsStore;
   activeTab?: string;
   documentSelection?: string;
@@ -46,9 +47,18 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
   hasUnsavedFile: boolean;
   openFile: (location: GitLocation) => Promise<string>;
   returnToBrowser: () => Promise<void>;
+  assertPathClean: (rootId: string, node: string) => Promise<void>;
 }) {
   const enabled = useGitReviewEnabled(settings);
   const wrapping = useGitReviewWrapping(settings);
+  const workspace = useMemo<typeof gitWorkspacePort>(() => ({ ...gitWorkspacePort, async write(location, repository, action, expected, message) {
+    if (action.kind !== "createStash" && action.kind !== "applyStash") return gitWorkspacePort.write(location, repository, action, expected, message);
+    const lease = lockLocalOperation(location.rootId, repository.repoNode);
+    try {
+      await assertPathClean(location.rootId, repository.repoNode);
+      return await gitWorkspacePort.write(location, repository, action, expected, message);
+    } finally { lease.release(); }
+  } }), [assertPathClean]);
   const [{ requests, selectedDirectory }, setReviews] = useState<{ requests: Map<string, GitOpenRequest>; selectedDirectory?: string }>(() => ({ requests: new Map() }));
   const setRequests = useCallback((update: (current: Map<string, GitOpenRequest>) => Map<string, GitOpenRequest>) => {
     setReviews(current => {
@@ -240,7 +250,7 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
     </div>,
     panel: enabled && [...requests].map(([key, review]) => <div key={key} hidden={!reviewing || key !== owner} className="git-review-editor-slot" lang="en">
       <Suspense fallback={<p role="status">Opening Git Review…</p>}>
-        <GitReviewPanel key={`${review.sequence}:${review.location.rootId}:${review.location.node}`} port={gitReviewPort} workspace={gitWorkspacePort} location={review.location} initialView={review.view} initialSelection={review.selection} attributedCommit={review.attributedCommit}
+        <GitReviewPanel key={`${review.sequence}:${review.location.rootId}:${review.location.node}`} port={gitReviewPort} workspace={workspace} location={review.location} initialView={review.view} initialSelection={review.selection} attributedCommit={review.attributedCommit}
           {...wrapping} visible={reviewing && key === owner} hasUnsavedFile={key === owner && !review.directory && hasUnsavedFile}
           openFile={async location => { const destination = await openFile(location); close(key, review, destination); }}
           returnToBrowser={async () => { await returnToBrowser(); close(key, review); }} onClose={() => {
