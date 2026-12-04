@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-04",
     title: "File Workbench 本地 Git 操作",
     changes: [
+      "Git Review 可以勾选多个变更文件，一次审阅并暂存或取消暂存。",
       "应用 Stash 遇到冲突时保留原 Stash，并在变更列表中定位冲突文件。",
       "修复编辑器标题栏同时显示次要文件操作和下拉按钮的问题。窄栏展开菜单时文件名和按钮保持原位。",
       "Editor 的 Git Review 支持创建、切换本地分支，查看和创建关联工作树，并在浏览窗口对侧打开已授权的工作树。",

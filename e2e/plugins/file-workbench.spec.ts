@@ -11101,6 +11101,57 @@ for (const conflict of [false, true]) test(`Editor 预览 stash 补丁并保留�
   await expect(view.getByRole("combobox", { name: "Select Stash" })).toHaveValue(oid);
 });
 
+test("Editor 只批量处理显式选中的可见 Git 变更", async ({ page, context }) => {
+  const head = "b".repeat(40);
+  const staged = new Set<string>();
+  const calls: string[][] = [];
+  const paths = ["keep-one.c", "keep-two.c", "leave.c"];
+  const status = () => paths.map(path => ({
+    path, oldPath: null, index: staged.has(path) ? "M" : ".", working: staged.has(path) ? "." : "M", addressable: true, conflict: false,
+  }));
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (command === "workbench_git_repository") return { key: "/root", name: "Fixture", repoNode: "", scopePath: "alpha.c", directory: false };
+    if (command === "workbench_git_prepare") return { revision: "reviewed", head, changes: args.action.files.map((file: { path: string }) => status().find(change => change.path === file.path)) };
+    if (command === "workbench_git_write") {
+      expect(args.expected).toBe("reviewed");
+      const selected: string[] = args.action.files.map((file: { path: string }) => file.path);
+      calls.push(selected);
+      for (const path of selected) {
+        if (args.action.kind === "stageFiles") staged.add(path);
+        else staged.delete(path);
+      }
+      return {};
+    }
+    if (args?.query?.kind === "status") return { kind: "status", value: { branch: "main", head, ahead: 0, behind: 0, changes: status() } };
+    if (args?.query?.kind === "diff") return { kind: "diff", value: { patch: "@@ -1 +1 @@\n-old\n+new\n", text: null } };
+    return null;
+  });
+  await page.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
+  await setupIndependentEditor(page);
+  await page.getByRole("button", { name: "Git Review", exact: true }).click();
+  const review = page.getByRole("region", { name: "Git Review", exact: true });
+  await expect(review.getByRole("button", { name: "History", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await review.getByRole("button", { name: /^Changes/ }).click();
+  await review.getByRole("checkbox", { name: "Only this path" }).uncheck();
+  await review.getByRole("button", { name: "Select Files", exact: true }).click();
+  await review.getByRole("checkbox", { name: "Select leave.c to stage", exact: true }).check();
+  await review.getByRole("searchbox", { name: "Filter files" }).fill("keep-");
+  await expect(review.getByRole("button", { name: /Stage Selected Files/ })).toHaveCount(0);
+  for (const path of paths.slice(0, 2)) await review.getByRole("checkbox", { name: `Select ${path} to stage`, exact: true }).check();
+  await review.getByRole("button", { name: "Stage Selected Files (2)", exact: true }).click();
+  const confirmStage = page.getByRole("dialog", { name: "Stage Selected Files", exact: true });
+  await expect(confirmStage.getByRole("list", { name: "Selected Files", exact: true }).getByRole("listitem")).toHaveText(paths.slice(0, 2));
+  await confirmStage.getByRole("button", { name: "Stage Selected Files", exact: true }).click();
+  await expect(confirmStage).toHaveCount(0);
+  for (const path of paths.slice(0, 2)) await review.getByRole("checkbox", { name: `Select ${path} to unstage`, exact: true }).check();
+  await review.getByRole("button", { name: "Unstage Selected Files (2)", exact: true }).click();
+  const confirmUnstage = page.getByRole("dialog", { name: "Unstage Selected Files", exact: true });
+  await confirmUnstage.getByRole("button", { name: "Unstage Selected Files", exact: true }).click();
+  await expect(confirmUnstage).toHaveCount(0);
+  expect(calls).toEqual([paths.slice(0, 2), paths.slice(0, 2)]);
+  expect(staged.size).toBe(0);
+});
+
 test("Editor 源码跳转已保存的 Git 变更并审阅选中片段", async ({ page, context }) => {
   const head = "d".repeat(40), file = { path: "alpha.c", index: ".", working: "M", addressable: true, conflict: false };
   const patch = "@@ -2 +2 @@\n-old second\n+new second\n@@ -4 +4 @@\n-old fourth\n+new fourth\n";

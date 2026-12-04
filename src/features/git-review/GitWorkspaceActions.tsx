@@ -5,6 +5,7 @@ import { GitPatch } from "./GitPatch";
 import { useGitQuery } from "./useGitQuery";
 
 export type GitWorkspaceAction = ({ kind: "stage" | "unstage" } & GitFileSelection) | { kind: "commit" }
+  | { kind: "stageFiles" | "unstageFiles"; files: GitFileSelection[] }
   | { kind: "createStash"; includeUntracked: boolean } | { kind: "applyStash"; oid: string }
   | { kind: "stageHunk" | "unstageHunk"; path: string; hunk: number }
   | { kind: "createBranch" | "switchBranch"; branch: string }
@@ -26,6 +27,7 @@ export interface GitWorkspacePort {
 
 const actionTitles = {
   stage: "Stage File", unstage: "Unstage File", commit: "Commit Staged Changes",
+  stageFiles: "Stage Selected Files", unstageFiles: "Unstage Selected Files",
   createStash: "Create Stash", applyStash: "Apply Stash", stageHunk: "Stage Hunk", unstageHunk: "Unstage Hunk",
   createBranch: "Create Branch", switchBranch: "Switch Branch", addWorktree: "Create Worktree",
 };
@@ -48,6 +50,7 @@ export function GitWorkspaceDialog({ workspace, location, repository, action, on
   const commit = action.kind === "commit";
   const createStash = action.kind === "createStash";
   const applyStash = action.kind === "applyStash";
+  const batch = action.kind === "stageFiles" || action.kind === "unstageFiles";
   const title = actionTitles[action.kind];
   const close = () => { if (!busy) onClose(); };
   return <WorkspaceDialog title={title} onClose={close} dismissOnBackdrop={false}>
@@ -58,6 +61,7 @@ export function GitWorkspaceDialog({ workspace, location, repository, action, on
         : action.kind === "createBranch" ? "Create a local branch at the reviewed HEAD and stay on the current branch."
         : action.kind === "switchBranch" ? "Switch with a clean working tree and index. The editor will reopen affected clean tabs whose files still exist."
         : action.kind === "addWorktree" ? "Check out the selected local branch in a new directory within this grant."
+        : batch ? "Review the explicit selection below. This updates the index and preserves working files and drafts."
         : "This changes the index. Your working files and editor drafts are preserved."}</p>
       {createStash && <label><input type="checkbox" checked={untracked} disabled={busy} onChange={event => { setError(""); setUntracked(event.target.checked); }} /> Include Untracked Files</label>}
       {!preview && <p role="status">Reading Git state…</p>}

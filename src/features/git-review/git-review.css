@@ -243,6 +243,10 @@
   padding: 10px 12px;
   border-bottom: 1px solid var(--git-divider);
 }
+.git-review-file-batch { flex-wrap: wrap; }
+.git-review-check-row { display: flex; align-items: center; padding-inline-start: 8px; gap: 4px; }
+.git-review-check-row input { margin: 0; accent-color: var(--accent); }
+.git-review-check-row .git-review-row { flex: 1; min-width: 0; }
 
 .git-review-branch,
 .git-review-file-label,

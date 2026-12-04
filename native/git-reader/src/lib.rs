@@ -1562,6 +1562,36 @@ mod tests {
     }
 
     #[test]
+    fn index_batches_use_literal_selected_paths_and_reject_stale_reviews() {
+        let fixture = Fixture::new();
+        let repo = fixture.repo();
+        let literal = if cfg!(windows) { "literal [x] name.txt" } else { "literal [x]\nname.txt" };
+        let selected = ["first.txt", literal];
+        for name in selected.into_iter().chain(["unselected.txt"]) {
+            fixture.write(name, "Initial\n");
+        }
+        let files = || selected.iter().map(|path| workspace::WorkspaceFile {
+            path: (*path).into(), old_path: None,
+        }).collect();
+        let stage = WorkspaceAction::StageFiles { files: files() };
+        let unstage = WorkspaceAction::UnstageFiles { files: files() };
+        let staged = || fixture.run(&["diff", "--cached", "--name-only", "-z"]);
+        let preview = prepare(&repo, &stage).unwrap();
+        fixture.change("unselected.txt", "Externally staged\n");
+        assert!(write(&repo, &stage, &preview.revision, None).is_err());
+        assert_eq!(staged(), b"unselected.txt\0");
+        write(&repo, &stage, &prepare(&repo, &stage).unwrap().revision, None).unwrap();
+        assert_eq!(staged(), format!("first.txt\0{literal}\0unselected.txt\0").as_bytes());
+        write(&repo, &unstage, &prepare(&repo, &unstage).unwrap().revision, None).unwrap();
+        assert_eq!(staged(), b"unselected.txt\0");
+        fixture.run(&["commit", "-qm", "Base"]);
+        write(&repo, &stage, &prepare(&repo, &stage).unwrap().revision, None).unwrap();
+        write(&repo, &unstage, &prepare(&repo, &unstage).unwrap().revision, None).unwrap();
+        assert!(staged().is_empty());
+        assert_eq!(fs::read_to_string(fixture.root.join(selected[1])).unwrap(), "Initial\n");
+    }
+
+    #[test]
     fn stash_previews_tracks_and_keeps_the_record_after_application() {
         let fixture = Fixture::new();
         let repo = fixture.repo();

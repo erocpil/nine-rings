@@ -5,11 +5,21 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     ffi::OsString,
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
+
+const FILE_SELECTION_LIMIT: usize = 100;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceFile {
+    pub(crate) path: String,
+    pub(crate) old_path: Option<String>,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(
@@ -25,6 +35,12 @@ pub enum WorkspaceAction {
     Unstage {
         path: String,
         old_path: Option<String>,
+    },
+    StageFiles {
+        files: Vec<WorkspaceFile>,
+    },
+    UnstageFiles {
+        files: Vec<WorkspaceFile>,
     },
     Commit,
     CreateStash {
@@ -269,7 +285,7 @@ fn new_worktree_path<'a>(repo: &Repository, path: &'a str) -> Result<&'a Path, S
     }
 }
 
-fn command(repo: &Repository, git: &Path, options: &[OsString]) -> Result<Vec<u8>, String> {
+fn workspace_arguments(options: &[OsString]) -> Vec<OsString> {
     let mut command = args([
         "-c",
         "core.hooksPath=/dev/null",
@@ -280,7 +296,11 @@ fn command(repo: &Repository, git: &Path, options: &[OsString]) -> Result<Vec<u8
     ])
     .to_vec();
     command.extend_from_slice(options);
-    repo.run(git, &command, STATUS_LIMIT)
+    command
+}
+
+fn command(repo: &Repository, git: &Path, options: &[OsString]) -> Result<Vec<u8>, String> {
+    repo.run(git, &workspace_arguments(options), STATUS_LIMIT)
 }
 
 fn worktree_command(
@@ -288,17 +308,7 @@ fn worktree_command(
     git: &Path,
     options: &[OsString],
 ) -> Result<Vec<u8>, String> {
-    let mut command = args([
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "submodule.recurse=false",
-        "-c",
-        "rerere.enabled=false",
-    ])
-    .to_vec();
-    command.extend_from_slice(options);
-    repo.run_worktree_command(git, &command, STATUS_LIMIT)
+    repo.run_worktree_command(git, &workspace_arguments(options), STATUS_LIMIT)
 }
 
 fn text(output: &[u8]) -> Result<&str, String> {
@@ -455,6 +465,87 @@ fn selection(change: &Change) -> impl Iterator<Item = &str> {
     std::iter::once(change.path.as_str()).chain(change.old_path.as_deref())
 }
 
+fn review_index_files<'a>(
+    repo: &Repository,
+    git: &Path,
+    status: &[Change],
+    files: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+    stage: bool,
+    revision: &mut String,
+) -> Result<Vec<Change>, String> {
+    revision.push_str(if stage { ":stage" } else { ":unstage" });
+    let mut changes = Vec::new();
+    let mut checked = HashSet::new();
+    for (path, old_path) in files {
+        let change = status
+            .iter()
+            .find(|entry| {
+                entry.addressable
+                    && entry.path == path
+                    && entry.old_path.as_deref() == old_path
+                    && if stage {
+                        entry.working != '.'
+                    } else {
+                        !matches!(entry.index, '.' | '?')
+                    }
+            })
+            .ok_or("A selected file no longer has that change. Refresh Git Review.")?;
+        for name in selection(change) {
+            if !checked.insert(name) {
+                continue;
+            }
+            let path = repo.validate_path(name)?;
+            let entry = command(repo, git, &args(["ls-files", "--stage", "-z", "--", name]))?;
+            if entry
+                .split(|byte| *byte == 0)
+                .any(|line| line.starts_with(b"160000 "))
+            {
+                return Err("Use an external Git client to modify submodule entries.".into());
+            }
+            revision.push_str(&format!(":{}:{name}", name.len()));
+            if stage {
+                revision.push(':');
+                revision.push_str(&file_stamp(repo, git, &path)?);
+            }
+        }
+        changes.push(change.clone());
+    }
+    Ok(changes)
+}
+
+// A single Git invocation takes the index lock for the entire reviewed selection.
+fn update_index_files(
+    repo: &Repository,
+    git: &Path,
+    plan: &WorkspacePlan,
+    stage: bool,
+) -> Result<(), String> {
+    let options = if stage {
+        args(["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"]).to_vec()
+    } else if plan.head.is_some() {
+        args([
+            "reset",
+            "-q",
+            "HEAD",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+        ])
+        .to_vec()
+    } else {
+        args(["update-index", "--force-remove", "-z", "--stdin"]).to_vec()
+    };
+    let mut input = Vec::new();
+    let mut included = HashSet::new();
+    for name in plan.changes.iter().flat_map(selection) {
+        if included.insert(name) {
+            input.extend_from_slice(name.as_bytes());
+            input.push(0);
+        }
+    }
+    repo.run_with_input(git, &workspace_arguments(&options), STATUS_LIMIT, input)?;
+    Ok(())
+}
+
 fn hunk_patch(
     repo: &Repository,
     git: &Path,
@@ -532,7 +623,12 @@ fn apply_hunk(
         command.push("--check".into());
     }
     command.push("-".into());
-    repo.run_with_input(git, &command, STATUS_LIMIT, patch.as_bytes().to_vec())?;
+    repo.run_with_input(
+        git,
+        &workspace_arguments(&command),
+        STATUS_LIMIT,
+        patch.as_bytes().to_vec(),
+    )?;
     Ok(())
 }
 
@@ -667,46 +763,31 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
             Vec::new()
         }
         WorkspaceAction::Stage { path, old_path } | WorkspaceAction::Unstage { path, old_path } => {
-            let stage = matches!(action, WorkspaceAction::Stage { .. });
-            let change = status
-                .changes
-                .into_iter()
-                .find(|entry| {
-                    entry.addressable
-                        && &entry.path == path
-                        && &entry.old_path == old_path
-                        && if stage {
-                            entry.working != '.'
-                        } else {
-                            !matches!(entry.index, '.' | '?')
-                        }
-                })
-                .ok_or("The selected file no longer has that change. Refresh Git Review.")?;
-            for name in selection(&change) {
-                let path = repo.validate_path(name)?;
-                let entry = command(
-                    repo,
-                    git,
-                    &[
-                        "ls-files".into(),
-                        "--stage".into(),
-                        "-z".into(),
-                        "--".into(),
-                        name.into(),
-                    ],
-                )?;
-                if entry
-                    .split(|byte| *byte == 0)
-                    .any(|line| line.starts_with(b"160000 "))
-                {
-                    return Err("Use an external Git client to modify submodule entries.".into());
-                }
-                if stage {
-                    revision.push(':');
-                    revision.push_str(&file_stamp(repo, git, &path)?);
-                }
+            review_index_files(
+                repo,
+                git,
+                &status.changes,
+                std::iter::once((path.as_str(), old_path.as_deref())),
+                matches!(action, WorkspaceAction::Stage { .. }),
+                &mut revision,
+            )?
+        }
+        WorkspaceAction::StageFiles { files } | WorkspaceAction::UnstageFiles { files } => {
+            if files.is_empty() || files.len() > FILE_SELECTION_LIMIT {
+                return Err(format!(
+                    "Select between 1 and {FILE_SELECTION_LIMIT} files."
+                ));
             }
-            vec![change]
+            review_index_files(
+                repo,
+                git,
+                &status.changes,
+                files
+                    .iter()
+                    .map(|file| (file.path.as_str(), file.old_path.as_deref())),
+                matches!(action, WorkspaceAction::StageFiles { .. }),
+                &mut revision,
+            )?
         }
     };
     if current_head(repo, git)? != head
@@ -828,20 +909,12 @@ pub fn write(
             }
             None
         }
-        WorkspaceAction::Stage { .. } => {
-            let mut arguments = args(["add", "-A", "--"]).to_vec();
-            arguments.extend(selection(&current.changes[0]).map(OsString::from));
-            command(repo, &git, &arguments)?;
+        WorkspaceAction::Stage { .. } | WorkspaceAction::StageFiles { .. } => {
+            update_index_files(repo, &git, &current, true)?;
             None
         }
-        WorkspaceAction::Unstage { .. } => {
-            let mut arguments = if current.head.is_some() {
-                args(["reset", "-q", "HEAD", "--"]).to_vec()
-            } else {
-                args(["update-index", "--force-remove", "--"]).to_vec()
-            };
-            arguments.extend(selection(&current.changes[0]).map(OsString::from));
-            command(repo, &git, &arguments)?;
+        WorkspaceAction::Unstage { .. } | WorkspaceAction::UnstageFiles { .. } => {
+            update_index_files(repo, &git, &current, false)?;
             None
         }
         WorkspaceAction::Commit => {
@@ -886,7 +959,9 @@ pub fn write(
         WorkspaceAction::ApplyStash { oid } => {
             if let Err(error) = worktree_command(repo, &git, &args(["stash", "apply", oid])) {
                 let conflicts: Vec<_> = status(repo, &git)
-                    .map_err(|check| format!("{error}\nCould not verify the working tree: {check}"))?
+                    .map_err(|check| {
+                        format!("{error}\nCould not verify the working tree: {check}")
+                    })?
                     .changes
                     .into_iter()
                     .filter(|change| change.conflict)

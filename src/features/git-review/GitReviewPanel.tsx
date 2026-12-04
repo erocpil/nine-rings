@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { TextDiffView } from "../../components/TextDiffView";
@@ -214,6 +214,7 @@ function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onW
   const [selected, setSelected] = useState<{ file: GitFileSelection; mode: Exclude<GitDiffKind, "commit"> } | undefined>(restored);
   const [limits, setLimits] = useState<Partial<Record<string, number>>>({});
   const [filter, setFilter] = useState("");
+  const [checkedFiles, setCheckedFiles] = useState<Set<string>>();
   const [showDetails, setShowDetails] = useState(Boolean(restored) || (focusDiff && !repository.directory));
   const [commandOpen, setCommandOpen] = useState(false);
   useEffect(() => {
@@ -241,6 +242,16 @@ function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onW
   const matching = selected && visible?.find(change => sameFile(change, selected.file)
     && groups.some(group => group.mode === selected.mode && group.includes(change)));
   const entries = groups.map(group => ({ group, items: visible?.filter(group.includes) ?? [] }));
+  const fileKey = (mode: GitDiffKind, file: GitFileSelection) => JSON.stringify([mode === "staged", file.path, file.oldPath ?? null]);
+  const checked = (staged: boolean) => entries.flatMap(({ group, items }) => (group.mode === "staged") === staged
+    ? items.slice(0, limits[group.label] ?? FILE_PAGE_SIZE)
+      .filter(file => file.addressable && !file.conflict && checkedFiles?.has(fileKey(group.mode, file)))
+      .map(selectedFile) : []);
+  const stage = checked(false), unstage = checked(true);
+  const startBatch = (kind: "stageFiles" | "unstageFiles", files: GitFileSelection[]) => {
+    onWorkspaceAction?.({ kind, files });
+    setCheckedFiles(new Set());
+  };
   const firstGroup = entries.find(({ items }) => items.some(change => change.addressable));
   const firstFile = firstGroup?.items.find(change => change.addressable);
   const selection = matching && selected ? { mode: selected.mode, change: matching }
@@ -258,12 +269,19 @@ function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onW
           <span>{gitBranch(result.value)}</span>{result.value.upstream && <small>{` · ↑${result.value.ahead} ↓${result.value.behind}`}</small>}
         </strong>}
         {repository.scopePath && !singleFile && <label className="git-review-scope" title={repository.scopePath}>
-          <input type="checkbox" checked={scoped} onChange={event => setScoped(event.target.checked)} />Only this path
+          <input type="checkbox" checked={scoped} onChange={event => { setScoped(event.target.checked); if (checkedFiles) setCheckedFiles(new Set()); }} />Only this path
         </label>}
         {!singleFile && (!!inScope?.length || needle) && <input className="git-review-filter" type="search" value={filter}
-          placeholder="Filter files" aria-label="Filter files" onChange={event => setFilter(event.target.value)} />}
+          placeholder="Filter files" aria-label="Filter files" onChange={event => { setFilter(event.target.value); if (checkedFiles) setCheckedFiles(new Set()); }} />}
         {onWorkspaceAction && changes?.some(change => !change.conflict && ![".", "?"].includes(change.index)) &&
           <button type="button" className="git-review-button" onClick={() => onWorkspaceAction({ kind: "commit" })}>Commit Staged Changes</button>}
+        {onWorkspaceAction && !singleFile && inScope?.some(change => change.addressable && !change.conflict) &&
+          <div className="git-review-actions git-review-file-batch">
+            <button type="button" className="git-review-button" aria-pressed={Boolean(checkedFiles)}
+              onClick={() => setCheckedFiles(checkedFiles ? undefined : new Set())}>Select Files</button>
+            {!!stage.length && <button type="button" className="git-review-button" disabled={result?.refreshing} onClick={() => startBatch("stageFiles", stage)}>Stage Selected Files ({stage.length})</button>}
+            {!!unstage.length && <button type="button" className="git-review-button" disabled={result?.refreshing} onClick={() => startBatch("unstageFiles", unstage)}>Unstage Selected Files ({unstage.length})</button>}
+          </div>}
       </div>
       <GitCommand command={gitCommand(repository, "status", "--short", "--branch", "--untracked-files=all",
         ...((singleFile || scoped) && repository.scopePath ? ["--", repository.scopePath] : []))} />
@@ -275,12 +293,28 @@ function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onW
           const limit = limits[group.label] ?? FILE_PAGE_SIZE;
           return items.length > 0 && <section key={group.label}>
             <h3 data-git-state={group.state}>{group.label} <span>{items.length}</span></h3>
-            {items.slice(0, limit).map((change, index) => <FileRow key={`${change.path}:${index}`} change={change}
-              marker={group.mode === "staged" ? change.index : change.conflict ? "!" : change.working}
-              selected={selection?.mode === group.mode && selection.change.path === change.path} select={() => {
-                setSelected({ file: change, mode: group.mode });
-                setShowDetails(true);
-              }} />)}
+            {items.slice(0, limit).map((change, index) => {
+              const row = <FileRow change={change} marker={group.mode === "staged" ? change.index : change.conflict ? "!" : change.working}
+                selected={selection?.mode === group.mode && selection.change.path === change.path} select={() => {
+                  setSelected({ file: change, mode: group.mode });
+                  setShowDetails(true);
+                }} />;
+              const key = `${change.path}:${index}`;
+              return checkedFiles && group.state !== "conflict" && change.addressable
+                ? <div className="git-review-check-row" key={key}>
+                  <input type="checkbox" aria-label={`Select ${change.path} to ${group.mode === "staged" ? "unstage" : "stage"}`}
+                    checked={checkedFiles.has(fileKey(group.mode, change))}
+                    disabled={stage.length + unstage.length >= 100 && !checkedFiles.has(fileKey(group.mode, change))}
+                    onChange={event => {
+                      const next = new Set(checkedFiles);
+                      if (event.target.checked) next.add(fileKey(group.mode, change));
+                      else next.delete(fileKey(group.mode, change));
+                      setCheckedFiles(next);
+                    }} />
+                  {row}
+                </div>
+                : <Fragment key={key}>{row}</Fragment>;
+            })}
             {limit < items.length && <button type="button" className="git-review-button" onClick={() => setLimits(current => ({
               ...current, [group.label]: limit + FILE_PAGE_SIZE,
             }))}>Show More {group.label} Files</button>}
