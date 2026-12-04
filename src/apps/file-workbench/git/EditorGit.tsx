@@ -9,6 +9,7 @@ import { lockLocalOperation } from "../../../lib/local-files/operation-lock";
 import { GitDirectorySummary, GitStatusMarks, gitStatusLabels } from "./GitDirectorySummary";
 import { gitOpenRequest, gitReviewPort, gitWorkspacePort, listenGitOpen, readGitBlame, readGitLineMarks, type GitOpenRequest } from "./port";
 import { useGitReviewEnabled, useGitReviewWrapping } from "./settings";
+import { isRemoteRoot } from "../remote-files";
 
 const GitReviewPanel = lazy(() => import("../../../features/git-review/GitReviewPanel").then(module => ({ default: module.GitReviewPanel })));
 const directoryReviewKey = ({ rootId, node }: GitLocation) => `git-directory:${JSON.stringify([rootId, node])}`;
@@ -235,7 +236,7 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
   }) : [], [enabled, requests]);
   return {
     reviewing,
-    lineBlame: enabled && !suspended && !reviewing && activeFile && repository && !repository.directory
+    lineBlame: enabled && !suspended && !reviewing && activeFile && !isRemoteRoot(activeFile.rootId) && repository && !repository.directory
       ? { read: readBlame, marks: readMarks, open: openAttributedCommit } : undefined,
     activeDirectory,
     directoryTabs,
@@ -260,7 +261,7 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
     </div>,
     panel: enabled && [...requests].map(([key, review]) => <div key={key} hidden={!reviewing || key !== owner} className="git-review-editor-slot" lang="en">
       <Suspense fallback={<p role="status">Opening Git Review…</p>}>
-        <GitReviewPanel key={`${review.sequence}:${review.location.rootId}:${review.location.node}`} port={gitReviewPort} workspace={workspace} location={review.location} initialView={review.view} initialSelection={review.selection} attributedCommit={review.attributedCommit}
+        <GitReviewPanel key={`${review.sequence}:${review.location.rootId}:${review.location.node}`} port={gitReviewPort} workspace={isRemoteRoot(review.location.rootId) ? undefined : workspace} location={review.location} initialView={review.view} initialSelection={review.selection} attributedCommit={review.attributedCommit}
           {...wrapping} visible={reviewing && key === owner} hasUnsavedFile={key === owner && !review.directory && hasUnsavedFile}
           openFile={async location => { const destination = await openFile(location); close(key, review, destination); }}
           returnToBrowser={async () => { await returnToBrowser(); close(key, review); }} onClose={() => {

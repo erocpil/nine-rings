@@ -24,6 +24,10 @@ Editor 将 Git Review 与文档区放在同一个工作区的独立层。Git 会
 
 同步走专用的类型化操作。当前分支必须配置明确的上游。Fetch 使用显式映射，只更新这个上游的本地跟踪引用。快进更新使用已审阅的 Fetch 结果，沿用工作树租约、草稿检查和干净标签恢复。Push 只发送经审阅的本地提交到所显示的上游分支，拒绝非快进更新。用户配置的传输脚本、凭据辅助程序、签名或推送钩子交由现有 Git 客户端运行。内置传输支持匿名 HTTPS、系统 OpenSSH，以及本机回环 HTTP 验收。与一键 Pull 相比，分步确认让用户在文件写入前能看清确切的目标提交。 [Git Fetch](https://git-scm.com/docs/git-fetch#Documentation/git-fetch.txt---refmapltrefspecgt) · [Git Merge](https://git-scm.com/docs/git-merge#Documentation/git-merge.txt---ff-only)
 
+## 2026-12-04 SSH 工作区的只读 Git Review
+
+复用已有的 SSH 帧协议及仓库读取器。服务端通过授权目录解析节点，验证工作树身份，再执行有界查询，返回前核对路径及元数据身份。旧服务端仍可浏览和编辑文件。客户端在端口层按授权身份选择本机或 SSH，SSH 面板复用 Changes 和 History，以窗口唤醒及低频查询更新。本机 Git 写入和上游同步只为本机仓库装配。这样远端文件工作区仍可独立部署，授权范围和读写策略由远端主机持有。
+
 ## 2026-12-01 共享编辑命令的归属
 
 九环数据库、九环磁盘和 Workbench Editor 均有保留的编辑实例。隐藏的渲染视图仍可能监听窗口快捷键，单靠 DOM 的 `inert` 无法识别全部保留方式。

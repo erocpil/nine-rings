@@ -1,4 +1,5 @@
 use super::process;
+use serde::{Deserialize, Serialize};
 use std::{
     ffi::{OsStr, OsString},
     fs,
@@ -11,6 +12,16 @@ pub struct Repository {
     pub worktree: PathBuf,
     pub metadata: PathBuf,
     pub common: PathBuf,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryInfo {
+    pub key: String,
+    pub name: String,
+    pub repo_node: String,
+    pub scope_path: String,
+    pub directory: bool,
 }
 
 fn is_link(meta: &fs::Metadata) -> bool {
@@ -70,6 +81,21 @@ fn path_pointer(file: &Path, prefix: &str, grant: &Path) -> Result<PathBuf, Stri
 }
 
 impl Repository {
+    pub fn describe(&self, grant: &Path, scope: &Path) -> Result<RepositoryInfo, String> {
+        Ok(RepositoryInfo {
+            key: self.worktree.to_string_lossy().into_owned(),
+            name: self
+                .worktree
+                .file_name()
+                .unwrap_or(self.worktree.as_os_str())
+                .to_string_lossy()
+                .into_owned(),
+            repo_node: self.path_id(grant, &self.worktree)?,
+            scope_path: self.path_id(&self.worktree, scope)?,
+            directory: scope.is_dir(),
+        })
+    }
+
     /// Find the nearest worktree by walking only within an already resolved grant.
     pub fn discover(grant: &Path, node: &Path) -> Result<Option<Self>, String> {
         if !node.starts_with(grant) {

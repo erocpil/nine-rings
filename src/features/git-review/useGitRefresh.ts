@@ -24,11 +24,12 @@ export function useGitRefresh(port: GitReviewPort, location: GitLocation | undef
     const subscribe = port.watch?.({ rootId, node });
     const watcher = subscribe && observeFileChanges(subscribe, schedule);
     watcher?.ensure();
+    const interval = port.pollInterval?.({ rootId, node }) ?? 6_000;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
       watcher?.ensure();
-      if (performance.now() - lastCheck >= (watcher?.active ? 18_000 : 5_500)) schedule();
-    }, 6_000);
+      if (performance.now() - lastCheck >= (watcher?.active ? Math.max(18_000, interval) : interval - 500)) schedule();
+    }, interval);
     const wake = () => { if (!document.hidden) { watcher?.ensure(); schedule(); } };
     window.addEventListener("focus", wake);
     document.addEventListener("visibilitychange", wake);

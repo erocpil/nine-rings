@@ -1243,6 +1243,10 @@ impl ScopedDirectory {
         &self.root
     }
 
+    pub fn existing_path(&self, node: &str) -> Result<PathBuf, String> {
+        checked_path(&self.root, node)
+    }
+
     pub fn list(&self, node: &str, offset: usize, options: &ListOptions) -> Result<Page, String> {
         list_with_options(&self.root, node, offset, options)
     }

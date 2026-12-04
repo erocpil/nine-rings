@@ -595,7 +595,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     holdDirectorySelection: Boolean(gitParking) || state.revision <= gitSelectionRevision,
     activeTab: activeFile ? editorSessionKey(activeFile) : undefined,
     documentSelection: state.revision < 0 ? undefined : JSON.stringify([state.current, state.files.find(file => file.id === state.current)?.openRevision]),
-    tabs: state.files.map(item => ({ id: item.id, key: editorSessionKey(item), file: item.file.bufferId || isRemoteRoot(item.file.rootId) ? undefined : { rootId: item.file.rootId, node: item.file.node.id } })),
+    tabs: state.files.map(item => ({ id: item.id, key: editorSessionKey(item), file: item.file.bufferId ? undefined : { rootId: item.file.rootId, node: item.file.node.id } })),
     suspended: Boolean(state.closing || closingFileTabs),
     hasUnsavedFile: Boolean(current && dirty[current]),
     openFile: openGitFile,
@@ -705,7 +705,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
             <span className="workbench-tree-heading-actions" ref={setTreeHeadingActions} />
             <button type="button" className="btn-icon" aria-label="在文件树中显示当前文件" title="在文件树中显示当前文件" disabled={!activeFile || activeFile.file.untitled} onClick={() => { void revealInTree().catch(report); }}><ToolbarIcon name="focus" /></button>
           </div>
-          <EditorDirectoryTree workspace={host.workspace} headingActions={treeHeadingActions} directoryFooter={(location, path, revision) => isRemoteRoot(location.rootId) ? null : git.directoryFooter?.(location, path, revision)} active={treeLayout.visible} locating={!treeBehindTab} settings={settings} activeDocument={current} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
+          <EditorDirectoryTree workspace={host.workspace} headingActions={treeHeadingActions} directoryFooter={git.directoryFooter} active={treeLayout.visible} locating={!treeBehindTab} settings={settings} activeDocument={current} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
         </aside>, treeContent)}
         {treeLayout.visible && !dockedTreeHost && <div className="workbench-tree-divider" role="separator" aria-label="文件树宽度" aria-orientation="vertical"
           aria-valuemin={168} aria-valuemax={520} aria-valuenow={treeLayout.width} tabIndex={0}

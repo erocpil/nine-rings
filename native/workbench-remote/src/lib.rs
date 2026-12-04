@@ -6,6 +6,7 @@ use std::{
     path::PathBuf,
 };
 pub mod client;
+use workbench_git_reader::{Query, Reader, Repository};
 
 pub const VERSION: u32 = 1;
 // A 4 MiB text file can expand to six bytes per character when JSON-escaped.
@@ -45,6 +46,14 @@ enum Action {
     },
     Read {
         node: String,
+    },
+    GitRepository {
+        node: String,
+    },
+    GitRead {
+        node: String,
+        repository_key: String,
+        query: Query,
     },
     Preview {
         node: String,
@@ -88,7 +97,9 @@ pub fn serve(
     mut output: impl Write,
 ) -> io::Result<()> {
     if !config.directory.is_absolute() {
-        return Err(io::Error::other("The authorized directory must be an absolute path."));
+        return Err(io::Error::other(
+            "The authorized directory must be an absolute path.",
+        ));
     }
     let scope = ScopedDirectory::new(&config.directory).map_err(io::Error::other)?;
     let directory = scope
@@ -100,6 +111,7 @@ pub fn serve(
         directory,
         read_only: config.read_only,
     };
+    let git = Reader::default();
     while let Some(frame) = read_frame(&mut input)? {
         let result = serde_json::from_slice::<Request>(&frame)
             .map_err(|_| "Invalid Workbench request.".to_owned())
@@ -107,7 +119,7 @@ pub fn serve(
                 if request.version != VERSION {
                     return Err("Unsupported Workbench protocol version.".into());
                 }
-                handle(&scope, &hello, request.action)
+                handle(&scope, &hello, &git, request.action)
             });
         let reply = match result {
             Ok(value) => Reply::Ok { value },
@@ -118,7 +130,12 @@ pub fn serve(
     Ok(())
 }
 
-fn handle(scope: &ScopedDirectory, hello: &Hello, action: Action) -> Result<Value, String> {
+fn handle(
+    scope: &ScopedDirectory,
+    hello: &Hello,
+    git: &Reader,
+    action: Action,
+) -> Result<Value, String> {
     fn json<T: Serialize>(value: T) -> Result<Value, String> {
         serde_json::to_value(value).map_err(|error| error.to_string())
     }
@@ -134,6 +151,34 @@ fn handle(scope: &ScopedDirectory, hello: &Hello, action: Action) -> Result<Valu
         Action::Stat { node } => json(scope.stat(&node)?),
         Action::Digest { node } => json(scope.digest(&node)?),
         Action::Read { node } => json(scope.read(&node)?),
+        Action::GitRepository { node } => {
+            let path = scope.existing_path(&node)?;
+            let repository = Repository::discover(scope.root(), &path)?
+                .map(|repo| repo.describe(scope.root(), &path))
+                .transpose()?;
+            json(repository)
+        }
+        Action::GitRead {
+            node,
+            repository_key,
+            query,
+        } => {
+            if matches!(query, Query::Blame { .. } | Query::LineChanges { .. }) {
+                return Err("Source attribution is currently available for local files.".into());
+            }
+            let path = scope.existing_path(&node)?;
+            let repo = Repository::discover(scope.root(), &path)?
+                .ok_or("No authorized Git worktree covers this path.")?;
+            if repo.worktree.to_string_lossy() != repository_key {
+                return Err("The remote Git working tree changed. Reopen Git Review.".into());
+            }
+            let result = git.read(&repo, &path, query)?;
+            let current = scope.existing_path(&node)?;
+            if current != path || Repository::discover(scope.root(), &current)? != Some(repo) {
+                return Err("The remote Git working tree or directory scope changed.".into());
+            }
+            json(result)
+        }
         Action::Preview {
             node,
             offset,

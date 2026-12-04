@@ -4,6 +4,7 @@ use nine_rings_file_host::{
     window_access::FileWindowAccess,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::{
     collections::BTreeSet,
     fs,
@@ -15,8 +16,8 @@ use std::{
 };
 use tauri::{Emitter, Manager, WebviewWindow};
 use workbench_git_reader::{
-    LocalBranch, Query, Reader, Repository, ResultData, StashEntry, WorkspaceAction, WorkspacePlan,
-    WorkspaceResult,
+    LocalBranch, Query, Reader, Repository, RepositoryInfo, StashEntry, WorkspaceAction,
+    WorkspacePlan, WorkspaceResult,
 };
 
 #[derive(Default)]
@@ -101,16 +102,6 @@ pub struct OpenRequest {
     selection: Option<ReviewSelection>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RepositoryView {
-    key: String,
-    name: String,
-    repo_node: String,
-    scope_path: String,
-    directory: bool,
-}
-
 fn caller(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == "main" {
         super::main_window(window)
@@ -178,6 +169,9 @@ pub async fn workbench_git_watch(
     watch_id: String,
 ) -> Result<bool, String> {
     caller(&window)?;
+    if location.root_id.starts_with(super::remote::PREFIX) {
+        return Ok(false);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         caller(&window)?;
         let files = window.state::<LocalFiles>();
@@ -197,31 +191,36 @@ pub async fn workbench_git_watch(
     .map_err(|error| error.to_string())?
 }
 
-fn repository_view(grant: &Path, path: &Path, repo: &Repository) -> Result<RepositoryView, String> {
-    Ok(RepositoryView {
-        key: repo.worktree.to_string_lossy().into_owned(),
-        name: repo
-            .worktree
-            .file_name()
-            .unwrap_or(repo.worktree.as_os_str())
-            .to_string_lossy()
-            .into_owned(),
-        repo_node: repo.path_id(grant, &repo.worktree)?,
-        scope_path: repo.path_id(&repo.worktree, path)?,
-        directory: path.is_dir(),
-    })
+fn remote_repository(
+    window: &WebviewWindow,
+    location: &Location,
+) -> Result<Option<RepositoryInfo>, String> {
+    match window.state::<super::remote::RemoteRoots>().request(
+        &location.root_id,
+        json!({
+            "action": "gitRepository", "node": location.node,
+        }),
+    ) {
+        Ok(value) => serde_json::from_value(value).map_err(|error| error.to_string()),
+        // Older servers can still serve files.
+        Err(error) if error == "Invalid Workbench request." => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 #[tauri::command]
 pub async fn workbench_git_repository(
     window: WebviewWindow,
     location: Location,
-) -> Result<Option<RepositoryView>, String> {
+) -> Result<Option<RepositoryInfo>, String> {
     caller(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         caller(&window)?;
+        if location.root_id.starts_with(super::remote::PREFIX) {
+            return remote_repository(&window, &location);
+        }
         resolve(&window.state::<LocalFiles>(), &location)?
-            .map(|(grant, path, repo)| repository_view(&grant, &path, &repo))
+            .map(|(grant, path, repo)| repo.describe(&grant, &path))
             .transpose()
     })
     .await
@@ -234,10 +233,15 @@ pub async fn workbench_git_read(
     location: Location,
     repository_key: String,
     query: Query,
-) -> Result<ResultData, String> {
+) -> Result<Value, String> {
     caller(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         caller(&window)?;
+        if location.root_id.starts_with(super::remote::PREFIX) {
+            return window.state::<super::remote::RemoteRoots>().request(&location.root_id, json!({
+                "action": "gitRead", "node": location.node, "repositoryKey": repository_key, "query": query,
+            }));
+        }
         let files = window.state::<LocalFiles>();
         let (grant, scope, repo) = resolve(&files, &location)?
             .ok_or("There is no authorized Git working tree for this path.")?;
@@ -275,7 +279,7 @@ pub async fn workbench_git_read(
         if resolve(&files, &location)? != Some((grant, scope, repo)) {
             return Err("The Git working tree or directory grant changed.".into());
         }
-        Ok(data)
+        serde_json::to_value(data).map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -287,6 +291,9 @@ fn writable_repository(
     key: &str,
 ) -> Result<Repository, String> {
     super::editor_window::editor(window)?;
+    if location.root_id.starts_with(super::remote::PREFIX) {
+        return Err("Git Review on an SSH workspace is read-only.".into());
+    }
     let (_, _, repo) = resolve(&window.state::<LocalFiles>(), location)?
         .ok_or("There is no authorized Git working tree for this path.")?;
     if repo.worktree.to_string_lossy() != key {
@@ -553,10 +560,34 @@ pub async fn workbench_git_open(
     let service = window.state::<GitReview>();
     let sequence = service.sequence.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
-        let files = window.state::<LocalFiles>();
-        let (_, path, _) = resolve(&files, &location)?
-            .ok_or("There is no authorized Git working tree for this path.")?;
-        let directory = path.is_dir();
+        let (directory, directory_path) = if location.root_id.starts_with(super::remote::PREFIX) {
+            let info = remote_repository(&window, &location)?
+                .ok_or("No remote Git worktree covers this path.")?;
+            let profile = window
+                .state::<super::remote::RemoteRoots>()
+                .profile(&location.root_id)?;
+            let path = if info.scope_path.is_empty() {
+                info.key
+            } else {
+                format!(
+                    "{}/{}",
+                    info.key.trim_end_matches(['/', '\\']),
+                    info.scope_path
+                )
+            };
+            (
+                info.directory,
+                info.directory.then(|| format!("{}:{path}", profile.host)),
+            )
+        } else {
+            let (_, path, _) = resolve(&window.state::<LocalFiles>(), &location)?
+                .ok_or("There is no authorized Git working tree for this path.")?;
+            let directory = path.is_dir();
+            (
+                directory,
+                directory.then(|| path.to_string_lossy().into_owned()),
+            )
+        };
         let editor = super::editor_window::tool_window(window.app_handle())
             .map_err(|_| "Could not open the Editor window for Git Review.")?;
         let state = window.state::<GitReview>();
@@ -574,7 +605,7 @@ pub async fn workbench_git_open(
                 location,
                 view,
                 directory,
-                directory_path: directory.then(|| path.to_string_lossy().into_owned()),
+                directory_path,
                 selection,
             },
         ));

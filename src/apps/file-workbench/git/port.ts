@@ -2,6 +2,7 @@ import type { GitChange, GitCommit, GitConflictVersions, GitDiff, GitHistory, Gi
 import { subscribeNativeFileChanges } from "../../../lib/local-files/file-watch";
 import type { GitWorkspacePort } from "../../../features/git-review/GitWorkspaceActions";
 import type { SourceLineMark } from "../../../lib/source-line-marks";
+import { isRemoteRoot } from "../remote-files";
 
 export interface GitOpenRequest {
   sequence: number;
@@ -23,7 +24,9 @@ async function read<T>(location: GitLocation, repository: GitRepository, kind: s
 }
 
 export const gitReviewPort: GitReviewPort = {
+  pollInterval: location => isRemoteRoot(location.rootId) ? 18_000 : 6_000,
   watch: location => async (signal, notify) => {
+    if (isRemoteRoot(location.rootId)) return false;
     const { invoke } = await import("@tauri-apps/api/core");
     return subscribeNativeFileChanges(signal, notify,
       watchId => invoke<boolean>("workbench_git_watch", { location, watchId }).then(result => result === true),

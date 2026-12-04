@@ -7,7 +7,6 @@ import { GitDirectorySummary } from "./GitDirectorySummary";
 import { gitReviewPort, openGitReview } from "./port";
 import { useGitReviewEnabled, useGitReviewWrapping } from "./settings";
 import { openWorkbenchEditor } from "../editor-window";
-import { isRemoteRoot } from "../remote-files";
 import "../../../features/git-review/git-review.css";
 
 type Snapshot = { status?: GitStatus; error?: string; byNode: Map<string, GitChange>; readAt: number };
@@ -55,8 +54,8 @@ function FollowingGitReview({ initial, source, side, revision, close, wrap, setW
     }, 120);
     return () => window.clearTimeout(timer);
   }, [followed.sourceKey, sourceKey, rootId, node, singleFile]);
-  if (!directory || isRemoteRoot(directory.rootId)) return <div className="git-review-message" lang="en">
-    <p role="status">{directory ? "Git Review is available for local repositories." : "Choose an authorized directory to review Git changes."}</p>
+  if (!directory) return <div className="git-review-message" lang="en">
+    <p role="status">Choose an authorized directory to review Git changes.</p>
     <button type="button" className="git-review-button" onClick={close}>Close Git Review</button>
   </div>;
   return <Suspense fallback={<p role="status">Opening Git Review…</p>}>
@@ -179,7 +178,7 @@ export function useBrowserGit({ settings, subscribeMutations }: Pick<BrowserWork
   return {
     oppositePane: review && { source: review.source, close: closeReview, content: source =>
       <FollowingGitReview key={review.id} initial={review.target} source={source} side={review.source} revision={revision} close={closeReview} {...wrapping} /> },
-    directory: (location, revision, side, reportError) => !isRemoteRoot(location.rootId) && <GitDirectory {...{ location, revision, load, reportError }} worktree={findWorktree(location)}
+    directory: (location, revision, side, reportError) => <GitDirectory {...{ location, revision, load, reportError }} worktree={findWorktree(location)}
       reviewOpen={review?.source === side}
       toggleReview={() => review?.source === side ? closeReview() : openReview(side, location, false)} />,
     fileBadge: (location, item) => {

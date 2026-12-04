@@ -133,15 +133,17 @@ fn stashes(repo: &Repository, git: &Path) -> Result<Vec<StashEntry>, String> {
     if records.len() % 4 != 0 {
         return Err("Git returned an invalid stash list.".into());
     }
-    records
-        .chunks_exact(4)
-        .map(|record| {
-            let oid = super::oid(text(record[0])?)?.to_owned();
-            let parents = text(record[1])?;
+    let (entries, remainder) = records.as_chunks::<4>();
+    debug_assert!(remainder.is_empty());
+    entries
+        .iter()
+        .map(|[oid, parents, date, title]| {
+            let oid = super::oid(text(oid)?)?.to_owned();
+            let parents = text(parents)?;
             Ok(StashEntry {
                 oid,
-                date: text(record[2])?.into(),
-                title: String::from_utf8_lossy(record[3]).into_owned(),
+                date: text(date)?.into(),
+                title: String::from_utf8_lossy(title).into_owned(),
                 untracked: parents
                     .split_whitespace()
                     .nth(2)

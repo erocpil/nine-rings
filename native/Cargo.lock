@@ -5191,6 +5191,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "workbench-git-reader",
 ]
 
 [[package]]

@@ -1,11 +1,11 @@
 //! Bounded, read-only Git queries. Window grants and presentation belong to the host.
-mod process;
 mod conflict;
+mod process;
 mod repository;
 mod upstream;
 mod workspace;
 
-pub use repository::Repository;
+pub use repository::{Repository, RepositoryInfo};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -25,7 +25,7 @@ const PATCH_EXPANDED_LIMIT: usize = 1024 * 1024;
 const HISTORY_PAGE: usize = 40;
 const HISTORY_MAX_OFFSET: usize = 100_000;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -83,14 +83,16 @@ pub enum Query {
     LineChanges {
         revision: String,
     },
-    Conflict { path: String },
+    Conflict {
+        path: String,
+    },
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RevisionFile {
     oid: String,
     path: String,
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct HistoryReference {
     name: String,
     #[serde(default)]
@@ -325,7 +327,9 @@ impl Reader {
             Query::LineChanges { .. } => {
                 line_changes(repo, &git, scope).map(ResultData::LineChanges)
             }
-            Query::Conflict { path } => conflict::versions(repo, &git, &path).map(ResultData::Conflict),
+            Query::Conflict { path } => {
+                conflict::versions(repo, &git, &path).map(ResultData::Conflict)
+            }
             Query::Status { .. } => unreachable!(),
         }
     }
@@ -1570,14 +1574,24 @@ mod tests {
     fn index_batches_use_literal_selected_paths_and_reject_stale_reviews() {
         let fixture = Fixture::new();
         let repo = fixture.repo();
-        let literal = if cfg!(windows) { "literal [x] name.txt" } else { "literal [x]\nname.txt" };
+        let literal = if cfg!(windows) {
+            "literal [x] name.txt"
+        } else {
+            "literal [x]\nname.txt"
+        };
         let selected = ["first.txt", literal];
         for name in selected.into_iter().chain(["unselected.txt"]) {
             fixture.write(name, "Initial\n");
         }
-        let files = || selected.iter().map(|path| workspace::WorkspaceFile {
-            path: (*path).into(), old_path: None,
-        }).collect();
+        let files = || {
+            selected
+                .iter()
+                .map(|path| workspace::WorkspaceFile {
+                    path: (*path).into(),
+                    old_path: None,
+                })
+                .collect()
+        };
         let stage = WorkspaceAction::StageFiles { files: files() };
         let unstage = WorkspaceAction::UnstageFiles { files: files() };
         let staged = || fixture.run(&["diff", "--cached", "--name-only", "-z"]);
@@ -1585,15 +1599,45 @@ mod tests {
         fixture.change("unselected.txt", "Externally staged\n");
         assert!(write(&repo, &stage, &preview.revision, None).is_err());
         assert_eq!(staged(), b"unselected.txt\0");
-        write(&repo, &stage, &prepare(&repo, &stage).unwrap().revision, None).unwrap();
-        assert_eq!(staged(), format!("first.txt\0{literal}\0unselected.txt\0").as_bytes());
-        write(&repo, &unstage, &prepare(&repo, &unstage).unwrap().revision, None).unwrap();
+        write(
+            &repo,
+            &stage,
+            &prepare(&repo, &stage).unwrap().revision,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            staged(),
+            format!("first.txt\0{literal}\0unselected.txt\0").as_bytes()
+        );
+        write(
+            &repo,
+            &unstage,
+            &prepare(&repo, &unstage).unwrap().revision,
+            None,
+        )
+        .unwrap();
         assert_eq!(staged(), b"unselected.txt\0");
         fixture.run(&["commit", "-qm", "Base"]);
-        write(&repo, &stage, &prepare(&repo, &stage).unwrap().revision, None).unwrap();
-        write(&repo, &unstage, &prepare(&repo, &unstage).unwrap().revision, None).unwrap();
+        write(
+            &repo,
+            &stage,
+            &prepare(&repo, &stage).unwrap().revision,
+            None,
+        )
+        .unwrap();
+        write(
+            &repo,
+            &unstage,
+            &prepare(&repo, &unstage).unwrap().revision,
+            None,
+        )
+        .unwrap();
         assert!(staged().is_empty());
-        assert_eq!(fs::read_to_string(fixture.root.join(selected[1])).unwrap(), "Initial\n");
+        assert_eq!(
+            fs::read_to_string(fixture.root.join(selected[1])).unwrap(),
+            "Initial\n"
+        );
     }
 
     #[test]
@@ -1647,7 +1691,9 @@ mod tests {
         let preview = prepare(&repo, &apply).unwrap();
         let receipt = write(&repo, &apply, &preview.revision, None).unwrap();
         assert_eq!(receipt.conflicts, ["tracked.md"]);
-        assert!(fixture.run(&["status", "--short"]).starts_with(b"UU tracked.md"));
+        assert!(fixture
+            .run(&["status", "--short"])
+            .starts_with(b"UU tracked.md"));
         assert_eq!(list_stashes(&repo).unwrap()[0].oid, stash.oid);
     }
 
@@ -1662,22 +1708,43 @@ mod tests {
         fixture.run(&["switch", "-q", "main"]);
         fixture.change("text.md", "Main\n");
         fixture.run(&["commit", "-qm", "Main"]);
-        assert!(process::command(&fixture.git, &fixture.root, &args(["merge", "topic"]), STATUS_LIMIT).is_err());
+        assert!(process::command(
+            &fixture.git,
+            &fixture.root,
+            &args(["merge", "topic"]),
+            STATUS_LIMIT
+        )
+        .is_err());
         let repo = fixture.repo();
         let versions = conflict::versions(&repo, &fixture.git, "text.md").unwrap();
         assert_eq!(versions.base.unwrap().text.as_deref(), Some("Base\n"));
         assert_eq!(versions.ours.unwrap().text.as_deref(), Some("Main\n"));
         assert_eq!(versions.theirs.unwrap().text.as_deref(), Some("Topic\n"));
-        assert!(versions.working.unwrap().text.unwrap().contains("<<<<<<< HEAD"));
-        let resolve = WorkspaceAction::ResolveConflict { path: "text.md".into() };
-        assert!(prepare(&repo, &resolve).unwrap_err().contains("conflict markers"));
+        assert!(versions
+            .working
+            .unwrap()
+            .text
+            .unwrap()
+            .contains("<<<<<<< HEAD"));
+        let resolve = WorkspaceAction::ResolveConflict {
+            path: "text.md".into(),
+        };
+        assert!(prepare(&repo, &resolve)
+            .unwrap_err()
+            .contains("conflict markers"));
         fixture.write("text.md", "First resolution\n");
         let old = prepare(&repo, &resolve).unwrap();
         assert_eq!(old.resolution.as_deref(), Some("First resolution\n"));
         fixture.write("text.md", "Saved resolution\n");
         assert!(write(&repo, &resolve, &old.revision, None).is_err());
         assert!(!fixture.run(&["ls-files", "-u"]).is_empty());
-        write(&repo, &resolve, &prepare(&repo, &resolve).unwrap().revision, None).unwrap();
+        write(
+            &repo,
+            &resolve,
+            &prepare(&repo, &resolve).unwrap().revision,
+            None,
+        )
+        .unwrap();
         assert!(fixture.run(&["ls-files", "-u"]).is_empty());
         assert_eq!(fixture.run(&["show", ":text.md"]), b"Saved resolution\n");
         assert!(fixture.root.join(".git/MERGE_HEAD").is_file());
@@ -1693,20 +1760,46 @@ mod tests {
         fixture.run(&["commit", "-qm", "upstream"]);
         fixture.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
         fixture.run(&["switch", "-q", "main"]);
-        fixture.run(&["remote", "add", "origin", "https://example.invalid/project.git"]);
+        fixture.run(&[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/project.git",
+        ]);
         fixture.run(&["branch", "--set-upstream-to", "origin/main"]);
         let repo = fixture.repo();
         let action = WorkspaceAction::FastForwardUpstream;
         let preview = prepare(&repo, &action).unwrap();
-        fixture.run(&["remote", "set-url", "origin", "https://other.invalid/project.git"]);
+        fixture.run(&[
+            "remote",
+            "set-url",
+            "origin",
+            "https://other.invalid/project.git",
+        ]);
         assert!(write(&repo, &action, &preview.revision, None).is_err());
         fixture.write("note.md", "local edit\n");
         assert!(prepare(&repo, &action).is_err());
         fixture.run(&["restore", "note.md"]);
-        write(&repo, &action, &prepare(&repo, &action).unwrap().revision, None).unwrap();
-        assert_eq!(fs::read_to_string(fixture.root.join("note.md")).unwrap(), "upstream\n");
-        assert_eq!(fixture.run(&["rev-parse", "main"]), fixture.run(&["rev-parse", "upstream"]));
-        fixture.run(&["config", "url.ext::custom.insteadOf", "https://other.invalid"]);
+        write(
+            &repo,
+            &action,
+            &prepare(&repo, &action).unwrap().revision,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(fixture.root.join("note.md")).unwrap(),
+            "upstream\n"
+        );
+        assert_eq!(
+            fixture.run(&["rev-parse", "main"]),
+            fixture.run(&["rev-parse", "upstream"])
+        );
+        fixture.run(&[
+            "config",
+            "url.ext::custom.insteadOf",
+            "https://other.invalid",
+        ]);
         assert!(prepare(&repo, &WorkspaceAction::FetchUpstream).is_err());
     }
 
@@ -1727,7 +1820,14 @@ mod tests {
         assert!(write(&repo, &drop, &stale.revision, None).is_err());
         assert_eq!(list_stashes(&repo).unwrap().len(), 2);
         write(&repo, &drop, &prepare(&repo, &drop).unwrap().revision, None).unwrap();
-        assert_eq!(list_stashes(&repo).unwrap().into_iter().map(|item| item.oid).collect::<Vec<_>>(), [second]);
+        assert_eq!(
+            list_stashes(&repo)
+                .unwrap()
+                .into_iter()
+                .map(|item| item.oid)
+                .collect::<Vec<_>>(),
+            [second]
+        );
         assert_eq!(fixture.run(&["status", "--short"]), b"");
     }
 
@@ -1738,24 +1838,50 @@ mod tests {
         let original: String = (1..40).map(|line| format!("line {line}\n")).collect();
         fixture.change("text.md", &original);
         fixture.run(&["commit", "-qm", "Base"]);
-        let working = original.replace("line 2\n", "first\n").replace("line 32\n", "second\n");
+        let working = original
+            .replace("line 2\n", "first\n")
+            .replace("line 32\n", "second\n");
         fixture.write("text.md", &working);
         let git = &fixture.git;
         let marks = line_changes(&repo, git, &repo.worktree.join("text.md")).unwrap();
         assert_eq!((marks[0].start, marks[1].start), (2, 32));
         assert_eq!(marks[1].kind, "modified");
-        let action = WorkspaceAction::StageHunk { path: "text.md".into(), hunk: 1 };
+        let action = WorkspaceAction::StageHunk {
+            path: "text.md".into(),
+            hunk: 1,
+        };
         let preview = prepare(&repo, &action).unwrap();
         assert!(preview.patch.unwrap().contains("+second"));
         fixture.write("text.md", &working.replace("second", "other"));
         assert!(write(&repo, &action, &preview.revision, None).is_err());
         fixture.write("text.md", &working);
-        write(&repo, &action, &prepare(&repo, &action).unwrap().revision, None).unwrap();
-        assert_eq!(fixture.run(&["show", ":text.md"]), original.replace("line 32\n", "second\n").as_bytes());
-        let action = WorkspaceAction::UnstageHunk { path: "text.md".into(), hunk: 0 };
-        write(&repo, &action, &prepare(&repo, &action).unwrap().revision, None).unwrap();
+        write(
+            &repo,
+            &action,
+            &prepare(&repo, &action).unwrap().revision,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            fixture.run(&["show", ":text.md"]),
+            original.replace("line 32\n", "second\n").as_bytes()
+        );
+        let action = WorkspaceAction::UnstageHunk {
+            path: "text.md".into(),
+            hunk: 0,
+        };
+        write(
+            &repo,
+            &action,
+            &prepare(&repo, &action).unwrap().revision,
+            None,
+        )
+        .unwrap();
         assert_eq!(fixture.run(&["show", ":text.md"]), original.as_bytes());
-        assert_eq!(fs::read(fixture.root.join("text.md")).unwrap(), working.as_bytes());
+        assert_eq!(
+            fs::read(fixture.root.join("text.md")).unwrap(),
+            working.as_bytes()
+        );
     }
 
     #[test]
@@ -2443,22 +2569,51 @@ mod tests {
         assert!(prepare(&repo, &switch)
             .unwrap_err()
             .contains("already checked out"));
-        let rename = WorkspaceAction::RenameBranch { branch: "topic/feature".into(), name: "topic/renamed".into() };
+        let rename = WorkspaceAction::RenameBranch {
+            branch: "topic/feature".into(),
+            name: "topic/renamed".into(),
+        };
         assert!(prepare(&repo, &rename).is_err());
-        let remove = WorkspaceAction::RemoveWorktree { path: destination.to_str().unwrap().into() };
+        let remove = WorkspaceAction::RemoveWorktree {
+            path: destination.to_str().unwrap().into(),
+        };
         let preview = prepare(&repo, &remove).unwrap();
         fixture.write(".git/info/exclude", "ignored-test.tmp\n");
         fs::write(destination.join("ignored-test.tmp"), "Ignored file\n").unwrap();
         assert!(write(&repo, &remove, &preview.revision, None).is_err());
         fs::remove_file(destination.join("ignored-test.tmp")).unwrap();
-        write(&repo, &remove, &prepare(&repo, &remove).unwrap().revision, None).unwrap();
+        write(
+            &repo,
+            &remove,
+            &prepare(&repo, &remove).unwrap().revision,
+            None,
+        )
+        .unwrap();
         assert!(!destination.exists());
-        write(&repo, &rename, &prepare(&repo, &rename).unwrap().revision, None).unwrap();
-        let delete = WorkspaceAction::DeleteBranch { branch: "topic/renamed".into() };
+        write(
+            &repo,
+            &rename,
+            &prepare(&repo, &rename).unwrap().revision,
+            None,
+        )
+        .unwrap();
+        let delete = WorkspaceAction::DeleteBranch {
+            branch: "topic/renamed".into(),
+        };
         assert!(prepare(&repo, &delete).is_err());
         fixture.run(&["merge", "--ff-only", "topic/renamed"]);
-        write(&repo, &delete, &prepare(&repo, &delete).unwrap().revision, None).unwrap();
-        assert!(list_branches(&repo).unwrap().branches.iter().all(|item| item.name != "topic/renamed"));
+        write(
+            &repo,
+            &delete,
+            &prepare(&repo, &delete).unwrap().revision,
+            None,
+        )
+        .unwrap();
+        assert!(list_branches(&repo)
+            .unwrap()
+            .branches
+            .iter()
+            .all(|item| item.name != "topic/renamed"));
     }
 
     #[test]

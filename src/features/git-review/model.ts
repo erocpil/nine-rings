@@ -111,6 +111,7 @@ export type GitReviewSelection =
 
 export interface GitReviewPort {
   watch?(location: GitLocation): SubscribeFileChanges;
+  pollInterval?(location: GitLocation): number;
   repository(location: GitLocation): Promise<GitRepository | null>;
   status(location: GitLocation, repository: GitRepository, full: boolean, refresh?: boolean): Promise<GitStatus>;
   history(location: GitLocation, repository: GitRepository, reference: string | null, offset: number, scopeOnly: boolean, search?: GitHistorySearch, graph?: boolean): Promise<GitHistory>;

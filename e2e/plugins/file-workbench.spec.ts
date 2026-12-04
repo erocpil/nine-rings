@@ -1792,6 +1792,20 @@ test("Workbench SSH 目录和同名本地文件共存，Editor 同窗显示并�
   const digest = (source: string) => createHash("sha256").update(source, "utf8").digest("hex");
   const writes: Array<{ node: string; revision: string }> = [];
   const node = { id: "notes.txt", name: "notes.txt", size: remoteContents.length, directory: false };
+  const remoteHead = "c".repeat(40);
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (command === "workbench_git_request") return null;
+    if (args?.location?.rootId !== profile.id) return null;
+    if (command === "workbench_git_repository") return {
+      key: profile.directory, name: "project", repoNode: "", scopePath: args.location.node, directory: !args.location.node,
+    };
+    if (command === "workbench_git_watch") return false;
+    if (args.query?.kind === "status") return { kind: "status", value: { branch: "remote-main", head: remoteHead, ahead: 0, behind: 0,
+      changes: [{ path: node.id, oldPath: null, index: ".", working: "M", addressable: true, conflict: false }] } };
+    if (args.query?.kind === "diff") return { kind: "diff", value: { patch: "@@ -1 +1 @@\n-local base\n+remote Git patch\n", text: null } };
+    throw new Error(`Unexpected remote Git operation ${command}`);
+  });
+  await context.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
   await context.exposeFunction("__workbenchRemoteFixture", (command, args) => {
     if (command === "workbench_remote_roots") return connected ? [profile] : [];
     if (command === "workbench_remote_connect") {
@@ -1827,6 +1841,12 @@ test("Workbench SSH 目录和同名本地文件共存，Editor 同窗显示并�
   await expect(remoteTab).toHaveAttribute("aria-description", "SSH · loopback");
   await expect(left.getByRole("option", { name: /^notes\.txt/ })).toBeVisible();
   await expect(right).toHaveAttribute("data-remote", "loopback");
+  await right.getByRole("button", { name: "Git Review", exact: true }).click();
+  const gitReview = page.getByRole("region", { name: "Git Review", exact: true });
+  await gitReview.getByRole("button", { name: "Modified: notes.txt", exact: true }).click();
+  await expect(gitReview.getByRole("region", { name: "Git Patch" })).toContainText("remote Git patch");
+  await expect(gitReview.getByRole("button", { name: "Stage File", exact: true })).toHaveCount(0);
+  await gitReview.getByRole("button", { name: "Close Git Review", exact: true }).click();
   await displayWorkbenchPalette(page, "yugen");
   await expect(remoteTab.locator("svg")).toBeVisible();
   await right.getByRole("option", { name: /^notes\.txt/ }).dblclick();
@@ -1857,6 +1877,11 @@ test("Workbench SSH 目录和同名本地文件共存，Editor 同窗显示并�
   await expect(remoteEditorTab).toHaveAttribute("aria-selected", "true");
   const editorSource = editor.locator(".cm-content:visible");
   await expect(editorSource).toHaveText(remoteContents);
+  await editor.getByRole("button", { name: "Git Review", exact: true }).click();
+  const remoteReview = editor.getByRole("region", { name: "Git Review", exact: true });
+  await expect(remoteReview.getByRole("region", { name: "Git Patch" })).toContainText("remote Git patch");
+  await expect(remoteReview.getByRole("button", { name: "Branches", exact: true })).toHaveCount(0);
+  await remoteReview.getByRole("button", { name: "Close Git Review", exact: true }).click();
   await editor.getByRole("button", { name: "文件树", exact: true }).click();
   const tree = editor.getByRole("complementary", { name: "文件树" });
   await expect(tree.locator("[data-remote]").filter({ hasText: "notes.txt" })).toBeVisible();
