@@ -65,6 +65,8 @@ test("长文档滚动后及软换行后输入 [[ 仍显示候选", async ({ page
   await page.keyboard.type("[[");
   await expect(page.locator(".wiki-dropdown")).toBeVisible();
   await expect(page.locator(".wiki-dropdown")).toBeInViewport();
+  await page.keyboard.insertText("可查找目标");
+  await expect(page.locator(".wiki-dropdown .wiki-item")).toHaveCount(1);
   await expect(page.locator(".wiki-dropdown .wiki-item", { hasText: "可查找目标" })).toBeVisible();
   await expect(page.locator(".wiki-dropdown .wiki-item", { hasText: "可查找目标" })).toBeInViewport();
 });

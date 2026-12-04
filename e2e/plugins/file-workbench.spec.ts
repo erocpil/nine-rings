@@ -2587,7 +2587,6 @@ test("大量文件删除后刷新夹紧滚动，剩余条目完整显示并可�
   await expect(count).toHaveAttribute("data-tooltip-detail", /^205 项/);
   await list.focus(); await list.press("End");
   await expect.poll(() => list.evaluate(element => element.scrollTop)).toBeGreaterThan(1000);
-  await page.evaluate(() => { (window as any).__largeDeletion.names = (window as any).__largeDeletion.names.slice(0, 5); });
   await left.getByRole("button", { name: "目录工具", exact: true }).click();
   const tools = page.getByRole("menu", { name: "目录工具", exact: true });
   await expect(tools).toBeVisible();
@@ -2597,6 +2596,7 @@ test("大量文件删除后刷新夹紧滚动，剩余条目完整显示并可�
   await list.evaluate((element, top) => { element.scrollTop = top; }, menuScroll);
   await expect.poll(() => list.evaluate(element => element.scrollTop)).toBe(menuScroll);
   await expect(tools).toBeVisible();
+  await page.evaluate(() => { (window as any).__largeDeletion.names = (window as any).__largeDeletion.names.slice(0, 5); });
   await tools.getByRole("menuitem", { name: "刷新目录", exact: true }).click();
   await expect(count).toHaveAttribute("data-tooltip-detail", /^5 项/);
   await expect(list.getByRole("option")).toHaveCount(5);
@@ -3632,31 +3632,29 @@ test("内置编辑器的Markdown按内容锚点切换，编辑后仍提供两种
 
 
 test("内置 Markdown 和 HTML 预览统一通过关闭按钮返回，Esc 保留内部工具", async ({ page }) => {
-  const folder = await mkdtemp(join(tmpdir(), "nr-preview-close-"));
-  try {
-    await writeFile(join(folder, "sample.md"), "# Markdown preview\n\nContent");
-    await writeFile(join(folder, "sample.html"), "<h1>HTML preview</h1>");
-    await page.goto("/file-workbench.html");
-    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
-    const left = page.getByRole("region", { name: "左侧目录", exact: true });
-    const view = page.getByRole("region", { name: "文件源码工作区", exact: true });
-    for (const name of ["sample.md", "sample.html"]) {
-      await left.getByRole("option", { name: new RegExp(`^${name}`) }).dblclick();
-      await expect(view).toBeVisible();
-      await expect(page.getByRole("button", { name: "添加工具", exact: true })).not.toBeVisible();
-      if (name.endsWith("md")) {
-        await expect(view.getByRole("heading", { name: "Markdown preview" })).toBeVisible();
-        await view.getByRole("heading", { name: "Markdown preview" }).click();
-        await page.keyboard.press("Escape"); await expect(view).toBeVisible();
-        await view.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
-      }
-      await view.locator(".cm-content").click();
+  await page.goto("/file-workbench.html");
+  await loadSnapshot(page, [
+    { path: "preview/sample.md", content: "# Markdown preview\n\nContent" },
+    { path: "preview/sample.html", content: "<h1>HTML preview</h1>" },
+  ]);
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const view = page.getByRole("region", { name: "文件源码工作区", exact: true });
+  for (const name of ["sample.md", "sample.html"]) {
+    await left.getByRole("option", { name: new RegExp(`^${name}`) }).dblclick();
+    await expect(view).toBeVisible();
+    await expect(page.getByRole("button", { name: "添加工具", exact: true })).not.toBeVisible();
+    if (name.endsWith("md")) {
+      await expect(view.getByRole("heading", { name: "Markdown preview" })).toBeVisible();
+      await view.getByRole("heading", { name: "Markdown preview" }).click();
       await page.keyboard.press("Escape"); await expect(view).toBeVisible();
-      await view.getByRole("button", { name: "返回文件浏览", exact: true }).click();
-      await expect(view).toHaveCount(0);
-      await expect(left.getByRole("listbox", { name: "文件列表", exact: true })).toBeFocused();
+      await view.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
     }
-  } finally { await rm(folder, { recursive: true, force: true }); }
+    await view.locator(".cm-content").click();
+    await page.keyboard.press("Escape"); await expect(view).toBeVisible();
+    await view.getByRole("button", { name: "返回文件浏览", exact: true }).click();
+    await expect(view).toHaveCount(0);
+    await expect(left.getByRole("listbox", { name: "文件列表", exact: true })).toBeFocused();
+  }
 });
 
 test("内置源码行号与折叠样式即时生效，重开保留且不影响正文撤销", async ({ page }) => {
@@ -5764,7 +5762,8 @@ test("Editor 应用菜单随活动标签和模式更新，格式命令沿用撤�
   await (await group("Edit")).getByRole("menuitem", { name: "Redo Document Edit", exact: true }).click();
   await expect(rows).toHaveCount(4);
 
-  await page.keyboard.press("Control+Alt+s");
+  await expect(page.getByRole("menu", { name: "Edit", exact: true })).toHaveCount(0);
+  await body.press("Control+Alt+s");
   await expect(source).toContainText("Guide");
   await (await group("View")).getByRole("menuitemcheckbox", { name: "Side-by-Side Preview", exact: true }).click();
   await expect(page.locator(".markdown-preview-scroll")).toBeVisible();

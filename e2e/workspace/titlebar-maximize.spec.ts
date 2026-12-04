@@ -10,8 +10,12 @@ async function mountTitlebar(
   exhibition = false,
   focusTabs = false,
 ) {
+  // Keep Vite's page and styles without mounting a second, application-owned TitleBar.
+  await page.route("**/src/main.tsx", route => route.fulfill({
+    contentType: "application/javascript",
+    body: 'import "/src/styles.css";',
+  }));
   await page.goto("/");
-  await expect(page.locator(".ProseMirror")).toBeVisible({ timeout: 25000 });
   await page.evaluate(
     async ({ platform, failOnce, hangOnce, exhibition, focusTabs }) => {
       Object.defineProperty(navigator, "platform", {
@@ -30,6 +34,7 @@ async function mountTitlebar(
         "/node_modules/@tauri-apps/api/core.js",
       )) as typeof import("@tauri-apps/api/core");
       const { default: TitleBar } = await load("/src/components/TitleBar.tsx");
+      const { QuickTooltips } = await load("/src/components/QuickTooltips.tsx");
       let fullscreen = false;
       let maximized = false;
       let rejectNext = failOnce;
@@ -110,33 +115,32 @@ async function mountTitlebar(
         zIndex: "99999",
       });
       document.body.append(host);
-      createRoot(host).render(
-        React.createElement(
-          TitleBar,
-          {
-            exhibition,
-            wordmark: focusTabs,
-            focusTabs: focusTabs ? React.createElement("div", {
-              className: "focus-document-tabs titlebar-controls",
-              style: { width: 240, height: 32 },
-            }, React.createElement("button", { role: "tab", "aria-label": "测试标签" }, "测试标签")) : undefined,
-            workspace: exhibition
-              ? React.createElement(
-                  "button",
-                  { "aria-label": "测试工作区" },
-                  "ideas",
-                )
-              : undefined,
-          },
-          exhibition
+      const titlebar = React.createElement(
+        TitleBar,
+        {
+          exhibition,
+          wordmark: focusTabs,
+          focusTabs: focusTabs ? React.createElement("div", {
+            className: "focus-document-tabs titlebar-controls",
+            style: { width: 240, height: 32 },
+          }, React.createElement("button", { role: "tab", "aria-label": "测试标签" }, "测试标签")) : undefined,
+          workspace: exhibition
             ? React.createElement(
-                "select",
-                { "aria-label": "测试风格" },
-                React.createElement("option", null, "清雅"),
+                "button",
+                { "aria-label": "测试工作区" },
+                "ideas",
               )
             : undefined,
-        ),
+        },
+        exhibition
+          ? React.createElement(
+              "select",
+              { "aria-label": "测试风格" },
+              React.createElement("option", null, "清雅"),
+            )
+          : undefined,
       );
+      createRoot(host).render(React.createElement(React.Fragment, null, titlebar, React.createElement(QuickTooltips)));
     },
     { platform, failOnce, hangOnce, exhibition, focusTabs },
   );
