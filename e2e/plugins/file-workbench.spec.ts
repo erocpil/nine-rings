@@ -11228,6 +11228,35 @@ test("Editor 审阅三方冲突版本并暂存已保存的解决结果", async (
   expect(resolved).toBe(true);
 });
 
+test("Editor 上游同步在确认前显示目的分支与提交", async ({ page, context }) => {
+  const head = "a".repeat(40);
+  const executed: string[] = [];
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (command === "workbench_git_repository") return { key: "/root", name: "Fixture", repoNode: "", scopePath: "alpha.c", directory: false };
+    if (command === "workbench_git_prepare") return { head, revision: "reviewed", changes: [],
+      detail: `origin/main · endpoint.example\nLocal HEAD ${head}\nLast fetched ${"b".repeat(40)}` };
+    if (command === "workbench_git_write") { expect(args.expected).toBe("reviewed"); executed.push(args.action.kind); return {}; }
+    if (args?.query?.kind === "status") return { kind: "status", value: { branch: "main", head, ahead: 1, behind: 0, upstream: "origin/main", changes: [] } };
+    if (args?.query?.kind === "history") return { kind: "history", value: { anchor: head, commits: [], references: [], totalCommits: 0 } };
+    return null;
+  });
+  await page.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
+  await setupIndependentEditor(page);
+  await page.getByRole("button", { name: "Git Review", exact: true }).click();
+  for (const action of ["Fetch Upstream", "Push to Upstream"]) {
+    await page.getByRole("button", { name: "Upstream", exact: true }).click();
+    const menu = page.getByRole("dialog", { name: "Upstream", exact: true });
+    await expect(menu.getByRole("button", { name: "Fast-Forward to Fetched Upstream", exact: true })).toBeDisabled();
+    await menu.getByRole("button", { name: action, exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: action, exact: true });
+    await expect(dialog).toContainText("origin/main · endpoint.example");
+    await expect(dialog).toContainText(head);
+    await dialog.getByRole("button", { name: action, exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+  expect(executed).toEqual(["fetchUpstream", "pushUpstream"]);
+});
+
 test("Editor 源码跳转已保存的 Git 变更并审阅选中片段", async ({ page, context }) => {
   const head = "d".repeat(40), file = { path: "alpha.c", index: ".", working: "M", addressable: true, conflict: false };
   const patch = "@@ -2 +2 @@\n-old second\n+new second\n@@ -4 +4 @@\n-old fourth\n+new fourth\n";

@@ -20,6 +20,10 @@
 
 Editor 将 Git Review 与文档区放在同一个工作区的独立层。Git 会话以编辑标签身份保留，浏览窗口送来的查看请求属于接收时的活动标签，其余标签保留各自的编辑／Git 视图。隐藏 Git 视图保留选择与筛选，同时暂停焦点刷新。当前 Git 视图覆盖的编辑器、文件树和停靠面板仍保留尺寸。补丁使用独立滚动区，目录选择和单行文件信息保持在正文上方。
 
+## 2026-12-04 Workbench 上游同步
+
+同步走专用的类型化操作。当前分支必须配置明确的上游。Fetch 使用显式映射，只更新这个上游的本地跟踪引用。快进更新使用已审阅的 Fetch 结果，沿用工作树租约、草稿检查和干净标签恢复。Push 只发送经审阅的本地提交到所显示的上游分支，拒绝非快进更新。用户配置的传输脚本、凭据辅助程序、签名或推送钩子交由现有 Git 客户端运行。内置传输支持匿名 HTTPS、系统 OpenSSH，以及本机回环 HTTP 验收。与一键 Pull 相比，分步确认让用户在文件写入前能看清确切的目标提交。 [Git Fetch](https://git-scm.com/docs/git-fetch#Documentation/git-fetch.txt---refmapltrefspecgt) · [Git Merge](https://git-scm.com/docs/git-merge#Documentation/git-merge.txt---ff-only)
+
 ## 2026-12-01 共享编辑命令的归属
 
 九环数据库、九环磁盘和 Workbench Editor 均有保留的编辑实例。隐藏的渲染视图仍可能监听窗口快捷键，单靠 DOM 的 `inert` 无法识别全部保留方式。

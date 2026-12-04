@@ -6,7 +6,7 @@ import { CopyGitText, GitPatch, GitTextButton } from "./GitPatch";
 import { gitBranch, gitChangeInScope, gitCommand, worktreeNode, type GitChange, type GitCommit, type GitDiffKind, type GitFileSelection, type GitHistory, type GitHistorySearch, type GitLocation, type GitRepository, type GitReviewPort, type GitReviewSelection, type GitReviewView } from "./model";
 import { useGitQuery } from "./useGitQuery";
 import { useGitRefresh } from "./useGitRefresh";
-import { GitBranchesDialog, GitStashDialog, GitWorkspaceDialog, type GitWorkspaceAction, type GitWorkspacePort } from "./GitWorkspaceActions";
+import { GitBranchesDialog, GitStashDialog, GitUpstreamDialog, GitWorkspaceDialog, type GitWorkspaceAction, type GitWorkspacePort } from "./GitWorkspaceActions";
 import { GitConflictDialog } from "./GitConflictDialog";
 import "./git-review.css";
 
@@ -692,6 +692,7 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
   const [workspaceAction, setWorkspaceAction] = useState<GitWorkspaceAction>();
   const [showStashes, setShowStashes] = useState(false);
   const [showBranches, setShowBranches] = useState(false);
+  const [showUpstream, setShowUpstream] = useState(false);
   const [commitNotice, setCommitNotice] = useState<string>();
   const [branchNotice, setBranchNotice] = useState("");
   const [stashConflicts, setStashConflicts] = useState<string[]>();
@@ -808,6 +809,7 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
         {active === "history" && <span className="git-review-history-update-slot" ref={setHistoryUpdateSlot} />}
         {workspace && repository && <button type="button" className="git-review-button" onClick={() => setShowStashes(true)}>Stashes</button>}
         {workspace && repository && <button type="button" className="git-review-button" onClick={() => setShowBranches(true)}>Branches</button>}
+        {workspace && repository && <button type="button" className="git-review-button" onClick={() => setShowUpstream(true)}>Upstream</button>}
         <button ref={refreshButton} type="button" className="btn-icon" title="Refresh Git" aria-label="Refresh Git" onClick={() => {
           rediscover(value => value + 1);
           if (repository) refresh(active);
@@ -843,6 +845,9 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
       onAction={action => { setShowStashes(false); setWorkspaceAction(action); }} />}
     {visible && repository && workspace && showBranches && <GitBranchesDialog {...{ workspace, location, repository }} onClose={() => { setShowBranches(false); requestAnimationFrame(focusRefresh); }}
       onAction={action => { setShowBranches(false); setBranchNotice(""); setWorkspaceAction(action); }} />}
+    {visible && repository && workspace && showUpstream && <GitUpstreamDialog canFastForward={repository.directory}
+      onClose={() => { setShowUpstream(false); requestAnimationFrame(focusRefresh); }}
+      onAction={action => { setShowUpstream(false); setBranchNotice(""); setWorkspaceAction(action); }} />}
     {visible && repository && workspace && workspaceAction && <GitWorkspaceDialog {...{ workspace, location, repository }} action={workspaceAction}
       onClose={() => { setWorkspaceAction(undefined); requestAnimationFrame(focusRefresh); }} onDone={({ commit, notice, conflicts }) => {
         if (commit) setCommitNotice(commit);
@@ -860,6 +865,12 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
           setBranchNotice("Deleted the reviewed stash.");
         }
         if (workspaceAction.kind === "resolveConflict") setBranchNotice(`Marked ${workspaceAction.path} as resolved and staged the saved result.`);
+        if (workspaceAction.kind === "fetchUpstream") setBranchNotice("Fetched the configured upstream branch.");
+        if (workspaceAction.kind === "pushUpstream") setBranchNotice("Pushed the reviewed commit. Fetch again to update the local tracking reference.");
+        if (workspaceAction.kind === "fastForwardUpstream") {
+          setBranchNotice(["Fast-forwarded to the reviewed upstream commit.", notice].filter(Boolean).join(" "));
+          refresh("history");
+        }
         if (workspaceAction.kind === "switchBranch") {
           setBranchNotice([`Switched to ${workspaceAction.branch}.`, notice].filter(Boolean).join(" "));
           refresh("history");

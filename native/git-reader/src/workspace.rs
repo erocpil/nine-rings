@@ -45,6 +45,9 @@ pub enum WorkspaceAction {
     ResolveConflict {
         path: String,
     },
+    FetchUpstream,
+    FastForwardUpstream,
+    PushUpstream,
     Commit,
     CreateStash {
         include_untracked: bool,
@@ -89,7 +92,10 @@ impl WorkspaceAction {
     pub fn touches_worktree(&self) -> bool {
         matches!(
             self,
-            Self::CreateStash { .. } | Self::ApplyStash { .. } | Self::SwitchBranch { .. }
+            Self::CreateStash { .. }
+                | Self::ApplyStash { .. }
+                | Self::SwitchBranch { .. }
+                | Self::FastForwardUpstream
         )
     }
 }
@@ -165,6 +171,8 @@ pub struct WorkspacePlan {
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution: Option<String>,
+    #[serde(skip)]
+    upstream: Option<(super::upstream::Upstream, Option<String>)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -742,7 +750,52 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
     let mut patch = None;
     let mut detail = None;
     let mut resolution = None;
+    let mut upstream = None;
     let changes = match action {
+        WorkspaceAction::FetchUpstream
+        | WorkspaceAction::FastForwardUpstream
+        | WorkspaceAction::PushUpstream => {
+            let push = matches!(action, WorkspaceAction::PushUpstream);
+            let fast_forward = matches!(action, WorkspaceAction::FastForwardUpstream);
+            let endpoint = super::upstream::current(repo, git, &branch, push)?;
+            let tip = endpoint.tip(repo, git)?;
+            if push || fast_forward {
+                let from = head.as_deref().ok_or("HEAD is unavailable.")?;
+                let to = tip
+                    .as_deref()
+                    .ok_or("Fetch the configured upstream before continuing.")?;
+                if fast_forward && !status.changes.is_empty() {
+                    return Err("Fast-forward with a clean working tree and index.".into());
+                }
+                if from == to {
+                    return Err("HEAD already matches the fetched upstream.".into());
+                }
+                let (base, descendant) = if push { (to, from) } else { (from, to) };
+                command(
+                    repo,
+                    git,
+                    &args(["merge-base", "--is-ancestor", base, descendant]),
+                )
+                .map_err(|_| {
+                    "This update is not a fast-forward. Inspect both branches before continuing."
+                })?;
+            }
+            revision.push_str(&format!(
+                ":{action:?}:{}:{}:{}",
+                endpoint.tracking,
+                endpoint.reviewed_url(repo, git)?,
+                tip.as_deref().unwrap_or("-")
+            ));
+            detail = Some(format!(
+                "{} · {}\nLocal HEAD {}\nLast fetched {}",
+                endpoint.label,
+                endpoint.host,
+                head.as_deref().unwrap_or("-"),
+                tip.as_deref().unwrap_or("unavailable")
+            ));
+            upstream = Some((endpoint, tip));
+            Vec::new()
+        }
         WorkspaceAction::ResolveConflict { path } => {
             let change = status
                 .changes
@@ -969,6 +1022,7 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
         patch,
         detail,
         resolution,
+        upstream,
     })
 }
 
@@ -1031,6 +1085,44 @@ pub fn write(
         return Err("The reviewed Git state changed. Review it again before proceeding.".into());
     }
     let commit = match action {
+        WorkspaceAction::FetchUpstream
+        | WorkspaceAction::FastForwardUpstream
+        | WorkspaceAction::PushUpstream => {
+            let (endpoint, tip) = current
+                .upstream
+                .as_ref()
+                .ok_or("The reviewed upstream is unavailable.")?;
+            match action {
+                WorkspaceAction::FetchUpstream => endpoint.fetch(repo, &git)?,
+                WorkspaceAction::PushUpstream => endpoint.push(
+                    repo,
+                    &git,
+                    current.head.as_deref().ok_or("HEAD is unavailable.")?,
+                )?,
+                WorkspaceAction::FastForwardUpstream => {
+                    let target = tip
+                        .as_deref()
+                        .ok_or("Fetch the configured upstream before continuing.")?;
+                    worktree_command(
+                        repo,
+                        &git,
+                        &args([
+                            "merge",
+                            "--ff-only",
+                            "--no-edit",
+                            "--no-overwrite-ignore",
+                            "--no-autostash",
+                            target,
+                        ]),
+                    )?;
+                    if current_head(repo, &git)?.as_deref() != Some(target) {
+                        return Err("The new HEAD differs from the reviewed upstream. Inspect the repository before continuing.".into());
+                    }
+                }
+                _ => unreachable!(),
+            }
+            None
+        }
         WorkspaceAction::CreateBranch { branch } => {
             let head = current.head.as_deref().ok_or("HEAD is unavailable.")?;
             command(repo, &git, &args(["branch", "--", branch, head]))?;

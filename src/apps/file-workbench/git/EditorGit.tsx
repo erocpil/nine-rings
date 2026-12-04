@@ -57,11 +57,11 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
   const workspace = useMemo<typeof gitWorkspacePort>(() => ({ ...gitWorkspacePort, async write(location, repository, action, expected, message) {
     const node = action.kind === "addWorktree" || action.kind === "removeWorktree" ? action.path : repository.repoNode;
     const write = () => gitWorkspacePort.write(location, repository, action, expected, message);
-    if (!["createStash", "applyStash", "switchBranch", "addWorktree", "removeWorktree"].includes(action.kind)) return write();
+    if (!["createStash", "applyStash", "switchBranch", "addWorktree", "removeWorktree", "fastForwardUpstream"].includes(action.kind)) return write();
     const lease = lockLocalOperation(location.rootId, node);
     try {
       await assertPathClean(location.rootId, node);
-      return await (action.kind === "switchBranch" ? withWorktreeTabs(location, repository, write) : write());
+      return await (action.kind === "switchBranch" || action.kind === "fastForwardUpstream" ? withWorktreeTabs(location, repository, write) : write());
     } finally { lease.release(); }
   } }), [assertPathClean, withWorktreeTabs]);
   const [{ requests, selectedDirectory }, setReviews] = useState<{ requests: Map<string, GitOpenRequest>; selectedDirectory?: string }>(() => ({ requests: new Map() }));

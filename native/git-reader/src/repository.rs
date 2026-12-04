@@ -333,6 +333,16 @@ impl Repository {
         process::change_worktree(git, &self.worktree, &command, cap)
     }
 
+    pub(crate) fn run_network(
+        &self,
+        git: &Path,
+        args: &[OsString],
+        cap: usize,
+        protocol: &'static str,
+    ) -> Result<Vec<u8>, String> {
+        process::network(git, &self.worktree, &self.command_args(args), cap, protocol)
+    }
+
     pub fn run_limited(
         &self,
         git: &Path,

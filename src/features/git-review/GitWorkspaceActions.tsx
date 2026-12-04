@@ -7,6 +7,7 @@ import { useGitQuery } from "./useGitQuery";
 export type GitWorkspaceAction = ({ kind: "stage" | "unstage" } & GitFileSelection) | { kind: "commit" }
   | { kind: "stageFiles" | "unstageFiles"; files: GitFileSelection[] }
   | { kind: "resolveConflict"; path: string }
+  | { kind: "fetchUpstream" | "fastForwardUpstream" | "pushUpstream" }
   | { kind: "createStash"; includeUntracked: boolean } | { kind: "applyStash" | "dropStash"; oid: string }
   | { kind: "stageHunk" | "unstageHunk"; path: string; hunk: number }
   | { kind: "createBranch" | "switchBranch"; branch: string }
@@ -31,6 +32,7 @@ const actionTitles = {
   stage: "Stage File", unstage: "Unstage File", commit: "Commit Staged Changes",
   stageFiles: "Stage Selected Files", unstageFiles: "Unstage Selected Files",
   resolveConflict: "Mark Resolved",
+  fetchUpstream: "Fetch Upstream", fastForwardUpstream: "Fast-Forward to Fetched Upstream", pushUpstream: "Push to Upstream",
   createStash: "Create Stash", applyStash: "Apply Stash", dropStash: "Delete Stash", stageHunk: "Stage Hunk", unstageHunk: "Unstage Hunk",
   createBranch: "Create Branch", switchBranch: "Switch Branch", renameBranch: "Rename Branch", deleteBranch: "Delete Branch",
   addWorktree: "Create Worktree", removeWorktree: "Remove Worktree",
@@ -71,6 +73,9 @@ export function GitWorkspaceDialog({ workspace, location, repository, action, on
         : action.kind === "removeWorktree" ? "Remove this linked checkout directory. Its local branch remains available."
         : batch ? "Review the explicit selection below. This updates the index and preserves working files and drafts."
         : action.kind === "resolveConflict" ? "Review and stage the saved result for this file. Other conflicts remain in the index."
+        : action.kind === "fetchUpstream" ? "Fetch the configured upstream branch and update its local tracking reference."
+        : action.kind === "fastForwardUpstream" ? "Move the current branch to the reviewed fetched commit. The Editor reopens affected clean tabs after the update."
+        : action.kind === "pushUpstream" ? "Send the reviewed local commit to this configured upstream branch. Git will reject a non-fast-forward push."
         : "This changes the index. Your working files and editor drafts are preserved."}</p>
       {createStash && <label><input type="checkbox" checked={untracked} disabled={busy} onChange={event => { setError(""); setUntracked(event.target.checked); }} /> Include Untracked Files</label>}
       {!preview && <p role="status">Reading Git state…</p>}
@@ -96,6 +101,22 @@ export function GitWorkspaceDialog({ workspace, location, repository, action, on
         }}>{busy ? "Working…" : title}</button>
         {(error || preview?.error) && <button type="button" disabled={busy} onClick={() => { setError(""); retry(value => value + 1); }}>Review Again</button>}
         <button type="button" disabled={busy} onClick={close}>Cancel</button>
+      </div>
+    </div>
+  </WorkspaceDialog>;
+}
+
+export function GitUpstreamDialog({ canFastForward, onClose, onAction }: {
+  canFastForward: boolean; onClose(): void; onAction(action: GitWorkspaceAction): void;
+}) {
+  return <WorkspaceDialog title="Upstream" onClose={onClose}>
+    <div className="git-workspace-content">
+      <p>Choose an operation for the upstream configured on the current local branch. The confirmation shows the destination and commits.</p>
+      {!canFastForward && <p>Open Git Review for a directory to fast-forward the local branch.</p>}
+      <div className="git-review-actions">
+        <button type="button" onClick={() => onAction({ kind: "fetchUpstream" })}>Fetch Upstream</button>
+        <button type="button" disabled={!canFastForward} onClick={() => onAction({ kind: "fastForwardUpstream" })}>Fast-Forward to Fetched Upstream</button>
+        <button type="button" onClick={() => onAction({ kind: "pushUpstream" })}>Push to Upstream</button>
       </div>
     </div>
   </WorkspaceDialog>;

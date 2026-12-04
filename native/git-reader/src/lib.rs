@@ -2,6 +2,7 @@
 mod process;
 mod conflict;
 mod repository;
+mod upstream;
 mod workspace;
 
 pub use repository::Repository;
@@ -1680,6 +1681,33 @@ mod tests {
         assert!(fixture.run(&["ls-files", "-u"]).is_empty());
         assert_eq!(fixture.run(&["show", ":text.md"]), b"Saved resolution\n");
         assert!(fixture.root.join(".git/MERGE_HEAD").is_file());
+    }
+
+    #[test]
+    fn fast_forward_uses_only_the_reviewed_upstream_commit() {
+        let fixture = Fixture::new();
+        fixture.change("note.md", "base\n");
+        fixture.run(&["commit", "-qm", "base"]);
+        fixture.run(&["switch", "-qc", "upstream"]);
+        fixture.change("note.md", "upstream\n");
+        fixture.run(&["commit", "-qm", "upstream"]);
+        fixture.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        fixture.run(&["switch", "-q", "main"]);
+        fixture.run(&["remote", "add", "origin", "https://example.invalid/project.git"]);
+        fixture.run(&["branch", "--set-upstream-to", "origin/main"]);
+        let repo = fixture.repo();
+        let action = WorkspaceAction::FastForwardUpstream;
+        let preview = prepare(&repo, &action).unwrap();
+        fixture.run(&["remote", "set-url", "origin", "https://other.invalid/project.git"]);
+        assert!(write(&repo, &action, &preview.revision, None).is_err());
+        fixture.write("note.md", "local edit\n");
+        assert!(prepare(&repo, &action).is_err());
+        fixture.run(&["restore", "note.md"]);
+        write(&repo, &action, &prepare(&repo, &action).unwrap().revision, None).unwrap();
+        assert_eq!(fs::read_to_string(fixture.root.join("note.md")).unwrap(), "upstream\n");
+        assert_eq!(fixture.run(&["rev-parse", "main"]), fixture.run(&["rev-parse", "upstream"]));
+        fixture.run(&["config", "url.ext::custom.insteadOf", "https://other.invalid"]);
+        assert!(prepare(&repo, &WorkspaceAction::FetchUpstream).is_err());
     }
 
     #[test]

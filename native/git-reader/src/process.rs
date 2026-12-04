@@ -55,7 +55,7 @@ pub fn command_limited(
     args: &[OsString],
     limit: usize,
 ) -> Result<Option<Vec<u8>>, String> {
-    run(git, cwd, args, limit, None, Some(QUERY_TIMEOUT))
+    run(git, cwd, args, limit, None, Some(QUERY_TIMEOUT), None)
 }
 
 pub(crate) fn command_with_input(
@@ -65,8 +65,16 @@ pub(crate) fn command_with_input(
     limit: usize,
     input: Vec<u8>,
 ) -> Result<Vec<u8>, String> {
-    run(git, cwd, args, limit, Some(input), Some(QUERY_TIMEOUT))?
-        .ok_or_else(|| "Git output exceeds the review limit.".into())
+    run(
+        git,
+        cwd,
+        args,
+        limit,
+        Some(input),
+        Some(QUERY_TIMEOUT),
+        None,
+    )?
+    .ok_or_else(|| "Git output exceeds the review limit.".into())
 }
 
 pub(crate) fn change_worktree(
@@ -75,9 +83,20 @@ pub(crate) fn change_worktree(
     args: &[OsString],
     limit: usize,
 ) -> Result<Vec<u8>, String> {
-    run(git, cwd, args, limit, None, None)?.ok_or_else(|| {
+    run(git, cwd, args, limit, None, None, None)?.ok_or_else(|| {
         "Git completed with additional output. Refresh Git Review to inspect its result.".into()
     })
+}
+
+pub(crate) fn network(
+    git: &Path,
+    cwd: &Path,
+    args: &[OsString],
+    limit: usize,
+    protocol: &'static str,
+) -> Result<Vec<u8>, String> {
+    run(git, cwd, args, limit, None, None, Some(protocol))?
+        .ok_or_else(|| "Git completed with additional output. Refresh Git Review.".into())
 }
 
 fn run(
@@ -87,6 +106,7 @@ fn run(
     limit: usize,
     input: Option<Vec<u8>>,
     timeout: Option<Duration>,
+    protocol: Option<&'static str>,
 ) -> Result<Option<Vec<u8>>, String> {
     let mut command = Command::new(git);
     command.current_dir(cwd).env_clear();
@@ -103,7 +123,7 @@ fn run(
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_PROTOCOL_FROM_USER", "0")
-        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_ALLOW_PROTOCOL", protocol.unwrap_or(""))
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("LC_ALL", "C")
@@ -115,6 +135,27 @@ fn run(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if protocol == Some("ssh") {
+        #[cfg(windows)]
+        let ssh = PathBuf::from(env::var_os("WINDIR").ok_or("Windows OpenSSH is unavailable.")?)
+            .join("System32/OpenSSH/ssh.exe");
+        #[cfg(not(windows))]
+        let ssh = PathBuf::from("/usr/bin/ssh");
+        if !ssh.is_absolute() || !ssh.is_file() {
+            return Err("System OpenSSH is unavailable. Use your configured Git client.".into());
+        }
+        let executable = ssh
+            .to_string_lossy()
+            .replace('\\', "/")
+            .replace('\'', "'\\''");
+        command.env("GIT_SSH_VARIANT", "ssh").env(
+            "GIT_SSH_COMMAND",
+            format!("'{executable}' -F none -o BatchMode=yes -o StrictHostKeyChecking=yes -o ClearAllForwardings=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"),
+        );
+        if let Some(agent) = env::var_os("SSH_AUTH_SOCK") {
+            command.env("SSH_AUTH_SOCK", agent);
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

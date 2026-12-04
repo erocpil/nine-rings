@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-04",
     title: "File Workbench 本地 Git 操作",
     changes: [
+      "Git Review 支持获取已配置上游、快进更新和显式推送，确认时显示分支及提交。",
       "Git 冲突可查看基线、本方、对方及已保存结果，并单独标记文件为已解决。",
       "Git Review 支持删除已审阅的 Stash、重命名或删除本地分支，以及移除干净的关联工作树。",
       "Git Review 可以勾选多个变更文件，一次审阅并暂存或取消暂存。",
