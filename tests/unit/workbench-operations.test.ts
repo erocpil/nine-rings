@@ -1,12 +1,63 @@
 import { expect, it, vi } from "vitest";
 import { createWorkbenchOperations } from "../../src/apps/file-workbench/operations";
 import {
+  moveWorkbenchFavorites,
   moveWorkbenchFilePreferences,
   moveWorkbenchReaderPreferences,
 } from "../../src/apps/file-workbench/file-path-state";
 import { isLocalOperationLocked } from "../../src/lib/local-files/operation-lock";
 import type { BrowserOperation } from "../../src/lib/local-files/browser-operation-contract";
 import type { LocalDraftStore } from "../../src/lib/local-files/recovery";
+import {
+  BROWSER_FAVORITES_KEY,
+  BROWSER_FILE_FAVORITES_KEY,
+  readBrowserFavorites,
+} from "../../src/lib/local-files/browser-preferences";
+
+it("moves directory and file favorites by authorized root and subtree, without duplicating the destination on replay", () => {
+  const directory = { rootId: "source", node: "docs", rootLabel: "Source" };
+  const other = { rootId: "source", node: "docs-extra/readme.md" };
+  const kept = {
+    rootId: "target",
+    node: "archive/readme.md",
+    rootLabel: "Target",
+  };
+  const values = new Map([
+    [BROWSER_FAVORITES_KEY, JSON.stringify([directory])],
+    [
+      BROWSER_FILE_FAVORITES_KEY,
+      JSON.stringify([
+        { ...directory, node: "docs/readme.md" },
+        { ...directory, node: "docs/link.md", link: true },
+        other,
+        kept,
+      ]),
+    ],
+  ]);
+  const store = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      values.set(key, value);
+    },
+  };
+  const dispatchEvent = vi.fn();
+  vi.stubGlobal("window", { dispatchEvent });
+  try {
+    for (let attempt = 0; attempt < 2; attempt++)
+      moveWorkbenchFavorites("source", "docs", "target", "archive", store);
+    expect(readBrowserFavorites(store)).toEqual([
+      { rootId: "target", node: "archive" },
+    ]);
+    expect(readBrowserFavorites(store, "file")).toEqual([
+      kept,
+      { rootId: "target", node: "archive/link.md", link: true },
+      other,
+    ]);
+    expect(dispatchEvent).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 function setup(
   resolvePath?: (rootId: string, node: string) => Promise<string>,

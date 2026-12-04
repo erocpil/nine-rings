@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import type { EditorFavorite } from "./editor-favorites";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { FileEntryIcon } from "../../components/FileEntryIcon";
 import { NotesContextMenu, type NotesMenuTarget } from "../../components/NotesContextMenu";
@@ -54,7 +55,7 @@ function readExtents(settings: BrowserSettingsStore) {
   return result;
 }
 
-export function EditorDirectoryTree({ active, locating, settings, workspace, activeDocument, selection, directoryPath, reveal, headingActions, directoryFooter, onOpen, onShowBrowser }: {
+export function EditorDirectoryTree({ active, locating, settings, workspace, activeDocument, selection, directoryPath, reveal, browse, favoriteAction, headingActions, directoryFooter, onOpen, onShowBrowser }: {
   active: boolean;
   locating: boolean;
   settings: BrowserSettingsStore;
@@ -65,6 +66,8 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
   headingActions?: HTMLElement | null;
   directoryFooter?(location: TreeLocation, path: string | undefined, revision: number): ReactNode;
   reveal?: TreeLocation & { request: number };
+  browse?: TreeLocation & { request: number };
+  favoriteAction(item: EditorFavorite): { label: string; run(): void };
   onOpen(rootId: string, node: FileNode, replace?: boolean): Promise<void>;
   onShowBrowser(): void;
 }) {
@@ -109,6 +112,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
   const rows = useRef<HTMLUListElement>(null);
   const treeScroll = useRef({ left: 0, top: 0 });
   const consumedReveal = useRef<number>();
+  const consumedBrowse = useRef<number>();
   const rootIds = useMemo(() => new Set(roots.map(root => root.id)), [roots]);
   const currentFile = selection && (!ready || rootIds.has(selection.rootId)) ? selection : undefined;
   const lastSeparator = currentFile?.node.lastIndexOf("/") ?? -1;
@@ -491,7 +495,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     finally { openingRef.current = false; setOpening(false); }
   };
 
-  const browseDirectory = (rootId: string, node: string) => {
+  const browseDirectory = useCallback((rootId: string, node: string) => {
     expandRequest.current?.abort();
     setBrowsing(current => {
       return { anchor, pane: navigateBrowserPane(current?.pane ?? emptyBrowserPane(), rootId, node) };
@@ -504,7 +508,13 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
       for (const token of tokens) delete next[token];
       return next;
     });
-  };
+  }, [anchor]);
+  useLayoutEffect(() => {
+    if (!active || !browse || consumedBrowse.current === browse.request) return;
+    consumedBrowse.current = browse.request;
+    if (ready && !rootIds.has(browse.rootId)) setRootRefresh(value => value + 1);
+    browseDirectory(browse.rootId, browse.node);
+  }, [active, browse, browseDirectory, ready, rootIds]);
   const moveDirectoryHistory = (direction: -1 | 1) => setBrowsing(current => {
     if (!current || current.anchor !== anchor) return current;
     return { ...current, pane: moveBrowserHistory(current.pane, direction) };
@@ -771,6 +781,11 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
         { label: "复制文件名", run: () => copy(entry.item.name, "文件名") },
       ]),
       { label: "复制完整路径", disabled: !menu.path, run: () => { if (menu.path) copy(menu.path, "完整路径"); } },
+      ...(!entry.item.link || entry.item.link === "file" ? [favoriteAction({
+        rootId: entry.rootId, node: entry.item.id, directory: entry.item.directory,
+        rootLabel: roots.find(root => root.id === entry.rootId)?.name,
+        link: entry.item.link === "file" ? true : undefined,
+      })] : []),
       ...clipboard.actions(clipboardSource(entry), clipboardTarget(entry), entry.item.directory && !entry.item.link ? "粘贴到此目录" : "粘贴", menu.target.trigger),
       ...(entry.item.id ? [
         { label: "重命名", separator: true, disabled: !canRenameEntry(entry), run: () => beginRename(entry) },

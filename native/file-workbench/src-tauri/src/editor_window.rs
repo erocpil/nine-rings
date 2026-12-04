@@ -1328,10 +1328,7 @@ pub async fn workbench_show_editor(window: tauri::WebviewWindow) -> Result<(), S
     super::main_window(&window)?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if self::window(&app).is_none() {
-            restore(&app)?;
-        }
-        let editor = self::window(&app).ok_or("尚未打开独立编辑器；可通过 File → New File 新建")?;
+        let editor = tool_window(&app)?;
         editor.unminimize().map_err(|e| e.to_string())?;
         editor.show().map_err(|e| e.to_string())?;
         editor.set_focus().map_err(|e| e.to_string())

@@ -17,7 +17,7 @@ import { createLocalDraftStore } from "../../lib/local-files/recovery";
 import type { LocalSourceHost } from "../../lib/local-files/source-host";
 import { invoke } from "@tauri-apps/api/core";
 import { isLocalFileReadOnly } from "../../lib/local-files/access";
-import { moveWorkbenchFilePreferences, moveWorkbenchReaderPreferences, WORKBENCH_SETTINGS_PREFIX } from "./file-path-state";
+import { moveWorkbenchFavorites, moveWorkbenchFilePreferences, moveWorkbenchReaderPreferences, WORKBENCH_SETTINGS_PREFIX } from "./file-path-state";
 import type { ReplacementPaths, ReplacementReview } from "../../lib/local-files/browser-operation-contract";
 
 export const WORKBENCH_ID = "file-workbench.shell";
@@ -58,6 +58,7 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
     } : undefined,
   }, notify, resolvePath: async (rootId, node) => canonicalChildPath(await localFileService.displayPath(rootId, ""), node),
   async reconcileMove(rootId, node, targetRootId, targetNode) {
+    moveWorkbenchFavorites(rootId, node, targetRootId, targetNode);
     moveWorkbenchFilePreferences(`${rootId}:${node}`, `${targetRootId}:${targetNode}`);
     moveWorkbenchReaderPreferences(rootId, node, targetRootId, targetNode);
   } }, { ...drafts, list: async () => (await drafts.list()).filter(draft => !isRemoteRoot(draft.identity)) });

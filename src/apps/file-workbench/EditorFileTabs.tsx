@@ -21,7 +21,7 @@ export function distinguishEditorTabs(files: readonly EditorTab[]): EditorTab[] 
 type Drop = { anchor: string; after: boolean };
 type Drag = { id: string; pointerId: number; startX: number; startY: number; x: number; y: number; moved: boolean; drop?: Drop };
 
-export function EditorFileTabs({ files, current, previous, dirty, changed, processing, widthChars, shrinkShortTabs, select, close, closeMany, discard, reorder, reveal, report, onHoverProperties, onLeaveProperties, onDismissProperties, onOpenProperties, openSwitcher, switcherOpen }: {
+export function EditorFileTabs({ files, current, previous, dirty, changed, processing, widthChars, shrinkShortTabs, select, close, closeMany, discard, reorder, reveal, report, favoriteAction, onHoverProperties, onLeaveProperties, onDismissProperties, onOpenProperties, openSwitcher, switcherOpen }: {
   files: EditorTab[]; current: string | null; previous?: string; dirty: Record<string, boolean>; changed: DiskChange[];
   processing?: string;
   widthChars: number;
@@ -29,6 +29,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
   select: (id: string) => void; close: (id: string) => void; closeMany: (ids: string[]) => void;
   discard: (id: string) => void; reorder: (id: string, anchor: string, after: boolean) => void;
   reveal: (id: string) => void; report: (error: unknown) => void;
+  favoriteAction(id: string): { label: string; run(): void } | undefined;
   onHoverProperties(id: string, anchor: HTMLElement): void;
   onLeaveProperties(): void;
   onDismissProperties(): void;
@@ -137,6 +138,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
   };
   const overflowFiles = files.filter(file => hidden.has(file.id));
   const overflowProcessing = overflowFiles.find(file => file.id === processing);
+  const favorite = menuFile && favoriteAction(menuFile.id);
   return <>
     <div className="workbench-editor-tab-strip">
     <div className="workbench-editor-tabs" ref={root} role="tablist" aria-label="编辑文件标签"
@@ -221,6 +223,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
         { label: "复制文件名", run: () => copy(menuFile.name) },
         { label: "复制路径", disabled: !directory, run: () => { if (directory) copy(directory); } },
         { label: "复制完整路径", disabled: !path, run: () => { if (path) copy(path); } },
+        ...(favorite ? [favorite] : []),
         { label: "向左移动标签", separator: true, disabled: documentIndex === 0, run: () => { moveTo(menuFile.id, "-"); } },
         { label: "向右移动标签", disabled: documentIndex === documentTabs.length - 1, run: () => { moveTo(menuFile.id, "+"); } },
         { label: "移动到最前", disabled: documentIndex === 0, run: () => { moveTo(menuFile.id, "0"); } },

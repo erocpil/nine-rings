@@ -1811,6 +1811,7 @@ test("Workbench SSH 目录和同名本地文件共存，Editor 同窗显示并�
   const localContents = "local notes";
   let remoteContents = "remote notes";
   let connected = false;
+  let remoteOffline = false;
   let loseSaveReceipt = false;
   const digest = (source: string) => createHash("sha256").update(source, "utf8").digest("hex");
   const writes: Array<{ node: string; revision: string }> = [];
@@ -1838,6 +1839,7 @@ test("Workbench SSH 目录和同名本地文件共存，Editor 同窗显示并�
     }
     expect(args.rootId).toBe(profile.id);
     const { action, source, revision } = args.request;
+    if (remoteOffline) throw new Error("远程主机暂不可用");
     if (action === "list") return { nodes: [{ ...node, size: remoteContents.length }], next: null };
     if (action === "details") return { ...node, path: `${profile.directory}/${node.id}`, readonly: false };
     if (action === "write") {
@@ -1927,6 +1929,32 @@ test("Workbench SSH 目录和同名本地文件共存，Editor 同窗显示并�
   ]);
   await editorTabs.locator(".workbench-editor-tab:not([data-remote])").getByRole("tab", { name: "notes.txt" }).click();
   await expect(editorSource).toHaveText(localContents);
+  await remoteEditorTab.click({ button: "right" });
+  await editor.getByRole("menuitem", { name: "添加到收藏", exact: true }).click();
+  await remoteEditorTab.hover();
+  await editorTabs.locator(".workbench-editor-tab[data-remote]").getByRole("button", { name: "关闭 notes.txt" }).click();
+  await expect(remoteEditorTab).toHaveCount(0);
+  remoteOffline = true;
+  await editor.getByRole("button", { name: "切换编辑文件", exact: true }).click();
+  const picker = editor.getByRole("dialog", { name: "切换编辑文件" });
+  await picker.getByRole("tab", { name: "收藏", exact: true }).click();
+  await picker.getByRole("textbox", { name: "按名称、路径或主机查找" }).fill("loopback");
+  const favorite = picker.getByRole("button", { name: "notes.txt", exact: true });
+  await favorite.click();
+  await expect(picker.getByRole("alert")).toContainText("远程主机暂不可用");
+  remoteOffline = false;
+  await favorite.click();
+  await expect(remoteEditorTab).toHaveAttribute("aria-selected", "true");
+  await expect(editorSource).toHaveText(remoteContents);
+  await tree.getByRole("button", { name: "loopback · project", exact: true }).click({ button: "right" });
+  await editor.getByRole("menuitem", { name: "添加到收藏", exact: true }).click();
+  await editor.getByRole("button", { name: "Git Review", exact: true }).click();
+  await expect(remoteReview).toBeVisible();
+  await editor.getByRole("button", { name: "切换编辑文件", exact: true }).click();
+  await picker.getByRole("tab", { name: "收藏", exact: true }).click();
+  await picker.getByRole("button", { name: "loopback · project", exact: true }).click();
+  await expect(tree.getByRole("list", { name: "此目录内容" })).toBeVisible();
+  await expect(remoteReview).toHaveCount(0);
 });
 
 async function mockFileClipboard(context: BrowserContext) {
@@ -4557,6 +4585,16 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           activate(args.id); persistSession(); state.revision++; emit("workbench:editor-changed"); return;
         }
         if (command === "workbench_editor_open_tree_file") {
+          if (args.rootId.startsWith("workbench-remote-") && (window as any).__workbenchRemoteFixture) {
+            const remote = (window as any).__workbenchRemoteFixture;
+            const profile = (await remote("workbench_remote_roots")).find((item: any) => item.id === args.rootId);
+            if (!profile) throw new Error("远程目录不可用");
+            const node = await remote("workbench_remote_request", { rootId: args.rootId, request: { action: "details", node: args.node } });
+            const id = `${args.rootId}:${args.node}`;
+            const file = { rootId: args.rootId, rootName: profile.host, remoteHost: profile.host, remotePath: `${profile.host}:${node.path}`, node };
+            if (!state.files.some(item => item.id === id)) state.files.push({ id, file });
+            activate(id); persistSession(); state.revision++; emit("workbench:editor-changed"); return id;
+          }
           const id = `/root/${args.node}`;
           const existing = state.files.find(item => item.id === id);
           const replacement = args.replace;
@@ -4630,7 +4668,12 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           state.closing = null; state.revision++; emit("workbench:editor-changed"); return;
         }
         if (command === "workbench_editor_request_quit") { fixture.quit++; return; }
-        if (command === "local_files_properties") return { path: `/root/${args.node}`, size: sources[args.node]?.length ?? 0, modifiedMs: 1, createdMs: 1600000000000, accessedMs: 1600000300000 };
+        if (command === "local_files_properties") {
+          const files = args.rootId === "destination" ? fixture.targetFiles : sources;
+          const directory = !args.node || fixture.directories.has(args.node) || Object.keys(files).some(node => node.startsWith(args.node + "/"));
+          if (!directory && files[args.node] === undefined) throw new Error("文件不存在");
+          return { path: `/root/${args.node}`, size: files[args.node]?.length ?? 0, directory, modifiedMs: 1, createdMs: 1600000000000, accessedMs: 1600000300000 };
+        }
         if (command === "local_files_read") return snapshot(args.node);
         if (command === "local_files_stat") {
           fixture.stats.push(args.node);
@@ -10581,9 +10624,89 @@ test("Editor 文件树可对关闭文件改名和跨授权目录移动，并保�
   await expect(page.getByRole("tab", { name: "docs/active.txt", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
+test("Editor 收藏可在关闭标签和重启后打开，与 Workbench 共用目录并可重新定位", async ({ page, context }) => {
+  await setupIndependentEditor(page, { "docs/guide.txt": "guide", "src/other.txt": "other" }, "docs/guide.txt", {}, false, 50);
+  const browser = await context.newPage();
+  await setupRoadmapFileBrowser(browser, { "docs/guide.txt": "guide" });
+  await displayWorkbenchPalette(page, "calm");
+  const strip = page.getByRole("tablist", { name: "编辑文件标签" });
+  const tab = (name: string) => strip.getByRole("tab", { name, exact: true });
+  const picker = page.getByRole("dialog", { name: "切换编辑文件" });
+  const openPicker = async () => {
+    await page.getByRole("button", { name: "切换编辑文件", exact: true }).click();
+    await picker.getByRole("tab", { name: "收藏", exact: true }).click();
+  };
+  const search = picker.getByRole("textbox", { name: "按名称、路径或主机查找" });
+  const favorite = (name: string) => picker.getByRole("button", { name, exact: true });
+  await tab("docs/guide.txt").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "添加到收藏", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const treeToggle = page.getByRole("button", { name: "文件树", exact: true });
+  await treeToggle.click();
+  await tree.getByRole("button", { name: "docs", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "添加到收藏", exact: true }).click();
+  const left = browser.getByRole("region", { name: "左侧目录", exact: true });
+  await left.getByRole("button", { name: "目录工具", exact: true }).click();
+  await browser.getByRole("menuitem", { name: "常用目录", exact: true }).hover();
+  await browser.getByRole("menuitem", { name: "Root/docs", exact: true }).click();
+  await expect(left.getByRole("option", { name: /^guide\.txt/ })).toBeVisible();
+  await treeToggle.click();
+  await tab("docs/guide.txt").hover();
+  await page.getByRole("button", { name: "关闭 docs/guide.txt", exact: true }).click();
+  await expect(tab("docs/guide.txt")).toHaveCount(0);
+  await page.reload();
+  await openPicker();
+  await search.fill("docs/guide.txt");
+  await expect(picker.locator("[data-command]")).toHaveCount(1);
+  await search.press("Enter");
+  await expect(tab("guide.txt")).toHaveAttribute("aria-selected", "true");
+  await openPicker();
+  await favorite("guide.txt").click();
+  await expect(tab("guide.txt")).toHaveCount(1);
+  await expect(picker).toHaveCount(0);
+  await openPicker();
+  await favorite("docs").click();
+  await expect(tree.getByRole("list", { name: "此目录内容" })).toBeVisible();
+  await expect(tree.getByRole("button", { name: "guide.txt", exact: true })).toBeVisible();
+  await tab("guide.txt").hover();
+  await page.getByRole("button", { name: "关闭 guide.txt", exact: true }).click();
+  await expect(tab("guide.txt")).toHaveCount(0);
+  await page.evaluate(() => { delete (window as any).__editorFixture.sources["docs/guide.txt"]; });
+  await openPicker();
+  await favorite("guide.txt").click();
+  await expect(picker.getByRole("alert")).toContainText("无法打开收藏");
+  await expect(favorite("guide.txt")).toBeVisible();
+  await favorite("重新定位收藏文件 guide.txt").click();
+  const relocate = page.getByRole("dialog", { name: "重新定位收藏" });
+  await relocate.getByRole("textbox", { name: "根内相对路径" }).fill("src/missing.txt");
+  await relocate.getByRole("button", { name: "更新收藏" }).click();
+  await expect(relocate.getByRole("alert")).toContainText("文件不存在");
+  await relocate.getByRole("textbox", { name: "根内相对路径" }).fill("src/other.txt");
+  await relocate.getByRole("button", { name: "更新收藏" }).click();
+  await expect(favorite("other.txt")).toBeVisible();
+  await expect(favorite("guide.txt")).toHaveCount(0);
+  await favorite("移除收藏文件 other.txt").click();
+  await expect(favorite("other.txt")).toHaveCount(0);
+  await expect(favorite("docs")).toBeVisible();
+  await expect(search).toBeFocused();
+  await left.getByRole("button", { name: "目录工具", exact: true }).click();
+  const browserFavorite = browser.getByRole("menuitemcheckbox", { name: "收藏当前目录", exact: true });
+  await expect(browserFavorite).toHaveAttribute("aria-checked", "true");
+  await browserFavorite.click();
+  await expect(favorite("docs")).toHaveCount(0);
+  await left.getByRole("button", { name: "目录工具", exact: true }).click();
+  await browserFavorite.click();
+  await expect(favorite("docs")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 650 });
+  await expect(favorite("重新定位收藏目录 docs")).toBeInViewport();
+  await expect(favorite("移除收藏目录 docs")).toBeInViewport();
+});
+
 test("Editor 慢速二次点击文件名可原地改名并保留打开的标签", async ({ page }) => {
   await setupIndependentEditor(page, { "docs/active.txt": "original", "docs/child/other.txt": "other" }, "docs/active.txt", {}, false, 50);
   await displayWorkbenchPalette(page, "yugen");
+  await page.getByRole("tab", { name: "docs/active.txt", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "添加到收藏", exact: true }).click();
   await page.evaluate(() => {
     const fixtureWindow = window as any;
     const bridge = fixtureWindow.__TAURI_INTERNALS__;
@@ -10618,6 +10741,12 @@ test("Editor 慢速二次点击文件名可原地改名并保留打开的标签"
   await input.fill("renamed.txt");
   await input.press("Enter");
   await expect(page.getByRole("tab", { name: "renamed.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "切换编辑文件", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "切换编辑文件" });
+  await picker.getByRole("tab", { name: "收藏", exact: true }).click();
+  await expect(picker.getByRole("button", { name: "renamed.txt", exact: true })).toBeVisible();
+  await expect(picker.getByRole("button", { name: "active.txt", exact: true })).toHaveCount(0);
+  await picker.getByRole("button", { name: "关闭切换编辑文件" }).click();
   await expect(tree.getByRole("button", { name: "renamed.txt", exact: true })).toBeVisible();
   await expect(page.locator(".cm-content:visible")).toHaveText("original");
   await tree.getByRole("button", { name: "浏览此目录", exact: true }).click();

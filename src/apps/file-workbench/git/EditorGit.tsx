@@ -241,6 +241,11 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
     activeDirectory,
     directoryTabs,
     selectDirectory,
+    revealFileTree: () => {
+      const fileReview = activeTab ? requests.get(activeTab) : undefined;
+      if (fileReview && activeTab) close(activeTab, fileReview);
+      selectDirectory();
+    },
     closeDirectories,
     tabTooltip,
     directoryFooter: enabled && !reviewing ? (location: GitLocation, path: string | undefined, revision: number) =>

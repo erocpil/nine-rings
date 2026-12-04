@@ -113,7 +113,11 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
     ...favorites.map(item => ({ label: pathName(item.rootId, item.node), disabled: !roots.some(root => root.id === item.rootId), run: () => onNavigate(item.rootId, item.node) })),
     { label: "清理已撤销授权的常用目录", disabled: !favorites.some(item => !roots.some(root => root.id === item.rootId)), run: () => save(favorites.filter(item => roots.some(root => root.id === item.rootId))) },
   ];
-  const toggleFavorite = () => save(starred ? favorites.filter(item => item.rootId !== rootId || item.node !== node) : [...favorites, { rootId, node }]);
+  const toggleFavorite = () => {
+    const current = readBrowserFavorites(workspace.settings);
+    const other = current.filter(item => item.rootId !== rootId || item.node !== node);
+    save(other.length !== current.length ? other : [...current, { rootId, node, rootLabel: roots.find(root => root.id === rootId)?.name }]);
+  };
   const closeFilter = () => { setFilterOpen(false); if (filter?.active) filter.onClear(); filterButton.current?.focus({ preventScroll: true }); };
   useNativeMenuActions({
     "browser.address": { run: editPath, enabled: !busy },

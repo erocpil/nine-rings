@@ -36,23 +36,38 @@ export function parseBrowserColumns(raw: string | null): BrowserColumns {
 }
 export const BROWSER_FAVORITES_KEY = "nr:file-browser-favorites";
 export const BROWSER_FAVORITES_EVENT = "nr:file-browser-favorites-change";
-export interface BrowserFavorite { rootId: string; node: string }
-export function parseBrowserFavorites(raw: string | null): BrowserFavorite[] {
+export const BROWSER_FILE_FAVORITES_KEY = "nr:file-browser-file-favorites";
+export interface BrowserFavorite { rootId: string; node: string; rootLabel?: string; link?: true }
+type FavoriteKind = "directory" | "file";
+const favoriteKey = (kind: FavoriteKind) => kind === "file" ? BROWSER_FILE_FAVORITES_KEY : BROWSER_FAVORITES_KEY;
+const favoriteLimit = 40;
+export const browserFavoriteId = ({ rootId, node }: BrowserFavorite) => JSON.stringify([rootId, node]);
+export const isBrowserFavoriteStorageKey = (key: string | null) => key === null || key.endsWith(BROWSER_FAVORITES_KEY) || key.endsWith(BROWSER_FILE_FAVORITES_KEY);
+export function parseBrowserFavorites(raw: string | null, kind: FavoriteKind = "directory"): BrowserFavorite[] {
   try {
     if (!raw || raw.length > 256 * 1024) return [];
     const value = JSON.parse(raw); if (!Array.isArray(value)) return [];
     const seen = new Set<string>();
-    return value.slice(0, 40).flatMap(item => {
-      if (!item || typeof item.rootId !== "string" || !item.rootId || item.rootId.length > 4096 || typeof item.node !== "string" || item.node.length > 4096) return [];
+    return value.slice(0, favoriteLimit).flatMap(item => {
+      if (!item || typeof item.rootId !== "string" || !item.rootId || item.rootId.length > 4096 || typeof item.node !== "string" || item.node.length > 4096 || (kind === "file" && !item.node)) return [];
       try { fileSegments(item.node); } catch { return []; }
-      const key = `${item.rootId}:${item.node}`; if (seen.has(key)) return []; seen.add(key); return [{ rootId: item.rootId, node: item.node }];
+      const key = browserFavoriteId(item);
+      if (seen.has(key)) return [];
+      seen.add(key);
+      const rootLabel = typeof item.rootLabel === "string" ? item.rootLabel.slice(0, 512) : "";
+      return [{ rootId: item.rootId, node: item.node, ...(rootLabel && { rootLabel }), ...(kind === "file" && item.link === true ? { link: true as const } : {}) }];
     });
   } catch { return []; }
 }
-export function readBrowserFavorites(store: BrowserSettingsStore = browserSettings()) { try { return parseBrowserFavorites(store.getItem(BROWSER_FAVORITES_KEY)); } catch { return []; } }
-export function saveBrowserFavorites(values: BrowserFavorite[], store: BrowserSettingsStore = browserSettings()) {
-  if (values.length > 40) throw new Error("常用目录最多 40 项，请先移除不再使用的目录");
-  store.setItem(BROWSER_FAVORITES_KEY, JSON.stringify(values)); window.dispatchEvent(new Event(BROWSER_FAVORITES_EVENT));
+export function readBrowserFavorites(store: BrowserSettingsStore = browserSettings(), kind: FavoriteKind = "directory") {
+  try { return parseBrowserFavorites(store.getItem(favoriteKey(kind)), kind); } catch { return []; }
+}
+export function saveBrowserFavorites(values: BrowserFavorite[], store: BrowserSettingsStore = browserSettings(), kind: FavoriteKind = "directory") {
+  if (values.length > favoriteLimit) throw new Error(`最多收藏 ${favoriteLimit} 个${kind === "file" ? "文件" : "目录"}，请先移除不再使用的项目`);
+  const serialized = JSON.stringify(values);
+  if (parseBrowserFavorites(serialized, kind).length !== values.length) throw new Error("收藏路径无效或超过存储限制");
+  store.setItem(favoriteKey(kind), serialized);
+  window.dispatchEvent(new Event(BROWSER_FAVORITES_EVENT));
 }
 export function browserFullPath(parent: string, name: string) {
   return `${parent.replace(/[\\/]+$/, "")}${parent.includes("\\") ? "\\" : "/"}${name}`;

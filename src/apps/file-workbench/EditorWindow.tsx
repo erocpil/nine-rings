@@ -13,7 +13,8 @@ import { bufferDocumentPort } from "./buffer-documents";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { useEdgeScrollbars } from "../../hooks/useEdgeScrollbars";
 import { useMobileViewport } from "../../hooks/useEdgeDrawer";
-import { FileBrowserCommandPalette } from "../../components/FileBrowserCommandPalette";
+import { EditorFileSwitcher } from "./EditorFileSwitcher";
+import { editorFavoriteId, updateEditorFavorite, useEditorFavorites, type EditorFavorite } from "./editor-favorites";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { protectedPathsOverlap } from "../../lib/local-files/workbench-path-protection";
@@ -27,7 +28,7 @@ import { useWorkbenchAppearance } from "./Palette";
 import type { createWorkbenchHost } from "./host";
 import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision, type WorkbenchCloseProof, type WorkbenchDiscardEdits } from "./native-lifecycle";
 import { editorSessionKey, editorWindowPort, readWorkbenchLinkOrigin, showWorkbenchManual, watchWorkbenchEditor, type WorkbenchEditorPort, type WorkbenchEditorState } from "./editor-window";
-import { containingDirectory, moveWorkbenchFilePreferences } from "./file-path-state";
+import { containingDirectory, moveWorkbenchFavorites, moveWorkbenchFilePreferences } from "./file-path-state";
 import { useWorkbenchEditorSettings } from "./editor-settings";
 import { EditorDirectoryTree, type TreeLocation } from "./EditorDirectoryTree";
 import type { FileNode } from "../../lib/local-files/file-model";
@@ -61,6 +62,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   const [discarding, setDiscarding] = useState(false);
   const [fileSwitcherOpen, setFileSwitcherOpen] = useState(false);
   const fileSwitcherTrigger = useRef<HTMLElement | null>(null);
+  const switcherButton = useRef<HTMLButtonElement>(null);
   const [state, setState] = useState<WorkbenchEditorState>({ files: [], current: null, revision: -1, closing: null });
   const previousFiles = useRef<WorkbenchEditorState["files"]>([]);
   const relocatedViews = useRef(new Map<string, string>());
@@ -93,6 +95,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   const visitRequest = useRef<{ key: string; cursor: number; from: string | null }>();
   const [replacingTab, setReplacingTab] = useState<string | null>(null);
   const settings = host.workspace.settings;
+  const favorites = useEditorFavorites(settings);
   const [treeLayout, setTreeLayout] = useState<{ visible: boolean; width: number; side: DockSide }>(() => {
     try {
       const value = JSON.parse(settings.getItem(treeLayoutKey) ?? "null");
@@ -101,6 +104,8 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     return { visible: false, width: 240, side: "left" };
   });
   const [treeReveal, setTreeReveal] = useState<TreeLocation & { request: number; fileId: string }>();
+  const [treeBrowse, setTreeBrowse] = useState<TreeLocation & { request: number }>();
+  const treeBrowseSerial = useRef(0);
   const treeRevealSerial = useRef(0);
   const treeToggle = useRef<HTMLButtonElement>(null);
   const returnTreeFocus = useRef(false);
@@ -199,6 +204,8 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
         }
         if (previous?.file.relocatedFrom === from) continue;
         try {
+          const separator = from.indexOf(":");
+          if (separator !== -1) moveWorkbenchFavorites(from.slice(0, separator), from.slice(separator + 1), item.file.rootId, item.file.node.id, settings);
           moveWorkbenchFilePreferences(from, `${item.file.rootId}:${item.file.node.id}`, previous?.id === undefined);
           migratedPreferences.current.set(item.id, from);
         } catch (cause) { report(`文件已移动，显示设置迁移待重试。 ${String(cause)}`); }
@@ -220,7 +227,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       for (const id of closeRefs.current.keys()) if (!ids.has(id)) closeRefs.current.delete(id);
     }, report).then(stop => { if (live) dispose = stop; else stop(); }).catch(report);
     return () => { live = false; dispose?.(); };
-  }, [port, report]);
+  }, [port, report, settings]);
   useEffect(() => {
     for (const [id, from] of migratedPreferences.current) {
       migratedPreferences.current.delete(id);
@@ -513,6 +520,17 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     closeProperties();
     setFileSwitcherOpen(true);
   };
+  const favoriteAction = (item: EditorFavorite) => {
+    const id = editorFavoriteId(item);
+    const starred = favorites.some(favorite => editorFavoriteId(favorite) === id);
+    return {
+      label: starred ? "取消收藏" : "添加到收藏",
+      run: () => {
+        try { updateEditorFavorite(settings, item, starred ? undefined : item); }
+        catch (cause) { report(cause); }
+      },
+    };
+  };
   const openExternal = () => {
     if (activeFile && !activeFile.file.bufferId && !isRemoteRoot(activeFile.file.rootId))
       return host.workspace.externalOpen?.open(activeFile.file.rootId, activeFile.file.node.id, false).catch(report);
@@ -605,6 +623,15 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     },
   });
   const reviewingGit = git.reviewing;
+  const openFavoriteFile = async (item: EditorFavorite, signal: AbortSignal) => {
+    const name = item.node.split("/").pop() ?? item.node;
+    const file = item.link
+      ? await workbenchFiles.resolveLink(item.rootId, item.node)
+      : { id: item.node, name, directory: false, size: 0 };
+    signal.throwIfAborted();
+    await openTreeFile(item.rootId, file);
+    if (!signal.aborted) git.selectDirectory();
+  };
   const showBrowser = () => port.showBrowser(git.activeDirectory || activeFile?.file.bufferId ? undefined : activeFile?.id).catch(report);
   const editorTabs = distinguishEditorTabs([...state.files.map(item => {
     const { id, file } = item;
@@ -659,7 +686,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     "workbench.file-tree": { run: toggleTree, checked: treeVisible, enabled: !reviewingGit },
     "workbench.tab-back": { run: () => navigateTabVisit(-1), enabled: Boolean(tabVisit(-1)) && !visitPending },
     "workbench.tab-forward": { run: () => navigateTabVisit(1), enabled: Boolean(tabVisit(1)) && !visitPending },
-    "workbench.switch-tab": { run: () => openFileSwitcher(treeToggle.current), enabled: editorTabs.length > 1 },
+    "workbench.switch-tab": { run: () => openFileSwitcher(switcherButton.current) },
     ...(!activeFile || git.activeDirectory ? { "workbench.settings": { run: () => setSettingsOpen(true) } } : {}),
   }, !state.closing && !closingFileTabs && !replacingTab);
   return <main className="file-workbench-app workbench-editor-window">
@@ -670,12 +697,18 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     <div className="workbench-editor-tabbar">
       <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title={reviewingGit ? "Close Git Review to use the file tree" : "显示或隐藏文件树"} data-tooltip-always="true" aria-expanded={treeVisible && !reviewingGit} aria-controls="workbench-editor-tree" disabled={reviewingGit} onClick={toggleTree}><ToolbarIcon name="folder" /></button>
       <EditorFileTabs files={editorTabs} current={selectedTab} previous={state.files.find(file => editorSessionKey(file) === tabAccess.current.previous)?.id} dirty={dirty} changed={pendingDiskChanges} processing={processingTab} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report}
+        favoriteAction={id => {
+          const file = state.files.find(item => item.id === id)?.file;
+          if (file && !file.bufferId) return favoriteAction({ rootId: file.rootId, node: file.node.id, directory: false, rootLabel: file.remoteHost ?? file.rootName });
+        }}
         switcherOpen={fileSwitcherOpen} openSwitcher={openFileSwitcher} onHoverProperties={properties.hover} onLeaveProperties={properties.leave} onDismissProperties={properties.dismissHover} onOpenProperties={properties.toggle} />
-      <div className="workbench-tab-history" role="group" aria-label="最近访问的文件">
+      <div className="workbench-tab-history" role="group" aria-label="文件标签导航">
         <button type="button" className="btn-icon" aria-label="上一个访问的文件" title={tabVisit(-1)?.file.node.name || "上一个访问的文件"}
           disabled={!tabVisit(-1) || visitPending || Boolean(state.closing)} onClick={() => navigateTabVisit(-1)}><ToolbarIcon name="chevronLeft" /></button>
         <button type="button" className="btn-icon" aria-label="下一个访问的文件" title={tabVisit(1)?.file.node.name || "下一个访问的文件"}
           disabled={!tabVisit(1) || visitPending || Boolean(state.closing)} onClick={() => navigateTabVisit(1)}><ToolbarIcon name="chevronRight" /></button>
+        <button ref={switcherButton} type="button" className="btn-icon" aria-label="切换编辑文件" title="切换编辑文件或打开收藏"
+          aria-haspopup="dialog" aria-expanded={fileSwitcherOpen} onClick={event => openFileSwitcher(event.currentTarget)}><ToolbarIcon name="fileStack" /></button>
       </div>
     </div>
     {git.notice}
@@ -705,7 +738,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
             <span className="workbench-tree-heading-actions" ref={setTreeHeadingActions} />
             <button type="button" className="btn-icon" aria-label="在文件树中显示当前文件" title="在文件树中显示当前文件" disabled={!activeFile || activeFile.file.untitled} onClick={() => { void revealInTree().catch(report); }}><ToolbarIcon name="focus" /></button>
           </div>
-          <EditorDirectoryTree workspace={host.workspace} headingActions={treeHeadingActions} directoryFooter={git.directoryFooter} active={treeLayout.visible} locating={!treeBehindTab} settings={settings} activeDocument={current} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
+          <EditorDirectoryTree workspace={host.workspace} headingActions={treeHeadingActions} directoryFooter={git.directoryFooter} active={treeLayout.visible} locating={!treeBehindTab} settings={settings} activeDocument={current} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} browse={treeBrowse} favoriteAction={favoriteAction} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
         </aside>, treeContent)}
         {treeLayout.visible && !dockedTreeHost && <div className="workbench-tree-divider" role="separator" aria-label="文件树宽度" aria-orientation="vertical"
           aria-valuemin={168} aria-valuemax={520} aria-valuenow={treeLayout.width} tabIndex={0}
@@ -735,7 +768,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       const View = item.file.bufferId ? BufferView : SourceView;
       const activeDocument = current === item.id && (!git.activeDirectory || closingFileTabs || Boolean(state.closing));
       return <ParkedDocument key={editorSessionKey(item)} active={activeDocument} host={container}>
-        <Suspense fallback={<p role="status">正在加载编辑工作区…</p>}><View diskChanges={diskChanges} diskChangePending={pendingDiskChanges.some(change => change.id === item.id)} diskChangeId={item.id} bufferId={item.file.bufferId!} onCreateDocument={createDocument} beforeCloseActions={<><button type="button" className="btn-icon" aria-label="在文件浏览中显示" title="显示文件浏览窗口；保留当前编辑" onClick={showBrowser}><ToolbarIcon name="folder" /></button></>} headerActions={<><button type="button" className="btn-icon" aria-label="切换编辑文件" title={`切换编辑文件（${state.files.length}）`} aria-haspopup="dialog" aria-expanded={fileSwitcherOpen} onClick={event => openFileSwitcher(event.currentTarget)}><ToolbarIcon name="fileStack" /></button></>} secondaryActions={!item.file.bufferId && !isRemoteRoot(item.file.rootId) && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用系统默认应用打开磁盘原文件" onClick={openExternal}><ToolbarIcon name="externalOpen" /></button>} file={item.file}
+        <Suspense fallback={<p role="status">正在加载编辑工作区…</p>}><View diskChanges={diskChanges} diskChangePending={pendingDiskChanges.some(change => change.id === item.id)} diskChangeId={item.id} bufferId={item.file.bufferId!} onCreateDocument={createDocument} beforeCloseActions={<><button type="button" className="btn-icon" aria-label="在文件浏览中显示" title="显示文件浏览窗口；保留当前编辑" onClick={showBrowser}><ToolbarIcon name="folder" /></button></>} secondaryActions={!item.file.bufferId && !isRemoteRoot(item.file.rootId) && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用系统默认应用打开磁盘原文件" onClick={openExternal}><ToolbarIcon name="externalOpen" /></button>} file={item.file}
           documentPath={item.file.bufferId ? item.file.bufferPath : item.file.remotePath ?? item.id}
           titleProperties={{ open: propertyTarget?.id === item.id && propertyTarget.mode === "click" && propertyTarget.anchor.matches(".note-title"), toggle: anchor => properties.toggle(item.id, anchor) }}
           onInspectProperties={propertyTarget?.id === item.id ? properties.publish : undefined}
@@ -766,8 +799,13 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       if (!id) { setDiscard(null); return; }
       setDiscarding(true); void bufferDocumentPort.discard(id).then(() => setDiscard(null), report).finally(() => setDiscarding(false));
     }}>确认删除</button></WorkspaceDialog>}
-    {fileSwitcherOpen && <FileBrowserCommandPalette onClose={() => setFileSwitcherOpen(false)}
-      picker={{ title: "切换编辑文件", placeholder: "按名称、路径或主机查找", emptyMessage: "没有匹配的打开文件。", current: selectedTab, trigger: fileSwitcherTrigger }}
+    {fileSwitcherOpen && <EditorFileSwitcher onClose={() => setFileSwitcherOpen(false)} current={selectedTab}
+      favorites={favorites} settings={settings} trigger={fileSwitcherTrigger} onOpenFile={openFavoriteFile}
+      onBrowseDirectory={item => {
+        git.revealFileTree();
+        showTree(true);
+        setTreeBrowse({ rootId: item.rootId, node: item.node, request: ++treeBrowseSerial.current });
+      }}
       commands={editorTabs.map(item => ({
         id: item.id, label: item.name, detail: [item.remoteHost, item.locationHint ?? containingDirectory(item.path)].filter(Boolean).join(" · "),
         keywords: item.path,

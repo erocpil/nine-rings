@@ -1,9 +1,29 @@
 import { READER_EXTRAS_BUDGET, READER_EXTRAS_KEY } from "../../lib/local-files/reader-extras";
 import { READER_PREVIEW_STATE_BUDGET, READER_PREVIEW_STATE_KEY } from "../../lib/local-files/reader-preview-state";
+import { browserFavoriteId, readBrowserFavorites, saveBrowserFavorites } from "../../lib/local-files/browser-preferences";
+import { browserSettings } from "../../lib/local-files/browser-settings";
 
 /** Device-local Workbench state follows the disk path. The source entry is
  * removed only after publication at the new key, so interrupted replay is safe. */
 export const WORKBENCH_SETTINGS_PREFIX = "file-workbench:";
+
+export function moveWorkbenchFavorites(
+  fromRoot: string, fromNode: string, toRoot: string, toNode: string, storage = browserSettings(WORKBENCH_SETTINGS_PREFIX),
+) {
+  if (fromRoot === toRoot && fromNode === toNode) return;
+  for (const kind of ["directory", "file"] as const) {
+    const favorites = readBrowserFavorites(storage, kind);
+    const byId = new Map(favorites.map(item => [browserFavoriteId(item), item]));
+    let changed = false;
+    const moved = favorites.map(item => {
+      if (item.rootId !== fromRoot || (item.node !== fromNode && !item.node.startsWith(fromNode + "/"))) return item;
+      changed = true;
+      const target = { ...item, rootId: toRoot, node: toNode + item.node.slice(fromNode.length), rootLabel: toRoot === fromRoot ? item.rootLabel : undefined };
+      return byId.get(browserFavoriteId(target)) ?? target;
+    });
+    if (changed) saveBrowserFavorites([...new Map(moved.map(item => [browserFavoriteId(item), item])).values()], storage, kind);
+  }
+}
 
 const pathPrefixes = [
   ...["view:", "language:", "bookmarks:"].map(key => WORKBENCH_SETTINGS_PREFIX + key),
