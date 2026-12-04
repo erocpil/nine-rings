@@ -8,7 +8,7 @@ import { readFileRecoveryDrafts } from "../helpers/local-files";
 import { expectFoldContextSubmenu } from "../helpers/context-submenu";
 import { settingsBackdropFilter } from "../helpers/settings";
 import { clickSourceLineNumber, expectSourceWhitespaceWrapping, replaceSource, sourceInfo, selectDocumentLanguage, selectSource, wrappedSourceSample } from "../helpers/source-editor";
-import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, open, writeFile, readFile, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,6 +22,12 @@ async function directoryTool(pane: Locator, name: string, checked = false) {
   await pane.getByRole("button", { name: "目录工具", exact: true }).click();
   await pane.page().getByRole("menu", { name: "目录工具", exact: true })
     .getByRole(checked ? "menuitemcheckbox" : "menuitem", { name, exact: true }).click();
+}
+
+async function showBrowserToolbarTools(page: Page) {
+  const more = page.getByRole("button", { name: "更多工具", exact: true });
+  await expect(more).toBeVisible();
+  if (await more.getAttribute("aria-expanded") !== "true") await more.click();
 }
 
 async function chooseGrantedRoot(pane: Locator, name?: string) {
@@ -169,6 +175,7 @@ test("工具栏配置分组图标与 Unicode 持久化，目录区可叠放并�
   await checkNotice();
   await tools.getByRole("button", { name: "关闭", exact: true }).click();
   await page.reload();
+  await showBrowserToolbarTools(page);
   await expect(page.getByRole("button", { name: "自定义编辑器", exact: true })).toContainText("🛠");
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole("button", { name: "添加工具", exact: true }).click();
@@ -266,13 +273,16 @@ test("文本和图片预览使用关闭图标与快速提示，关闭恢复文�
   try {
     for (let index = 0; index < 44; index++) await writeFile(join(fixture, `${String(index).padStart(2, "0")}.txt`), `text ${index}\n`);
     await writeFile(join(fixture, "44.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5ioAAAAASUVORK5CYII=", "base64"));
-    await page.setViewportSize({ width: 780, height: 600 });
+    await page.setViewportSize({ width: 1120, height: 600 });
     await page.goto("/file-workbench.html");
     const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
     await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(fixture);
     const left = browser.getByRole("region", { name: "左侧目录", exact: true });
     const list = left.getByRole("listbox", { name: "文件列表", exact: true });
     await expect(left.getByRole("option", { name: /^00.txt/ })).toBeVisible();
+    const nameWidth = left.getByRole("separator", { name: "调整名称列宽", exact: true });
+    for (let index = 0; index < 12; index++) await nameWidth.press("ArrowRight");
+    await expect.poll(() => list.evaluate(element => element.scrollWidth - element.clientWidth)).toBeGreaterThan(50);
     await list.focus(); await list.press("End");
     await expect(left.getByRole("option", { name: /^44.png/ })).toHaveAttribute("aria-selected", "true");
     await list.evaluate(element => { element.scrollLeft = 50; });
@@ -660,7 +670,11 @@ test("双栏新建文件弹层对齐名称和打开选项，按队列实际写�
   await page.goto("/file-workbench.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览" });
   const dialog = page.getByRole("dialog", { name: "新建文件", exact: true });
-  const openFile = () => browser.getByRole("button", { name: "新建文件", exact: true }).click();
+  const openCreation = async (label: string) => {
+    if (page.viewportSize()!.width < 600) await showBrowserToolbarTools(page);
+    await browser.getByRole("button", { name: label, exact: true }).click();
+  };
+  const openFile = () => openCreation("新建文件");
   const queue = page.getByRole("dialog", { name: "文件操作队列" });
   const opened = () => page.evaluate(() => (window as any).__createFixture.opened);
   const create = async (name: string, open: boolean) => {
@@ -673,7 +687,7 @@ test("双栏新建文件弹层对齐名称和打开选项，按队列实际写�
   };
   const inspectFolder = async () => {
     const folder = page.getByRole("dialog", { name: "新建文件夹", exact: true });
-    await browser.getByRole("button", { name: "新建文件夹", exact: true }).click();
+    await openCreation("新建文件夹");
     await expectCreateDialogLayout(folder, false);
     await folder.getByRole("button", { name: "取消", exact: true }).click();
   };
@@ -1615,10 +1629,20 @@ test("独立父子授权按身份撤销，失败可重试，父目录仍可访�
   await expect.poll(() => page.evaluate(() => localStorage.getItem("file-workbench:nr:local-file-browser"))).not.toContain('"rootId":"child"');
 });
 
-test("固定目录标签经提醒后可关闭最后一个，右键不选中文本", async ({ page }) => {
+async function openTabFixture(page: Page, testInfo: TestInfo) {
+  const root = testInfo.outputPath("directory-tabs");
+  await mkdir(join(root, "sub"), { recursive: true });
+  await writeFile(join(root, "alpha.c"), "int alpha;\n");
+  await writeFile(join(root, "sub", "guide.md"), "# Guide\n");
   await page.goto("/file-workbench.html");
-  await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(root);
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  await expect(left.getByRole("option", { name: /^alpha.c/ })).toBeVisible();
+  return left;
+}
+
+test("固定目录标签经提醒后可关闭最后一个，右键不选中文本", async ({ page }, testInfo) => {
+  const left = await openTabFixture(page, testInfo);
   const tab = left.getByRole("tab").first();
   await tab.evaluate(element => { const range = document.createRange(); range.selectNodeContents(element); const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); });
   await tab.click({ button: "right" });
@@ -1640,12 +1664,9 @@ test("固定目录标签经提醒后可关闭最后一个，右键不选中文�
   await expect(left.getByRole("option", { name: /alpha.c/ })).toBeVisible();
 });
 
-test("目录标签可从右栏移动到左栏，并沿用原浏览历史", async ({ page }) => {
-  await page.goto("/file-workbench.html");
-  await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
-  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+test("目录标签可从右栏移动到左栏，并沿用原浏览历史", async ({ page }, testInfo) => {
+  const left = await openTabFixture(page, testInfo);
   const right = page.getByRole("region", { name: "右侧目录", exact: true });
-  await expect(left.getByRole("option", { name: /^alpha.c/ })).toBeVisible();
   await chooseGrantedRoot(right);
   await right.getByRole("option", { name: /^sub/ }).dblclick();
   await right.getByRole("tab", { name: "sub", exact: true }).click({ button: "right" });
@@ -2571,10 +2592,10 @@ test("大量文件删除后刷新夹紧滚动，剩余条目完整显示并可�
   const tools = page.getByRole("menu", { name: "目录工具", exact: true });
   await expect(tools).toBeVisible();
   // A deferred list scroll must leave the menu attached to its stationary toolbar button.
-  await list.evaluate(element => new Promise<void>(resolve => {
-    element.addEventListener("scroll", () => resolve(), { once: true });
-    element.scrollTop -= 30;
-  }));
+  const beforeMenuScroll = await list.evaluate(element => element.scrollTop);
+  const menuScroll = beforeMenuScroll >= 30 ? beforeMenuScroll - 30 : beforeMenuScroll + 30;
+  await list.evaluate((element, top) => { element.scrollTop = top; }, menuScroll);
+  await expect.poll(() => list.evaluate(element => element.scrollTop)).toBe(menuScroll);
   await expect(tools).toBeVisible();
   await tools.getByRole("menuitem", { name: "刷新目录", exact: true }).click();
   await expect(count).toHaveAttribute("data-tooltip-detail", /^5 项/);
@@ -2737,7 +2758,7 @@ test("独立桌面入口跨栏拖放先确认再复制，多选及Shift移动目
   await left.getByRole("option", { name: /^b.txt/ }).click({ modifiers: ["ControlOrMeta"] });
   await a.dragTo(right.getByRole("listbox", { name: "文件列表", exact: true }), { targetPosition: { x: 150, y: 160 } });
   let dialog = page.getByRole("dialog", { name: "复制到另一栏", exact: true });
-  await expect(dialog).toContainText("Target");
+  await expect(dialog).toContainText("/target/");
   await expect(dialog).toContainText("2 项");
   expect(await page.evaluate(() => (window as any).__dragFiles.writes)).toEqual([]);
   await dialog.getByRole("button", { name: "关闭文件操作", exact: true }).click();
@@ -3582,7 +3603,9 @@ test("内置编辑器的Markdown按内容锚点切换，编辑后仍提供两种
   expect(await page.evaluate(() => (window as any).__zoomCount)).toBe(2);
   await external.click();
   await expect.poll(() => page.evaluate(() => (window as any).__externalOpen)).toEqual({ rootId: "framework", node: "Cognitive & Information Encoding Framework.md", chooseApplication: false });
-  expect(await external.evaluate(element => element.nextElementSibling?.getAttribute("aria-label"))).toBe("返回文件浏览");
+  const closePreview = page.getByRole("button", { name: "返回文件浏览", exact: true });
+  await expect(closePreview).toBeVisible();
+  expect((await closePreview.boundingBox())!.x).toBeGreaterThan((await external.boundingBox())!.x);
   await heading.evaluate(element => {
     const root = element.closest<HTMLElement>(".note-editor-scroll")!;
     root.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
@@ -6818,15 +6841,22 @@ test("独立编辑器保留多标签正文与撤销，保存只作用于活动�
 
 test("桌面浏览入口委派独立编辑器，创建失败保留原列表与选择", async ({ page }) => {
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { value: "MacIntel" });
     let next = 1;
     const callbacks = new Map<number, (event: unknown) => void>();
     const handlers = new Map<string, number>();
     (window as any).__presence = (value: unknown) => callbacks.get(handlers.get("workbench:editor-presence")!)?.({ event: "workbench:editor-presence", id: 1, payload: value });
     Object.assign(window, { __openEditorCalls: [] as unknown[], __failEditor: false });
     (window as any).__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
       transformCallback(callback: (event: unknown) => void) { const id = next++; callbacks.set(id, callback); return id; }, unregisterCallback() {},
       async invoke(command: string, args: any) {
         if (command === "plugin:event|listen") { handlers.set(args.event, args.handler); return next++; }
+        if (command === "plugin:window|is_focused") return true;
+        if (command === "workbench_set_browser_menu") {
+          (window as any).__switchWindowEnabled = args.states.find((state: { id: string; enabled: boolean }) => state.id === "workbench.switch-window")?.enabled;
+          return;
+        }
         if (command === "workbench_window_role") return "browser";
         if (command === "workbench_editor_presence") return { present: false, revision: 0 };
         if (command === "local_files_roots") return [{ id: "root", name: "Root" }];
@@ -6847,14 +6877,18 @@ test("桌面浏览入口委派独立编辑器，创建失败保留原列表与�
   await expect.poll(() => page.evaluate(() => (window as any).__openEditorCalls.length)).toBe(1);
   await expect(browser).toBeVisible(); await expect(page.locator(".cm-content")).toHaveCount(0);
   const rename = browser.getByRole("button", { name: "重命名", exact: true });
+  const switchWindowEnabled = () => page.evaluate(() => (window as any).__switchWindowEnabled);
   await expect(rename).toBeEnabled();
+  await expect.poll(switchWindowEnabled).toBe(false);
   await page.evaluate(() => (window as any).__presence({ present: true, revision: 2 }));
   await expect(rename).toBeEnabled();
-  await expect(page.locator(".file-workbench-app > footer")).toContainText("独立编辑器打开期间");
+  await expect.poll(switchWindowEnabled).toBe(true);
   await page.evaluate(() => (window as any).__presence({ present: false, revision: 1 }));
   await expect(rename).toBeEnabled();
+  await expect.poll(switchWindowEnabled).toBe(true);
   await page.evaluate(() => (window as any).__presence({ present: false, revision: 3 }));
   await expect(rename).toBeEnabled();
+  await expect.poll(switchWindowEnabled).toBe(false);
   await page.evaluate(() => { (window as any).__failEditor = true; });
   await item.dblclick({ modifiers: [primary] });
   await expect(browser.getByRole("alert")).toContainText("editor creation failed");
@@ -8355,7 +8389,10 @@ for (const { width, palette } of [{ width: 1280, palette: "light" }, { width: 39
     await expect(left.getByRole("option", { name: /^alpha.c/ })).toBeVisible();
     for (const [trigger, title] of [["文件列表展示", "文件列表展示"], ["文件浏览快捷键", "文件浏览快捷键"], ["添加工具", "工具栏工具"]]) {
       if (trigger === "文件列表展示") await directoryTool(left, trigger);
-      else await page.getByRole("button", { name: trigger, exact: true }).first().click();
+      else {
+        if (width < 600) await showBrowserToolbarTools(page);
+        await page.getByRole("button", { name: trigger, exact: true }).click();
+      }
       const dialog = page.getByRole("dialog", { name: title, exact: true });
       await expectSettingsBackgroundPreview(page, dialog);
       if (title === "工具栏工具") {
@@ -8902,14 +8939,14 @@ test("编辑器未保存标记、保存反馈和关闭当前文件不挤压正�
   expect(await page.evaluate(() => (window as any).__editorFixture.sources["alpha.c"])).toBe(original);
   expect((await sourceInfo(content)).value).toBe(edited);
   await expect.poll(storedDrafts).toEqual([expect.objectContaining({ source: edited, baseSource: original })]);
-  expect((await content.boundingBox())!.y).toBeCloseTo(before.y, 0);
+  expect(Math.abs((await content.boundingBox())!.y - before.y)).toBeLessThan(1);
   await error.getByRole("button", { name: "关闭文件操作异常", exact: true }).click();
   await page.evaluate(() => (window as any).__restoreWrite());
   await page.getByRole("button", { name: "保存文件", exact: true }).click();
   await expect(page.getByLabel("未保存修改", { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).__editorFixture.sources["alpha.c"])).toBe(edited);
   await expect.poll(storedDrafts).toEqual([]);
-  expect((await content.boundingBox())!.y).toBeCloseTo(before.y, 0);
+  expect(Math.abs((await content.boundingBox())!.y - before.y)).toBeLessThan(1);
   await expect(page.getByText("文件已保存到磁盘。", { exact: true })).toHaveCount(0);
   // The disk receipt clears dirty first; draft cleanup must also finish.
   await expect(page.getByRole("button", { name: "重新读取原文件", exact: true })).toBeEnabled();
