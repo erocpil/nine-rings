@@ -1,4 +1,4 @@
-import type { GitChange, GitCommit, GitDiff, GitHistory, GitHistoryTip, GitLocation, GitRepository, GitRevisionComparison, GitReviewPort, GitReviewSelection, GitReviewView, GitStatus } from "../../../features/git-review/model";
+import type { GitChange, GitCommit, GitConflictVersions, GitDiff, GitHistory, GitHistoryTip, GitLocation, GitRepository, GitRevisionComparison, GitReviewPort, GitReviewSelection, GitReviewView, GitStatus } from "../../../features/git-review/model";
 import { subscribeNativeFileChanges } from "../../../lib/local-files/file-watch";
 import type { GitWorkspacePort } from "../../../features/git-review/GitWorkspaceActions";
 import type { SourceLineMark } from "../../../lib/source-line-marks";
@@ -42,6 +42,7 @@ export const gitReviewPort: GitReviewPort = {
     kindOfDiff, path, oldPath, oid, expanded, parent,
   }),
   compare: (location, repository, before, after) => read<GitRevisionComparison>(location, repository, "compare", { before, after }),
+  conflict: (location, repository, path) => read<GitConflictVersions>(location, repository, "conflict", { path }),
 };
 
 export const gitWorkspacePort: GitWorkspacePort = {

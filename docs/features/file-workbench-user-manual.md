@@ -183,6 +183,7 @@ Markdown 渲染视图可用块右上方的复制按钮复制引用、表格、�
 - **Staged** 比较 HEAD 与暂存区，**Unstaged** 比较暂存区与工作树。Git Review 随各编辑标签独立开关，切换后恢复目标标签的正文或 Git 界面。切回时保留原标签已选的提交、文件和查找条件。单文件历史可追踪改名。
 - 在 Editor 的文件差异中使用 **Stage File** 或 **Unstage File**。**Commit Staged Changes** 会列出整个仓库的暂存文件，包括当前目录筛选以外的项目。提交前会复核 HEAD 和索引。编辑器中的未保存正文继续保留；配置了提交钩子或签名的仓库通过原有 Git 客户端提交。
 - 在 **Changes** 点击 **Select Files**，可勾选最多 100 项，再选择 **Stage Selected Files** 或 **Unstage Selected Files**。确认弹层列出本次操作的文件，修改文件过滤或目录范围会清空勾选。批量操作与文件级操作使用相同的索引校验，正文与草稿继续保留。
+- **Review Conflict** 并排显示基线、本方、对方和已保存的工作副本。在 Editor 中打开并保存修改，回到审阅后点击 **Review Saved Resolution**，核对要暂存的内容，再点击 **Mark Resolved**。该操作只解决当前文件。完成合并、变基和拣选仍由外部 Git 客户端处理。
 - **Stashes** 可浏览 stash 中的文件和差异。创建时可选择包含未跟踪文件。创建或应用前先处理相关草稿并关闭该工作树的文件标签。应用要求工作树与索引干净，并保留原 stash。应用遇到冲突时，**Changes** 会列出涉及的文件并定位首个冲突。
 - **Delete Stash** 会显示待删除记录的说明、对象 ID 和文件。确认时重新核对 Stash 列表及该记录，列表变化后需重新审阅。
 - 源码状态栏的 **Previous Git Change** 和 **Next Git Change** 可跳到磁盘正文相对 HEAD 的变更。保存并处理外部变化后会重新计算标记。用差异里的 **Next Hunk** 或 **Previous Hunk** 定位片段，再点 **Stage Selected Hunk** 或 **Unstage Selected Hunk** 查看确认。改名和文件模式变更使用文件级操作。

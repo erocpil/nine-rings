@@ -1,5 +1,6 @@
 //! Bounded, read-only Git queries. Window grants and presentation belong to the host.
 mod process;
+mod conflict;
 mod repository;
 mod workspace;
 
@@ -81,6 +82,7 @@ pub enum Query {
     LineChanges {
         revision: String,
     },
+    Conflict { path: String },
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct RevisionFile {
@@ -130,6 +132,7 @@ pub enum ResultData {
     Compare(RevisionComparison),
     Blame(Option<Commit>),
     LineChanges(Vec<LineChange>),
+    Conflict(conflict::ConflictVersions),
 }
 
 #[derive(Debug, Serialize)]
@@ -321,6 +324,7 @@ impl Reader {
             Query::LineChanges { .. } => {
                 line_changes(repo, &git, scope).map(ResultData::LineChanges)
             }
+            Query::Conflict { path } => conflict::versions(repo, &git, &path).map(ResultData::Conflict),
             Query::Status { .. } => unreachable!(),
         }
     }
@@ -1644,6 +1648,38 @@ mod tests {
         assert_eq!(receipt.conflicts, ["tracked.md"]);
         assert!(fixture.run(&["status", "--short"]).starts_with(b"UU tracked.md"));
         assert_eq!(list_stashes(&repo).unwrap()[0].oid, stash.oid);
+    }
+
+    #[test]
+    fn conflict_review_reads_three_stages_and_stages_only_the_saved_resolution() {
+        let fixture = Fixture::new();
+        fixture.change("text.md", "Base\n");
+        fixture.run(&["commit", "-qm", "Base"]);
+        fixture.run(&["switch", "-qc", "topic"]);
+        fixture.change("text.md", "Topic\n");
+        fixture.run(&["commit", "-qm", "Topic"]);
+        fixture.run(&["switch", "-q", "main"]);
+        fixture.change("text.md", "Main\n");
+        fixture.run(&["commit", "-qm", "Main"]);
+        assert!(process::command(&fixture.git, &fixture.root, &args(["merge", "topic"]), STATUS_LIMIT).is_err());
+        let repo = fixture.repo();
+        let versions = conflict::versions(&repo, &fixture.git, "text.md").unwrap();
+        assert_eq!(versions.base.unwrap().text.as_deref(), Some("Base\n"));
+        assert_eq!(versions.ours.unwrap().text.as_deref(), Some("Main\n"));
+        assert_eq!(versions.theirs.unwrap().text.as_deref(), Some("Topic\n"));
+        assert!(versions.working.unwrap().text.unwrap().contains("<<<<<<< HEAD"));
+        let resolve = WorkspaceAction::ResolveConflict { path: "text.md".into() };
+        assert!(prepare(&repo, &resolve).unwrap_err().contains("conflict markers"));
+        fixture.write("text.md", "First resolution\n");
+        let old = prepare(&repo, &resolve).unwrap();
+        assert_eq!(old.resolution.as_deref(), Some("First resolution\n"));
+        fixture.write("text.md", "Saved resolution\n");
+        assert!(write(&repo, &resolve, &old.revision, None).is_err());
+        assert!(!fixture.run(&["ls-files", "-u"]).is_empty());
+        write(&repo, &resolve, &prepare(&repo, &resolve).unwrap().revision, None).unwrap();
+        assert!(fixture.run(&["ls-files", "-u"]).is_empty());
+        assert_eq!(fixture.run(&["show", ":text.md"]), b"Saved resolution\n");
+        assert!(fixture.root.join(".git/MERGE_HEAD").is_file());
     }
 
     #[test]

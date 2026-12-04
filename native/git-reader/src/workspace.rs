@@ -42,6 +42,9 @@ pub enum WorkspaceAction {
     UnstageFiles {
         files: Vec<WorkspaceFile>,
     },
+    ResolveConflict {
+        path: String,
+    },
     Commit,
     CreateStash {
         include_untracked: bool,
@@ -160,6 +163,8 @@ pub struct WorkspacePlan {
     pub patch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -299,7 +304,7 @@ fn removable_worktree(repo: &Repository, git: &Path, path: &str) -> Result<Repos
     if peer.common != repo.common || peer.metadata == peer.common || peer.worktree != destination {
         return Err("Only a linked worktree of this repository can be removed.".into());
     }
-    check_write(&peer, git)?;
+    check_write(&peer, git, false)?;
     let pending = command(
         &peer,
         git,
@@ -454,7 +459,7 @@ fn check_metadata_tree(path: &Path, recursive: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn check_write(repo: &Repository, git: &Path) -> Result<(), String> {
+fn check_write(repo: &Repository, git: &Path, resolve_conflict: bool) -> Result<(), String> {
     repo.check_configuration(git)?;
     for dir in [&repo.metadata, &repo.common] {
         for name in [
@@ -465,7 +470,9 @@ fn check_write(repo: &Repository, git: &Path) -> Result<(), String> {
             "rebase-apply",
             "sequencer",
         ] {
-            if fs::symlink_metadata(dir.join(name)).is_ok() {
+            if resolve_conflict && name == "MERGE_HEAD" {
+                check_metadata_tree(&dir.join(name), false)?;
+            } else if fs::symlink_metadata(dir.join(name)).is_ok() {
                 return Err(
                     "Finish the in-progress Git operation before modifying this repository.".into(),
                 );
@@ -715,7 +722,8 @@ fn apply_hunk(
 }
 
 fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<WorkspacePlan, String> {
-    check_write(repo, git)?;
+    let resolve_conflict = matches!(action, WorkspaceAction::ResolveConflict { .. });
+    check_write(repo, git, resolve_conflict)?;
     if action.touches_worktree() || matches!(action, WorkspaceAction::AddWorktree { .. }) {
         check_worktree_write(repo, git)?;
     }
@@ -723,7 +731,9 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
     let branch = current_branch(repo, git)?;
     let index = file_stamp(repo, git, &repo.metadata.join("index"))?;
     let status = status(repo, git)?;
-    if status.head != head || status.changes.iter().any(|change| change.conflict) {
+    if status.head != head
+        || (!resolve_conflict && status.changes.iter().any(|change| change.conflict))
+    {
         return Err(
             "The repository changed or contains unresolved conflicts. Refresh Git Review.".into(),
         );
@@ -731,7 +741,35 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
     let mut revision = format!("{branch}:{}:{index}", head.as_deref().unwrap_or("-"));
     let mut patch = None;
     let mut detail = None;
+    let mut resolution = None;
     let changes = match action {
+        WorkspaceAction::ResolveConflict { path } => {
+            let change = status
+                .changes
+                .into_iter()
+                .find(|entry| entry.conflict && entry.addressable && &entry.path == path)
+                .ok_or("The selected file is no longer in conflict. Refresh Git Review.")?;
+            let target = repo.validate_path(path)?;
+            let stages = command(repo, git, &args(["ls-files", "-u", "-z", "--", path]))?;
+            if stages.is_empty()
+                || stages
+                    .split(|byte| *byte == 0)
+                    .filter(|row| !row.is_empty())
+                    .any(|row| !row.starts_with(b"100644 ") && !row.starts_with(b"100755 "))
+            {
+                return Err(
+                    "Resolve link and submodule conflicts in an external Git client.".into(),
+                );
+            }
+            let stamp = file_stamp(repo, git, &target)?;
+            resolution = Some(super::conflict::review_resolution(&target)?);
+            if file_stamp(repo, git, &target)? != stamp {
+                return Err("The saved resolution changed. Review the current version.".into());
+            }
+            let merge = file_stamp(repo, git, &repo.metadata.join("MERGE_HEAD"))?;
+            revision.push_str(&format!(":resolve:{merge}:{path}:{stamp}"));
+            vec![change]
+        }
         WorkspaceAction::Commit => {
             let staged: Vec<_> = status
                 .changes
@@ -930,6 +968,7 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
         changes,
         patch,
         detail,
+        resolution,
     })
 }
 
@@ -1058,7 +1097,9 @@ pub fn write(
             )?;
             None
         }
-        WorkspaceAction::Stage { .. } | WorkspaceAction::StageFiles { .. } => {
+        WorkspaceAction::Stage { .. }
+        | WorkspaceAction::StageFiles { .. }
+        | WorkspaceAction::ResolveConflict { .. } => {
             update_index_files(repo, &git, &current, true)?;
             None
         }

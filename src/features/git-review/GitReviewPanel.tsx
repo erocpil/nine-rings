@@ -7,6 +7,7 @@ import { gitBranch, gitChangeInScope, gitCommand, worktreeNode, type GitChange, 
 import { useGitQuery } from "./useGitQuery";
 import { useGitRefresh } from "./useGitRefresh";
 import { GitBranchesDialog, GitStashDialog, GitWorkspaceDialog, type GitWorkspaceAction, type GitWorkspacePort } from "./GitWorkspaceActions";
+import { GitConflictDialog } from "./GitConflictDialog";
 import "./git-review.css";
 
 type DiffSelection = { mode: GitDiffKind; change: GitChange; oid?: string; parent?: string };
@@ -119,6 +120,7 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
   const request = expansion?.query === loadExpanded ? expansion : undefined;
   const expanded = useGitQuery(request ? loadExpanded : null, request?.attempt ?? 0, true);
   const [error, setError] = useState("");
+  const [showConflict, setShowConflict] = useState(false);
   const preview = result?.value;
   const showingExpanded = Boolean(preview?.limitBytes && expanded?.value);
   const diff = showingExpanded ? expanded?.value : preview;
@@ -151,6 +153,7 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
           title={change.conflict ? "Conflict diff" : parent ? parent + " ↔ This commit" : mode === "commit" ? "First parent ↔ This commit" : labels[mode]}>{change.conflict ? "Conflict diff" : parent ? parent.slice(0, 8) + " ↔ This commit" : labels[mode]}</small>
       </div>
       <div className="git-review-actions">
+        {change.conflict && change.addressable && <button type="button" className="git-review-button" onClick={() => setShowConflict(true)}>Review Conflict</button>}
         {onWorkspaceAction && mode !== "commit" && change.addressable && !change.conflict && <button type="button" className="git-review-button"
           disabled={!result?.value || result.refreshing} onClick={() => onWorkspaceAction({ kind: mode === "staged" ? "unstage" : "stage", ...selectedFile(change) })}>
           {mode === "staged" ? "Unstage File" : "Stage File"}
@@ -195,6 +198,11 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
             run: hunk => onWorkspaceAction({ kind: mode === "staged" ? "unstageHunk" : "stageHunk", path: change.path, hunk }),
           } : undefined} />}
     </div>
+    {showConflict && change.conflict && <GitConflictDialog {...{ port, location, repository, revision, openFile }} path={change.path}
+      onClose={() => setShowConflict(false)} onResolve={onWorkspaceAction && (() => {
+        setShowConflict(false);
+        onWorkspaceAction({ kind: "resolveConflict", path: change.path });
+      })} />}
   </section>;
 }
 
@@ -851,6 +859,7 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
           setStashConflicts(undefined);
           setBranchNotice("Deleted the reviewed stash.");
         }
+        if (workspaceAction.kind === "resolveConflict") setBranchNotice(`Marked ${workspaceAction.path} as resolved and staged the saved result.`);
         if (workspaceAction.kind === "switchBranch") {
           setBranchNotice([`Switched to ${workspaceAction.branch}.`, notice].filter(Boolean).join(" "));
           refresh("history");

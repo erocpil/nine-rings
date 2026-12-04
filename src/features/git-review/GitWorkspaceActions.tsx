@@ -6,6 +6,7 @@ import { useGitQuery } from "./useGitQuery";
 
 export type GitWorkspaceAction = ({ kind: "stage" | "unstage" } & GitFileSelection) | { kind: "commit" }
   | { kind: "stageFiles" | "unstageFiles"; files: GitFileSelection[] }
+  | { kind: "resolveConflict"; path: string }
   | { kind: "createStash"; includeUntracked: boolean } | { kind: "applyStash" | "dropStash"; oid: string }
   | { kind: "stageHunk" | "unstageHunk"; path: string; hunk: number }
   | { kind: "createBranch" | "switchBranch"; branch: string }
@@ -19,7 +20,7 @@ export interface GitBranches { current: string; branches: { name: string; oid: s
 export interface GitWorkspaceReceipt { commit?: string | null; notice?: string; conflicts?: string[] }
 
 export interface GitWorkspacePort {
-  prepare(location: GitLocation, repository: GitRepository, action: GitWorkspaceAction): Promise<{ revision: string; head: string | null; changes: GitChange[]; patch?: string; detail?: string }>;
+  prepare(location: GitLocation, repository: GitRepository, action: GitWorkspaceAction): Promise<{ revision: string; head: string | null; changes: GitChange[]; patch?: string; detail?: string; resolution?: string }>;
   write(location: GitLocation, repository: GitRepository, action: GitWorkspaceAction, expected: string, message?: string): Promise<GitWorkspaceReceipt>;
   stashes(location: GitLocation, repository: GitRepository): Promise<GitStash[]>;
   branches(location: GitLocation, repository: GitRepository): Promise<GitBranches>;
@@ -29,6 +30,7 @@ export interface GitWorkspacePort {
 const actionTitles = {
   stage: "Stage File", unstage: "Unstage File", commit: "Commit Staged Changes",
   stageFiles: "Stage Selected Files", unstageFiles: "Unstage Selected Files",
+  resolveConflict: "Mark Resolved",
   createStash: "Create Stash", applyStash: "Apply Stash", dropStash: "Delete Stash", stageHunk: "Stage Hunk", unstageHunk: "Unstage Hunk",
   createBranch: "Create Branch", switchBranch: "Switch Branch", renameBranch: "Rename Branch", deleteBranch: "Delete Branch",
   addWorktree: "Create Worktree", removeWorktree: "Remove Worktree",
@@ -68,6 +70,7 @@ export function GitWorkspaceDialog({ workspace, location, repository, action, on
         : action.kind === "addWorktree" ? "Check out the selected local branch in a new directory within this grant."
         : action.kind === "removeWorktree" ? "Remove this linked checkout directory. Its local branch remains available."
         : batch ? "Review the explicit selection below. This updates the index and preserves working files and drafts."
+        : action.kind === "resolveConflict" ? "Review and stage the saved result for this file. Other conflicts remain in the index."
         : "This changes the index. Your working files and editor drafts are preserved."}</p>
       {createStash && <label><input type="checkbox" checked={untracked} disabled={busy} onChange={event => { setError(""); setUntracked(event.target.checked); }} /> Include Untracked Files</label>}
       {!preview && <p role="status">Reading Git state…</p>}
@@ -76,6 +79,7 @@ export function GitWorkspaceDialog({ workspace, location, repository, action, on
         {preview?.value?.changes.map(file => <li key={file.path}>{file.oldPath && `${file.oldPath} → `}{file.path}</li>)}
       </ul>}
       {preview?.value?.patch && <div className="git-workspace-preview"><GitPatch patch={preview.value.patch} wrap /></div>}
+      {preview?.value?.resolution !== undefined && <pre className="git-resolution-preview" aria-label="Saved Resolution" tabIndex={0}>{preview.value.resolution}</pre>}
       {(commit || createStash) && <label className="git-workspace-field">{commit ? "Commit Message" : "Stash Description"}
         {commit ? <textarea className="settings-input" rows={4} value={message} disabled={busy} onChange={event => setMessage(event.target.value)} />
           : <input className="settings-input" value={message} maxLength={256} disabled={busy} onChange={event => setMessage(event.target.value)} />}

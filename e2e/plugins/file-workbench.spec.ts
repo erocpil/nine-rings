@@ -11189,6 +11189,45 @@ test("Editor 删除已审阅的 Stash 并移除指定工作树", async ({ page, 
   expect(actions).toEqual([{ kind: "dropStash", oid }, { kind: "removeWorktree", path: "linked" }]);
 });
 
+test("Editor 审阅三方冲突版本并暂存已保存的解决结果", async ({ page, context }) => {
+  const head = "d".repeat(40);
+  const file = { path: "alpha.c", oldPath: null, index: "U", working: "U", addressable: true, conflict: true };
+  let resolved = false;
+  const version = (text: string) => ({ text, note: null });
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (command === "workbench_git_repository") return { key: "/root", name: "Fixture", repoNode: "", scopePath: "alpha.c", directory: false };
+    if (command === "workbench_git_prepare") return { head, revision: "saved", changes: [file], resolution: "saved result" };
+    if (command === "workbench_git_write") {
+      expect(args.action).toEqual({ kind: "resolveConflict", path: "alpha.c" });
+      expect(args.expected).toBe("saved");
+      resolved = true;
+      return {};
+    }
+    if (args?.query?.kind === "status") return { kind: "status", value: { branch: "main", head, ahead: 0, behind: 0,
+      changes: [resolved ? { ...file, index: "M", working: ".", conflict: false } : file] } };
+    if (args?.query?.kind === "diff") return { kind: "diff", value: { patch: "", text: null } };
+    if (args?.query?.kind === "conflict") return { kind: "conflict", value: {
+      base: version("base version"), ours: version("our version"), theirs: version("their version"), working: version("saved result"),
+    } };
+    return null;
+  });
+  await page.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
+  await setupIndependentEditor(page);
+  await page.getByRole("button", { name: "Git Review", exact: true }).click();
+  await page.getByRole("button", { name: "Review Conflict", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Review Conflict", exact: true });
+  await expect(review.getByRole("region", { name: "Base", exact: true })).toContainText("base version");
+  await expect(review.getByRole("region", { name: "Ours", exact: true })).toContainText("our version");
+  await expect(review.getByRole("region", { name: "Theirs", exact: true })).toContainText("their version");
+  await review.getByRole("button", { name: "Review Saved Resolution", exact: true }).click();
+  const confirmation = page.getByRole("dialog", { name: "Mark Resolved", exact: true });
+  await expect(confirmation.getByLabel("Saved Resolution")).toHaveText("saved result");
+  await confirmation.getByRole("button", { name: "Mark Resolved", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Marked alpha.c as resolved" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Conflicts 1" })).toHaveCount(0);
+  expect(resolved).toBe(true);
+});
+
 test("Editor 源码跳转已保存的 Git 变更并审阅选中片段", async ({ page, context }) => {
   const head = "d".repeat(40), file = { path: "alpha.c", index: ".", working: "M", addressable: true, conflict: false };
   const patch = "@@ -2 +2 @@\n-old second\n+new second\n@@ -4 +4 @@\n-old fourth\n+new fourth\n";

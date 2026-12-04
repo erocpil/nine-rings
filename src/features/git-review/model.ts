@@ -93,6 +93,14 @@ export interface GitRevisionComparison {
   summary: string | null;
 }
 
+export interface GitConflictText { text: string | null; note: string | null }
+export interface GitConflictVersions {
+  base: GitConflictText | null;
+  ours: GitConflictText | null;
+  theirs: GitConflictText | null;
+  working: GitConflictText | null;
+}
+
 export type GitReviewView = "changes" | "diff" | "history";
 export type GitDiffKind = "staged" | "working" | "untracked" | "commit";
 export type GitFileSelection = Pick<GitChange, "path" | "oldPath">;
@@ -111,6 +119,7 @@ export interface GitReviewPort {
   commit(location: GitLocation, repository: GitRepository, oid: string, parent?: string): Promise<GitChange[]>;
   diff(location: GitLocation, repository: GitRepository, mode: GitDiffKind, file: GitFileSelection, oid?: string, expanded?: boolean, parent?: string): Promise<GitDiff>;
   compare(location: GitLocation, repository: GitRepository, before: GitRevisionFile, after: GitRevisionFile): Promise<GitRevisionComparison>;
+  conflict(location: GitLocation, repository: GitRepository, path: string): Promise<GitConflictVersions>;
 }
 
 export function gitBranch(status: GitStatus) {
