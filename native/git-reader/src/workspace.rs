@@ -526,7 +526,7 @@ fn file_stamp(repo: &Repository, git: &Path, path: &Path) -> Result<String, Stri
                     "hash-object".into(),
                     "--no-filters".into(),
                     "--".into(),
-                    path.into(),
+                    super::repository::git_path(path),
                 ],
             )?;
             let hash = oid(text(&output)?)?;

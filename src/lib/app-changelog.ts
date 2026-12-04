@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-04",
     title: "File Workbench 本地 Git 操作",
     changes: [
+      "修复 Windows 上 Git Review 暂存和确认工作树操作时无法读取磁盘文件的问题。",
       "SSH 工作区支持只读 Git Review，可查看远端仓库的状态、差异和文件历史。",
       "Git Review 支持获取已配置上游、快进更新和显式推送，确认时显示分支及提交。",
       "Git 冲突可查看基线、本方、对方及已保存结果，并单独标记文件为已解决。",
