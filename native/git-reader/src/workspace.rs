@@ -49,6 +49,9 @@ pub enum WorkspaceAction {
     ApplyStash {
         oid: String,
     },
+    DropStash {
+        oid: String,
+    },
     StageHunk {
         path: String,
         hunk: usize,
@@ -63,8 +66,18 @@ pub enum WorkspaceAction {
     SwitchBranch {
         branch: String,
     },
+    RenameBranch {
+        branch: String,
+        name: String,
+    },
+    DeleteBranch {
+        branch: String,
+    },
     AddWorktree {
         branch: String,
+        path: String,
+    },
+    RemoveWorktree {
         path: String,
     },
 }
@@ -263,6 +276,75 @@ fn available_tip(repo: &Repository, git: &Path, branch: &str) -> Result<String, 
         .find(|item| item.name == branch)
         .map(|item| item.oid)
         .ok_or_else(|| "The local branch no longer exists.".into())
+}
+
+fn removable_worktree(repo: &Repository, git: &Path, path: &str) -> Result<Repository, String> {
+    let destination = Path::new(path);
+    let scope = repo
+        .common
+        .ancestors()
+        .find(|base| destination.starts_with(base))
+        .ok_or("The linked worktree is unavailable.")?;
+    if destination.starts_with(&repo.worktree)
+        || destination.canonicalize().ok().as_deref() != Some(destination)
+        || !inventory(repo, git)?
+            .worktrees
+            .iter()
+            .any(|entry| entry.path.canonicalize().ok().as_deref() == Some(destination))
+    {
+        return Err("Choose an existing linked worktree outside the current checkout.".into());
+    }
+    let peer =
+        Repository::discover(scope, destination)?.ok_or("The linked worktree is unavailable.")?;
+    if peer.common != repo.common || peer.metadata == peer.common || peer.worktree != destination {
+        return Err("Only a linked worktree of this repository can be removed.".into());
+    }
+    check_write(&peer, git)?;
+    let pending = command(
+        &peer,
+        git,
+        &args([
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--untracked-files=all",
+            "--ignored=matching",
+            "--ignore-submodules=all",
+        ]),
+    )?;
+    if !pending.is_empty() {
+        return Err("The worktree has changes, untracked files or ignored files. Review it before removing it.".into());
+    }
+    Ok(peer)
+}
+
+fn reviewed_stash(
+    repo: &Repository,
+    git: &Path,
+    target: &str,
+    unique: bool,
+) -> Result<(usize, Vec<StashEntry>), String> {
+    oid(target)?;
+    let entries = stashes(repo, git)?;
+    let mut matches = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.oid == target);
+    let position = matches
+        .next()
+        .map(|(position, _)| position)
+        .ok_or("The stash is no longer available. Refresh the stash list.")?;
+    if unique && matches.next().is_some() {
+        return Err("The stash list contains duplicate commit IDs. Inspect the entries in an external Git client.".into());
+    }
+    Ok((position, entries))
+}
+
+fn stash_order(revision: &mut String, entries: &[StashEntry]) {
+    for entry in entries {
+        revision.push(':');
+        revision.push_str(&entry.oid);
+    }
 }
 
 fn new_worktree_path<'a>(repo: &Repository, path: &'a str) -> Result<&'a Path, String> {
@@ -684,20 +766,24 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
             }
             changes
         }
-        WorkspaceAction::ApplyStash { oid: target } => {
-            oid(target)?;
-            if !status.changes.is_empty() {
+        WorkspaceAction::ApplyStash { oid: target }
+        | WorkspaceAction::DropStash { oid: target } => {
+            let apply = matches!(action, WorkspaceAction::ApplyStash { .. });
+            if apply && !status.changes.is_empty() {
                 return Err("Apply a stash to a clean working tree and index.".into());
             }
-            let stash = stashes(repo, git)?
-                .into_iter()
-                .find(|entry| entry.oid == *target)
-                .ok_or("The stash is no longer available. Refresh the stash list.")?;
+            let (position, entries) = reviewed_stash(repo, git, target, !apply)?;
+            let stash = &entries[position];
+            detail = Some(format!("{} · {}", stash.title, stash.oid));
             revision.push(':');
             revision.push_str(target);
+            if !apply {
+                check_metadata_tree(&repo.common.join("logs/refs/stash"), false)?;
+                stash_order(&mut revision, &entries);
+            }
             let mut files = super::commit_files(repo, git, target, None)?;
-            if let Some(untracked) = stash.untracked {
-                files.extend(super::commit_files(repo, git, &untracked, None)?);
+            if let Some(untracked) = &stash.untracked {
+                files.extend(super::commit_files(repo, git, untracked, None)?);
             }
             files
         }
@@ -754,12 +840,54 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
             detail = Some(format!("{branch} · {target}"));
             Vec::new()
         }
+        WorkspaceAction::RenameBranch { branch, name } => {
+            let start = available_tip(repo, git, branch)?;
+            validate_branch(repo, git, name)?;
+            if inventory(repo, git)?
+                .branches
+                .iter()
+                .any(|existing| &existing.name == name)
+            {
+                return Err("This local branch already exists.".into());
+            }
+            revision.push_str(&format!(":rename:{branch}:{name}:{start}"));
+            detail = Some(format!("{branch} → {name} · {start}"));
+            Vec::new()
+        }
+        WorkspaceAction::DeleteBranch { branch } => {
+            let start = available_tip(repo, git, branch)?;
+            let current = head.as_deref().ok_or("HEAD is unavailable.")?;
+            command(
+                repo,
+                git,
+                &args(["merge-base", "--is-ancestor", &start, current]),
+            )
+            .map_err(|_| "Only branches already merged into the current HEAD can be deleted.")?;
+            revision.push_str(&format!(":delete:{branch}:{start}"));
+            detail = Some(format!("{branch} · {start}"));
+            Vec::new()
+        }
         WorkspaceAction::AddWorktree { branch, path } => {
             check_metadata_tree(&repo.common.join("worktrees"), true)?;
             let destination = new_worktree_path(repo, path)?;
             let target = available_tip(repo, git, branch)?;
             revision.push_str(&format!(":worktree:{branch}:{target}:{path}"));
             detail = Some(format!("{branch} · {target}\n{}", destination.display()));
+            Vec::new()
+        }
+        WorkspaceAction::RemoveWorktree { path } => {
+            let peer = removable_worktree(repo, git, path)?;
+            let tip = current_head(&peer, git)?.ok_or("The linked worktree has no HEAD.")?;
+            let branch = current_branch(&peer, git)?;
+            revision.push_str(&format!(":remove:{tip}:{branch}:{path}"));
+            detail = Some(format!(
+                "{} · {tip}\n{path}",
+                if branch.is_empty() {
+                    "Detached HEAD"
+                } else {
+                    &branch
+                }
+            ));
             Vec::new()
         }
         WorkspaceAction::Stage { path, old_path } | WorkspaceAction::Unstage { path, old_path } => {
@@ -890,6 +1018,14 @@ pub fn write(
             }
             None
         }
+        WorkspaceAction::RenameBranch { branch, name } => {
+            command(repo, &git, &args(["branch", "--move", "--", branch, name]))?;
+            None
+        }
+        WorkspaceAction::DeleteBranch { branch } => {
+            command(repo, &git, &args(["branch", "--delete", "--", branch]))?;
+            None
+        }
         WorkspaceAction::AddWorktree { branch, path } => {
             let destination = Path::new(path);
             let mut options = args(["worktree", "add", "--no-guess-remote", "--"]).to_vec();
@@ -907,6 +1043,19 @@ pub fn write(
             if !created {
                 return Err("Created a worktree, but its branch or HEAD differs from the review. Inspect the new checkout.".into());
             }
+            None
+        }
+        WorkspaceAction::RemoveWorktree { path } => {
+            worktree_command(
+                repo,
+                &git,
+                &[
+                    "worktree".into(),
+                    "remove".into(),
+                    "--".into(),
+                    super::repository::git_path(Path::new(path)),
+                ],
+            )?;
             None
         }
         WorkspaceAction::Stage { .. } | WorkspaceAction::StageFiles { .. } => {
@@ -974,6 +1123,35 @@ pub fn write(
                     commit: None,
                     conflicts,
                 });
+            }
+            None
+        }
+        WorkspaceAction::DropStash { oid } => {
+            let (position, entries) = reviewed_stash(repo, &git, oid, true)?;
+            let mut order = String::new();
+            stash_order(&mut order, &entries);
+            if !current.revision.ends_with(&order) {
+                return Err("The stash list changed. Review the selected stash again.".into());
+            }
+            let selector = format!("stash@{{{position}}}");
+            if text(&command(
+                repo,
+                &git,
+                &args(["rev-parse", "--verify", &selector]),
+            )?)? != oid
+            {
+                return Err("The selected stash moved. Refresh the stash list.".into());
+            }
+            worktree_command(repo, &git, &args(["stash", "drop", &selector]))?;
+            let previous = entries
+                .iter()
+                .enumerate()
+                .filter_map(|(index, entry)| (index != position).then_some(entry.oid.as_str()));
+            let updated = stashes(repo, &git)?;
+            if updated.len() < entries.len() - 1
+                || !previous.zip(&updated).all(|(oid, entry)| oid == entry.oid)
+            {
+                return Err("The stash list changed during deletion. Inspect the current list before continuing.".into());
             }
             None
         }

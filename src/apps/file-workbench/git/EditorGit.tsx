@@ -55,9 +55,9 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
   const enabled = useGitReviewEnabled(settings);
   const wrapping = useGitReviewWrapping(settings);
   const workspace = useMemo<typeof gitWorkspacePort>(() => ({ ...gitWorkspacePort, async write(location, repository, action, expected, message) {
-    const node = action.kind === "addWorktree" ? action.path : repository.repoNode;
+    const node = action.kind === "addWorktree" || action.kind === "removeWorktree" ? action.path : repository.repoNode;
     const write = () => gitWorkspacePort.write(location, repository, action, expected, message);
-    if (!["createStash", "applyStash", "switchBranch", "addWorktree"].includes(action.kind)) return write();
+    if (!["createStash", "applyStash", "switchBranch", "addWorktree", "removeWorktree"].includes(action.kind)) return write();
     const lease = lockLocalOperation(location.rootId, node);
     try {
       await assertPathClean(location.rootId, node);

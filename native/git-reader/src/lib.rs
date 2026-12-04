@@ -1647,6 +1647,27 @@ mod tests {
     }
 
     #[test]
+    fn drop_stash_checks_order_and_preserves_the_other_entry() {
+        let fixture = Fixture::new();
+        let repo = fixture.repo();
+        fixture.change("tracked.md", "Original\n");
+        fixture.run(&["commit", "-qm", "Base"]);
+        fixture.write("tracked.md", "First stash\n");
+        fixture.run(&["stash", "push", "-qm", "First"]);
+        let first = list_stashes(&repo).unwrap().remove(0).oid;
+        let drop = WorkspaceAction::DropStash { oid: first.clone() };
+        let stale = prepare(&repo, &drop).unwrap();
+        fixture.write("tracked.md", "Second stash\n");
+        fixture.run(&["stash", "push", "-qm", "Second"]);
+        let second = list_stashes(&repo).unwrap().remove(0).oid;
+        assert!(write(&repo, &drop, &stale.revision, None).is_err());
+        assert_eq!(list_stashes(&repo).unwrap().len(), 2);
+        write(&repo, &drop, &prepare(&repo, &drop).unwrap().revision, None).unwrap();
+        assert_eq!(list_stashes(&repo).unwrap().into_iter().map(|item| item.oid).collect::<Vec<_>>(), [second]);
+        assert_eq!(fixture.run(&["status", "--short"]), b"");
+    }
+
+    #[test]
     fn hunk_staging_and_line_ranges_keep_other_working_changes() {
         let fixture = Fixture::new();
         let repo = fixture.repo();
@@ -2358,6 +2379,22 @@ mod tests {
         assert!(prepare(&repo, &switch)
             .unwrap_err()
             .contains("already checked out"));
+        let rename = WorkspaceAction::RenameBranch { branch: "topic/feature".into(), name: "topic/renamed".into() };
+        assert!(prepare(&repo, &rename).is_err());
+        let remove = WorkspaceAction::RemoveWorktree { path: destination.to_str().unwrap().into() };
+        let preview = prepare(&repo, &remove).unwrap();
+        fixture.write(".git/info/exclude", "ignored-test.tmp\n");
+        fs::write(destination.join("ignored-test.tmp"), "Ignored file\n").unwrap();
+        assert!(write(&repo, &remove, &preview.revision, None).is_err());
+        fs::remove_file(destination.join("ignored-test.tmp")).unwrap();
+        write(&repo, &remove, &prepare(&repo, &remove).unwrap().revision, None).unwrap();
+        assert!(!destination.exists());
+        write(&repo, &rename, &prepare(&repo, &rename).unwrap().revision, None).unwrap();
+        let delete = WorkspaceAction::DeleteBranch { branch: "topic/renamed".into() };
+        assert!(prepare(&repo, &delete).is_err());
+        fixture.run(&["merge", "--ff-only", "topic/renamed"]);
+        write(&repo, &delete, &prepare(&repo, &delete).unwrap().revision, None).unwrap();
+        assert!(list_branches(&repo).unwrap().branches.iter().all(|item| item.name != "topic/renamed"));
     }
 
     #[test]

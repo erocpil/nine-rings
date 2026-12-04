@@ -184,9 +184,11 @@ Markdown 渲染视图可用块右上方的复制按钮复制引用、表格、�
 - 在 Editor 的文件差异中使用 **Stage File** 或 **Unstage File**。**Commit Staged Changes** 会列出整个仓库的暂存文件，包括当前目录筛选以外的项目。提交前会复核 HEAD 和索引。编辑器中的未保存正文继续保留；配置了提交钩子或签名的仓库通过原有 Git 客户端提交。
 - 在 **Changes** 点击 **Select Files**，可勾选最多 100 项，再选择 **Stage Selected Files** 或 **Unstage Selected Files**。确认弹层列出本次操作的文件，修改文件过滤或目录范围会清空勾选。批量操作与文件级操作使用相同的索引校验，正文与草稿继续保留。
 - **Stashes** 可浏览 stash 中的文件和差异。创建时可选择包含未跟踪文件。创建或应用前先处理相关草稿并关闭该工作树的文件标签。应用要求工作树与索引干净，并保留原 stash。应用遇到冲突时，**Changes** 会列出涉及的文件并定位首个冲突。
+- **Delete Stash** 会显示待删除记录的说明、对象 ID 和文件。确认时重新核对 Stash 列表及该记录，列表变化后需重新审阅。
 - 源码状态栏的 **Previous Git Change** 和 **Next Git Change** 可跳到磁盘正文相对 HEAD 的变更。保存并处理外部变化后会重新计算标记。用差异里的 **Next Hunk** 或 **Previous Hunk** 定位片段，再点 **Stage Selected Hunk** 或 **Unstage Selected Hunk** 查看确认。改名和文件模式变更使用文件级操作。
 - Editor 的 **Branches** 显示本地分支、各工作树的分支和 HEAD。**Create Branch at HEAD** 会创建分支并停留在当前分支。在目录的 Git Review 中可选择未被工作树占用的分支，使用 **Switch Branch** 切换。切换要求工作树和暂存区干净，先处理相关未保存内容、恢复草稿及磁盘变更，已绑定磁盘的草稿标签需先关闭。Editor 会恢复仍然存在的文件标签并报告无法重开的文件。
 - **Create Worktree** 使用同一授权内尚不存在的目录和未被占用的本地分支。输入的路径以授权目录为起点，父目录需已存在，且位置须在当前工作树之外。**Open in Opposite Pane** 将授权内的已有工作树放到浏览窗口对侧。超出当前授权或已不可用的工作树仅显示分支及 HEAD。
+- **Rename Selected Branch** 和 **Delete Branch** 用于未被工作树占用的本地分支。删除要求分支已经合入当前 HEAD。**Remove Worktree** 只接受授权内的干净关联工作树，目录有未跟踪文件、忽略文件、打开标签或恢复草稿时会阻止移除。移除后分支仍可使用。
 - **Changes** 和 **History** 在 **Refresh Git** 左侧。**File history** 勾选时仅列出影响当前文件的提交，并追踪改名前的历史。**Directory history** 勾选时按当前目录路径查看提交。取消勾选后显示从所选分支或标签可到达的提交。展开 **Changed Files** 可切换文件，补丁正文独立滚动。Editor 的文件名与目录路径同排显示，长路径可悬停查看完整内容。
 - 提交列表底部显示当前页和总页数，支持首页、上一页、下一页和末页。总页数未知时可继续逐页浏览。手动翻页时，已点选的提交继续显示差异。若它属于另一页，点击 **Diff N** 可跳回该页。
 - 展开 **Search Commits**，可按提交说明、作者或提交 ID 搜索当前历史范围，并可指定起止日期。搜索结果单独分页，右侧保留当前选中的提交。

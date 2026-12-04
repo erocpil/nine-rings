@@ -843,7 +843,14 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
           if (conflicts?.length) selectView("changes");
         }
         if (workspaceAction.kind === "createBranch") setBranchNotice(`Created branch ${workspaceAction.branch}.`);
+        if (workspaceAction.kind === "renameBranch") setBranchNotice(`Renamed branch ${workspaceAction.branch} to ${workspaceAction.name}.`);
+        if (workspaceAction.kind === "deleteBranch") setBranchNotice(`Deleted branch ${workspaceAction.branch}.`);
         if (workspaceAction.kind === "addWorktree") setBranchNotice(`Created worktree for ${workspaceAction.branch}.`);
+        if (workspaceAction.kind === "removeWorktree") setBranchNotice(`Removed worktree ${workspaceAction.path}.`);
+        if (workspaceAction.kind === "dropStash") {
+          setStashConflicts(undefined);
+          setBranchNotice("Deleted the reviewed stash.");
+        }
         if (workspaceAction.kind === "switchBranch") {
           setBranchNotice([`Switched to ${workspaceAction.branch}.`, notice].filter(Boolean).join(" "));
           refresh("history");

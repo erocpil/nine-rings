@@ -6,14 +6,15 @@ import { useGitQuery } from "./useGitQuery";
 
 export type GitWorkspaceAction = ({ kind: "stage" | "unstage" } & GitFileSelection) | { kind: "commit" }
   | { kind: "stageFiles" | "unstageFiles"; files: GitFileSelection[] }
-  | { kind: "createStash"; includeUntracked: boolean } | { kind: "applyStash"; oid: string }
+  | { kind: "createStash"; includeUntracked: boolean } | { kind: "applyStash" | "dropStash"; oid: string }
   | { kind: "stageHunk" | "unstageHunk"; path: string; hunk: number }
   | { kind: "createBranch" | "switchBranch"; branch: string }
-  | { kind: "addWorktree"; branch: string; path: string };
+  | { kind: "renameBranch"; branch: string; name: string } | { kind: "deleteBranch"; branch: string }
+  | { kind: "addWorktree"; branch: string; path: string } | { kind: "removeWorktree"; path: string };
 
 export interface GitStash { oid: string; date: string; title: string; untracked?: string | null }
 
-interface GitWorktree { location: GitLocation | null; path: string | null; branch: string | null; head: string | null }
+interface GitWorktree { location: GitLocation | null; path: string | null; branch: string | null; head: string | null; removable?: boolean }
 export interface GitBranches { current: string; branches: { name: string; oid: string }[]; worktrees: GitWorktree[] }
 export interface GitWorkspaceReceipt { commit?: string | null; notice?: string; conflicts?: string[] }
 
@@ -28,8 +29,9 @@ export interface GitWorkspacePort {
 const actionTitles = {
   stage: "Stage File", unstage: "Unstage File", commit: "Commit Staged Changes",
   stageFiles: "Stage Selected Files", unstageFiles: "Unstage Selected Files",
-  createStash: "Create Stash", applyStash: "Apply Stash", stageHunk: "Stage Hunk", unstageHunk: "Unstage Hunk",
-  createBranch: "Create Branch", switchBranch: "Switch Branch", addWorktree: "Create Worktree",
+  createStash: "Create Stash", applyStash: "Apply Stash", dropStash: "Delete Stash", stageHunk: "Stage Hunk", unstageHunk: "Unstage Hunk",
+  createBranch: "Create Branch", switchBranch: "Switch Branch", renameBranch: "Rename Branch", deleteBranch: "Delete Branch",
+  addWorktree: "Create Worktree", removeWorktree: "Remove Worktree",
 };
 
 export function GitWorkspaceDialog({ workspace, location, repository, action, onClose, onDone }: {
@@ -58,9 +60,13 @@ export function GitWorkspaceDialog({ workspace, location, repository, action, on
       <p className="git-workspace-path">{repository.key}</p>
       <p>{commit ? "Review the entire index. The commit will record the staged versions."
         : createStash || applyStash ? "Save or resolve your drafts and close files in this worktree first. Applying a stash keeps the original record."
+        : action.kind === "dropStash" ? "Permanently remove the reviewed entry from the stash list."
         : action.kind === "createBranch" ? "Create a local branch at the reviewed HEAD and stay on the current branch."
         : action.kind === "switchBranch" ? "Switch with a clean working tree and index. The editor will reopen affected clean tabs whose files still exist."
+        : action.kind === "renameBranch" ? "Rename the selected local branch and preserve its commits."
+        : action.kind === "deleteBranch" ? "Delete the selected local branch after checking that its commits are included in the current HEAD."
         : action.kind === "addWorktree" ? "Check out the selected local branch in a new directory within this grant."
+        : action.kind === "removeWorktree" ? "Remove this linked checkout directory. Its local branch remains available."
         : batch ? "Review the explicit selection below. This updates the index and preserves working files and drafts."
         : "This changes the index. Your working files and editor drafts are preserved."}</p>
       {createStash && <label><input type="checkbox" checked={untracked} disabled={busy} onChange={event => { setError(""); setUntracked(event.target.checked); }} /> Include Untracked Files</label>}
@@ -122,6 +128,7 @@ export function GitBranchesDialog({ workspace, location, repository, onClose, on
         </label>
         <div className="git-review-actions">
           <button type="button" disabled={!available || !repository.directory} onClick={() => onAction({ kind: "switchBranch", branch: selected })}>Switch Branch</button>
+          <button type="button" disabled={!available} onClick={() => onAction({ kind: "deleteBranch", branch: selected })}>Delete Branch</button>
         </div>
         {!repository.directory && <p>Open Git Review for a directory to switch branches.</p>}
         <label className="git-workspace-field">New Branch Name
@@ -129,6 +136,7 @@ export function GitBranchesDialog({ workspace, location, repository, onClose, on
         </label>
         <div className="git-review-actions">
           <button type="button" disabled={!name.trim()} onClick={() => onAction({ kind: "createBranch", branch: name.trim() })}>Create Branch at HEAD</button>
+          <button type="button" disabled={!available || !name.trim()} onClick={() => onAction({ kind: "renameBranch", branch: selected, name: name.trim() })}>Rename Selected Branch</button>
         </div>
         <label className="git-workspace-field">New Worktree Path
           <input className="settings-input" placeholder="Path relative to the authorized directory" value={destination} onChange={event => setDestination(event.target.value)} />
@@ -146,6 +154,7 @@ export function GitBranchesDialog({ workspace, location, repository, onClose, on
               setOpening(true);
               void workspace.revealWorktree(location, repository, tree.location!.node).then(onClose, cause => setError(String(cause))).finally(() => setOpening(false));
             }}>Open in Opposite Pane</button>}
+            {tree.location && tree.removable && <button type="button" disabled={opening} onClick={() => onAction({ kind: "removeWorktree", path: tree.location!.node })}>Remove Worktree</button>}
           </li>)}
         </ul>
       </>}
@@ -186,6 +195,7 @@ export function GitStashDialog({ port, workspace, location, repository, onClose,
       <div className="git-review-actions">
         <button type="button" onClick={() => onAction({ kind: "createStash", includeUntracked: false })}>Create Stash</button>
         {stash && <button type="button" onClick={() => onAction({ kind: "applyStash", oid: stash.oid })}>Apply Stash</button>}
+        {stash && <button type="button" onClick={() => onAction({ kind: "dropStash", oid: stash.oid })}>Delete Stash</button>}
       </div>
     </div>
   </WorkspaceDialog>;

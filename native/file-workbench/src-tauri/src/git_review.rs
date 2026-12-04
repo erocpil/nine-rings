@@ -300,8 +300,11 @@ fn authorized_action(
     location: &Location,
     action: &WorkspaceAction,
 ) -> Result<WorkspaceAction, String> {
-    let WorkspaceAction::AddWorktree { branch, path } = action else {
-        return Ok(action.clone());
+    let path = match action {
+        WorkspaceAction::AddWorktree { path, .. } | WorkspaceAction::RemoveWorktree { path } => {
+            path
+        }
+        _ => return Ok(action.clone()),
     };
     if path.contains(['\0', '\\', ':'])
         || path.split('/').any(|part| {
@@ -323,13 +326,26 @@ fn authorized_action(
         );
     }
     let destination = directory.join(name);
-    Ok(WorkspaceAction::AddWorktree {
-        branch: branch.clone(),
-        path: destination
-            .to_str()
-            .ok_or("The destination is not a Unicode path.")?
-            .to_owned(),
+    let path = destination
+        .to_str()
+        .ok_or("The worktree is not a Unicode path.")?
+        .to_owned();
+    Ok(match action {
+        WorkspaceAction::AddWorktree { branch, .. } => WorkspaceAction::AddWorktree {
+            branch: branch.clone(),
+            path,
+        },
+        _ => WorkspaceAction::RemoveWorktree { path },
     })
+}
+
+fn worktree_action_path(action: &WorkspaceAction) -> Option<&str> {
+    match action {
+        WorkspaceAction::AddWorktree { path, .. } | WorkspaceAction::RemoveWorktree { path } => {
+            Some(path)
+        }
+        _ => None,
+    }
 }
 
 #[derive(Serialize)]
@@ -346,6 +362,7 @@ struct WorktreeView {
     path: Option<String>,
     branch: Option<String>,
     head: Option<String>,
+    removable: bool,
 }
 
 #[tauri::command]
@@ -378,6 +395,12 @@ pub async fn workbench_git_branches(
                 let node = path
                     .as_deref()
                     .and_then(|path| repo.path_id(&grant, path).ok());
+                let removable = path
+                    .as_ref()
+                    .zip(peer.as_ref())
+                    .is_some_and(|(path, peer)| {
+                        !path.starts_with(&repo.worktree) && peer.metadata != repo.common
+                    });
                 WorktreeView {
                     location: node.map(|node| Location {
                         root_id: location.root_id.clone(),
@@ -386,6 +409,7 @@ pub async fn workbench_git_branches(
                     path: path.and_then(|path| path.into_os_string().into_string().ok()),
                     branch: tree.branch,
                     head: tree.head,
+                    removable,
                 }
             })
             .collect();
@@ -499,8 +523,7 @@ pub async fn workbench_git_write(
             action.touches_worktree(),
             vec![repo.worktree.clone(), repo.common.clone()],
         )?;
-        let _destination_lease = if let WorkspaceAction::AddWorktree { path, .. } = &resolved_action
-        {
+        let _destination_lease = if let Some(path) = worktree_action_path(&resolved_action) {
             Some(access.begin_paths(window.label(), true, vec![PathBuf::from(path)])?)
         } else {
             None
@@ -509,14 +532,8 @@ pub async fn workbench_git_write(
             return Err("The Git repository changed before the operation.".into());
         }
         let rechecked = authorized_action(&window, &location, &action)?;
-        if let (
-            WorkspaceAction::AddWorktree { path: before, .. },
-            WorkspaceAction::AddWorktree { path: after, .. },
-        ) = (&resolved_action, &rechecked)
-        {
-            if before != after {
-                return Err("The worktree destination changed before the operation.".into());
-            }
+        if worktree_action_path(&resolved_action) != worktree_action_path(&rechecked) {
+            return Err("The worktree path changed before the operation.".into());
         }
         workbench_git_reader::write(&repo, &rechecked, &expected, message.as_deref())
     })

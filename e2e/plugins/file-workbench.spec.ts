@@ -11152,6 +11152,43 @@ test("Editor 只批量处理显式选中的可见 Git 变更", async ({ page, co
   expect(staged.size).toBe(0);
 });
 
+test("Editor 删除已审阅的 Stash 并移除指定工作树", async ({ page, context }) => {
+  const oid = "a".repeat(40);
+  const file = { path: "alpha.c", oldPath: null, index: "M", working: ".", addressable: true, conflict: false };
+  const location = { rootId: "root", node: "linked" };
+  const actions: unknown[] = [];
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (command === "workbench_git_repository") return { key: "/root/project", name: "Fixture", repoNode: "project", scopePath: "alpha.c", directory: false };
+    if (command === "workbench_git_stashes") return [{ oid, title: "Reviewed stash", date: "2026-12-04" }];
+    if (command === "workbench_git_branches") return { current: "main", branches: [{ name: "main", oid }],
+      worktrees: [{ path: "/root/linked", location, branch: "linked", head: oid, removable: true }] };
+    if (command === "workbench_git_prepare") return args.action.kind === "dropStash"
+      ? { revision: "retained", head: oid, changes: [file], detail: `Reviewed stash · ${oid}` }
+      : { revision: "clean", head: oid, changes: [], detail: `linked · ${oid}\n/root/linked` };
+    if (command === "workbench_git_write") { actions.push(args.action); return {}; }
+    if (args?.query?.kind === "status") return { kind: "status", value: { branch: "main", head: oid, ahead: 0, behind: 0, changes: [file] } };
+    if (args?.query?.kind === "commit") return { kind: "commit", value: [file] };
+    if (args?.query?.kind === "diff") return { kind: "diff", value: { patch: "@@ -1 +1 @@\n-old\n+new\n", text: null } };
+    return null;
+  });
+  await page.addInitScript(() => localStorage.setItem("file-workbench:git-review-enabled", "true"));
+  await setupIndependentEditor(page);
+  await page.getByRole("button", { name: "Git Review", exact: true }).click();
+  await page.getByRole("button", { name: "Stashes", exact: true }).click();
+  await page.getByRole("dialog", { name: "Stashes", exact: true }).getByRole("button", { name: "Delete Stash", exact: true }).click();
+  const removeStash = page.getByRole("dialog", { name: "Delete Stash", exact: true });
+  await expect(removeStash).toContainText(oid);
+  await removeStash.getByRole("button", { name: "Delete Stash", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Deleted the reviewed stash." })).toBeVisible();
+  await page.getByRole("button", { name: "Branches", exact: true }).click();
+  await page.getByRole("dialog", { name: "Branches and Worktrees", exact: true }).getByRole("button", { name: "Remove Worktree", exact: true }).click();
+  const removeWorktree = page.getByRole("dialog", { name: "Remove Worktree", exact: true });
+  await expect(removeWorktree).toContainText("/root/linked");
+  await removeWorktree.getByRole("button", { name: "Remove Worktree", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Removed worktree linked." })).toBeVisible();
+  expect(actions).toEqual([{ kind: "dropStash", oid }, { kind: "removeWorktree", path: "linked" }]);
+});
+
 test("Editor 源码跳转已保存的 Git 变更并审阅选中片段", async ({ page, context }) => {
   const head = "d".repeat(40), file = { path: "alpha.c", index: ".", working: "M", addressable: true, conflict: false };
   const patch = "@@ -2 +2 @@\n-old second\n+new second\n@@ -4 +4 @@\n-old fourth\n+new fourth\n";
