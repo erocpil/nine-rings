@@ -425,7 +425,7 @@ fn config_value(repo: &Repository, git: &Path, file: &Path, key: &str) -> Option
             "config".into(),
             "--no-includes".into(),
             "--file".into(),
-            file.into(),
+            super::repository::git_path(file),
             "--get".into(),
             key.into(),
         ],
