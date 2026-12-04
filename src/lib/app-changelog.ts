@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-04",
     title: "File Workbench 本地 Git 操作",
     changes: [
+      "Markdown 表格自动分配列宽时会优先容纳短行内代码，窄列中的长代码仍可换行。",
       "Editor 可从标签和文件树收藏磁盘文件或目录，并在标签栏的文件切换弹层中搜索和打开。目录收藏与 Workbench 共用。",
       "File Workbench 按空格预览目录时在后台递归统计，完成后将目录大小显示在列表中。",
       "修复长 Markdown 局部只读模式返回链接位置时，WebKit 因重新测量正文而偏离原阅读位置的问题。",

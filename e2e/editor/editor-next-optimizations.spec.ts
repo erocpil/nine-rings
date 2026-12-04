@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { createBlankDocument } from "../helpers/document";
+import { expectLongTableCodeWraps, expectShortTableCodeOnOneLine, vocabularyTable } from "../helpers/table-code-width";
 import {
   replaceSource,
   selectSource,
@@ -73,6 +74,20 @@ test("表格自动列宽、手动列宽及恢复自动布局", async ({ page }) 
   expect(
     await wrapper.evaluate((el) => el.getBoundingClientRect().width),
   ).toBeLessThanOrEqual(390);
+});
+
+test("表格自动列宽容纳短行内代码，窄屏长标识符可以折行", async ({ page }) => {
+  await page.setViewportSize({ width: 1040, height: 740 });
+  await createBlankDocument(page);
+  await page.getByRole("button", { name: "源码", exact: true }).click();
+  await replaceSource(page.getByRole("textbox", { name: "Markdown 源码" }), vocabularyTable);
+  await page.getByRole("button", { name: "渲染", exact: true }).click();
+  const table = page.locator(".ProseMirror:visible table");
+  await expectShortTableCodeOnOneLine(table);
+  await page.getByRole("button", { name: "点击设为只读", exact: true }).click();
+  await expectShortTableCodeOnOneLine(table);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectLongTableCodeWraps(table);
 });
 
 test("桌面并排预览复用源码会话、更新图表及保留错误前的图形，手机保持单区", async ({

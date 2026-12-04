@@ -2,6 +2,7 @@ import { expectOfflineEpubResources } from "../helpers/epub-resources";
 import { captureImageClipboard, viewDocumentImage } from "../helpers/document-image";
 import { captureBlockClipboard, copiedBlock, expectBlockMenuCopy, expectCompactTable, expectCopiedStructure, expectListBlockCopy, expectNoStandaloneCopyButtons, expectStripedTable, openStructureMenu, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 import { expectHeadingOutlineContrast, headingOutlineMarkdown } from "../helpers/outline-colors";
+import { expectLongTableCodeWraps, expectShortTableCodeOnOneLine, vocabularyTable } from "../helpers/table-code-width";
 import { clickOutlineRowWithoutCentering, dragDockPanel, dragDockPanelToSide, expectNarrowDocumentDock } from "../helpers/document-dock";
 import { documentRailScrollbar, expectCodeCopyBeforeLineNumbers, expectCompactCodeActions, measureDocumentRail } from "../helpers/document";
 import { readFileRecoveryDrafts } from "../helpers/local-files";
@@ -5583,6 +5584,19 @@ for (const style of ["classic", "yugen"]) test(`Editor 固定面板快捷提示�
   await page.mouse.move(1000, 5);
   await tree.hover();
   await expect(tooltip).toHaveText("显示或隐藏文件树");
+});
+
+test("Editor 表格自动列宽容纳短行内代码，源码并排预览可折行", async ({ page }) => {
+  await page.setViewportSize({ width: 1120, height: 800 });
+  await setupIndependentEditor(page, { "vocabulary.md": vocabularyTable }, "vocabulary.md");
+  await displayWorkbenchPalette(page, "calm");
+  const table = page.locator(".ProseMirror:visible table");
+  await expectShortTableCodeOnOneLine(table);
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expectShortTableCodeOnOneLine(table);
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  await page.getByRole("button", { name: "并排预览", exact: true }).click();
+  await expectLongTableCodeWraps(page.locator(".markdown-preview-pane table"));
 });
 
 test("Editor Markdown 解锁后可拖动表格列宽并保存，重新打开时保留列宽", async ({ page }) => {

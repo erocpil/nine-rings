@@ -1,6 +1,7 @@
 import { toolbarAction } from "../helpers/editor-toolbar";
 import { addDocumentTag } from "../helpers/workspace";
 import { createBlankNote as createBlankNoteFixture } from "../helpers/editor-fixtures";
+import { replaceSource } from "../helpers/source-editor";
 import { expect, test } from "@playwright/test";
 
 async function createBlankNote(page: import("@playwright/test").Page) {
@@ -155,15 +156,9 @@ test.describe("响应式编辑器工具栏", () => {
       "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
       "| 用户态 | VFIO container | BAR0 MMIO | PCI resource | mmap region | vfio-pci | ioctl | IOMMU group | open 到 close | 不可分割的超长标识符ABCDEFGHIJKLMN |",
     ].join("\n");
-    await editor.evaluate((element, text) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    }, markdown);
+    await page.getByRole("button", { name: "源码", exact: true }).click();
+    await replaceSource(page.getByRole("textbox", { name: "Markdown 源码" }), markdown);
+    await page.getByRole("button", { name: "渲染", exact: true }).click();
 
     const table = editor.locator(":scope > table, :scope > .tableWrapper table");
     await expect(table).toHaveCount(1);
