@@ -38,6 +38,7 @@ import { useInlineFileRename } from "../hooks/useInlineFileRename";
 import { useBrowserFileClipboard } from "../hooks/useBrowserFileClipboard";
 import { InlineFileRename } from "./InlineFileRename";
 import type { FileBrowserCurrentItem, FileBrowserPaneExtension } from "./FileBrowserPaneExtension";
+import type { BrowserDirectorySizeCache } from "../lib/local-files/browser-directory-size";
 
 const sizeText = (size: number) => size < 1024 ? `${size} B` : size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
 type Provider = BrowserDirectoryProvider;
@@ -64,6 +65,7 @@ interface Props {
   pane: BrowserPaneState;
   roots: FileRoot[];
   provider: Provider;
+  directorySizes?: BrowserDirectorySizeCache;
   onChange: Dispatch<SetStateAction<BrowserPaneState>>;
   onActivate: () => void;
   onChoose: () => void;
@@ -79,7 +81,7 @@ interface Props {
   canDrop: (parent: string, moving: boolean) => boolean;
   onDrop: (event: DragEvent, parent: string) => void;
 }
-export function FileBrowserPane({ extension, row = 0, rowControl, target, side, tabId, onCurrentChange, preservePreviewOnContext = false, prioritizeNames = false, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, onClipboardPasteQueued, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell, applicationMenu = false }: Props) {
+export function FileBrowserPane({ extension, row = 0, rowControl, target, side, tabId, onCurrentChange, preservePreviewOnContext = false, prioritizeNames = false, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, directorySizes, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, onClipboardPasteQueued, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell, applicationMenu = false }: Props) {
   const workspace = useFileBrowserHost();
   const { display, inherited, change: changeDisplay } = useBrowserDisplay(workspace.settings, side);
   const ROW = display.rowHeight;
@@ -187,14 +189,16 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const listingCount = `${nodes.length} 项${next !== null ? "（已加载）" : ""}`;
   const listingDetails = `${listingCount} · ${directoryCount} 目录 / ${nodes.length - directoryCount} 文件`;
   const selectionCount = selected.length ? `选中 ${selected.length} 项` : "";
-  const selectedSize = selectionSummary.files
+  const selectedDirectorySize = selectionSummary.directories === 1 && selected.length === 1 ? directorySizes?.lastMeasured(rootId, selected[0]) : undefined;
+  const selectedSize = selectedDirectorySize ? sizeText(selectedDirectorySize.bytes) : selectionSummary.files
     ? `${selectionSummary.directories || selectionSummary.unknown ? "已统计 " : ""}${sizeText(selectionSummary.bytes)}`
     : "";
   const compactStatus = selectionCount ? [selectionCount, selectedSize].filter(Boolean).join(" · ") : listingCount;
   const selectionDetails = [
     selectionCount,
     selectionSummary.files ? `已统计 ${selectionSummary.files} 个文件，共 ${selectionSummary.bytes} B` : "",
-    selectionSummary.directories ? `${selectionSummary.directories} 个目录未统计内部大小` : "",
+    selectedDirectorySize ? `目录逻辑大小 ${sizeText(selectedDirectorySize.bytes)}` : "",
+    !selectedDirectorySize && selectionSummary.directories ? `${selectionSummary.directories} 个目录${selected.length === 1 ? "未统计内部大小" : "的大小单独显示"}` : "",
     selectionSummary.unknown ? `${selectionSummary.unknown} 项大小未知` : "",
   ].filter(Boolean);
   const visibleRows = Math.max(1, Math.ceil(height / ROW));
@@ -540,7 +544,8 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     setColumns(current => ({ ...current, [column]: clampBrowserColumn(column, value), autoName: column === "name" ? false : current.autoName, autoModified: column === "modified" ? false : current.autoModified }));
   };
   const resetColumn = (column: BrowserColumn) => setColumns(current => ({ ...current, [column]: DEFAULT_BROWSER_COLUMNS[column], autoName: column === "name" || current.autoName, autoModified: column === "modified" || current.autoModified }));
-  const itemSize = (item: FileNode) => item.directory ? "—" : metadata[item.id] ? sizeText(metadata[item.id].size) : item.size ? sizeText(item.size) : "…";
+  const directorySize = (item: FileNode) => item.directory && !item.link ? directorySizes?.lastMeasured(rootId, item.id) : undefined;
+  const itemSize = (item: FileNode, bytes?: number) => item.directory ? bytes === undefined ? "—" : sizeText(bytes) : metadata[item.id] ? sizeText(metadata[item.id].size) : item.size ? sizeText(item.size) : "…";
   const fitColumn = (column: BrowserColumn) => {
     if (column === "modified") { resetColumn(column); return; }
     const list = scrollRef.current;
@@ -556,7 +561,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     const spacing = parseFloat(style.letterSpacing) || 0;
     const listingNode = listedLocation.current?.node ?? node;
     for (const item of nodes) {
-      const text = column === "name" ? item.name : column === "type" ? localFileTypeLabel(item) : itemSize(item);
+      const text = column === "name" ? item.name : column === "type" ? localFileTypeLabel(item) : itemSize(item, directorySize(item)?.bytes);
       const indent = column === "name" && treeView ? (item.id.slice(listingNode ? listingNode.length + 1 : 0).split("/").length - 1) * 14 + 23 : 0;
       const decoration = column === "name" ? 23 + indent : 0;
       widest = Math.max(widest, context.measureText(text).width + spacing * Math.max(0, text.length - 1) + decoration + 8);
@@ -726,6 +731,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
         const listingNode = listedLocation.current?.node ?? node;
         const depth = treeView ? item.id.slice(listingNode ? listingNode.length + 1 : 0).split("/").length : 0;
         const branch = treeView && item.directory && !item.link ? tree.branch(item) : undefined;
+        const measured = directorySize(item);
         return <div key={item.id} id={rowId(item.id)} className="file-browser-row" role={treeView ? "treeitem" : "option"} aria-level={depth || undefined} aria-expanded={branch?.open} aria-busy={branch?.loading || undefined} aria-selected={selectedSet.has(item.id)} aria-description={item.link ? localFileLinkLabel[item.link] : undefined} data-current={focused === item.id} data-node-id={item.id} data-directory={item.directory} data-file-cut={clipboard.isCut(rootId, item.id) || undefined} onPointerDown={rename.pointerDown} draggable={rename.entry?.item.id !== item.id && !item.link && !loading && !root?.remoteHost && workspace.canTransfer()} onDragStart={event => {
         if (loading || loadedKey.current !== key) { event.preventDefault(); return; }
         const selection = selectedSet.has(item.id) ? selected : [item.id];
@@ -733,7 +739,9 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
         if (parent === undefined || hasLink(selection)) { event.preventDefault(); return; }
         if (!selectedSet.has(item.id)) chooseItem(item);
         onDragStart(event, selection, parent);
-      }} onDragEnd={() => { setDrop(null); onDragEnd(); }} data-tooltip-path={!loading && loadedKey.current === key && !rename.entry && hintPath?.rootId === rootId && hintPath.node === node ? item.id.slice(node ? node.length + 1 : 0).split("/").reduce(browserFullPath, hintPath.path) : undefined} onMouseDown={event => { if (event.button === 2 || (event.ctrlKey && isMacPlatform())) event.preventDefault(); }} onContextMenu={event => { event.preventDefault(); event.stopPropagation(); openMenu(item, event.clientX, event.clientY); }} onClick={event => {
+      }} onDragEnd={() => { setDrop(null); onDragEnd(); }} data-tooltip-path={!loading && loadedKey.current === key && !rename.entry && hintPath?.rootId === rootId && hintPath.node === node ? item.id.slice(node ? node.length + 1 : 0).split("/").reduce(browserFullPath, hintPath.path) : undefined}
+        data-tooltip-detail={measured ? `目录逻辑大小 ${measured.bytes.toLocaleString()} bytes\n统计时间 ${new Date(measured.measuredAt).toLocaleString()}` : undefined}
+        onMouseDown={event => { if (event.button === 2 || (event.ctrlKey && isMacPlatform())) event.preventDefault(); }} onContextMenu={event => { event.preventDefault(); event.stopPropagation(); openMenu(item, event.clientX, event.clientY); }} onClick={event => {
         if (loading || loadedKey.current !== key || (event.ctrlKey && isMacPlatform())) return;
         if (rename.clickedNameAgain(event, item.id) && selected.length === 1 && selected[0] === item.id && beginRename(item)) return;
         rename.cancel();
@@ -751,7 +759,10 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
             disabled={loading || loadedKey.current !== key} onClick={event => { event.stopPropagation(); branch.more?.(); }} onDoubleClick={event => event.stopPropagation()}>…</button>}
         </span>
         {compact && display.type && <span className="file-browser-type" data-browser-column="type">{localFileTypeLabel(item)}</span>}
-        {display.size && <span data-browser-column="size" aria-label={item.directory ? "目录内部大小尚未统计" : undefined}>{itemSize(item)}</span>}
+        {display.size && <span data-browser-column="size"
+          aria-label={measured ? `目录逻辑大小 ${sizeText(measured.bytes)}` : item.directory ? "目录内部大小尚未统计" : undefined}>
+          {itemSize(item, measured?.bytes)}
+        </span>}
         {display.modified && <span data-browser-column="modified">{browserDateText(metadata[item.id]?.modifiedMs ?? item.modifiedMs, display.dateFormat)}</span>}
       </div>; })}
       <div style={{ height: Math.max(0, nodes.length - end) * ROW }} aria-hidden="true" />

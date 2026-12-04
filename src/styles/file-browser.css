@@ -353,6 +353,10 @@
 .file-browser-directory-size dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 20px; }
 .file-browser-directory-size dd { margin: 0; overflow-wrap: anywhere; }
 .file-browser-size-path { overflow-wrap: anywhere; font-weight: 600; }
+.file-browser-directory-preview { flex: 1; min-height: 0; overflow: auto; }
+.file-browser-directory-preview .file-browser-directory-size { padding: 12px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.file-browser-directory-preview .file-browser-directory-size > p:first-child { margin-top: 0; }
+.file-browser-directory-preview .file-browser-directory-size dd { -webkit-user-select: text; user-select: text; }
 
 .file-browser-display-settings { display: grid; gap: 12px; padding: 8px 16px 20px; font-size: 13px; }
 .file-browser-display-settings label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

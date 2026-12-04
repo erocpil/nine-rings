@@ -288,8 +288,10 @@ test("文本和图片预览使用关闭图标与快速提示，关闭恢复文�
     await list.evaluate(element => { element.scrollLeft = 50; });
     const scroll = await list.evaluate(element => ({ top: element.scrollTop, left: element.scrollLeft }));
     expect(scroll.top).toBeGreaterThan(0); expect(scroll.left).toBeGreaterThan(0);
-    const bars = await list.evaluate(element => { const style = getComputedStyle(element, "::-webkit-scrollbar"); return { width: style.width, height: style.height }; });
-    expect(bars).toEqual({ width: "6px", height: "6px" });
+    if (await list.evaluate(() => CSS.supports("selector(::-webkit-scrollbar)"))) {
+      const bars = await list.evaluate(element => { const style = getComputedStyle(element, "::-webkit-scrollbar"); return { width: style.width, height: style.height }; });
+      expect(bars).toEqual({ width: "6px", height: "6px" });
+    }
     await list.press("Enter");
     const image = page.getByRole("region", { name: "快速预览", exact: true });
     await expect(image.getByRole("img", { name: "44.png", exact: true })).toBeVisible();
@@ -1797,7 +1799,7 @@ test("Workbench 底栏按选中内容精简计数，悬停保留完整统计", a
   await expect(count).toHaveText("选中 2 项 · 已统计 2.0 KB");
   await count.hover();
   await expect(page.getByRole("tooltip")).toContainText("2048 B");
-  await expect(page.getByRole("tooltip")).toContainText("1 个目录未统计内部大小");
+  await expect(page.getByRole("tooltip")).toContainText("1 个目录的大小单独显示");
   await pane.getByRole("button", { name: "过滤名称", exact: true }).click();
   await pane.getByRole("searchbox", { name: "过滤文件名称" }).fill("size");
   await expect(pane.getByText("过滤：size", { exact: true })).toBeVisible();
@@ -4258,7 +4260,7 @@ test("集中快捷键可录制、冲突提示、取消与持久化，操作仍�
   await expect(page.getByRole("dialog", { name: "命令面板", exact: true })).toBeVisible();
 });
 
-test("目录大小仅手动扫描，包含隐藏项和子目录，复用缓存并在刷新后失效", async ({ page }) => {
+test("工具栏手动统计目录大小，包含隐藏项和子目录，复用缓存并在刷新后失效", async ({ page }) => {
   await page.addInitScript(() => {
     const state = { pages: 0, hold: false, finish: undefined as (() => void) | undefined };
     (window as any).__sizeFixture = state;
@@ -4310,6 +4312,100 @@ test("目录大小仅手动扫描，包含隐藏项和子目录，复用缓存�
   await dialog.getByRole("button", { name: "关闭目录大小", exact: true }).click();
   await open();
   await expect(dialog.getByRole("button", { name: "开始统计", exact: true })).toBeVisible();
+});
+
+test("目录快速预览后台递归并更新列表大小，切换、关闭和刷新正确处理缓存", async ({ page }) => {
+  await page.addInitScript(() => {
+    const state = { scans: [] as string[], finish: undefined as (() => void) | undefined, fileSize: 8 };
+    (window as any).__directoryPreview = state;
+    const entry = (node: string, name: string, directory: boolean, size = 0) => ({
+      id: [node, name].filter(Boolean).join("/"), name, directory, size, modifiedMs: 1,
+    });
+    (window as any).__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      async invoke(command: string, args: { node: string; options?: { showHidden: boolean } }) {
+        if (command === "plugin:event|listen") return 1;
+        if (command === "local_files_roots") return [{ id: "root", name: "预览样本" }];
+        if (command === "local_files_display_path") return `/fixture/${args.node ?? ""}`;
+        if (command === "local_files_stat") return { size: 10, modifiedMs: 1 };
+        if (command === "local_files_properties") return { size: 96, modifiedMs: 1, directory: true, path: `/fixture/${args.node}` };
+        if (command === "local_files_read") {
+          if (args.node !== "sample.txt") throw new Error("目录预览不能读取正文");
+          return { source: "Quick text", size: 10, modifiedMs: 1, revision: "r1", lineEnding: "lf", bom: false };
+        }
+        if (command !== "local_files_list") return;
+        if (!args.node) return { nodes: ["alpha", "beta", "denied", "empty"].map(name => entry("", name, true)).concat(entry("", "sample.txt", false, 10)), next: null };
+        if (args.options?.showHidden) state.scans.push(args.node);
+        if (args.node === "beta") {
+          await new Promise<void>(resolve => { state.finish = resolve; });
+          return { nodes: [entry("beta", "late.txt", false, 99)], next: null };
+        }
+        if (args.node === "denied") throw new Error("Permission denied");
+        if (args.node === "empty") return { nodes: [], next: null };
+        const nodes = args.node === "alpha" ? [entry("alpha", "child", true), entry("alpha", "file.txt", false, state.fileSize), entry("alpha", ".hidden", false, 7)]
+          : [entry(args.node, "nested.txt", false, 9)];
+        return { nodes, next: null };
+      },
+    };
+  });
+  await page.goto("/file-workbench.html");
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const list = left.getByRole("listbox", { name: "文件列表", exact: true });
+  const row = (name: string) => list.locator(`[data-node-id="${name}"]`);
+  const size = (name: string) => row(name).locator('[data-browser-column="size"]');
+  const preview = page.getByRole("region", { name: "快速预览", exact: true });
+  const scan = preview.getByRole("region", { name: "目录大小统计", exact: true });
+  const scans = () => page.evaluate(() => (window as any).__directoryPreview.scans);
+  const start = async (name: string) => { await row(name).click(); await list.press("Space"); };
+
+  await row("alpha").click();
+  await expect(size("alpha")).toHaveText("—");
+  expect(await scans()).toEqual([]);
+  await list.press("Space");
+  await expect(scan.getByRole("status")).toHaveText("统计完成");
+  await expect(scan.getByText(/24 bytes/)).toBeVisible();
+  await expect(scan.locator("dt", { hasText: /^文件$/ }).locator("+ dd")).toHaveText("3");
+  await expect(scan.locator("dt", { hasText: /^子目录$/ }).locator("+ dd")).toHaveText("1");
+  await expect(preview.getByText("/fixture/alpha", { exact: true })).toBeVisible();
+  await expect(size("alpha")).toHaveText("24 B");
+  await left.getByRole("button", { name: "按名称排序", exact: true }).hover();
+  await size("alpha").hover();
+  await expect(page.getByRole("tooltip")).toContainText("统计时间");
+  await expect(left.locator(".file-browser-status-count")).toHaveText("选中 1 项 · 24 B");
+  expect(await scans()).toEqual(["alpha", "alpha/child"]);
+
+  await list.press("ArrowDown");
+  await expect(scan.getByRole("status")).toContainText("正在统计 · beta");
+  await expect(size("beta")).toHaveText("—");
+  await row("sample.txt").click();
+  await expect(preview.getByText("Quick text", { exact: true })).toBeVisible();
+  await page.evaluate(() => (window as any).__directoryPreview.finish());
+  await expect(size("beta")).toHaveText("—");
+  await row("alpha").click();
+  await expect(scan.getByRole("status")).toHaveText("统计完成");
+  expect(await scans()).toEqual(["alpha", "alpha/child", "beta"]);
+
+  await row("denied").click();
+  await expect(scan.getByRole("status")).toContainText("统计未完成");
+  await expect(size("denied")).toHaveText("—");
+  await row("empty").click();
+  await expect(size("empty")).toHaveText("0 B");
+  await row("beta").click();
+  await expect(scan.getByRole("status")).toContainText("正在统计 · beta");
+  await preview.getByRole("button", { name: "关闭快速预览", exact: true }).click();
+  await page.evaluate(() => (window as any).__directoryPreview.finish());
+  await expect(preview).toHaveCount(0);
+  await expect(size("beta")).toHaveText("—");
+
+  await page.evaluate(() => { (window as any).__directoryPreview.fileSize = 18; });
+  await directoryTool(left, "刷新目录");
+  await expect(size("alpha")).toHaveText("—");
+  await displayWorkbenchPalette(page, "yugen");
+  await page.setViewportSize({ width: 500, height: 710 });
+  await start("alpha");
+  await expect(scan.getByText(/34 bytes/)).toBeVisible();
+  await preview.getByRole("button", { name: "关闭快速预览", exact: true }).click();
+  await expect(size("alpha")).toHaveText("34 B");
 });
 
 async function setupIndependentEditor(page: Page, sources: Record<string, string> = { "alpha.c": "int alpha(void) { return 1; }\n", "beta.c": "int beta(void) { return 2; }\n" }, initial = "alpha.c", images: Record<string, string> = {}, macMenu = false, treePageSize = 1, nativeWatches = false) {

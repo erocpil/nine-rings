@@ -6,6 +6,8 @@ import type { TextReaderHandle } from "./FileBrowserTextReader";
 import { captureRenderedPreview, captureTextPreview } from "../lib/preview-scroll-position";
 import { previewDiskVersion, QUICK_TEXT_PREVIEW_LENGTH, releaseBrowserPreview, type PreviewScrollPosition } from "../lib/local-files/browser-preview";
 import { FileBrowserFileDetails } from "./FileBrowserFileDetails";
+import { FileBrowserDirectorySize } from "./FileBrowserDirectorySize";
+import type { BrowserDirectorySizeCache } from "../lib/local-files/browser-directory-size";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useMemo, useCallback, type ReactNode } from "react";
 import type { BrowserDirectoryProvider } from "../lib/local-files/browser-contract";
 import type { DockSide } from "../lib/document-dock-layout";
@@ -19,7 +21,7 @@ const TextReader = lazy(() => import("./FileBrowserTextReader").then(module => (
 const EpubPreview = lazy(() => import("./FileBrowserPreviewEpub").then(module => ({ default: module.FileBrowserPreviewEpub })));
 const PdfPreview = lazy(() => import("./FileBrowserPreviewPdf").then(module => ({ default: module.FileBrowserPreviewPdf })));
 const MarkdownPreview = lazy(() => import("./FileBrowserPreviewMarkdown").then(module => ({ default: module.FileBrowserPreviewMarkdown })));
-export function FileBrowserQuickPreview({ rootId, node, provider, active, revision, onClose, onNavigate, headerActions, panelSide, followSide, allowReaderDock = false, watchDisk = false, navigationAfterInfo = false, closeLabel = "关闭快速预览", autoFocus = false, navigationAxis = "vertical", previous = true, next = true, settings: suppliedSettings }: { settings?: BrowserSettingsStore; headerActions?: ReactNode; panelSide?: DockSide; followSide?: 0 | 1; allowReaderDock?: boolean; watchDisk?: boolean; navigationAfterInfo?: boolean; rootId: string; node?: string; provider: BrowserDirectoryProvider; active: boolean; revision: number; onClose: () => void; closeLabel?: string; autoFocus?: boolean; navigationAxis?: "vertical" | "horizontal"; previous?: boolean; next?: boolean; onNavigate?: (direction: -1 | 1) => boolean }) {
+export function FileBrowserQuickPreview({ rootId, node, provider, active, revision, onClose, onNavigate, headerActions, panelSide, followSide, directorySize, allowReaderDock = false, watchDisk = false, navigationAfterInfo = false, closeLabel = "关闭快速预览", autoFocus = false, navigationAxis = "vertical", previous = true, next = true, settings: suppliedSettings }: { settings?: BrowserSettingsStore; headerActions?: ReactNode; panelSide?: DockSide; followSide?: 0 | 1; directorySize?: { cache: BrowserDirectorySizeCache; invalidation: number }; allowReaderDock?: boolean; watchDisk?: boolean; navigationAfterInfo?: boolean; rootId: string; node?: string; provider: BrowserDirectoryProvider; active: boolean; revision: number; onClose: () => void; closeLabel?: string; autoFocus?: boolean; navigationAxis?: "vertical" | "horizontal"; previous?: boolean; next?: boolean; onNavigate?: (direction: -1 | 1) => boolean }) {
   const defaultSettings = useMemo(() => browserSettings(), []);
   const settings = suppliedSettings ?? defaultSettings;
   const textReader = useRef<TextReaderHandle | null>(null);
@@ -35,11 +37,12 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
   const [refresh, setRefresh] = useState(0);
   const [diskChange, setDiskChange] = useState<{ version: string; status: "changed" | "unavailable" } | null>(null);
   const version = `${revision}:${refresh}`;
-  const sameSelection = loaded?.rootId === rootId && loaded.node === node && loaded.provider === provider;
+  const isDirectory = Boolean(directorySize);
+  const sameSelection = !isDirectory && loaded?.rootId === rootId && loaded.node === node && loaded.provider === provider;
   const ready = active && sameSelection && loaded.revision === version;
   // Keep the last text mounted while resolving a new selection. Media uses
   // abort-owned resources, so only text can safely outlive the prior request.
-  const retaining = !ready && active && Boolean(node) && loaded?.value.kind === "text"
+  const retaining = !isDirectory && !ready && active && Boolean(node) && loaded?.value.kind === "text"
     && loaded.rootId === rootId && loaded.provider === provider;
   const preview = ready || retaining ? loaded?.value ?? null : null;
   const shownNode = retaining ? loaded.node : node;
@@ -71,9 +74,9 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
   useLayoutEffect(() => { if (active && autoFocus) host.current?.focus({ preventScroll: true }); }, [active, autoFocus]);
   useEffect(() => {
     exitReaderFocus();
-    setPreview(current => active && node && current?.rootId === rootId && current.provider === provider && current.value.kind === "text" ? current : null);
+    setPreview(current => !isDirectory && active && node && current?.rootId === rootId && current.provider === provider && current.value.kind === "text" ? current : null);
     setError(""); setLoading(false); setNavigationMessage(""); setCancelled(false); setProperties(false); setOpening(false);
-    if (!active || !node) return;
+    if (!active || !node || isDirectory) return;
     const controller = new AbortController(); request.current = controller;
     let owned: Awaited<ReturnType<typeof provider.preview>> | null = null;
     controller.signal.addEventListener("abort", () => { releaseBrowserPreview(owned); owned = null; }, { once: true });
@@ -91,7 +94,7 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
       }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 150);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [rootId, node, active, provider, version, watchDisk]);
+  }, [rootId, node, active, provider, version, watchDisk, isDirectory]);
   useLocalFileRevisionCheck({
     identity: diskIdentity,
     enabled: watchDisk && ready && Boolean(preview?.disk) && (preview?.kind !== "text" || Boolean(provider.textSnapshot)),
@@ -193,9 +196,14 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
       void provider.properties(rootId, node, controller.signal).then(details => provider.open(rootId, "本地文件", { id: node, name: node.split("/").pop()!, directory: false, ...details }, controller.signal)).catch(cause => { if (!controller.signal.aborted) setNavigationMessage(String(cause)); }).finally(() => { if (!controller.signal.aborted && request.current === controller) setOpening(false); });
     }}><ToolbarIcon name="document" /></button>}{propertiesButton}{navigationAfterInfo && navigation}{headerActions}</div>{closeButton}</header>}
     {preview?.truncated && <p>{markdown && renderMarkdown ? "预览部分正文，完整内容请打开文件" : "仅显示前 65536 字符"}</p>}
-    {properties && node && <WorkspaceDialog title="预览文件信息" onClose={() => setProperties(false)}><FileBrowserFileDetails rootId={rootId} node={node} provider={provider} /></WorkspaceDialog>}
-    {loading && !ready && <p className={preview ? "file-browser-preview-pending" : undefined} role={preview ? undefined : "status"}>{!preview && "正在加载预览，大文件可能需要较长时间… "} <button type="button" onClick={() => { request.current?.abort(); setLoading(false); if (!sameSelection) setPreview(null); setCancelled(true); }}>中断加载</button></p>}
-    {(error || cancelled) && !refreshFailed && <><p role="status">{cancelled ? "已中断预览加载。" : `此文件暂时无法内置预览，可使用其它应用打开。${error && error !== "unsupported" ? ` ${error}` : ""}`}</p>{node && <FileBrowserFileDetails rootId={rootId} node={node} provider={provider} />}</>}
+    {properties && node && <WorkspaceDialog title="预览文件信息" onClose={() => setProperties(false)}><FileBrowserFileDetails rootId={rootId} node={node} provider={provider} directory={isDirectory} /></WorkspaceDialog>}
+    {active && node && directorySize && <div className="file-browser-directory-preview">
+      <FileBrowserDirectorySize key={JSON.stringify([rootId, node, directorySize.invalidation])}
+        rootId={rootId} node={node} name={filename ?? node} provider={provider} cache={directorySize.cache} automatic />
+      <FileBrowserFileDetails key={JSON.stringify([rootId, node])} rootId={rootId} node={node} provider={provider} directory showDirectoryEntrySize={false} />
+    </div>}
+    {!isDirectory && loading && !ready && <p className={preview ? "file-browser-preview-pending" : undefined} role={preview ? undefined : "status"}>{!preview && "正在加载预览，大文件可能需要较长时间… "} <button type="button" onClick={() => { request.current?.abort(); setLoading(false); if (!sameSelection) setPreview(null); setCancelled(true); }}>中断加载</button></p>}
+    {!isDirectory && (error || cancelled) && !refreshFailed && <><p role="status">{cancelled ? "已中断预览加载。" : `此文件暂时无法内置预览，可使用其它应用打开。${error && error !== "unsupported" ? ` ${error}` : ""}`}</p>{node && <FileBrowserFileDetails rootId={rootId} node={node} provider={provider} />}</>}
     {navigationMessage && <p role="status">{navigationMessage}</p>}
     {!node && <p>在另一栏选择一个文件。</p>}
     {preview?.kind === "epub" ? <Suspense fallback={loadingReader("EPUB")}><EpubPreview header={readerHeader} onEscape={readerFocus ? exitReaderFocus : closeLabel === "关闭快速预览" ? onClose : undefined} showTools={readerFocus ? () => setFocusTools(true) : undefined} dockSettings={allowReaderDock ? settings : undefined} focusMode={readerFocus} toolsHidden={readerFocus && !focusTools} key={`${rootId}:${node}`} blob={preview.value} identity={JSON.stringify([rootId, node])} settings={settings} fallback={<FileBrowserFileDetails rootId={rootId} node={node!} provider={provider} />} /></Suspense> : preview?.kind === "pdf" ? <Suspense fallback={loadingReader("PDF")}><PdfPreview header={readerHeader} dockSettings={allowReaderDock ? settings : undefined} focusMode={readerFocus} toolsHidden={readerFocus && !focusTools} showTools={readerFocus ? () => setFocusTools(true) : undefined} key={`${rootId}:${node}`} blob={preview.value} identity={JSON.stringify([rootId, node])} settings={settings} fallback={<FileBrowserFileDetails rootId={rootId} node={node!} provider={provider} />} /></Suspense> : preview?.kind === "text" && markdown && renderMarkdown ? <Suspense fallback={<p role="status">正在加载 Markdown 预览…</p>}><MarkdownPreview key={previewKey} source={preview.markdownSource ?? preview.value} quickSourceLimit={preview.markdownSource ? QUICK_TEXT_PREVIEW_LENGTH : undefined} rootId={rootId} node={shownNode!} provider={provider} position={positions.rendered} onOpenLink={href => void openMarkdownLink(href)} find={findInput} /></Suspense> : preview?.kind === "image" ? <FileBrowserPreviewImage key={`${rootId}:${node}`} src={preview.value} name={node?.split("/").pop() ?? "预览"} onCancel={() => { request.current?.abort(); setPreview(null); setCancelled(true); }} onUnavailable={() => { request.current?.abort(); setPreview(null); setError("unsupported"); }} /> : preview?.kind === "text" && !markdown ? <Suspense fallback={<p role="status">正在加载只读文本浏览器…</p>}><TextReader key={previewKey} identity={JSON.stringify([rootId, shownNode])} name={shownNode?.split("/").pop() ?? "Text"} source={preview.value} settings={settings} toolsTarget={textTools} panelSide={panelSide} onReady={bindReader} searchSession={searchSession} /></Suspense> : preview && <FileBrowserPreviewText key={previewKey} position={markdown ? positions.source : undefined} wrap={wrap} source={preview.value} find={findInput} />}

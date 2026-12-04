@@ -17,7 +17,14 @@ it("counts all pages, empty and hidden files, nested directories without reading
       expect(options).toEqual({ sort: "size", showHidden: true, query: "" });
       if (node === "sub") return { nodes: [file("sub/empty", 0)], next: null };
       return offset === 0
-        ? { nodes: [file(".hidden", 7), file("sub", 0, true)], next: 2 }
+        ? {
+            nodes: [
+              file(".hidden", 7),
+              file("sub", 0, true),
+              { ...file("alias", 99, true), link: "directory" },
+            ],
+            next: 3,
+          }
         : { nodes: [file("last", 9)], next: null };
     },
   );
@@ -114,6 +121,9 @@ it("bounds pages even if a provider returns empty forward pages", async () => {
 });
 it("expires and invalidates cached root scopes, copies snapshots and bounds retained results", () => {
   const cache = new BrowserDirectorySizeCache();
+  const listener = vi.fn();
+  const unsubscribe = cache.subscribe(listener);
+  const initial = cache.getSnapshot();
   const result = {
     bytes: 4,
     files: 1,
@@ -123,14 +133,21 @@ it("expires and invalidates cached root scopes, copies snapshots and bounds reta
     measuredAt: Date.now(),
   };
   cache.put("a", "", result);
+  expect(cache.getSnapshot()).not.toBe(initial);
+  expect(cache.getSnapshot().invalidation).toBe(initial.invalidation);
+  expect(listener).toHaveBeenCalledTimes(1);
+  unsubscribe();
   cache.put("b", "", result);
   result.bytes = 9;
   expect(cache.get("a", "")?.bytes).toBe(4);
   cache.invalidate("a");
+  expect(cache.getSnapshot().invalidation).toBe(initial.invalidation + 1);
+  expect(listener).toHaveBeenCalledTimes(1);
   expect(cache.get("a", "")).toBeUndefined();
   expect(cache.get("b", "")).toBeDefined();
   cache.put("b", "old", { ...result, measuredAt: Date.now() - 61000 });
   expect(cache.get("b", "old")).toBeUndefined();
+  expect(cache.lastMeasured("b", "old")?.bytes).toBe(9);
   for (let i = 0; i < 65; i++) cache.put("root", String(i), result);
   expect(cache.get("root", "0")).toBeUndefined();
   expect(cache.get("root", "64")).toBeDefined();

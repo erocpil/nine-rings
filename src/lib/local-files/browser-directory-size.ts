@@ -31,6 +31,7 @@ export async function measureBrowserDirectorySize(
         if (fileSegments(entry.name).length !== 1 || entry.id !== [current.node, entry.name].filter(Boolean).join("/")) throw new Error("目录返回了范围外的路径，统计已停止");
         if (seen.has(entry.id)) throw new Error("目录分页出现重复项，请刷新后重试");
         seen.add(entry.id);
+        if (entry.link) continue;
         if (result.files + result.directories >= limits.entries) throw new Error(`超过 ${limits.entries} 项统计预算，未生成完整结果`);
         if (entry.directory) {
           if (current.depth >= limits.depth) throw new Error(`超过 ${limits.depth} 层统计预算，未生成完整结果`);
@@ -55,16 +56,33 @@ export async function measureBrowserDirectorySize(
 /** Session-only bounded cache. A result is an observation, never an atomic filesystem snapshot. */
 export class BrowserDirectorySizeCache {
   private values = new Map<string, { rootId: string; result: BrowserDirectorySize }>();
+  private listeners = new Set<() => void>();
+  private snapshot = { invalidation: 0 };
+  getSnapshot = () => this.snapshot;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
   get(rootId: string, node: string): BrowserDirectorySize | undefined {
-    const value = this.values.get(JSON.stringify([rootId, node]));
-    return value && Date.now() - value.result.measuredAt < 60000 ? { ...value.result } : undefined;
+    const result = this.lastMeasured(rootId, node);
+    return result && Date.now() - result.measuredAt < 60000 ? result : undefined;
+  }
+  lastMeasured(rootId: string, node: string): BrowserDirectorySize | undefined {
+    const entry = this.values.get(JSON.stringify([rootId, node]));
+    return entry && { ...entry.result };
   }
   put(rootId: string, node: string, result: BrowserDirectorySize) {
     const key = JSON.stringify([rootId, node]);
     this.values.delete(key); this.values.set(key, { rootId, result: { ...result } });
     while (this.values.size > 64) this.values.delete(this.values.keys().next().value!);
+    this.publish(this.snapshot.invalidation);
   }
   invalidate(rootId?: string) {
     for (const [key, value] of this.values) if (!rootId || rootId === value.rootId) this.values.delete(key);
+    this.publish(this.snapshot.invalidation + 1);
+  }
+  private publish(invalidation: number) {
+    this.snapshot = { invalidation };
+    this.listeners.forEach(listener => listener());
   }
 }

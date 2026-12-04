@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-04",
     title: "File Workbench 本地 Git 操作",
     changes: [
+      "File Workbench 按空格预览目录时在后台递归统计，完成后将目录大小显示在列表中。",
       "修复长 Markdown 局部只读模式返回链接位置时，WebKit 因重新测量正文而偏离原阅读位置的问题。",
       "修复 Windows 上 Git Review 暂存、确认工作树操作和提交时无法读取文件或配置的问题。",
       "SSH 工作区支持只读 Git Review，可查看远端仓库的状态、差异和文件历史。",
