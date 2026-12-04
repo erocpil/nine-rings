@@ -198,10 +198,11 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
   </section>;
 }
 
-function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onWorkspaceAction, ...view }: ReviewLocation & ViewTransfer & {
+function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onWorkspaceAction, stashConflicts, ...view }: ReviewLocation & ViewTransfer & {
   focusDiff: boolean;
   onAvailability: (available: boolean | undefined) => void;
   onWorkspaceAction?: (action: GitWorkspaceAction) => void;
+  stashConflicts?: string[];
 }) {
   const { port, location, repository, revision, singleFile, followSource } = view;
   const initialRevision = useRef(revision);
@@ -215,6 +216,13 @@ function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onW
   const [filter, setFilter] = useState("");
   const [showDetails, setShowDetails] = useState(Boolean(restored) || (focusDiff && !repository.directory));
   const [commandOpen, setCommandOpen] = useState(false);
+  useEffect(() => {
+    if (!stashConflicts?.length) return;
+    setScoped(false);
+    setFilter("");
+    setSelected({ file: { path: stashConflicts[0], oldPath: null }, mode: "working" });
+    setShowDetails(true);
+  }, [stashConflicts]);
   const changes = result?.value?.changes;
   const inScope = changes?.filter(change => singleFile
     ? [change.path, change.oldPath].includes(repository.scopePath)
@@ -644,6 +652,7 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
   const [showBranches, setShowBranches] = useState(false);
   const [commitNotice, setCommitNotice] = useState<string>();
   const [branchNotice, setBranchNotice] = useState("");
+  const [stashConflicts, setStashConflicts] = useState<string[]>();
   const changesSelection = useRef<() => GitReviewSelection | undefined>();
   const historySelection = useRef<() => GitReviewSelection | undefined>();
   const visitedVisible = useRef(visible);
@@ -771,12 +780,16 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
     {navigationError && <p className="git-review-message" role="alert">{navigationError}</p>}
     {commitNotice && <p className="git-review-message" role="status">Committed {commitNotice.slice(0, 8)} <CopyGitText text={commitNotice} label="Copy New Commit ID" /></p>}
     {branchNotice && <p className="git-review-message" role="status">{branchNotice}</p>}
+    {stashConflicts?.length ? <div className="git-review-message" role="alert">
+      <span>Applying the stash left conflicts in {stashConflicts.join(", ")}. Git kept the original stash.</span>
+      <button type="button" className="git-review-button" onClick={() => setStashConflicts(undefined)}>Dismiss</button>
+    </div> : null}
     {hasUnsavedFile && <p className="git-review-buffer-note">The editor has unsaved changes. Git diffs use the working tree and index.</p>}
     <QueryFeedback result={result} label="working tree" quiet />
     {result?.value === null && <p className="git-review-message">There is no authorized Git working tree for this path.</p>}
     {repository && <>
       {keepChanges && <div className="git-review-view" hidden={active !== "changes"}>
-        <GitChanges {...{ port, location, repository, openFile, wrap, toggleWrap, singleFile, followSource, initialSelection, transferPending }} transfer={changesSelection} revision={revision.changes} focusDiff={singleFile || initialView === "diff"} onAvailability={reportChanges} onWorkspaceAction={workspace ? setWorkspaceAction : undefined} />
+        <GitChanges {...{ port, location, repository, openFile, wrap, toggleWrap, singleFile, followSource, initialSelection, transferPending, stashConflicts }} transfer={changesSelection} revision={revision.changes} focusDiff={singleFile || initialView === "diff"} onAvailability={reportChanges} onWorkspaceAction={workspace ? setWorkspaceAction : undefined} />
       </div>}
       {keepHistory && <div className="git-review-view" hidden={active !== "history"}>
         <GitHistoryView key={JSON.stringify([location.rootId, location.node, repository.key])}
@@ -789,8 +802,12 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
     {visible && repository && workspace && showBranches && <GitBranchesDialog {...{ workspace, location, repository }} onClose={() => { setShowBranches(false); requestAnimationFrame(focusRefresh); }}
       onAction={action => { setShowBranches(false); setBranchNotice(""); setWorkspaceAction(action); }} />}
     {visible && repository && workspace && workspaceAction && <GitWorkspaceDialog {...{ workspace, location, repository }} action={workspaceAction}
-      onClose={() => { setWorkspaceAction(undefined); requestAnimationFrame(focusRefresh); }} onDone={({ commit, notice }) => {
+      onClose={() => { setWorkspaceAction(undefined); requestAnimationFrame(focusRefresh); }} onDone={({ commit, notice, conflicts }) => {
         if (commit) setCommitNotice(commit);
+        if (workspaceAction.kind === "applyStash") {
+          setStashConflicts(conflicts);
+          if (conflicts?.length) selectView("changes");
+        }
         if (workspaceAction.kind === "createBranch") setBranchNotice(`Created branch ${workspaceAction.branch}.`);
         if (workspaceAction.kind === "addWorktree") setBranchNotice(`Created worktree for ${workspaceAction.branch}.`);
         if (workspaceAction.kind === "switchBranch") {

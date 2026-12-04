@@ -137,6 +137,8 @@ pub struct WorkspacePlan {
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceResult {
     pub commit: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -882,7 +884,22 @@ pub fn write(
             None
         }
         WorkspaceAction::ApplyStash { oid } => {
-            worktree_command(repo, &git, &args(["stash", "apply", oid]))?;
+            if let Err(error) = worktree_command(repo, &git, &args(["stash", "apply", oid])) {
+                let conflicts: Vec<_> = status(repo, &git)
+                    .map_err(|check| format!("{error}\nCould not verify the working tree: {check}"))?
+                    .changes
+                    .into_iter()
+                    .filter(|change| change.conflict)
+                    .map(|change| change.path)
+                    .collect();
+                if conflicts.is_empty() {
+                    return Err(error);
+                }
+                return Ok(WorkspaceResult {
+                    commit: None,
+                    conflicts,
+                });
+            }
             None
         }
         WorkspaceAction::StageHunk { .. } | WorkspaceAction::UnstageHunk { .. } => {
@@ -899,5 +916,8 @@ pub fn write(
             None
         }
     };
-    Ok(WorkspaceResult { commit })
+    Ok(WorkspaceResult {
+        commit,
+        conflicts: Vec::new(),
+    })
 }

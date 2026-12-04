@@ -1606,6 +1606,14 @@ mod tests {
             b"Untracked\n"
         );
         assert_eq!(list_stashes(&repo).unwrap()[0].oid, stash.oid);
+        fs::remove_file(fixture.root.join("new.txt")).unwrap();
+        fixture.change("tracked.md", "Diverged\n");
+        fixture.run(&["commit", "-qm", "Diverged"]);
+        let preview = prepare(&repo, &apply).unwrap();
+        let receipt = write(&repo, &apply, &preview.revision, None).unwrap();
+        assert_eq!(receipt.conflicts, ["tracked.md"]);
+        assert!(fixture.run(&["status", "--short"]).starts_with(b"UU tracked.md"));
+        assert_eq!(list_stashes(&repo).unwrap()[0].oid, stash.oid);
     }
 
     #[test]

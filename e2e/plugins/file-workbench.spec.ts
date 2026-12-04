@@ -11058,7 +11058,7 @@ test("Editor 审阅完整暂存区，发现陈旧索引后重新确认提交", a
   expect(touched).toBe(true);
 });
 
-test("Editor 预览 stash 补丁并保留原记录", async ({ page, context }) => {
+for (const conflict of [false, true]) test(`Editor 预览 stash 补丁并保留原记录${conflict ? "，冲突时打开 Changes" : ""}`, async ({ page, context }) => {
   const oid = "b".repeat(40);
   let applied = false;
   const file = { path: "alpha.c", index: "M", working: ".", addressable: true, conflict: false };
@@ -11073,9 +11073,9 @@ test("Editor 预览 stash 补丁并保留原记录", async ({ page, context }) =
       expect(args.action).toEqual({ kind: "applyStash", oid });
       expect(args.expected).toBe("reviewed");
       applied = true;
-      return {};
+      return conflict ? { conflicts: [file.path] } : {};
     }
-    if (args?.query?.kind === "status") return { kind: "status", value: { branch: "main", head: oid, ahead: 0, behind: 0, changes: [file] } };
+    if (args?.query?.kind === "status") return { kind: "status", value: { branch: "main", head: oid, ahead: 0, behind: 0, changes: [applied && conflict ? { ...file, conflict: true } : file] } };
     if (args?.query?.kind === "commit") return { kind: "commit", value: [file] };
     if (args?.query?.kind === "diff") return { kind: "diff", value: { patch: "@@ -1 +1 @@\n-int alpha;\n+int stash_review;\n", text: null } };
     return null;
@@ -11093,6 +11093,10 @@ test("Editor 预览 stash 补丁并保留原记录", async ({ page, context }) =
   await confirmation.getByRole("button", { name: "Apply Stash", exact: true }).click();
   await expect(confirmation).toHaveCount(0);
   expect(applied).toBe(true);
+  if (conflict) {
+    await expect(page.getByRole("alert").filter({ hasText: "Git kept the original stash" })).toContainText("alpha.c");
+    await expect(page.getByRole("heading", { name: "Conflicts 1", exact: true })).toBeVisible();
+  }
   await open.click();
   await expect(view.getByRole("combobox", { name: "Select Stash" })).toHaveValue(oid);
 });

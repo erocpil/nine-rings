@@ -14,7 +14,7 @@ export interface GitStash { oid: string; date: string; title: string; untracked?
 
 interface GitWorktree { location: GitLocation | null; path: string | null; branch: string | null; head: string | null }
 export interface GitBranches { current: string; branches: { name: string; oid: string }[]; worktrees: GitWorktree[] }
-export interface GitWorkspaceReceipt { commit?: string | null; notice?: string }
+export interface GitWorkspaceReceipt { commit?: string | null; notice?: string; conflicts?: string[] }
 
 export interface GitWorkspacePort {
   prepare(location: GitLocation, repository: GitRepository, action: GitWorkspaceAction): Promise<{ revision: string; head: string | null; changes: GitChange[]; patch?: string; detail?: string }>;
