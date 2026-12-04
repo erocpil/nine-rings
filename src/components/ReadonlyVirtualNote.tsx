@@ -185,6 +185,7 @@ export function ReadonlyVirtualNote(
   const heights = useRef(new Map<number, number>());
   const pendingAnchor = useRef<ReadingAnchor | null>(null);
   const pendingJump = useRef<(ReadingAnchor & { requestId?: number }) | null>(null);
+  const restoringViewport = useRef<ReadingAnchor | null>(null);
   const pendingMatch = useRef<SearchMatch | null>(null);
   const pendingBlockJump = useRef<number | null>(null);
   const pendingFootnote = useRef<string | null>(null);
@@ -335,7 +336,7 @@ export function ReadonlyVirtualNote(
     setCurrentNumber(Math.min(doc.childCount, doc.resolve(position).index(0) + 1));
   }, [relativeBlockNumbers, doc, capture]);
   const preserve = useCallback(() => {
-    pendingAnchor.current = capture();
+    pendingAnchor.current = restoringViewport.current ?? capture();
   }, [capture]);
   const previousFocus = useRef(props.focusMode);
   useEffect(() => {
@@ -376,6 +377,7 @@ export function ReadonlyVirtualNote(
       }
       // Scroll settlement and remeasurement manage the layout anchor only.
       // An explicit destination remains pending until the next layout applies it.
+      restoringViewport.current = null;
       pendingJump.current = { position, offset, requestId };
       scrollBusy.current = false;
       pendingMatch.current = match ?? null;
@@ -405,7 +407,13 @@ export function ReadonlyVirtualNote(
     if (!bindVirtualReader) return;
     bindVirtualReader({
       capture: () => rootRef.current?.clientHeight ? capture() : savedAnchor.current,
-      reveal: (position, offset) => jump(Math.max(0, Math.min(position, doc.content.size)), offset),
+      reveal: (position, offset = 0) => {
+        const target = Math.max(0, Math.min(position, doc.content.size));
+        jump(target, offset);
+        // WebKit can shift the scroll offset as a new window of rows mounts.
+        // Keep the requested viewport through the resulting height corrections.
+        restoringViewport.current = { position: target, offset };
+      },
     });
     return () => bindVirtualReader(null);
   }, [bindVirtualReader, capture, doc, jump]);
@@ -618,6 +626,7 @@ export function ReadonlyVirtualNote(
     const start = () => {
       touchDown.current = true;
       scrollBusy.current = true;
+      restoringViewport.current = null;
     };
     const end = () => {
       touchDown.current = false;
@@ -626,6 +635,7 @@ export function ReadonlyVirtualNote(
     };
     const wheel = () => {
       scrollBusy.current = true;
+      restoringViewport.current = null;
       clearTimeout(timer);
       timer = window.setTimeout(settle, 180);
     };
@@ -703,7 +713,17 @@ export function ReadonlyVirtualNote(
           changes.push([pos, height]);
       }
       for (const [row, center] of toolbarCenters) row.style.setProperty("--vr-block-toolbar-center", center);
-      if (!changes.length) return;
+      if (!changes.length) {
+        if (restoringViewport.current) {
+          const target = layoutRef.current.atPosition(restoringViewport.current.position);
+          if (target >= start && target < end) {
+            pendingAnchor.current = restoringViewport.current;
+            restoringViewport.current = null;
+            setRevision(value => value + 1);
+          }
+        }
+        return;
+      }
       if (!pendingAnchor.current && !scrollBusy.current) preserve();
       for (const [pos, height] of changes) heights.current.set(pos, height);
       setRevision((value) => value + 1);
