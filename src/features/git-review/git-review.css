@@ -219,6 +219,19 @@
 
 .git-review-view[hidden] { display: none; }
 
+.git-compare { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.git-compare-controls, .git-compare-pinned { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 12px; margin: 0; border-bottom: 1px solid var(--git-divider); }
+.git-compare-endpoint { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.git-compare-endpoint select, .git-compare-endpoint input { max-width: min(190px, 100%); font: inherit; color: inherit; background: var(--surface); }
+.git-compare-results { flex: 1; min-height: 0; }
+.git-compare-commit > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-compare .git-review-sidebar-tools .git-review-nav { flex-wrap: wrap; }
+.git-operation-result { display: grid; gap: 6px; overflow-wrap: anywhere; }
+.git-operation-result :is(dl, dd, p) { margin: 0; }
+.git-operation-result dt { font-weight: 600; }
+.git-operation-result dd { margin-block-end: 4px; }
+.git-review-merge { display: grid; justify-items: start; gap: 4px; }
+
 .git-review-columns {
   display: grid;
   grid-template-columns: clamp(210px, 28%, 370px) minmax(0, 1fr);

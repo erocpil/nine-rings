@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
 };
 pub mod client;
-use workbench_git_reader::{Query, Reader, Repository};
+use workbench_git_reader::{Query, Reader, Repository, WorkspaceAction};
 
 pub const VERSION: u32 = 1;
 // A 4 MiB text file can expand to six bytes per character when JSON-escaped.
@@ -55,6 +55,17 @@ enum Action {
         repository_key: String,
         query: Query,
     },
+    GitPrepareIndex {
+        node: String,
+        repository_key: String,
+        file: IndexFile,
+    },
+    GitWriteIndex {
+        node: String,
+        repository_key: String,
+        file: IndexFile,
+        expected: String,
+    },
     Preview {
         node: String,
         offset: u64,
@@ -67,6 +78,35 @@ enum Action {
         bom: bool,
         line_ending: String,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct IndexFile {
+    path: String,
+    old_path: Option<String>,
+    operation: IndexOperation,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum IndexOperation {
+    Stage,
+    Unstage,
+}
+
+impl From<IndexFile> for WorkspaceAction {
+    fn from(file: IndexFile) -> Self {
+        let IndexFile {
+            path,
+            old_path,
+            operation,
+        } = file;
+        match operation {
+            IndexOperation::Stage => Self::Stage { path, old_path },
+            IndexOperation::Unstage => Self::Unstage { path, old_path },
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Eq, Clone)]
@@ -153,10 +193,34 @@ fn handle(
         Action::Read { node } => json(scope.read(&node)?),
         Action::GitRepository { node } => {
             let path = scope.existing_path(&node)?;
-            let repository = Repository::discover(scope.root(), &path)?
+            let mut repository = Repository::discover(scope.root(), &path)?
                 .map(|repo| repo.describe(scope.root(), &path))
                 .transpose()?;
+            if let Some(info) = repository.as_mut() {
+                info.index_writes = Some(!hello.read_only);
+            }
             json(repository)
+        }
+        Action::GitPrepareIndex {
+            node,
+            repository_key,
+            file,
+        } => {
+            let repo = writable_git_repository(scope, hello, &node, &repository_key)?;
+            json(workbench_git_reader::prepare(&repo, &file.into())?)
+        }
+        Action::GitWriteIndex {
+            node,
+            repository_key,
+            file,
+            expected,
+        } => {
+            let repo = writable_git_repository(scope, hello, &node, &repository_key)?;
+            json(workbench_git_reader::write_index(
+                &repo,
+                &file.into(),
+                &expected,
+            )?)
         }
         Action::GitRead {
             node,
@@ -197,6 +261,24 @@ fn handle(
             json(scope.write(&node, &source, &revision, bom, &line_ending)?)
         }
     }
+}
+
+fn writable_git_repository(
+    scope: &ScopedDirectory,
+    hello: &Hello,
+    node: &str,
+    key: &str,
+) -> Result<Repository, String> {
+    if hello.read_only {
+        return Err("This remote directory is read-only.".into());
+    }
+    let path = scope.existing_path(node)?;
+    let repo = Repository::discover(scope.root(), &path)?
+        .ok_or("No authorized Git worktree covers this path.")?;
+    if repo.worktree.to_string_lossy() != key {
+        return Err("The remote Git working tree changed. Reopen Git Review.".into());
+    }
+    Ok(repo)
 }
 
 pub fn read_frame(input: &mut impl Read) -> io::Result<Option<Vec<u8>>> {

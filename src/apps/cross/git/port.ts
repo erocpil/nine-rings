@@ -24,6 +24,12 @@ async function read<T>(location: GitLocation, repository: GitRepository, kind: s
 }
 
 export const gitReviewPort: GitReviewPort = {
+  repositoryComparison: {
+    compareRefs: (location, repository) => read(location, repository, "compareRefs"),
+    compareTrees: (location, repository, left, right) => read(location, repository, "compareTrees", { left, right }),
+    compareCommits: (location, repository, left, right, rightSide, offset) => read(location, repository, "compareCommits", { left, right, rightSide, offset }),
+    comparePatch: (location, repository, left, right, { path, oldPath }, expanded) => read(location, repository, "comparePatch", { left, right, path, oldPath, expanded }),
+  },
   pollInterval: location => isRemoteRoot(location.rootId) ? 18_000 : 6_000,
   watch: location => async (signal, notify) => {
     if (isRemoteRoot(location.rootId)) return false;
@@ -70,6 +76,8 @@ export const gitWorkspacePort: GitWorkspacePort = {
     return invoke("workbench_git_reveal_worktree", { location, repositoryKey: repository.key, node });
   },
 };
+
+export const remoteGitIndexPort: GitWorkspacePort = { ...gitWorkspacePort, indexOnly: true };
 
 export const readGitBlame = (location: GitLocation, repository: GitRepository, line: number, revision: string) =>
   read<GitCommit | null>(location, repository, "blame", { line, revision });

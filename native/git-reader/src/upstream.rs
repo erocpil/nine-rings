@@ -241,7 +241,37 @@ impl Upstream {
         )
     }
 
+    pub fn remote_tip(&self, repo: &Repository, git: &Path) -> Result<Option<String>, String> {
+        let output = self.output(
+            repo,
+            git,
+            &args(["ls-remote", "--refs", "--", &self.url, &self.reference]),
+        )?;
+        let text =
+            std::str::from_utf8(&output).map_err(|_| "Could not read the remote reference.")?;
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let (id, reference) = text
+            .trim_end()
+            .split_once('\t')
+            .ok_or("Could not read the remote reference.")?;
+        if reference != self.reference {
+            return Err("Git returned an unexpected remote reference.".into());
+        }
+        Ok(Some(oid(id)?.to_owned()))
+    }
+
     fn run(&self, repo: &Repository, git: &Path, arguments: &[OsString]) -> Result<(), String> {
+        self.output(repo, git, arguments).map(|_| ())
+    }
+
+    fn output(
+        &self,
+        repo: &Repository,
+        git: &Path,
+        arguments: &[OsString],
+    ) -> Result<Vec<u8>, String> {
         let mut options = args([
             "-c",
             "credential.helper=",
@@ -261,8 +291,7 @@ impl Upstream {
         .to_vec();
         options.extend_from_slice(arguments);
         repo.run_network(git, &options, STATUS_LIMIT, self.protocol)
-            .map_err(|error| error.replace(&self.url, &self.host))?;
-        Ok(())
+            .map_err(|error| error.replace(&self.url, &self.host))
     }
 }
 

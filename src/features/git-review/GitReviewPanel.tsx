@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
 import { createPortal } from "react-dom";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { TextDiffView } from "../../components/TextDiffView";
@@ -8,6 +8,8 @@ import { useGitQuery } from "./useGitQuery";
 import { useGitRefresh } from "./useGitRefresh";
 import { GitBranchesDialog, GitStashDialog, GitUpstreamDialog, GitWorkspaceDialog, type GitWorkspaceAction, type GitWorkspacePort } from "./GitWorkspaceActions";
 import { GitConflictDialog } from "./GitConflictDialog";
+import { changedName, FileRow, GitCommand, GitCommandText, QueryFeedback, ReviewSplit } from "./GitReviewLayout";
+import { GitCompareView } from "./GitCompareView";
 import "./git-review.css";
 
 type DiffSelection = { mode: GitDiffKind; change: GitChange; oid?: string; parent?: string };
@@ -21,6 +23,7 @@ type ReviewLocation = {
   singleFile?: boolean;
   followSource?: boolean;
   transferPending?: boolean;
+  indexOnly?: boolean;
 };
 const groups = [
   { label: "Conflicts", state: "conflict", mode: "working", includes: (change: GitChange) => change.conflict },
@@ -29,13 +32,8 @@ const groups = [
   { label: "Untracked", state: "untracked", mode: "untracked", includes: (change: GitChange) => change.working === "?" },
 ] as const;
 const labels: Record<GitDiffKind, string> = { staged: "HEAD ↔ Index", working: "Index ↔ Working tree", untracked: "Untracked file", commit: "Parent ↔ This commit" };
-const fileStatuses: Record<string, string> = { A: "Added", D: "Deleted", M: "Modified", R: "Renamed", C: "Copied", T: "Type changed", U: "Unmerged", "?": "Untracked", "!": "Conflict" };
 const FILE_PAGE_SIZE = 120;
 const HISTORY_PAGE_SIZE = 40;
-
-function changedName(change: GitChange) {
-  return change.oldPath ? `${change.oldPath} → ${change.path}` : change.path;
-}
 
 function selectedFile({ path, oldPath }: GitFileSelection): GitFileSelection {
   return { path, oldPath };
@@ -45,67 +43,7 @@ function sameFile(left: GitFileSelection, right: GitFileSelection) {
   return left.path === right.path && left.oldPath === right.oldPath;
 }
 
-function GitCommandText({ command }: { command: string }) {
-  return <div className="git-review-command-text"><code>{command}</code><CopyGitText text={command} label="Copy Git Command" /></div>;
-}
-
-function GitCommand({ command }: { command: string }) {
-  return <details className="git-review-command">
-    <summary>Git command</summary>
-    <GitCommandText command={command} />
-  </details>;
-}
-
-function QueryFeedback({ result, label, quiet = false }: { result?: { error?: string; refreshing?: boolean }; label: string; quiet?: boolean }) {
-  if (!result) return <p className="git-review-message" role="status">Loading {label}…</p>;
-  if (result.refreshing && !quiet) return <p className="git-review-message" role="status">Refreshing {label}…</p>;
-  return result.error ? <p className="git-review-message" role="alert">{result.error}</p> : null;
-}
-
-function ReviewSplit({ sidebar, details, showDetails, back, listLabel, focusInitialDetails = true }: {
-  sidebar: ReactNode; details: ReactNode; showDetails: boolean; back: () => void; listLabel: string; focusInitialDetails?: boolean;
-}) {
-  const list = useRef<HTMLElement>(null);
-  const backButton = useRef<HTMLButtonElement>(null);
-  const detailsWereShown = useRef(showDetails && !focusInitialDetails);
-
-  useEffect(() => {
-    if (showDetails && !detailsWereShown.current) backButton.current?.focus({ preventScroll: true });
-    detailsWereShown.current = showDetails;
-  }, [showDetails]);
-
-  return <div className="git-review-columns" data-detail={showDetails || undefined}>
-    <aside ref={list} className="git-review-sidebar" aria-label={listLabel} tabIndex={-1}>{sidebar}</aside>
-    <div className="git-review-detail">
-      <button ref={backButton} type="button" className="git-review-button git-review-back" aria-label={`Back to ${listLabel}`} onClick={() => {
-        back();
-        requestAnimationFrame(() => {
-          const target = list.current?.querySelector<HTMLElement>(':is(button, [role="button"])[aria-pressed="true"]') ?? list.current;
-          target?.focus({ preventScroll: true });
-        });
-      }}><ToolbarIcon name="arrowLeft" />{listLabel}</button>
-      <div className="git-review-detail-content">{details}</div>
-    </div>
-  </div>;
-}
-
-function FileRow({ change, marker, selected, select }: {
-  change: GitChange; marker: string; selected: boolean; select: () => void;
-}) {
-  const separator = change.path.lastIndexOf("/");
-  const description = fileStatuses[marker] ?? marker;
-  return <button type="button" className="git-review-row" disabled={!change.addressable} aria-pressed={selected}
-    aria-label={`${description}: ${changedName(change)}`} title={changedName(change)} onClick={select}>
-    <span className="git-review-code" data-status={marker} aria-hidden="true">{marker}</span>
-    <span className="git-review-file-label">
-      <span>{change.path.slice(separator + 1)}</span>
-      {change.oldPath ? <small>From {change.oldPath}{separator >= 0 && ` · To ${change.path.slice(0, separator + 1)}`}</small>
-        : separator >= 0 && <small>{change.path.slice(0, separator + 1)}</small>}
-    </span>
-  </button>;
-}
-
-function GitDiffView({ port, location, repository, selection, revision, openFile, wrap, toggleWrap, commandOpen, toggleCommand, transferPending, onWorkspaceAction }: Omit<ReviewLocation, "revision"> & DiffCommandControl & {
+function GitDiffView({ port, location, repository, selection, revision, openFile, wrap, toggleWrap, commandOpen, toggleCommand, transferPending, onWorkspaceAction, indexOnly }: Omit<ReviewLocation, "revision"> & DiffCommandControl & {
   revision: number | string; selection: DiffSelection; onWorkspaceAction?: (action: GitWorkspaceAction) => void;
 }) {
   const commandId = useId();
@@ -192,17 +130,17 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
       {!summary && mode !== "untracked" && patch === "" && <p className="git-review-message">There is no Git diff to display.</p>}
       {mode === "untracked" && text === "" && <p className="git-review-message">This file is empty.</p>}
       {(patch || text) && <GitPatch key={`${mode}:${change.path}`} patch={patch || undefined} text={text ?? undefined} wrap={wrap}
-        hunkAction={onWorkspaceAction && !result?.refreshing && !expansionStale && !change.oldPath && !change.conflict && change.addressable &&
+        hunkAction={onWorkspaceAction && !indexOnly && !result?.refreshing && !expansionStale && !change.oldPath && !change.conflict && change.addressable &&
           ((mode === "working" && change.working === "M") || (mode === "staged" && change.index === "M")) ? {
             label: mode === "staged" ? "Unstage Selected Hunk" : "Stage Selected Hunk",
             run: hunk => onWorkspaceAction({ kind: mode === "staged" ? "unstageHunk" : "stageHunk", path: change.path, hunk }),
           } : undefined} />}
     </div>
     {showConflict && change.conflict && <GitConflictDialog {...{ port, location, repository, revision, openFile }} path={change.path}
-      onClose={() => setShowConflict(false)} onResolve={onWorkspaceAction && (() => {
+      onClose={() => setShowConflict(false)} onResolve={onWorkspaceAction && !indexOnly ? (() => {
         setShowConflict(false);
         onWorkspaceAction({ kind: "resolveConflict", path: change.path });
-      })} />}
+      }) : undefined} />}
   </section>;
 }
 
@@ -225,6 +163,7 @@ function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onW
   const [checkedFiles, setCheckedFiles] = useState<Set<string>>();
   const [showDetails, setShowDetails] = useState(Boolean(restored) || (focusDiff && !repository.directory));
   const [commandOpen, setCommandOpen] = useState(false);
+  const [allConflictPaths, setAllConflictPaths] = useState(false);
   useEffect(() => {
     if (!stashConflicts?.length) return;
     setScoped(false);
@@ -233,10 +172,11 @@ function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onW
     setShowDetails(true);
   }, [stashConflicts]);
   const changes = result?.value?.changes;
-  const inScope = changes?.filter(change => singleFile
+  const merge = result?.value?.merge;
+  const inScope = changes?.filter(change => allConflictPaths && change.conflict ? true : singleFile
     ? [change.path, change.oldPath].includes(repository.scopePath)
     : !scoped || gitChangeInScope(change, repository.scopePath));
-  const hasChanges = inScope && inScope.length > 0;
+  const hasChanges = inScope && (Boolean(merge) || inScope.length > 0);
   useEffect(() => {
     if (result?.error) onAvailability(undefined);
     else if (hasChanges !== undefined && !result?.refreshing) onAvailability(hasChanges);
@@ -277,13 +217,26 @@ function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onW
           <span>{gitBranch(result.value)}</span>{result.value.upstream && <small>{` · ↑${result.value.ahead} ↓${result.value.behind}`}</small>}
         </strong>}
         {repository.scopePath && !singleFile && <label className="git-review-scope" title={repository.scopePath}>
-          <input type="checkbox" checked={scoped} onChange={event => { setScoped(event.target.checked); if (checkedFiles) setCheckedFiles(new Set()); }} />Only this path
+          <input type="checkbox" checked={scoped} onChange={event => { setScoped(event.target.checked); setAllConflictPaths(false); if (checkedFiles) setCheckedFiles(new Set()); }} />Only this path
         </label>}
         {!singleFile && (!!inScope?.length || needle) && <input className="git-review-filter" type="search" value={filter}
           placeholder="Filter files" aria-label="Filter files" onChange={event => { setFilter(event.target.value); if (checkedFiles) setCheckedFiles(new Set()); }} />}
-        {onWorkspaceAction && changes?.some(change => !change.conflict && ![".", "?"].includes(change.index)) &&
+        {merge && <div className="git-review-merge">
+          <strong>Merge in Progress</strong>
+          <span role="status">{merge.remaining ? `${merge.remaining} unresolved ${merge.remaining === 1 ? "file" : "files"} in the repository` : "All conflicts resolved"}</span>
+          {merge.unavailable && <span>{merge.unavailable}</span>}
+          {merge.remaining > 0 && ((singleFile && !allConflictPaths) || scoped || needle) && <button type="button" className="git-review-button" onClick={() => {
+            const first = changes?.find(change => change.conflict && change.addressable);
+            setAllConflictPaths(true); setScoped(false); setFilter("");
+            if (first) { setSelected({ file: first, mode: "working" }); setShowDetails(false); }
+          }}>Show All Conflicts</button>}
+          {singleFile && allConflictPaths && <button type="button" className="git-review-button" onClick={() => setAllConflictPaths(false)}>Only This File</button>}
+          {onWorkspaceAction && !view.indexOnly && <button type="button" className="git-review-button" disabled={Boolean(merge.remaining || merge.unavailable || result?.refreshing)}
+            onClick={() => onWorkspaceAction({ kind: "completeMerge" })}>Complete Merge</button>}
+        </div>}
+        {onWorkspaceAction && !view.indexOnly && !merge && changes?.some(change => !change.conflict && ![".", "?"].includes(change.index)) &&
           <button type="button" className="git-review-button" onClick={() => onWorkspaceAction({ kind: "commit" })}>Commit Staged Changes</button>}
-        {onWorkspaceAction && !singleFile && inScope?.some(change => change.addressable && !change.conflict) &&
+        {onWorkspaceAction && !view.indexOnly && !merge && !singleFile && inScope?.some(change => change.addressable && !change.conflict) &&
           <div className="git-review-actions git-review-file-batch">
             <button type="button" className="git-review-button" aria-pressed={Boolean(checkedFiles)}
               onClick={() => setCheckedFiles(checkedFiles ? undefined : new Set())}>Select Files</button>
@@ -331,7 +284,7 @@ function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onW
       </div>
     </>}
     details={selection ? <GitDiffView key={`${selection.mode}:${selection.change.path}`} {...view} revision={result?.revision ?? revision} selection={selection}
-      onWorkspaceAction={onWorkspaceAction} commandOpen={commandOpen} toggleCommand={() => setCommandOpen(open => !open)} />
+      onWorkspaceAction={merge && !selection.change.conflict ? undefined : onWorkspaceAction} commandOpen={commandOpen} toggleCommand={() => setCommandOpen(open => !open)} />
       : <p className="git-review-message">{result?.value && singleFile ? "There are no changes for this file."
         : result ? "Select a changed file to view its diff." : "Loading changes…"}</p>}
   />;
@@ -662,7 +615,7 @@ function GitHistoryView({ initialSelection, transfer, attributedCommit, updateSl
   /></>;
 }
 
-export function GitReviewPanel({ port, workspace, location, initialView, initialSelection, attributedCommit, visible, hasUnsavedFile, openFile, returnToBrowser, openInEditor, onClose, wrap, setWrap, singleFile = false, followSource = false, followingSide, transferPending = false, sourceRevision }: {
+export function GitReviewPanel({ port, workspace, location, initialView, initialSelection, attributedCommit, visible, hasUnsavedFile, openFile, returnToBrowser, openInEditor, onClose, wrap, setWrap, singleFile = false, followSource = false, followingSide, transferPending = false, sourceRevision, onCompareActive }: {
   port: GitReviewPort; location: GitLocation; initialView: GitReviewView; visible: boolean; hasUnsavedFile: boolean;
   workspace?: GitWorkspacePort;
   openFile: (location: GitLocation) => Promise<void>; returnToBrowser?: () => Promise<void>; onClose: () => void;
@@ -675,14 +628,17 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
   followingSide?: 0 | 1;
   transferPending?: boolean;
   sourceRevision?: number;
+  onCompareActive?: (active: boolean) => void;
 }) {
-  const [active, setActive] = useState<"changes" | "history">(initialView === "history" ? "history" : "changes");
-  const chooseInitialView = useRef(initialView !== "history" && initialSelection?.kind !== "changes");
+  const [active, setActive] = useState<"changes" | "history" | "compare">(initialView === "history" || initialView === "compare" ? initialView : "changes");
+  useEffect(() => { onCompareActive?.(active === "compare"); }, [active, onCompareActive]);
+  const chooseInitialView = useRef(initialView !== "history" && initialView !== "compare" && initialSelection?.kind !== "changes");
   const [changesAvailability, setChangesAvailability] = useState<{ repository: GitRepository; available: boolean }>();
-  const [visited, setVisited] = useState({ location, changes: active === "changes", history: active === "history" });
+  const [visited, setVisited] = useState({ location, changes: active === "changes", history: active === "history", compare: active === "compare" });
   const keepChanges = active === "changes" || (visited.location === location && visited.changes);
   const keepHistory = active === "history" || (visited.location === location && visited.history);
-  const [revision, setRevision] = useState({ changes: 0, history: 0 });
+  const keepCompare = active === "compare" || (visited.location === location && visited.compare);
+  const [revision, setRevision] = useState({ changes: 0, history: 0, compare: 0 });
   const [checkRevision, checkHistoryTip] = useState(0);
   const [historyUpdateSlot, setHistoryUpdateSlot] = useState<HTMLSpanElement | null>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
@@ -698,6 +654,7 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
   const [stashConflicts, setStashConflicts] = useState<string[]>();
   const changesSelection = useRef<() => GitReviewSelection | undefined>();
   const historySelection = useRef<() => GitReviewSelection | undefined>();
+  const compareSelection = useRef<() => GitReviewSelection | undefined>();
   const visitedVisible = useRef(visible);
   const lastSourceRevision = useRef(sourceRevision);
   const changesNeedRefresh = useRef(false);
@@ -708,10 +665,12 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
   const panel = useRef<HTMLElement>(null);
   const load = useCallback(() => port.repository(location), [port, location]);
   const result = useGitQuery(load, identityRevision, true);
-  const { key, name, repoNode, scopePath, directory } = result?.value ?? {};
+  const { key, name, repoNode, scopePath, directory, indexWrites } = result?.value ?? {};
   const repository = useMemo(() => key === undefined || name === undefined || repoNode === undefined
     || scopePath === undefined || directory === undefined ? undefined
-    : { key, name, repoNode, scopePath, directory }, [key, name, repoNode, scopePath, directory]);
+    : { key, name, repoNode, scopePath, directory, indexWrites }, [key, name, repoNode, scopePath, directory, indexWrites]);
+  const enabledWorkspace = workspace && (!workspace.indexOnly || repository?.indexWrites) ? workspace : undefined;
+  const localWorkspace = enabledWorkspace?.indexOnly ? undefined : enabledWorkspace;
   const clean = changesAvailability && changesAvailability.repository === repository && !changesAvailability.available;
   const reportChanges = useCallback((available: boolean | undefined) => {
     if (!repository) return;
@@ -723,10 +682,10 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
     if (!chooseInitialView.current) return;
     chooseInitialView.current = false;
     if (available) return;
-    setVisited({ location, changes: true, history: true });
+    setVisited({ location, changes: true, history: true, compare: false });
     setActive("history");
   }, [location, repository]);
-  const refresh = useCallback((view: "changes" | "history") => setRevision(current => ({ ...current, [view]: current[view] + 1 })), []);
+  const refresh = useCallback((view: typeof active) => setRevision(current => ({ ...current, [view]: current[view] + 1 })), []);
   const recheck = useCallback(() => {
     rediscover(value => value + 1);
     if (active === "changes") refresh("changes");
@@ -773,18 +732,18 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
     ownerDocument.addEventListener("selectionchange", keepSelectionInPatch);
     return () => ownerDocument.removeEventListener("selectionchange", keepSelectionInPatch);
   }, [visible]);
-  const selectView = (view: "changes" | "history") => {
+  const selectView = (view: typeof active) => {
     chooseInitialView.current = false;
     if (view === "changes" && changesNeedRefresh.current) {
       changesNeedRefresh.current = false;
       if (keepChanges) refresh("changes");
     }
-    setVisited({ location, changes: keepChanges || view === "changes", history: keepHistory || view === "history" });
+    setVisited({ location, changes: keepChanges || view === "changes", history: keepHistory || view === "history", compare: keepCompare || view === "compare" });
     setActive(view);
   };
   const switchWindow = openInEditor
     ? () => openInEditor(singleFile && active === "changes" ? "diff" : active,
-      (active === "changes" ? changesSelection : historySelection).current?.())
+      (active === "changes" ? changesSelection : active === "history" ? historySelection : compareSelection).current?.())
     : returnToBrowser;
   const switchWindowLabel = openInEditor ? "Open Git Review in Editor" : "Return to File Browser";
   const scopeLabel = repository
@@ -797,7 +756,7 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
     <header className="git-review-heading">
       <div className="git-review-identity">
         <strong className="git-review-worktree" title={repository ? [repository.key, repository.scopePath].filter(Boolean).join("\n") : scopeLabel}>{scopeName || "Git Review"}</strong>
-        {scopeLabel && <span className="git-review-context">{followingSide === undefined ? "Git Review" : followingSide === 0 ? "Following left pane" : "Following right pane"}</span>}
+        {scopeLabel && <span className="git-review-context">{active === "compare" ? "Repository comparison" : followingSide === undefined ? "Git Review" : followingSide === 0 ? "Following left pane" : "Following right pane"}</span>}
       </div>
       <div className="git-review-actions">
         {(repository || followSource) && <nav className="git-review-nav" aria-label="Git Views">
@@ -805,11 +764,12 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
             aria-description={clean ? "No changes in this scope" : undefined} title={clean ? "No changes in this scope" : undefined}
             onClick={() => selectView("changes")}>Changes{clean && <span className="git-review-clean-count" aria-hidden="true">0</span>}</button>
           <button type="button" className="git-review-button" aria-pressed={active === "history"} onClick={() => selectView("history")}>History</button>
+          {repository && port.repositoryComparison && <button type="button" className="git-review-button" aria-pressed={active === "compare"} onClick={() => selectView("compare")}>Compare</button>}
         </nav>}
         {active === "history" && <span className="git-review-history-update-slot" ref={setHistoryUpdateSlot} />}
-        {workspace && repository && <button type="button" className="git-review-button" onClick={() => setShowStashes(true)}>Stashes</button>}
-        {workspace && repository && <button type="button" className="git-review-button" onClick={() => setShowBranches(true)}>Branches</button>}
-        {workspace && repository && <button type="button" className="git-review-button" onClick={() => setShowUpstream(true)}>Upstream</button>}
+        {localWorkspace && repository && <button type="button" className="git-review-button" onClick={() => setShowStashes(true)}>Stashes</button>}
+        {localWorkspace && repository && <button type="button" className="git-review-button" onClick={() => setShowBranches(true)}>Branches</button>}
+        {localWorkspace && repository && <button type="button" className="git-review-button" onClick={() => setShowUpstream(true)}>Upstream</button>}
         <button ref={refreshButton} type="button" className="btn-icon" title="Refresh Git" aria-label="Refresh Git" onClick={() => {
           rediscover(value => value + 1);
           if (repository) refresh(active);
@@ -833,12 +793,18 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
     {result?.value === null && <p className="git-review-message">There is no authorized Git working tree for this path.</p>}
     {repository && <>
       {keepChanges && <div className="git-review-view" hidden={active !== "changes"}>
-        <GitChanges {...{ port, location, repository, openFile, wrap, toggleWrap, singleFile, followSource, initialSelection, transferPending, stashConflicts }} transfer={changesSelection} revision={revision.changes} focusDiff={singleFile || initialView === "diff"} onAvailability={reportChanges} onWorkspaceAction={workspace ? setWorkspaceAction : undefined} />
+        <GitChanges {...{ port, location, repository, openFile, wrap, toggleWrap, singleFile, followSource, initialSelection, transferPending, stashConflicts }} indexOnly={enabledWorkspace?.indexOnly}
+          transfer={changesSelection} revision={revision.changes} focusDiff={singleFile || initialView === "diff"} onAvailability={reportChanges} onWorkspaceAction={enabledWorkspace ? setWorkspaceAction : undefined} />
       </div>}
       {keepHistory && <div className="git-review-view" hidden={active !== "history"}>
         <GitHistoryView key={JSON.stringify([location.rootId, location.node, repository.key])}
           {...{ port, location, repository, openFile, wrap, toggleWrap, singleFile, initialSelection, attributedCommit, transferPending, checkRevision, focusRefresh }}
           updateSlot={visible && active === "history" ? historyUpdateSlot : null} transfer={historySelection} revision={revision.history} />
+      </div>}
+      {keepCompare && port.repositoryComparison && <div className="git-review-view" hidden={active !== "compare"}>
+        <GitCompareView key={JSON.stringify([location.rootId, repository.key])} comparison={port.repositoryComparison}
+          {...{ location, repository, wrap, toggleWrap }} revision={revision.compare} transfer={compareSelection}
+          initial={initialSelection?.kind === "compare" ? initialSelection : undefined} />
       </div>}
     </>}
     {visible && repository && workspace && showStashes && <GitStashDialog {...{ port, workspace, location, repository }} onClose={() => setShowStashes(false)}
@@ -848,8 +814,14 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
     {visible && repository && workspace && showUpstream && <GitUpstreamDialog canFastForward={repository.directory}
       onClose={() => { setShowUpstream(false); requestAnimationFrame(focusRefresh); }}
       onAction={action => { setShowUpstream(false); setBranchNotice(""); setWorkspaceAction(action); }} />}
-    {visible && repository && workspace && workspaceAction && <GitWorkspaceDialog {...{ workspace, location, repository }} action={workspaceAction}
-      onClose={() => { setWorkspaceAction(undefined); requestAnimationFrame(focusRefresh); }} onDone={({ commit, notice, conflicts }) => {
+    {visible && repository && enabledWorkspace && workspaceAction && <GitWorkspaceDialog workspace={enabledWorkspace} {...{ location, repository }} action={workspaceAction}
+      onRefresh={() => refresh("changes")}
+      onClose={() => { setWorkspaceAction(undefined); requestAnimationFrame(focusRefresh); }} onDone={({ commit, notice, conflicts, operation }) => {
+        if (operation) {
+          refresh("changes");
+          checkHistoryTip(value => value + 1);
+          return;
+        }
         if (commit) setCommitNotice(commit);
         if (workspaceAction.kind === "applyStash") {
           setStashConflicts(conflicts);

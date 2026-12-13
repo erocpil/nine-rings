@@ -1,4 +1,5 @@
 //! Bounded, read-only Git queries. Window grants and presentation belong to the host.
+mod comparison;
 mod conflict;
 mod process;
 mod repository;
@@ -15,8 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 pub use workspace::{
-    list_branches, list_stashes, prepare, write, LocalBranch, StashEntry, WorkspaceAction,
-    WorkspacePlan, WorkspaceResult,
+    list_branches, list_stashes, prepare, write, write_index, write_reported, LocalBranch,
+    StashEntry, WorkspaceAction, WorkspacePlan, WorkspaceResult,
 };
 
 const STATUS_LIMIT: usize = 2 * 1024 * 1024;
@@ -76,6 +77,24 @@ pub enum Query {
         before: RevisionFile,
         after: RevisionFile,
     },
+    CompareRefs,
+    CompareTrees {
+        left: String,
+        right: String,
+    },
+    CompareCommits {
+        left: String,
+        right: String,
+        right_side: bool,
+        offset: usize,
+    },
+    ComparePatch {
+        left: String,
+        right: String,
+        path: String,
+        old_path: Option<String>,
+        expanded: bool,
+    },
     Blame {
         line: usize,
         revision: String,
@@ -133,6 +152,10 @@ pub enum ResultData {
     Commit(Vec<Change>),
     Diff(Diff),
     Compare(RevisionComparison),
+    CompareRefs(comparison::Endpoints),
+    CompareTrees(comparison::Trees),
+    CompareCommits(Vec<Commit>),
+    ComparePatch(Diff),
     Blame(Option<Commit>),
     LineChanges(Vec<LineChange>),
     Conflict(conflict::ConflictVersions),
@@ -154,6 +177,8 @@ pub struct Status {
     ahead: u32,
     behind: u32,
     changes: Vec<Change>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    merge: Option<workspace::MergeState>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -323,6 +348,33 @@ impl Reader {
             Query::Compare { before, after } => {
                 compare_versions(repo, &git, &before, &after).map(ResultData::Compare)
             }
+            Query::CompareRefs => comparison::endpoints(repo, &git).map(ResultData::CompareRefs),
+            Query::CompareTrees { left, right } => {
+                comparison::trees(repo, &git, &left, &right).map(ResultData::CompareTrees)
+            }
+            Query::CompareCommits {
+                left,
+                right,
+                right_side,
+                offset,
+            } => comparison::commits(repo, &git, &left, &right, right_side, offset)
+                .map(ResultData::CompareCommits),
+            Query::ComparePatch {
+                left,
+                right,
+                path,
+                old_path,
+                expanded,
+            } => comparison::patch(
+                repo,
+                &git,
+                &left,
+                &right,
+                &path,
+                old_path.as_deref(),
+                expanded,
+            )
+            .map(ResultData::ComparePatch),
             Query::Blame { line, .. } => blame_line(repo, &git, scope, line).map(ResultData::Blame),
             Query::LineChanges { .. } => {
                 line_changes(repo, &git, scope).map(ResultData::LineChanges)
@@ -386,7 +438,8 @@ impl Reader {
             ]),
             STATUS_LIMIT,
         )?;
-        let status = parse_status(&bytes)?;
+        let mut status = parse_status(&bytes)?;
+        status.merge = workspace::merge_state(repo, &status);
         *slot = Some((Instant::now(), status.clone()));
         Ok(status)
     }
@@ -412,6 +465,7 @@ fn parse_status(bytes: &[u8]) -> Result<Status, String> {
         ahead: 0,
         behind: 0,
         changes: Vec::new(),
+        merge: None,
     };
     let mut records = bytes
         .split(|byte| *byte == 0)
@@ -1244,10 +1298,14 @@ fn commit_files(
         "--",
     ]));
     let bytes = repo.run(git, &argv, STATUS_LIMIT)?;
+    parse_name_status(&bytes)
+}
+
+fn parse_name_status(bytes: &[u8]) -> Result<Vec<Change>, String> {
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
-    let mut records = nul_fields(&bytes);
+    let mut records = nul_fields(bytes);
     let mut changes = Vec::new();
     while let Some(action) = records.next() {
         let status = *action
@@ -1284,7 +1342,7 @@ fn diff(
     if let Some(old) = old {
         repo.validate_path(old)?;
     }
-    let mut argv = match mode {
+    let argv = match mode {
         DiffKind::Untracked => {
             return match repository::read_file_limited(&work_path, limit as u64)? {
                 Some(bytes) => Ok(Diff {
@@ -1309,6 +1367,17 @@ fn diff(
         DiffKind::Staged => args(["diff", "--cached"]),
         DiffKind::Working => args(["diff"]),
     };
+    patch_for_paths(repo, git, argv, path, old, limit)
+}
+
+fn patch_for_paths(
+    repo: &Repository,
+    git: &Path,
+    mut argv: Vec<OsString>,
+    path: &str,
+    old: Option<&str>,
+    limit: usize,
+) -> Result<Diff, String> {
     let options = args([
         "--no-color",
         "--no-ext-diff",
@@ -1498,6 +1567,172 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[test]
+    fn repository_comparison_pins_refs_and_reads_divergence_renames_and_patches() {
+        let fixture = Fixture::new();
+        let content = "First line\nStable line two\nStable line three\nStable line four\n";
+        fixture.change("original.txt", content);
+        fixture.run(&["commit", "-qm", "Base"]);
+        fixture.run(&["switch", "-qc", "feature"]);
+        fixture.run(&["mv", "original.txt", "renamed.txt"]);
+        fixture.change("renamed.txt", &content.replace("First line", "New line"));
+        fixture.run(&["commit", "-qm", "Rename on feature"]);
+        fixture.run(&["tag", "-a", "release", "-m", "Release"]);
+        fixture.run(&["switch", "-q", "main"]);
+        fixture.change("main.txt", "Main only\n");
+        fixture.run(&["commit", "-qm", "Main only"]);
+        fixture.write("unstaged.txt", "Do not touch\n");
+        let index = fs::read(fixture.root.join(".git/index")).unwrap();
+        let repo = fixture.repo();
+        let references = comparison::endpoints(&repo, &fixture.git)
+            .unwrap()
+            .references;
+        let left = &references
+            .iter()
+            .find(|reference| reference.name == "main")
+            .unwrap()
+            .oid;
+        let right = &references
+            .iter()
+            .find(|reference| reference.name == "release" && reference.tag == Some(true))
+            .unwrap()
+            .oid;
+        fixture.run(&["branch", "-f", "feature", "main"]);
+        let summary = comparison::trees(&repo, &fixture.git, left, right).unwrap();
+        assert_eq!((summary.left_count, summary.right_count), (1, 1));
+        assert!(summary
+            .changes
+            .iter()
+            .any(|change| change.path == "renamed.txt"
+                && change.old_path.as_deref() == Some("original.txt")
+                && change.index == 'R'));
+        assert_eq!(
+            comparison::commits(&repo, &fixture.git, left, right, true, 0).unwrap()[0].subject,
+            "Rename on feature"
+        );
+        assert_eq!(
+            comparison::commits(&repo, &fixture.git, left, right, false, 0).unwrap()[0].subject,
+            "Main only"
+        );
+        assert!(
+            comparison::commits(&repo, &fixture.git, left, left, false, 0)
+                .unwrap()
+                .is_empty()
+        );
+        let patch = comparison::patch(
+            &repo,
+            &fixture.git,
+            left,
+            right,
+            "renamed.txt",
+            Some("original.txt"),
+            false,
+        )
+        .unwrap();
+        assert!(
+            patch.patch.contains("rename from original.txt") && patch.patch.contains("+New line")
+        );
+        assert!(comparison::trees(&repo, &fixture.git, "--all", right).is_err());
+        assert_eq!(fs::read(fixture.root.join(".git/index")).unwrap(), index);
+        assert_eq!(
+            fs::read_to_string(fixture.root.join("unstaged.txt")).unwrap(),
+            "Do not touch\n"
+        );
+    }
+
+    #[test]
+    fn switch_receipt_distinguishes_failed_checkout_and_reports_applied_paths() {
+        let fixture = Fixture::new();
+        let repo = fixture.repo();
+        fixture.change("notes.txt", "Original\n");
+        fixture.run(&["commit", "-qm", "Base"]);
+        fixture.run(&["switch", "-qc", "feature"]);
+        fixture.change("notes.txt", "Feature\n");
+        fixture.run(&["commit", "-qm", "Feature"]);
+        fixture.run(&["switch", "-q", "main"]);
+        let switch = WorkspaceAction::SwitchBranch {
+            branch: "feature".into(),
+        };
+        let preview = prepare(&repo, &switch).unwrap();
+        fixture.write(".git/index.lock", "");
+        let failed = write_reported(&repo, &switch, &preview.revision, None)
+            .unwrap()
+            .operation
+            .unwrap();
+        assert_eq!(failed.failure.unwrap().step, "Switch branch");
+        assert_eq!(failed.branch_after.as_deref(), Some("main"));
+        assert!(failed.changed_files.unwrap().is_empty());
+        fs::remove_file(fixture.root.join(".git/index.lock")).unwrap();
+        let applied = write_reported(&repo, &switch, &preview.revision, None)
+            .unwrap()
+            .operation
+            .unwrap();
+        assert!(applied.failure.is_none());
+        assert_eq!(applied.branch_after.as_deref(), Some("feature"));
+        assert_eq!(applied.changed_files.unwrap()[0].path, "notes.txt");
+        assert!(applied.pending_files.unwrap().is_empty());
+    }
+
+    #[test]
+    fn completes_only_the_reviewed_two_parent_merge_and_preserves_unstaged_edits() {
+        let fixture = Fixture::new();
+        let repo = fixture.repo();
+        fixture.change("notes.txt", "Base\n");
+        fixture.run(&["commit", "-qm", "Base"]);
+        fixture.run(&["switch", "-qc", "other"]);
+        fixture.change("notes.txt", "Other\n");
+        fixture.run(&["commit", "-qm", "Other"]);
+        fixture.run(&["switch", "-q", "main"]);
+        fixture.change("notes.txt", "Main\n");
+        fixture.run(&["commit", "-qm", "Main"]);
+        let merge_args = args(["merge", "other"]);
+        assert!(process::command(&fixture.git, &fixture.root, &merge_args, STATUS_LIMIT).is_err());
+        assert!(prepare(&repo, &WorkspaceAction::CompleteMerge).is_err());
+        let status = Reader::default()
+            .read(
+                &repo,
+                &fixture.root,
+                Query::Status {
+                    full: true,
+                    refresh: true,
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            status,
+            ResultData::Status(Status { merge: Some(_), .. })
+        ));
+        fixture.write("notes.txt", "Resolution\n");
+        let resolve = WorkspaceAction::ResolveConflict {
+            path: "notes.txt".into(),
+        };
+        let resolution = prepare(&repo, &resolve).unwrap();
+        write(&repo, &resolve, &resolution.revision, None).unwrap();
+        fixture.write("notes.txt", "Unstaged draft\n");
+        let merge = WorkspaceAction::CompleteMerge;
+        let reviewed = prepare(&repo, &merge).unwrap();
+        fixture.write(".git/MERGE_AUTOSTASH", "unsupported\n");
+        assert!(write(&repo, &merge, &reviewed.revision, Some("Merge other")).is_err());
+        fs::remove_file(fixture.root.join(".git/MERGE_AUTOSTASH")).unwrap();
+        let landed = write(&repo, &merge, &reviewed.revision, Some("Merge other"))
+            .unwrap()
+            .commit
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(fixture.run(&["show", "-s", "--format=%P", &landed]))
+                .unwrap()
+                .split_whitespace()
+                .count(),
+            2
+        );
+        assert_eq!(fixture.run(&["show", "HEAD:notes.txt"]), b"Resolution\n");
+        assert_eq!(
+            fs::read_to_string(fixture.root.join("notes.txt")).unwrap(),
+            "Unstaged draft\n"
+        );
+        assert!(!fixture.root.join(".git/MERGE_HEAD").exists());
     }
 
     #[test]

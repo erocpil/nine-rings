@@ -17,7 +17,6 @@ use std::{
 use tauri::{Emitter, Manager, WebviewWindow};
 use workbench_git_reader::{
     LocalBranch, Query, Reader, Repository, RepositoryInfo, StashEntry, WorkspaceAction,
-    WorkspacePlan, WorkspaceResult,
 };
 
 #[derive(Default)]
@@ -40,6 +39,7 @@ pub enum ReviewView {
     Changes,
     Diff,
     History,
+    Compare,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -58,12 +58,24 @@ pub struct ReviewReference {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
+pub struct ReviewEndpoint {
+    oid: String,
+    label: String,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
 pub enum ReviewSelection {
+    Compare {
+        left: ReviewEndpoint,
+        right: ReviewEndpoint,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        file: Option<ReviewFile>,
+    },
     Changes {
         scope_only: bool,
         mode: workbench_git_reader::DiffKind,
@@ -299,7 +311,9 @@ fn writable_repository(
 ) -> Result<Repository, String> {
     super::editor_window::editor(window)?;
     if location.root_id.starts_with(super::remote::PREFIX) {
-        return Err("Git Review on an SSH workspace is read-only.".into());
+        return Err(
+            "Manage remote branches and worktrees from a Git client on the SSH host.".into(),
+        );
     }
     let (_, _, repo) = resolve(&window.state::<LocalFiles>(), location)?
         .ok_or("There is no authorized Git working tree for this path.")?;
@@ -307,6 +321,31 @@ fn writable_repository(
         return Err("The Git working tree changed. Reopen Git Review.".into());
     }
     Ok(repo)
+}
+
+fn remote_index_action(
+    window: &WebviewWindow,
+    location: &Location,
+    action: &WorkspaceAction,
+) -> Result<Value, String> {
+    super::editor_window::editor(window)?;
+    if window
+        .state::<super::remote::RemoteRoots>()
+        .profile(&location.root_id)?
+        .scope
+        .read_only
+    {
+        return Err("This remote directory is read-only.".into());
+    }
+    match action {
+        WorkspaceAction::Stage { path, old_path } => {
+            Ok(json!({ "operation": "stage", "path": path, "oldPath": old_path }))
+        }
+        WorkspaceAction::Unstage { path, old_path } => {
+            Ok(json!({ "operation": "unstage", "path": path, "oldPath": old_path }))
+        }
+        _ => Err("Only a single file can be staged or unstaged over SSH.".into()),
+    }
 }
 
 fn authorized_action(
@@ -491,10 +530,17 @@ pub async fn workbench_git_prepare(
     location: Location,
     repository_key: String,
     action: WorkspaceAction,
-) -> Result<WorkspacePlan, String> {
+) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        if location.root_id.starts_with(super::remote::PREFIX) {
+            let file = remote_index_action(&window, &location, &action)?;
+            return window.state::<super::remote::RemoteRoots>().request(&location.root_id, json!({
+                "action": "gitPrepareIndex", "node": location.node, "repositoryKey": repository_key, "file": file,
+            }));
+        }
         let repo = writable_repository(&window, &location, &repository_key)?;
-        workbench_git_reader::prepare(&repo, &authorized_action(&window, &location, &action)?)
+        serde_json::to_value(workbench_git_reader::prepare(&repo, &authorized_action(&window, &location, &action)?)?)
+            .map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -527,8 +573,14 @@ pub async fn workbench_git_write(
     action: WorkspaceAction,
     expected: String,
     message: Option<String>,
-) -> Result<WorkspaceResult, String> {
+) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        if location.root_id.starts_with(super::remote::PREFIX) {
+            let file = remote_index_action(&window, &location, &action)?;
+            return window.state::<super::remote::RemoteRoots>().request(&location.root_id, json!({
+                "action": "gitWriteIndex", "node": location.node, "repositoryKey": repository_key, "file": file, "expected": expected,
+            }));
+        }
         let repo = writable_repository(&window, &location, &repository_key)?;
         let resolved_action = authorized_action(&window, &location, &action)?;
         let access = window.state::<FileWindowAccess>();
@@ -549,7 +601,8 @@ pub async fn workbench_git_write(
         if worktree_action_path(&resolved_action) != worktree_action_path(&rechecked) {
             return Err("The worktree path changed before the operation.".into());
         }
-        workbench_git_reader::write(&repo, &rechecked, &expected, message.as_deref())
+        serde_json::to_value(workbench_git_reader::write_reported(&repo, &rechecked, &expected, message.as_deref())?)
+            .map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())?

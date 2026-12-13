@@ -11,6 +11,7 @@ export interface GitRepository {
   repoNode: string;
   scopePath: string;
   directory: boolean;
+  indexWrites?: boolean;
 }
 
 export interface GitChange {
@@ -29,6 +30,7 @@ export interface GitStatus {
   ahead: number;
   behind: number;
   changes: GitChange[];
+  merge?: { remaining: number; unavailable: string | null };
 }
 
 export type GitChangeCounts = Record<"conflict" | "staged" | "working" | "untracked", number>;
@@ -101,15 +103,27 @@ export interface GitConflictVersions {
   working: GitConflictText | null;
 }
 
-export type GitReviewView = "changes" | "diff" | "history";
+export type GitReviewView = "changes" | "diff" | "history" | "compare";
 export type GitDiffKind = "staged" | "working" | "untracked" | "commit";
 export type GitFileSelection = Pick<GitChange, "path" | "oldPath">;
+export interface GitCompareEndpoint { oid: string; label: string }
+export interface GitCompareRefs { head: string | null; branch: string; references: GitHistory["references"] }
+export interface GitCompareTrees { leftCount: number; rightCount: number; changes: GitChange[] }
+export interface GitRepositoryComparison { left: GitCompareEndpoint; right: GitCompareEndpoint }
+export interface GitComparePort {
+  compareRefs(location: GitLocation, repository: GitRepository): Promise<GitCompareRefs>;
+  compareTrees(location: GitLocation, repository: GitRepository, left: string, right: string): Promise<GitCompareTrees>;
+  compareCommits(location: GitLocation, repository: GitRepository, left: string, right: string, rightSide: boolean, offset: number): Promise<GitCommit[]>;
+  comparePatch(location: GitLocation, repository: GitRepository, left: string, right: string, file: GitFileSelection, expanded: boolean): Promise<GitDiff>;
+}
 export type GitReviewSelection =
+  | ({ kind: "compare"; file?: GitFileSelection } & GitRepositoryComparison)
   | { kind: "changes"; scopeOnly: boolean; mode: Exclude<GitDiffKind, "commit">; file: GitFileSelection }
   | { kind: "history"; scopeOnly: boolean; anchor: string; offset: number; oid: string;
       reference?: GitHistory["references"][number]; file?: GitFileSelection; search?: GitHistorySearch; parent?: string; graph?: boolean; headBranch?: string };
 
 export interface GitReviewPort {
+  repositoryComparison?: GitComparePort;
   watch?(location: GitLocation): SubscribeFileChanges;
   pollInterval?(location: GitLocation): number;
   repository(location: GitLocation): Promise<GitRepository | null>;

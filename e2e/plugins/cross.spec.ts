@@ -1818,16 +1818,28 @@ test("Cross SSH 目录和同名本地文件共存，Editor 同窗显示并保存
   const writes: Array<{ node: string; revision: string }> = [];
   const node = { id: "notes.txt", name: "notes.txt", size: remoteContents.length, directory: false };
   const remoteHead = "c".repeat(40);
+  let indexWrites = false;
+  let staged = false;
+  let indexWriteAttempts = 0;
   await context.exposeFunction("__workbenchGitFixture", (command, args) => {
     if (command === "workbench_git_request") return null;
     if (args?.location?.rootId !== profile.id) return null;
     if (command === "workbench_git_repository") return {
-      key: profile.directory, name: "project", repoNode: "", scopePath: args.location.node, directory: !args.location.node,
+      key: profile.directory, name: "project", repoNode: "", scopePath: args.location.node, directory: !args.location.node, indexWrites,
     };
     if (command === "workbench_git_watch") return false;
     if (args.query?.kind === "status") return { kind: "status", value: { branch: "remote-main", head: remoteHead, ahead: 0, behind: 0,
-      changes: [{ path: node.id, oldPath: null, index: ".", working: "M", addressable: true, conflict: false }] } };
+      changes: [{ path: node.id, oldPath: null, index: staged ? "M" : ".", working: staged ? "." : "M", addressable: true, conflict: false }] } };
     if (args.query?.kind === "diff") return { kind: "diff", value: { patch: "@@ -1 +1 @@\n-local base\n+remote Git patch\n", text: null } };
+    if (command === "workbench_git_prepare") return { revision: staged ? "staged" : "working", head: remoteHead, changes: [] };
+    if (command === "workbench_git_write") {
+      indexWriteAttempts++;
+      expect(args.action).toEqual({ kind: staged ? "unstage" : "stage", path: node.id, oldPath: null });
+      expect(args.expected).toBe(staged ? "staged" : "working");
+      staged = !staged;
+      if (staged) throw new Error("SSH_INDEX_WRITE_UNKNOWN: The SSH connection closed before confirming the index update.");
+      return {};
+    }
     throw new Error(`Unexpected remote Git operation ${command}`);
   });
   await context.addInitScript(() => localStorage.setItem("cross:git-review-enabled", "true"));
@@ -1907,6 +1919,21 @@ test("Cross SSH 目录和同名本地文件共存，Editor 同窗显示并保存
   const remoteReview = editor.getByRole("region", { name: "Git Review", exact: true });
   await expect(remoteReview.getByRole("region", { name: "Git Patch" })).toContainText("remote Git patch");
   await expect(remoteReview.getByRole("button", { name: "Branches", exact: true })).toHaveCount(0);
+  await expect(remoteReview.getByRole("button", { name: "Stage File", exact: true })).toHaveCount(0);
+  indexWrites = true;
+  await remoteReview.getByRole("button", { name: "Refresh Git", exact: true }).click();
+  await remoteReview.getByRole("button", { name: "Stage File", exact: true }).click();
+  const stageDialog = editor.getByRole("dialog", { name: "Stage File", exact: true });
+  await stageDialog.getByRole("button", { name: "Stage File", exact: true }).click();
+  await expect(stageDialog.getByRole("alert")).toContainText("The SSH connection closed before confirming the index update.");
+  await stageDialog.getByRole("button", { name: "Refresh Index", exact: true }).click();
+  expect(indexWriteAttempts).toBe(1);
+  await remoteReview.getByRole("button", { name: "Unstage File", exact: true }).click();
+  const unstageDialog = editor.getByRole("dialog", { name: "Unstage File", exact: true });
+  await unstageDialog.getByRole("button", { name: "Unstage File", exact: true }).click();
+  await expect(unstageDialog).toHaveCount(0);
+  await expect(remoteReview.getByRole("button", { name: "Stage File", exact: true })).toBeVisible();
+  expect(indexWriteAttempts).toBe(2);
   await remoteReview.getByRole("button", { name: "Close Git Review", exact: true }).click();
   await editor.getByRole("button", { name: "文件树", exact: true }).click();
   const tree = editor.getByRole("complementary", { name: "文件树" });
@@ -11507,18 +11534,28 @@ test("Editor 审阅三方冲突版本并暂存已保存的解决结果", async (
   const head = "d".repeat(40);
   const file = { path: "alpha.c", oldPath: null, index: "U", working: "U", addressable: true, conflict: true };
   let resolved = false;
+  let completed = false;
   const version = (text: string) => ({ text, note: null });
   await context.exposeFunction("__workbenchGitFixture", (command, args) => {
     if (command === "workbench_git_repository") return { key: "/root", name: "Fixture", repoNode: "", scopePath: "alpha.c", directory: false };
-    if (command === "workbench_git_prepare") return { head, revision: "saved", changes: [file], resolution: "saved result" };
+    if (command === "workbench_git_prepare") return args.action.kind === "completeMerge"
+      ? { head, revision: "merge-ready", changes: [{ ...file, conflict: false }], detail: "First parent aaaaaaaa\nSecond parent bbbbbbbb" }
+      : { head, revision: "saved", changes: [file], resolution: "saved result" };
     if (command === "workbench_git_write") {
+      if (args.action.kind === "completeMerge") {
+        expect(args.expected).toBe("merge-ready");
+        expect(args.message).toBe("Merge reviewed branch");
+        completed = true;
+        return { commit: "c".repeat(40) };
+      }
       expect(args.action).toEqual({ kind: "resolveConflict", path: "alpha.c" });
       expect(args.expected).toBe("saved");
       resolved = true;
       return {};
     }
     if (args?.query?.kind === "status") return { kind: "status", value: { branch: "main", head, ahead: 0, behind: 0,
-      changes: [resolved ? { ...file, index: "M", working: ".", conflict: false } : file] } };
+      merge: completed ? undefined : { remaining: resolved ? 0 : 1, unavailable: null },
+      changes: completed ? [] : [resolved ? { ...file, index: "M", working: ".", conflict: false } : file] } };
     if (args?.query?.kind === "diff") return { kind: "diff", value: { patch: "", text: null } };
     if (args?.query?.kind === "conflict") return { kind: "conflict", value: {
       base: version("base version"), ours: version("our version"), theirs: version("their version"), working: version("saved result"),
@@ -11528,6 +11565,9 @@ test("Editor 审阅三方冲突版本并暂存已保存的解决结果", async (
   await page.addInitScript(() => localStorage.setItem("cross:git-review-enabled", "true"));
   await setupIndependentEditor(page);
   await page.getByRole("button", { name: "Git Review", exact: true }).click();
+  const complete = page.getByRole("button", { name: "Complete Merge", exact: true });
+  await expect(complete).toBeDisabled();
+  await expect(page.getByText("1 unresolved file in the repository")).toBeVisible();
   await page.getByRole("button", { name: "Review Conflict", exact: true }).click();
   const review = page.getByRole("dialog", { name: "Review Conflict", exact: true });
   await expect(review.getByRole("region", { name: "Base", exact: true })).toContainText("base version");
@@ -11540,16 +11580,37 @@ test("Editor 审阅三方冲突版本并暂存已保存的解决结果", async (
   await expect(page.getByRole("status").filter({ hasText: "Marked alpha.c as resolved" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Conflicts 1" })).toHaveCount(0);
   expect(resolved).toBe(true);
+  await expect(complete).toBeEnabled();
+  await complete.click();
+  const merge = page.getByRole("dialog", { name: "Complete Merge", exact: true });
+  await expect(merge).toContainText("Second parent bbbbbbbb");
+  await merge.getByLabel("Commit Message").fill("Merge reviewed branch");
+  await merge.getByRole("button", { name: "Complete Merge", exact: true }).click();
+  await expect(page.getByText("Committed cccccccc")).toBeVisible();
+  await expect(page.getByText("Merge in Progress")).toHaveCount(0);
+  expect(completed).toBe(true);
 });
 
 test("Editor 上游同步在确认前显示目的分支与提交", async ({ page, context }) => {
   const head = "a".repeat(40);
   const executed: string[] = [];
+  const remote = "b".repeat(40);
   await context.exposeFunction("__workbenchGitFixture", (command, args) => {
     if (command === "workbench_git_repository") return { key: "/root", name: "Fixture", repoNode: "", scopePath: "alpha.c", directory: false };
     if (command === "workbench_git_prepare") return { head, revision: "reviewed", changes: [],
       detail: `origin/main · endpoint.example\nLocal HEAD ${head}\nLast fetched ${"b".repeat(40)}` };
-    if (command === "workbench_git_write") { expect(args.expected).toBe("reviewed"); executed.push(args.action.kind); return {}; }
+    if (command === "workbench_git_write") {
+      expect(args.expected).toBe("reviewed");
+      executed.push(args.action.kind);
+      const rejected = args.action.kind === "pushUpstream" && executed.filter(kind => kind === "pushUpstream").length === 1;
+      return { operation: {
+        failure: rejected ? { step: "Push reviewed commit", message: "Remote rejected the update." } : undefined,
+        branchBefore: "main", headBefore: head, branchAfter: "main", headAfter: head,
+        reference: { name: "refs/remotes/origin/main", before: { oid: remote }, after: { oid: remote } },
+        remoteReference: args.action.kind === "pushUpstream" ? { name: "endpoint.example · refs/heads/main", before: { oid: remote }, after: { oid: rejected ? remote : head } } : undefined,
+        verificationNotes: [],
+      } };
+    }
     if (args?.query?.kind === "status") return { kind: "status", value: { branch: "main", head, ahead: 1, behind: 0, upstream: "origin/main", changes: [] } };
     if (args?.query?.kind === "history") return { kind: "history", value: { anchor: head, commits: [], references: [], totalCommits: 0 } };
     return null;
@@ -11566,9 +11627,17 @@ test("Editor 上游同步在确认前显示目的分支与提交", async ({ page
     await expect(dialog).toContainText("origin/main · endpoint.example");
     await expect(dialog).toContainText(head);
     await dialog.getByRole("button", { name: action, exact: true }).click();
+    if (action === "Push to Upstream") {
+      await expect(dialog.getByRole("alert")).toContainText("Push reviewed commit");
+      await expect(dialog.getByText("endpoint.example · refs/heads/main", { exact: true })).toBeVisible();
+      await dialog.getByRole("button", { name: "Review Again" }).click();
+      await dialog.getByRole("button", { name: action, exact: true }).click();
+    }
+    await expect(dialog.getByRole("status")).toHaveText("Git operation verified.");
+    await dialog.getByRole("button", { name: "Done" }).click();
     await expect(dialog).toHaveCount(0);
   }
-  expect(executed).toEqual(["fetchUpstream", "pushUpstream"]);
+  expect(executed).toEqual(["fetchUpstream", "pushUpstream", "pushUpstream"]);
 });
 
 test("Editor 源码跳转已保存的 Git 变更并审阅选中片段", async ({ page, context }) => {
@@ -11640,7 +11709,12 @@ test("Editor 切换 Git 分支后恢复可用标签，并在浏览窗口对侧�
         delete fixture.sources["repo/removed.c"];
       });
       switched = true;
-      return {};
+      const changedFiles = [
+        { path: "keep.c", oldPath: null, index: "M", working: ".", addressable: true, conflict: false },
+        { path: "removed.c", oldPath: null, index: "D", working: ".", addressable: true, conflict: false },
+      ];
+      return { operation: { branchBefore: "main", headBefore: head, branchAfter: "next", headAfter: target,
+        changedFiles, pendingFiles: [], verificationNotes: [] } };
     }
     if (command === "workbench_git_reveal_worktree") {
       expect(args.node).toBe(worktree.node);
@@ -11668,7 +11742,9 @@ test("Editor 切换 Git 分支后恢复可用标签，并在浏览窗口对侧�
   const confirmation = editor.getByRole("dialog", { name: "Switch Branch", exact: true });
   await expect(confirmation).toContainText(target);
   await confirmation.getByRole("button", { name: "Switch Branch", exact: true }).click();
-  await expect(review.getByText("Switched to next. Could not reopen repo/removed.c.")).toBeVisible();
+  await expect(confirmation.getByRole("list", { name: "Checkout Changes" })).toContainText("removed.c");
+  await expect(confirmation.getByText("Could not reopen repo/removed.c.")).toBeVisible();
+  await confirmation.getByRole("button", { name: "Done", exact: true }).click();
   await expect.poll(() => editor.evaluate(() => (window as any).__editorFixture.state.files.map((item: { id: string }) => item.id))).toEqual(["/root/alpha.c", "/root/repo/keep.c"]);
   await expect.poll(() => editor.evaluate(() => JSON.parse(localStorage.getItem("fixture-editor-session")!).recent)).toEqual([]);
   await open.click();
@@ -12017,6 +12093,7 @@ test("Cross Git 无变更先显示历史，长补丁折叠保持位置且复制�
   await expect.poll(async () => Math.abs((await readPosition(contextRow)).top - contextPosition.top)).toBeLessThanOrEqual(3);
 
   const copy = review.getByRole("button", { name: "Copy Patch", exact: true });
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 100));
   const checkCopyFeedback = async () => {
     await copy.click();
     await expect(copy).toHaveAttribute("data-copy-success", "true");
@@ -12027,12 +12104,13 @@ test("Cross Git 无变更先显示历史，长补丁折叠保持位置且复制�
     })).toBe(true);
     await expect(review.locator(".git-review-copy-feedback")).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => (window as any).__gitClipboard)).toBe(patchText);
-    await page.clock.fastForward(2_100);
+    await page.clock.runFor(2_100);
     await expect(copy).not.toHaveAttribute("data-copy-success");
   };
   await checkCopyFeedback();
   await displayWorkbenchPalette(page, "yugen");
   await checkCopyFeedback();
+  await page.clock.resume();
   await tools.getByRole("button", { name: "Find in Diff" }).click();
   await tools.getByRole("searchbox", { name: "Search patch" }).press("Escape");
   await expect(tools.getByRole("searchbox", { name: "Search patch" })).toHaveCount(0);
@@ -12344,6 +12422,75 @@ test("Cross Git 跨窗保留暂存差异、历史提交及选中的文件", asyn
   await editorReview.getByRole("button", { name: "Load Full Diff", exact: true }).click();
   await expect(editorReview.getByRole("region", { name: "Git Patch" })).toContainText("+commit b.c");
   await expect(editor.getByRole("tab", { name: "Git: from", exact: true })).toHaveCount(1);
+});
+
+test("Cross 仓库对比固定两个修订并在 Editor 保留改名差异", async ({ page, context }) => {
+  const main = "a".repeat(40), release = "b".repeat(40), advanced = "c".repeat(40);
+  const change = { path: "new.txt", oldPath: "old.txt", index: "R", working: ".", conflict: false, addressable: true };
+  let openRequest: any;
+  let moved = false;
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (command === "workbench_git_request") return openRequest ?? null;
+    if (command === "workbench_git_watch") return false;
+    if (!args.location?.node?.startsWith("from")) return null;
+    if (command === "workbench_git_repository") return { key: "/fixture/from", name: "from", repoNode: "from", scopePath: "", directory: true };
+    if (command === "workbench_git_open") {
+      openRequest = { sequence: 1, location: args.location, view: args.view, selection: args.selection, directory: true };
+      return;
+    }
+    const query = args.query;
+    const kind = query.kind;
+    if (kind === "status") return { kind, value: { branch: "main", head: main, upstream: null, ahead: 0, behind: 0, changes: [change] } };
+    if (kind === "compareRefs") return { kind, value: { head: main, branch: "main", references: [{ oid: moved ? advanced : release, name: "release", tag: true }] } };
+    if (kind === "diff") return { kind, value: { patch: "", text: null } };
+    expect([query.left, query.right]).toEqual([main, release]);
+    if (kind === "compareTrees") return { kind, value: { leftCount: 1, rightCount: 1, changes: [change] } };
+    if (kind === "compareCommits") return { kind, value: [{ oid: query.rightSide ? release : main,
+      short: query.rightSide ? "bbbbbbb" : "aaaaaaa", subject: query.rightSide ? "Release only" : "Main only", author: "Fixture", date: "2026-12-13" }] };
+    if (kind === "comparePatch") {
+      expect([query.oldPath, query.path]).toEqual(["old.txt", "new.txt"]);
+      return { kind, value: { patch: "@@ -1 +1 @@\n-before\n+renamed text\n", text: null } };
+    }
+    throw new Error(kind);
+  });
+  await page.addInitScript(() => localStorage.setItem("cross:git-review-enabled", "true"));
+  await setupRoadmapFileBrowser(page, { "from/new.txt": "working", "from/another.txt": "other" });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  await left.getByRole("button", { name: "Git Review", exact: true }).click();
+  const review = page.locator(".file-browser-opposite-pane .git-review");
+  await review.getByRole("button", { name: "Compare", exact: true }).click();
+  await review.getByLabel("Left Revision", { exact: true }).selectOption({ label: "HEAD (main) · aaaaaaaa" });
+  await review.getByLabel("Right Revision", { exact: true }).selectOption({ label: "Tag: release · bbbbbbbb" });
+  await review.getByRole("button", { name: "Compare Revisions" }).click();
+  await review.getByRole("button", { name: "Right Only 1" }).click();
+  await expect(review.getByText("Release only", { exact: true })).toBeVisible();
+  await review.getByRole("button", { name: "Left Only 1" }).click();
+  await expect(review.getByText("Main only", { exact: true })).toBeVisible();
+  await review.getByRole("button", { name: "Changed Files 1" }).click();
+  await review.getByRole("button", { name: "Renamed: old.txt → new.txt" }).click();
+  const patch = review.getByRole("region", { name: "Git Patch" });
+  await expect(patch).toContainText("+renamed text");
+  for (const palette of ["light", "yugen"]) {
+    await displayWorkbenchPalette(page, palette);
+    const controls = await review.locator(".git-compare-controls").boundingBox();
+    const submit = await review.getByRole("button", { name: "Compare Revisions" }).boundingBox();
+    expect(controls).not.toBeNull();
+    expect(submit).not.toBeNull();
+    expect(submit!.x + submit!.width).toBeLessThanOrEqual(controls!.x + controls!.width);
+    await expect(patch).toContainText("+renamed text");
+  }
+  moved = true;
+  await review.getByRole("button", { name: "Refresh Git", exact: true }).click();
+  await expect(review.getByLabel("Right Revision", { exact: true }).locator("option", { hasText: "Tag: release · cccccccc" })).toHaveCount(1);
+  await expect(patch).toContainText("+renamed text");
+  await left.getByRole("option", { name: /another\.txt/ }).click();
+  await expect(review.getByText("Repository comparison", { exact: true })).toBeVisible();
+  await review.getByRole("button", { name: "Open Git Review in Editor" }).click();
+  await expect.poll(() => openRequest?.selection).toMatchObject({ kind: "compare", left: { oid: main }, right: { oid: release }, file: { path: "new.txt" } });
+  const editor = await context.newPage();
+  await editor.addInitScript(() => localStorage.setItem("cross:git-review-enabled", "true"));
+  await setupIndependentEditor(editor, { "notes.txt": "retained" });
+  await expect(editor.getByRole("region", { name: "Git Patch" })).toContainText("+renamed text");
 });
 
 test("Cross Git 历史跨改名比较任意版本并可选择合并父版本", async ({ page, context }) => {

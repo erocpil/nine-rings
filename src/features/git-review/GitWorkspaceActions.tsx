@@ -4,7 +4,7 @@ import type { GitChange, GitFileSelection, GitLocation, GitRepository, GitReview
 import { GitPatch } from "./GitPatch";
 import { useGitQuery } from "./useGitQuery";
 
-export type GitWorkspaceAction = ({ kind: "stage" | "unstage" } & GitFileSelection) | { kind: "commit" }
+export type GitWorkspaceAction = ({ kind: "stage" | "unstage" } & GitFileSelection) | { kind: "commit" | "completeMerge" }
   | { kind: "stageFiles" | "unstageFiles"; files: GitFileSelection[] }
   | { kind: "resolveConflict"; path: string }
   | { kind: "fetchUpstream" | "fastForwardUpstream" | "pushUpstream" }
@@ -18,9 +18,17 @@ export interface GitStash { oid: string; date: string; title: string; untracked?
 
 interface GitWorktree { location: GitLocation | null; path: string | null; branch: string | null; head: string | null; removable?: boolean }
 export interface GitBranches { current: string; branches: { name: string; oid: string }[]; worktrees: GitWorktree[] }
-export interface GitWorkspaceReceipt { commit?: string | null; notice?: string; conflicts?: string[] }
+interface GitRefUpdate { name: string; before?: { oid: string | null } | null; after?: { oid: string | null } | null }
+interface GitOperationReport {
+  failure?: { step: string; message: string } | null;
+  branchBefore: string; headBefore: string | null; branchAfter: string | null; headAfter: string | null;
+  reference?: GitRefUpdate | null; remoteReference?: GitRefUpdate | null;
+  changedFiles?: GitChange[] | null; pendingFiles?: GitChange[] | null; verificationNotes: string[];
+}
+export interface GitWorkspaceReceipt { commit?: string | null; notice?: string; conflicts?: string[]; operation?: GitOperationReport }
 
 export interface GitWorkspacePort {
+  readonly indexOnly?: boolean;
   prepare(location: GitLocation, repository: GitRepository, action: GitWorkspaceAction): Promise<{ revision: string; head: string | null; changes: GitChange[]; patch?: string; detail?: string; resolution?: string }>;
   write(location: GitLocation, repository: GitRepository, action: GitWorkspaceAction, expected: string, message?: string): Promise<GitWorkspaceReceipt>;
   stashes(location: GitLocation, repository: GitRepository): Promise<GitStash[]>;
@@ -29,7 +37,7 @@ export interface GitWorkspacePort {
 }
 
 const actionTitles = {
-  stage: "Stage File", unstage: "Unstage File", commit: "Commit Staged Changes",
+  stage: "Stage File", unstage: "Unstage File", commit: "Commit Staged Changes", completeMerge: "Complete Merge",
   stageFiles: "Stage Selected Files", unstageFiles: "Unstage Selected Files",
   resolveConflict: "Mark Resolved",
   fetchUpstream: "Fetch Upstream", fastForwardUpstream: "Fast-Forward to Fetched Upstream", pushUpstream: "Push to Upstream",
@@ -38,31 +46,70 @@ const actionTitles = {
   addWorktree: "Create Worktree", removeWorktree: "Remove Worktree",
 };
 
-export function GitWorkspaceDialog({ workspace, location, repository, action, onClose, onDone }: {
+function OperationResult({ result }: { result: GitWorkspaceReceipt }) {
+  const report = result.operation;
+  if (!report) return null;
+  const tip = (state: GitRefUpdate["before"]) => state ? state.oid ?? "Absent" : "Unverified";
+  return <section aria-label="Git Operation Result" className="git-operation-result">
+    {report.failure ? <p role="alert"><strong>{report.failure.step}</strong><br />{report.failure.message}</p>
+      : <p role="status">Git operation verified.</p>}
+    <dl>
+      <dt>Local HEAD</dt>
+      <dd><code>{report.branchBefore || "Detached HEAD"} {report.headBefore ?? ""}</code>
+        <span aria-hidden="true"> → </span>
+        <code>{report.branchAfter === null ? "Unverified" : report.branchAfter || "Detached HEAD"} {report.headAfter ?? ""}</code></dd>
+      {[report.reference, report.remoteReference].map(ref => ref && <div key={ref.name}>
+        <dt>{ref.name}</dt><dd><code>{tip(ref.before)}</code> → <code>{tip(ref.after)}</code></dd>
+      </div>)}
+    </dl>
+    {([[report.changedFiles, "Checkout Changes"], [report.pendingFiles, "Pending Changes"]] as const).map(([files, label]) => files && <div key={label}>
+      <strong>{label} · {files.length}</strong>
+      {files.length > 0 && <ul className="git-workspace-files" aria-label={label}>{files.map(file =>
+        <li key={file.path}>{file.oldPath && `${file.oldPath} → `}{file.path}</li>)}</ul>}
+    </div>)}
+    {report.verificationNotes.map((note, index) => <p key={index}>{note}</p>)}
+    {result.notice && <p>{result.notice}</p>}
+  </section>;
+}
+
+export function GitWorkspaceDialog({ workspace, location, repository, action, onClose, onDone, onRefresh }: {
   workspace: GitWorkspacePort;
   location: GitLocation;
   repository: GitRepository;
   action: GitWorkspaceAction;
   onClose(): void;
   onDone(result: GitWorkspaceReceipt): void;
+  onRefresh(): void;
 }) {
   const [attempt, retry] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [receipt, setReceipt] = useState<GitWorkspaceReceipt>();
+  const [unconfirmedIndex, setUnconfirmedIndex] = useState(false);
   const [untracked, setUntracked] = useState(false);
   const load = useCallback(() => workspace.prepare(location, repository, action.kind === "createStash" ? { ...action, includeUntracked: untracked } : action), [action, location, repository, untracked, workspace]);
   const preview = useGitQuery(load, attempt, false);
-  const commit = action.kind === "commit";
+  const merge = action.kind === "completeMerge";
+  const commit = action.kind === "commit" || merge;
   const createStash = action.kind === "createStash";
   const applyStash = action.kind === "applyStash";
   const batch = action.kind === "stageFiles" || action.kind === "unstageFiles";
   const title = actionTitles[action.kind];
   const close = () => { if (!busy) onClose(); };
+  const reviewAgain = () => { setReceipt(undefined); setError(""); retry(value => value + 1); };
   return <WorkspaceDialog title={title} onClose={close} dismissOnBackdrop={false}>
     <div className="git-workspace-content">
       <p className="git-workspace-path">{repository.key}</p>
-      <p>{commit ? "Review the entire index. The commit will record the staged versions."
+      {receipt ? <>
+        <OperationResult result={receipt} />
+        <div className="git-review-actions">
+          {receipt.operation?.failure && <button type="button" disabled={busy} onClick={reviewAgain}>Review Again</button>}
+          <button type="button" disabled={busy} onClick={close}>Done</button>
+        </div>
+      </> : <>
+      <p>{merge ? "Review the two parents and the entire index. The merge commit records the staged versions and preserves unstaged edits."
+        : commit ? "Review the entire index. The commit will record the staged versions."
         : createStash || applyStash ? "Save or resolve your drafts and close files in this worktree first. Applying a stash keeps the original record."
         : action.kind === "dropStash" ? "Permanently remove the reviewed entry from the stash list."
         : action.kind === "createBranch" ? "Create a local branch at the reviewed HEAD and stay on the current branch."
@@ -96,12 +143,19 @@ export function GitWorkspaceDialog({ workspace, location, repository, action, on
           setBusy(true);
           void workspace.write(location, repository, createStash ? { ...action, includeUntracked: untracked } : action, preview.value.revision, commit || createStash ? message : undefined).then(result => {
             onDone(result);
-            onClose();
-          }, cause => setError(String(cause))).finally(() => setBusy(false));
+            if (result.operation) setReceipt(result);
+            else onClose();
+          }, cause => {
+            const message = String(cause);
+            setUnconfirmedIndex(message.includes("SSH_INDEX_WRITE_UNKNOWN:"));
+            setError(message.replace(/^(?:Error: )?SSH_INDEX_WRITE_UNKNOWN:\s*/, ""));
+          }).finally(() => setBusy(false));
         }}>{busy ? "Working…" : title}</button>
-        {(error || preview?.error) && <button type="button" disabled={busy} onClick={() => { setError(""); retry(value => value + 1); }}>Review Again</button>}
+        {unconfirmedIndex ? <button type="button" disabled={busy} onClick={() => { onRefresh(); onClose(); }}>Refresh Index</button>
+          : (error || preview?.error) && <button type="button" disabled={busy} onClick={reviewAgain}>Review Again</button>}
         <button type="button" disabled={busy} onClick={close}>Cancel</button>
       </div>
+      </>}
     </div>
   </WorkspaceDialog>;
 }

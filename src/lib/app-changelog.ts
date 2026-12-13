@@ -1,6 +1,15 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-14",
+    title: "Cross Git Review",
+    changes: [
+      "Git Review 可对比整个仓库的分支、标签或提交，查看两侧独有提交及逐文件差异。",
+      "Editor 显示 Git 同步和切换分支的结果，可逐个解决冲突并完成普通合并。",
+      "支持的可写 SSH 工作区可在 Editor 审阅并暂存或取消暂存单个文件。",
+    ],
+  },
+  {
     date: "2026-12-13",
     title: "Cross",
     changes: ["双栏文件应用统一使用 Cross 名称，保留已有收藏、设置、目录授权和恢复草稿。"],

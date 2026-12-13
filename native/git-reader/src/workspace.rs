@@ -4,6 +4,9 @@ use super::{
     STATUS_LIMIT,
 };
 use serde::{Deserialize, Serialize};
+mod index_transaction;
+mod updates;
+pub use index_transaction::write_index;
 use std::{
     collections::HashSet,
     ffi::OsString,
@@ -11,6 +14,7 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
 };
+pub use updates::write_reported;
 
 const FILE_SELECTION_LIMIT: usize = 100;
 
@@ -49,6 +53,7 @@ pub enum WorkspaceAction {
     FastForwardUpstream,
     PushUpstream,
     Commit,
+    CompleteMerge,
     CreateStash {
         include_untracked: bool,
     },
@@ -175,6 +180,12 @@ pub struct WorkspacePlan {
     pub resolution: Option<String>,
     #[serde(skip)]
     upstream: Option<(super::upstream::Upstream, Option<String>)>,
+    #[serde(skip)]
+    branch: String,
+    #[serde(skip)]
+    switch_target: Option<String>,
+    #[serde(skip)]
+    merge_parent: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -183,6 +194,8 @@ pub struct WorkspaceResult {
     pub commit: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<updates::OperationReport>,
 }
 
 #[derive(Serialize)]
@@ -469,7 +482,7 @@ fn check_metadata_tree(path: &Path, recursive: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn check_write(repo: &Repository, git: &Path, resolve_conflict: bool) -> Result<(), String> {
+fn check_write(repo: &Repository, git: &Path, allow_merge: bool) -> Result<(), String> {
     repo.check_configuration(git)?;
     for dir in [&repo.metadata, &repo.common] {
         for name in [
@@ -480,7 +493,7 @@ fn check_write(repo: &Repository, git: &Path, resolve_conflict: bool) -> Result<
             "rebase-apply",
             "sequencer",
         ] {
-            if resolve_conflict && name == "MERGE_HEAD" {
+            if allow_merge && name == "MERGE_HEAD" {
                 check_metadata_tree(&dir.join(name), false)?;
             } else if fs::symlink_metadata(dir.join(name)).is_ok() {
                 return Err(
@@ -496,6 +509,50 @@ fn check_write(repo: &Repository, git: &Path, resolve_conflict: bool) -> Result<
         check_metadata_tree(&entry.map_err(|error| error.to_string())?.path(), false)?;
     }
     Ok(())
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeState {
+    remaining: usize,
+    unavailable: Option<String>,
+}
+
+fn merge_parent(repo: &Repository) -> Result<String, String> {
+    for path in [&repo.metadata, &repo.common] {
+        for marker in [
+            "MERGE_AUTOSTASH",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "rebase-merge",
+            "rebase-apply",
+            "sequencer",
+        ] {
+            match fs::symlink_metadata(path.join(marker)) {
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                _ => return Err("Use your Git client to finish this merge with another operation or autostash in progress.".into()),
+            }
+        }
+    }
+    let bytes = super::repository::read_file(&repo.metadata.join("MERGE_HEAD"), 4096)?;
+    let parent = text(&bytes)?;
+    oid(parent).map(str::to_owned).map_err(|_| {
+        "Use your Git client to finish a merge with multiple parents or invalid metadata.".into()
+    })
+}
+
+pub(super) fn merge_state(repo: &Repository, status: &super::Status) -> Option<MergeState> {
+    match fs::symlink_metadata(repo.metadata.join("MERGE_HEAD")) {
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        _ => Some(MergeState {
+            remaining: status
+                .changes
+                .iter()
+                .filter(|change| change.conflict)
+                .count(),
+            unavailable: merge_parent(repo).err(),
+        }),
+    }
 }
 
 fn check_worktree_write(repo: &Repository, git: &Path) -> Result<(), String> {
@@ -618,14 +675,15 @@ fn update_index_files(
     git: &Path,
     plan: &WorkspacePlan,
     stage: bool,
+    index: Option<&Path>,
 ) -> Result<(), String> {
     let options = if stage {
         args(["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"]).to_vec()
-    } else if plan.head.is_some() {
+    } else if let Some(head) = &plan.head {
         args([
             "reset",
             "-q",
-            "HEAD",
+            head,
             "--pathspec-from-file=-",
             "--pathspec-file-nul",
         ])
@@ -641,7 +699,13 @@ fn update_index_files(
             input.push(0);
         }
     }
-    repo.run_with_input(git, &workspace_arguments(&options), STATUS_LIMIT, input)?;
+    repo.run_index_with_input(
+        git,
+        &workspace_arguments(&options),
+        STATUS_LIMIT,
+        input,
+        index,
+    )?;
     Ok(())
 }
 
@@ -733,7 +797,8 @@ fn apply_hunk(
 
 fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<WorkspacePlan, String> {
     let resolve_conflict = matches!(action, WorkspaceAction::ResolveConflict { .. });
-    check_write(repo, git, resolve_conflict)?;
+    let complete_merge = matches!(action, WorkspaceAction::CompleteMerge);
+    check_write(repo, git, resolve_conflict || complete_merge)?;
     if action.touches_worktree() || matches!(action, WorkspaceAction::AddWorktree { .. }) {
         check_worktree_write(repo, git)?;
     }
@@ -753,6 +818,8 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
     let mut detail = None;
     let mut resolution = None;
     let mut upstream = None;
+    let mut switch_target = None;
+    let mut pending_merge_parent = None;
     let changes = match action {
         WorkspaceAction::FetchUpstream
         | WorkspaceAction::FastForwardUpstream
@@ -825,13 +892,29 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
             revision.push_str(&format!(":resolve:{merge}:{path}:{stamp}"));
             vec![change]
         }
-        WorkspaceAction::Commit => {
+        WorkspaceAction::Commit | WorkspaceAction::CompleteMerge => {
+            if complete_merge {
+                for marker in ["MERGE_MSG", "MERGE_MODE", "AUTO_MERGE"] {
+                    check_metadata_tree(&repo.metadata.join(marker), false)?;
+                }
+                let base = head.as_deref().ok_or("HEAD is unavailable.")?;
+                let source = merge_parent(repo)?;
+                super::comparison::commits_only(repo, git, base, &source)?;
+                if source == base {
+                    return Err("This merge has the same commit on both sides.".into());
+                }
+                revision.push_str(&format!(":merge:{source}"));
+                detail = Some(format!("First parent {base}\nSecond parent {source}"));
+                // Check the same commit settings that execution will use.
+                commit_options(repo, git)?;
+                pending_merge_parent = Some(source);
+            }
             let staged: Vec<_> = status
                 .changes
                 .into_iter()
                 .filter(|file| !matches!(file.index, '.' | '?'))
                 .collect();
-            if staged.is_empty() {
+            if staged.is_empty() && !complete_merge {
                 return Err("There are no staged changes to commit.".into());
             }
             staged
@@ -931,6 +1014,7 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
             let target = available_tip(repo, git, branch)?;
             revision.push_str(&format!(":switch:{branch}:{target}"));
             detail = Some(format!("{branch} · {target}"));
+            switch_target = Some(target);
             Vec::new()
         }
         WorkspaceAction::RenameBranch { branch, name } => {
@@ -1025,6 +1109,9 @@ fn plan(repo: &Repository, git: &Path, action: &WorkspaceAction) -> Result<Works
         detail,
         resolution,
         upstream,
+        branch,
+        switch_target,
+        merge_parent: pending_merge_parent,
     })
 }
 
@@ -1081,82 +1168,40 @@ pub fn write(
     expected: &str,
     message: Option<&str>,
 ) -> Result<WorkspaceResult, String> {
-    let git = process::executable(&repo.worktree)?;
-    let current = plan(repo, &git, action)?;
-    if current.revision != expected {
-        return Err("The reviewed Git state changed. Review it again before proceeding.".into());
+    let result = write_reported(repo, action, expected, message)?;
+    if let Some(failure) = result
+        .operation
+        .as_ref()
+        .and_then(|operation| operation.failure.as_ref())
+    {
+        return Err(failure.message.clone());
     }
+    Ok(result)
+}
+
+fn write_reviewed(
+    repo: &Repository,
+    git: &Path,
+    action: &WorkspaceAction,
+    current: WorkspacePlan,
+    message: Option<&str>,
+) -> Result<WorkspaceResult, String> {
     let commit = match action {
         WorkspaceAction::FetchUpstream
+        | WorkspaceAction::PushUpstream
         | WorkspaceAction::FastForwardUpstream
-        | WorkspaceAction::PushUpstream => {
-            let (endpoint, tip) = current
-                .upstream
-                .as_ref()
-                .ok_or("The reviewed upstream is unavailable.")?;
-            match action {
-                WorkspaceAction::FetchUpstream => endpoint.fetch(repo, &git)?,
-                WorkspaceAction::PushUpstream => endpoint.push(
-                    repo,
-                    &git,
-                    current.head.as_deref().ok_or("HEAD is unavailable.")?,
-                )?,
-                WorkspaceAction::FastForwardUpstream => {
-                    let target = tip
-                        .as_deref()
-                        .ok_or("Fetch the configured upstream before continuing.")?;
-                    worktree_command(
-                        repo,
-                        &git,
-                        &args([
-                            "merge",
-                            "--ff-only",
-                            "--no-edit",
-                            "--no-overwrite-ignore",
-                            "--no-autostash",
-                            target,
-                        ]),
-                    )?;
-                    if current_head(repo, &git)?.as_deref() != Some(target) {
-                        return Err("The new HEAD differs from the reviewed upstream. Inspect the repository before continuing.".into());
-                    }
-                }
-                _ => unreachable!(),
-            }
-            None
-        }
+        | WorkspaceAction::SwitchBranch { .. } => unreachable!(),
         WorkspaceAction::CreateBranch { branch } => {
             let head = current.head.as_deref().ok_or("HEAD is unavailable.")?;
-            command(repo, &git, &args(["branch", "--", branch, head]))?;
-            None
-        }
-        WorkspaceAction::SwitchBranch { branch } => {
-            worktree_command(
-                repo,
-                &git,
-                &args([
-                    "switch",
-                    "--no-guess",
-                    "--no-overwrite-ignore",
-                    "--no-recurse-submodules",
-                    "--",
-                    branch,
-                ]),
-            )?;
-            let actual_head = current_head(repo, &git)?.ok_or("The new HEAD is unavailable.")?;
-            if current_branch(repo, &git)? != *branch
-                || !current.revision.ends_with(&format!(":{actual_head}"))
-            {
-                return Err("Switched branches, but the target advanced during checkout. Inspect the current HEAD.".into());
-            }
+            command(repo, git, &args(["branch", "--", branch, head]))?;
             None
         }
         WorkspaceAction::RenameBranch { branch, name } => {
-            command(repo, &git, &args(["branch", "--move", "--", branch, name]))?;
+            command(repo, git, &args(["branch", "--move", "--", branch, name]))?;
             None
         }
         WorkspaceAction::DeleteBranch { branch } => {
-            command(repo, &git, &args(["branch", "--delete", "--", branch]))?;
+            command(repo, git, &args(["branch", "--delete", "--", branch]))?;
             None
         }
         WorkspaceAction::AddWorktree { branch, path } => {
@@ -1164,8 +1209,8 @@ pub fn write(
             let mut options = args(["worktree", "add", "--no-guess-remote", "--"]).to_vec();
             options.push(super::repository::git_path(destination));
             options.push(branch.into());
-            worktree_command(repo, &git, &options)?;
-            let created = inventory(repo, &git)?.worktrees.into_iter().any(|tree| {
+            worktree_command(repo, git, &options)?;
+            let created = inventory(repo, git)?.worktrees.into_iter().any(|tree| {
                 tree.branch.as_ref() == Some(branch)
                     && tree.path.canonicalize().ok().as_deref() == Some(destination)
                     && tree
@@ -1181,7 +1226,7 @@ pub fn write(
         WorkspaceAction::RemoveWorktree { path } => {
             worktree_command(
                 repo,
-                &git,
+                git,
                 &[
                     "worktree".into(),
                     "remove".into(),
@@ -1194,20 +1239,20 @@ pub fn write(
         WorkspaceAction::Stage { .. }
         | WorkspaceAction::StageFiles { .. }
         | WorkspaceAction::ResolveConflict { .. } => {
-            update_index_files(repo, &git, &current, true)?;
+            update_index_files(repo, git, &current, true, None)?;
             None
         }
         WorkspaceAction::Unstage { .. } | WorkspaceAction::UnstageFiles { .. } => {
-            update_index_files(repo, &git, &current, false)?;
+            update_index_files(repo, git, &current, false, None)?;
             None
         }
-        WorkspaceAction::Commit => {
+        WorkspaceAction::Commit | WorkspaceAction::CompleteMerge => {
             let message = message
                 .map(str::trim)
                 .filter(|value| !value.is_empty() && value.len() <= 8192 && !value.contains('\0'))
                 .ok_or("Enter a commit message of at most 8 KiB.")?;
-            let mut arguments = commit_options(repo, &git)?;
-            let tree = command(repo, &git, &args(["write-tree"]))?;
+            let mut arguments = commit_options(repo, git)?;
+            let tree = command(repo, git, &args(["write-tree"]))?;
             arguments.extend(args([
                 "commit",
                 "--no-gpg-sign",
@@ -1215,14 +1260,30 @@ pub fn write(
                 "--message",
                 message,
             ]));
-            command(repo, &git, &arguments)?;
-            let new = current_head(repo, &git)?
+            if let Some(expected) = &current.merge_parent {
+                if merge_parent(repo)? != *expected || current_head(repo, git)? != current.head {
+                    return Err("The merge parents changed. Review the merge again.".into());
+                }
+            }
+            command(repo, git, &arguments)?;
+            let new = current_head(repo, git)?
                 .ok_or("Could not verify the new commit. Refresh Git Review.")?;
-            let verified = command(repo, &git, &args(["show", "-s", "--format=%T %P", &new]))?;
+            let verified = command(repo, git, &args(["show", "-s", "--format=%T %P", &new]))?;
             let actual = text(&verified)?.trim();
-            let expected = format!("{} {}", text(&tree)?, current.head.as_deref().unwrap_or(""));
+            let expected = format!(
+                "{} {} {}",
+                text(&tree)?,
+                current.head.as_deref().unwrap_or(""),
+                current.merge_parent.as_deref().unwrap_or("")
+            );
             if actual != expected.trim() {
                 return Err(format!("Created {new}, but its parent or tree differs from the review. Inspect the commit before continuing."));
+            }
+            if current.merge_parent.is_some() {
+                match fs::symlink_metadata(repo.metadata.join("MERGE_HEAD")) {
+                    Err(error) if error.kind() == ErrorKind::NotFound => {}
+                    _ => return Err(format!("Created {new}, but Git still reports a merge in progress. Inspect the repository before continuing.")),
+                }
             }
             Some(new)
         }
@@ -1237,12 +1298,12 @@ pub fn write(
             if *include_untracked {
                 arguments.push("--include-untracked".into());
             }
-            worktree_command(repo, &git, &arguments)?;
+            worktree_command(repo, git, &arguments)?;
             None
         }
         WorkspaceAction::ApplyStash { oid } => {
-            if let Err(error) = worktree_command(repo, &git, &args(["stash", "apply", oid])) {
-                let conflicts: Vec<_> = status(repo, &git)
+            if let Err(error) = worktree_command(repo, git, &args(["stash", "apply", oid])) {
+                let conflicts: Vec<_> = status(repo, git)
                     .map_err(|check| {
                         format!("{error}\nCould not verify the working tree: {check}")
                     })?
@@ -1257,12 +1318,13 @@ pub fn write(
                 return Ok(WorkspaceResult {
                     commit: None,
                     conflicts,
+                    operation: None,
                 });
             }
             None
         }
         WorkspaceAction::DropStash { oid } => {
-            let (position, entries) = reviewed_stash(repo, &git, oid, true)?;
+            let (position, entries) = reviewed_stash(repo, git, oid, true)?;
             let mut order = String::new();
             stash_order(&mut order, &entries);
             if !current.revision.ends_with(&order) {
@@ -1271,18 +1333,18 @@ pub fn write(
             let selector = format!("stash@{{{position}}}");
             if text(&command(
                 repo,
-                &git,
+                git,
                 &args(["rev-parse", "--verify", &selector]),
             )?)? != oid
             {
                 return Err("The selected stash moved. Refresh the stash list.".into());
             }
-            worktree_command(repo, &git, &args(["stash", "drop", &selector]))?;
+            worktree_command(repo, git, &args(["stash", "drop", &selector]))?;
             let previous = entries
                 .iter()
                 .enumerate()
                 .filter_map(|(index, entry)| (index != position).then_some(entry.oid.as_str()));
-            let updated = stashes(repo, &git)?;
+            let updated = stashes(repo, git)?;
             if updated.len() < entries.len() - 1
                 || !previous.zip(&updated).all(|(oid, entry)| oid == entry.oid)
             {
@@ -1296,16 +1358,17 @@ pub fn write(
                 .as_deref()
                 .ok_or("The reviewed patch is unavailable.")?;
             let reverse = matches!(action, WorkspaceAction::UnstageHunk { .. });
-            apply_hunk(repo, &git, patch, reverse, true)?;
-            if plan(repo, &git, action)?.revision != current.revision {
+            apply_hunk(repo, git, patch, reverse, true)?;
+            if plan(repo, git, action)?.revision != current.revision {
                 return Err("The selected hunk or index changed. Review the current diff.".into());
             }
-            apply_hunk(repo, &git, patch, reverse, false)?;
+            apply_hunk(repo, git, patch, reverse, false)?;
             None
         }
     };
     Ok(WorkspaceResult {
         commit,
         conflicts: Vec::new(),
+        operation: None,
     })
 }

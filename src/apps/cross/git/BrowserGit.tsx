@@ -43,24 +43,25 @@ function FollowingGitReview({ initial, source, side, revision, close, wrap, setW
   const node = item && !item.link ? item.id : directory?.node;
   const singleFile = Boolean(item && !item.link && !item.directory);
   const sourceKey = JSON.stringify([tabId, rootId, directory?.node, node, singleFile, source.selectionRevision]);
+  const [comparing, setComparing] = useState(false);
   const [followed, setFollowed] = useState({ sourceKey, target: initial });
   const target = followed.target;
   useEffect(() => {
-    if (followed.sourceKey === sourceKey || rootId === undefined || node === undefined) return;
+    if (comparing || followed.sourceKey === sourceKey || rootId === undefined || node === undefined) return;
     const timer = window.setTimeout(() => {
       setFollowed(current => ({ sourceKey, target: current.target.location.rootId === rootId
         && current.target.location.node === node && current.target.singleFile === singleFile
         ? current.target : { location: { rootId, node }, singleFile } }));
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [followed.sourceKey, sourceKey, rootId, node, singleFile]);
+  }, [comparing, followed.sourceKey, sourceKey, rootId, node, singleFile]);
   if (!directory) return <div className="git-review-message" lang="en">
     <p role="status">Choose an authorized directory to review Git changes.</p>
     <button type="button" className="git-review-button" onClick={close}>Close Git Review</button>
   </div>;
   return <Suspense fallback={<p role="status">Opening Git Review…</p>}>
     <GitReviewPanel port={gitReviewPort} location={target.location} initialView="changes" visible singleFile={target.singleFile} followSource followingSide={side}
-      transferPending={followed.sourceKey !== sourceKey} sourceRevision={revision}
+      transferPending={!comparing && followed.sourceKey !== sourceKey} sourceRevision={revision} onCompareActive={setComparing}
       wrap={wrap} setWrap={setWrap} hasUnsavedFile={false} openInEditor={(view, selection) => openGitReview(target.location, view, selection)} onClose={close}
       openFile={({ rootId, node }) => openWorkbenchEditor({ rootId, rootName: "", node: { id: node, name: node.split("/").pop() ?? node, directory: false, size: 0 } })} />
   </Suspense>;

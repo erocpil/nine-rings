@@ -55,7 +55,7 @@ pub fn command_limited(
     args: &[OsString],
     limit: usize,
 ) -> Result<Option<Vec<u8>>, String> {
-    run(git, cwd, args, limit, None, Some(QUERY_TIMEOUT), None)
+    run(git, cwd, args, limit, None, Some(QUERY_TIMEOUT), None, None)
 }
 
 pub(crate) fn command_with_input(
@@ -64,6 +64,7 @@ pub(crate) fn command_with_input(
     args: &[OsString],
     limit: usize,
     input: Vec<u8>,
+    index: Option<&Path>,
 ) -> Result<Vec<u8>, String> {
     run(
         git,
@@ -73,6 +74,7 @@ pub(crate) fn command_with_input(
         Some(input),
         Some(QUERY_TIMEOUT),
         None,
+        index,
     )?
     .ok_or_else(|| "Git output exceeds the review limit.".into())
 }
@@ -83,7 +85,7 @@ pub(crate) fn change_worktree(
     args: &[OsString],
     limit: usize,
 ) -> Result<Vec<u8>, String> {
-    run(git, cwd, args, limit, None, None, None)?.ok_or_else(|| {
+    run(git, cwd, args, limit, None, None, None, None)?.ok_or_else(|| {
         "Git completed with additional output. Refresh Git Review to inspect its result.".into()
     })
 }
@@ -95,10 +97,11 @@ pub(crate) fn network(
     limit: usize,
     protocol: &'static str,
 ) -> Result<Vec<u8>, String> {
-    run(git, cwd, args, limit, None, None, Some(protocol))?
+    run(git, cwd, args, limit, None, None, Some(protocol), None)?
         .ok_or_else(|| "Git completed with additional output. Refresh Git Review.".into())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     git: &Path,
     cwd: &Path,
@@ -107,6 +110,7 @@ fn run(
     input: Option<Vec<u8>>,
     timeout: Option<Duration>,
     protocol: Option<&'static str>,
+    index: Option<&Path>,
 ) -> Result<Option<Vec<u8>>, String> {
     let mut command = Command::new(git);
     command.current_dir(cwd).env_clear();
@@ -135,6 +139,9 @@ fn run(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", super::repository::git_path(index));
+    }
     if protocol == Some("ssh") {
         #[cfg(windows)]
         let ssh = PathBuf::from(env::var_os("WINDIR").ok_or("Windows OpenSSH is unavailable.")?)

@@ -155,6 +155,7 @@ fn git_review_reads_the_server_repository_inside_the_grant() {
     );
     assert_eq!(replies[0]["value"]["repoNode"], "project");
     assert_eq!(replies[0]["value"]["scopePath"], "doc.txt");
+    assert_eq!(replies[0]["value"]["indexWrites"], false);
     assert_eq!(replies[1]["status"], "error");
     assert_eq!(
         replies[2]["value"]["value"]["changes"][0]["path"],
@@ -170,6 +171,89 @@ fn git_review_reads_the_server_repository_inside_the_grant() {
     );
     assert!(replies[5..].iter().all(|reply| reply["status"] == "error"));
     assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index);
+
+    let file = |operation, path| json!({"operation":operation, "path":path, "oldPath":null});
+    let prepare = |file: Value| json!({"action":"gitPrepareIndex", "node":"project", "repositoryKey":repo, "file":file});
+    let write = |file: Value, expected: Value| json!({"action":"gitWriteIndex", "node":"project", "repositoryKey":repo, "file":file, "expected":expected});
+    let stage = file("stage", "doc.txt");
+    let unstage = file("unstage", "doc.txt");
+    let denied = session(
+        &root,
+        true,
+        vec![prepare(stage.clone()), write(stage.clone(), json!("stale"))],
+    );
+    assert!(denied.iter().all(|reply| reply["status"] == "error"
+        && reply["message"] == "This remote directory is read-only."));
+    let reviewed = session(
+        &root,
+        false,
+        vec![
+            json!({"action":"gitRepository", "node":"project"}),
+            prepare(stage.clone()),
+            prepare(file("commit", "doc.txt")),
+            prepare(file("stage", "../outside")),
+        ],
+    );
+    assert_eq!(reviewed[0]["value"]["indexWrites"], true);
+    assert_eq!(reviewed[1]["status"], "ok");
+    assert!(reviewed[2..].iter().all(|reply| reply["status"] == "error"));
+    let existing_lock = repo.join(".git/index.lock");
+    fs::write(&existing_lock, "another Git process").unwrap();
+    let blocked = session(
+        &root,
+        false,
+        vec![write(
+            stage.clone(),
+            reviewed[1]["value"]["revision"].clone(),
+        )],
+    );
+    assert_eq!(blocked[0]["status"], "error");
+    assert_eq!(fs::read(&existing_lock).unwrap(), b"another Git process");
+    fs::remove_file(existing_lock).unwrap();
+    fs::write(repo.join("doc.txt"), "New revision\n").unwrap();
+    let stale = session(
+        &root,
+        false,
+        vec![write(
+            stage.clone(),
+            reviewed[1]["value"]["revision"].clone(),
+        )],
+    );
+    assert_eq!(stale[0]["status"], "error");
+    assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index);
+    let reviewed = session(&root, false, vec![prepare(stage.clone())]);
+    let staged = session(
+        &root,
+        false,
+        vec![
+            write(stage.clone(), reviewed[0]["value"]["revision"].clone()),
+            write(stage, reviewed[0]["value"]["revision"].clone()),
+            request(
+                &repo,
+                json!({"kind":"diff", "kindOfDiff":"staged", "path":"doc.txt", "oldPath":null, "oid":null}),
+            ),
+            prepare(unstage.clone()),
+        ],
+    );
+    assert_eq!(staged[0]["status"], "ok", "{staged:?}");
+    assert_eq!(staged[1]["status"], "error");
+    assert!(staged[2]["value"]["value"]["patch"]
+        .as_str()
+        .unwrap()
+        .contains("+New revision"));
+    let reverted = session(
+        &root,
+        false,
+        vec![
+            write(unstage, staged[3]["value"]["revision"].clone()),
+            request(&repo, json!({"kind":"status","full":true})),
+        ],
+    );
+    assert_eq!(reverted[0]["status"], "ok", "{reverted:?}");
+    assert_eq!(reverted[1]["value"]["value"]["changes"][0]["index"], ".");
+    assert_eq!(reverted[1]["value"]["value"]["changes"][0]["working"], "M");
+    assert_eq!(fs::read(repo.join("doc.txt")).unwrap(), b"New revision\n");
+    assert!(!repo.join(".git/index.lock").exists());
 }
 
 #[cfg(unix)]

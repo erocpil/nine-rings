@@ -7,6 +7,18 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+pub(super) fn validate_relative_path(value: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.contains(['\0', '\\', ':'])
+        || value.split('/').any(|part| {
+            part.is_empty() || part == "." || part == ".." || part.eq_ignore_ascii_case(".git")
+        })
+    {
+        return Err("Invalid Git file path.".into());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Repository {
     pub worktree: PathBuf,
@@ -22,6 +34,8 @@ pub struct RepositoryInfo {
     pub repo_node: String,
     pub scope_path: String,
     pub directory: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_writes: Option<bool>,
 }
 
 fn is_link(meta: &fs::Metadata) -> bool {
@@ -93,6 +107,7 @@ impl Repository {
             repo_node: self.path_id(grant, &self.worktree)?,
             scope_path: self.path_id(&self.worktree, scope)?,
             directory: scope.is_dir(),
+            index_writes: None,
         })
     }
 
@@ -160,14 +175,7 @@ impl Repository {
     }
 
     pub fn validate_path(&self, value: &str) -> Result<PathBuf, String> {
-        if value.is_empty()
-            || value.contains(['\0', '\\', ':'])
-            || value.split('/').any(|part| {
-                part.is_empty() || part == "." || part == ".." || part.eq_ignore_ascii_case(".git")
-            })
-        {
-            return Err("Invalid Git file path.".into());
-        }
+        validate_relative_path(value)?;
         let mut path = self.worktree.clone();
         let mut components = Path::new(value).components().peekable();
         while let Some(part) = components.next() {
@@ -343,7 +351,25 @@ impl Repository {
         cap: usize,
         input: Vec<u8>,
     ) -> Result<Vec<u8>, String> {
-        process::command_with_input(git, &self.worktree, &self.command_args(args), cap, input)
+        self.run_index_with_input(git, args, cap, input, None)
+    }
+
+    pub(crate) fn run_index_with_input(
+        &self,
+        git: &Path,
+        args: &[OsString],
+        cap: usize,
+        input: Vec<u8>,
+        index: Option<&Path>,
+    ) -> Result<Vec<u8>, String> {
+        process::command_with_input(
+            git,
+            &self.worktree,
+            &self.command_args(args),
+            cap,
+            input,
+            index,
+        )
     }
 
     /// Native worktree commands generate pathspecs internally. These calls

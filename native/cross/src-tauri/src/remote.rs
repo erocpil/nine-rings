@@ -136,7 +136,11 @@ impl RemoteRoots {
         let endpoint = self.get(id)?;
         let request_fields = request.as_object_mut().ok_or("Invalid Cross request.")?;
         request_fields.insert("version".into(), json!(VERSION));
-        let writing = request_fields.get("action").and_then(Value::as_str) == Some("write");
+        let action = request_fields
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let mut state = endpoint
             .ssh
             .lock()
@@ -160,10 +164,10 @@ impl RemoteRoots {
             Ok(Reply::Error { message }) => Err(message),
             Err(error) => {
                 *state = None;
-                if writing {
-                    Err(format!("REMOTE_WRITE_UNKNOWN: The connection closed before confirming the save. {error}"))
-                } else {
-                    Err(error)
+                match action.as_str() {
+                    "write" => Err(format!("REMOTE_WRITE_UNKNOWN: The connection closed before confirming the save. {error}")),
+                    "gitWriteIndex" => Err(format!("SSH_INDEX_WRITE_UNKNOWN: The SSH connection closed before confirming the index update. Reconnect and review the current index before applying another operation. {error}")),
+                    _ => Err(error),
                 }
             }
         }
@@ -260,6 +264,16 @@ fn caller(window: &tauri::WebviewWindow) -> Result<(), String> {
     }
 }
 
+fn file_request_requires_editor(request: &Value) -> Result<bool, String> {
+    match request["action"].as_str() {
+        Some("write") => Ok(true),
+        Some("list" | "details" | "resolveLink" | "stat" | "digest" | "read" | "preview") => {
+            Ok(false)
+        }
+        _ => Err("Unsupported remote file request.".into()),
+    }
+}
+
 #[tauri::command]
 pub async fn workbench_remote_request(
     window: tauri::WebviewWindow,
@@ -267,7 +281,7 @@ pub async fn workbench_remote_request(
     request: Value,
 ) -> Result<Value, String> {
     caller(&window)?;
-    if request["action"] == "write" {
+    if file_request_requires_editor(&request)? {
         super::editor_window::editor(&window)?;
         let node = request["node"].as_str().ok_or("Missing remote file.")?;
         super::editor_window::require_remote_file(&window, &root_id, node)?;
@@ -277,4 +291,18 @@ pub async fn workbench_remote_request(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_file_ipc_does_not_bypass_the_git_command_boundary() {
+        assert!(file_request_requires_editor(&json!({"action": "write"})).unwrap());
+        assert!(!file_request_requires_editor(&json!({"action": "read"})).unwrap());
+        for action in ["gitRead", "gitPrepareIndex", "gitWriteIndex"] {
+            assert!(file_request_requires_editor(&json!({"action": action})).is_err());
+        }
+    }
 }
