@@ -1,7 +1,7 @@
 import {
   readWorkbenchFileLanguage,
   saveWorkbenchFileLanguage,
-} from "../../src/apps/file-workbench/editor-settings";
+} from "../../src/apps/cross/editor-settings";
 import { AUTO_DOCUMENT_LANGUAGE } from "../../src/lib/document-language";
 import { expect, it } from "vitest";
 import {
@@ -9,7 +9,7 @@ import {
   saveWorkbenchEditorSettings,
   EDITOR_SETTINGS_KEY,
   EDITOR_SETTINGS_EVENT,
-} from "../../src/apps/file-workbench/editor-settings";
+} from "../../src/apps/cross/editor-settings";
 import { browserSettings } from "../../src/lib/local-files/browser-settings";
 import { vi, afterEach } from "vitest";
 afterEach(() => vi.unstubAllGlobals());
@@ -20,7 +20,7 @@ it("persists numbering and fold style independently, ignores unrelated app field
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => values.set(key, value),
   });
-  const store = browserSettings("file-workbench:");
+  const store = browserSettings("cross:");
   const defaults = readWorkbenchEditorSettings(store);
   expect(defaults.editor_show_line_numbers).toBe(true);
   const next = saveWorkbenchEditorSettings(store, defaults, {
@@ -33,7 +33,7 @@ it("persists numbering and fold style independently, ignores unrelated app field
   expect(readWorkbenchEditorSettings(store)).toEqual(next);
   expect(next).not.toHaveProperty("editor_font_size");
   expect(values.has(EDITOR_SETTINGS_KEY)).toBe(false);
-  expect(values.has(`file-workbench:${EDITOR_SETTINGS_KEY}`)).toBe(true);
+  expect(values.has(`cross:${EDITOR_SETTINGS_KEY}`)).toBe(true);
 });
 
 it("recovers corrupt settings and propagates write failures without changing live state", () => {

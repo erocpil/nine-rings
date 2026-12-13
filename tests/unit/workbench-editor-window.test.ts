@@ -3,7 +3,7 @@ import {
   watchWorkbenchEditor,
   type WorkbenchEditorPort,
   type WorkbenchEditorState,
-} from "../../src/apps/file-workbench/editor-window";
+} from "../../src/apps/cross/editor-window";
 const snapshot = (revision: number): WorkbenchEditorState => ({
   files: [],
   current: null,
@@ -89,7 +89,7 @@ it("reports an initial read error while keeping subsequent refresh available", a
 
 it("file view state preserves explicit false values and does not rewrite defaults on read", async () => {
   const { readWorkbenchFileView, saveWorkbenchFileView } =
-    await import("../../src/apps/file-workbench/editor-settings");
+    await import("../../src/apps/cross/editor-settings");
   const values = new Map<string, string>();
   const store = {
     getItem: (key: string) => values.get(key) ?? null,

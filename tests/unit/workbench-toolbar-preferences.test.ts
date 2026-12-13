@@ -3,7 +3,7 @@ import { createStore } from "zustand/vanilla";
 import {
   installWorkbenchToolbarPreferences,
   TOOLBAR_PREFERENCES_KEY,
-} from "../../src/apps/file-workbench/toolbar-preferences";
+} from "../../src/apps/cross/toolbar-preferences";
 function fixture(initial: string | null) {
   let value = initial;
   const store = {

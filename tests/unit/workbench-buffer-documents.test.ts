@@ -4,7 +4,7 @@ import {
   createBufferDocumentHost,
   type BufferRecord,
   type BufferDocumentPort,
-} from "../../src/apps/file-workbench/buffer-documents";
+} from "../../src/apps/cross/buffer-documents";
 import type { LocalSourceHost } from "../../src/lib/local-files/source-host";
 import type { BrowserDirectoryProvider } from "../../src/lib/local-files/browser-contract";
 import type { LocalFileSnapshot } from "../../src/lib/local-files/file-model";

@@ -5,7 +5,7 @@
 ## 开始顺序
 
 1. 读取仓库 `AGENTS.md` 和本机 `nine-rings-development` skill，检查 `git status --short`、当前分支和最近提交。保留用户未提交内容。
-2. 按任务查阅[统一文档工作区](../architecture/unified-document-workspace.md)、[内容权威模型](../architecture/editor-authority-and-workspace.md)或[Workbench 待办](../planning/file-workbench-followups.md)。裸文档名先用 `rg --files docs` 定位。
+2. 按任务查阅[统一文档工作区](../architecture/unified-document-workspace.md)、[内容权威模型](../architecture/editor-authority-and-workspace.md)或[Cross 待办](../planning/cross-followups.md)。裸文档名先用 `rg --files docs` 定位。
 3. 确认受影响宿主、来源、视图和权限，以及既有持久化与测试入口。无需重新读取整段历史聊天或把所有旧待办重新执行。
 4. 先实现用户指定任务；提交／推送以当前授权为准。本文不授权远端写入、发布、备份清理或真实用户数据操作。
 
@@ -13,101 +13,101 @@
 
 | 提交 | 已完成内容 |
 | --- | --- |
-| `66ce2cdc` | Workbench 目录栏 Git 摘要支持 Command 单击，直接在 Editor 审阅当前目录。 |
+| `66ce2cdc` | Cross 目录栏 Git 摘要支持 Command 单击，直接在 Editor 审阅当前目录。 |
 | `ecd81d21` | 复制提交 ID 后原位显示绿色 Copied，宽度固定，一秒后恢复。 |
 | `03611cfd` | 授权文件读取和保存核心可关闭桌面依赖独立编译。 |
-| `94f7cafc` | Workbench 未命名文档、本机草稿持久化、首次保存选择位置、编辑标签及窗口召回。 |
+| `94f7cafc` | Cross 未命名文档、本机草稿持久化、首次保存选择位置、编辑标签及窗口召回。 |
 | `1007da5b` | 退出保留磁盘／未命名文件打开清单，恢复顺序与活动项，保留按文件显示偏好。 |
 | `cb00bc22` | 共享选区工具、右键原选区保护、子菜单期间父层保持可见；文件定位复用目录标签、失焦误触保护及有界诊断。 |
-| `db1f5830` | Workbench 更多工具展开状态持久化，源码／渲染及窗口同步。 |
-| `20473822` | 状态栏折叠菜单加入渲染正文折叠图标可见性，与源码复用操作、分别记忆；完整／局部只读及 Workbench 均接入。 |
+| `db1f5830` | Cross 更多工具展开状态持久化，源码／渲染及窗口同步。 |
+| `20473822` | 状态栏折叠菜单加入渲染正文折叠图标可见性，与源码复用操作、分别记忆；完整／局部只读及 Cross 均接入。 |
 
-## Workbench SSH 工作区（2026-12-03）
+## Cross SSH 工作区（2026-12-03）
 
-- 服务入口在 `native/workbench-remote`。主窗口连接后，`native/file-workbench/src-tauri/src/remote.rs` 保存主机和目录资料。浏览、文件树、正文和预览通过 `src/apps/file-workbench/remote-files.ts` 选择数据源。安全与保存边界见[架构决策](../decisions/007-workbench-ssh-workspace.md)。
-- macOS 回环使用临时 SSH 服务、配置和工作目录。验证了分页、目录边界、版本拒绝、保存格式及重连。三种浏览器的模拟原生桥接覆盖同名文档、目录比较、编辑回写和保存回执丢失。安装版窗口、跨机、队列传输和同步见[后续待办](../planning/file-workbench-followups.md#远程工作区与目录同步)。
+- 服务入口在 `native/cross-remote`。主窗口连接后，`native/cross/src-tauri/src/remote.rs` 保存主机和目录资料。浏览、文件树、正文和预览通过 `src/apps/cross/remote-files.ts` 选择数据源。安全与保存边界见[架构决策](../decisions/007-workbench-ssh-workspace.md)。
+- macOS 回环使用临时 SSH 服务、配置和工作目录。验证了分页、目录边界、版本拒绝、保存格式及重连。三种浏览器的模拟原生桥接覆盖同名文档、目录比较、编辑回写和保存回执丢失。安装版窗口、跨机、队列传输和同步见[后续待办](../planning/cross-followups.md#远程工作区与目录同步)。
 
 ## 安全边界与数据完整性审查（2026-12-01）
 
 - `40d4c700`、`d4ef9029` 和 `84bca95b` 收紧两款应用的 PDF／EPUB 阅读边界。Chromium、Firefox、WebKit 生产预览定向回归和两套 Tauri 自定义协议构建检查通过。macOS 原生 EPUB 测试包已验证资料库与磁盘快速预览的来源限制、书内图片／字体、WAV 元数据和换章。Windows WebView2、Linux WebKitGTK 与正式安装版交互仍待验收。
 - `11d891c2` 建立[磁盘保存协议](../decisions/006-disk-text-save.md)，加入多硬链接文件的覆盖保护。`8bbf989f` 加入路径规范等价和多硬链接身份比较，并验证状态锁外的租约释放。`fada6424` 补齐 macOS 磁盘保存故障测试及源码编辑区保留。
 - `4f19593c` 和 `9ecee3aa` 增加 macOS APFS 与 Gentoo ext4 覆盖保存的所有者／组、ACL 和扩展属性核验。Windows 附加数据流及 NTFS 故障验收仍待进行。`5fce7e09` 提供受阻草稿入口，`eba50a7d` 对异常迁移保留两端租约和重启恢复记录。
-- `7ceb50f4` 增加文件身份和 Unix 状态变更时间。macOS 与 Gentoo 原生测试覆盖同大小／修改时间的文件替换及删除重建。Chromium、Firefox、WebKit 的 Nine Rings 与 Workbench 定向回归通过，Workbench 使用模拟 Tauri 事件。`638237d4` 扩大磁盘 Markdown 局部写回范围，覆盖列表、GFM 表格和可对应的脚注定义。
-- `2315086a` 将渲染查找、替换和跳转接入现有窗口分发器。三种浏览器验证 Nine Rings 数据库／磁盘视图、Workbench 保留标签及源码／渲染模式。独立生产测试宿主通过；实际系统菜单与原生输入法另行验收。
-- `76e2b043` 修复 Workbench 的局部只读全选，长文档 HTML 及模拟 PDF 打印已核对未挂载部分。`4cdab949` 将纯文本快速预览书签从滚动位置单独保存，依据唯一预览文本重新定位。PDF／EPUB 采用各自的修订定位规则，见[阅读状态待办](../planning/file-workbench-followups.md#6-阅读状态原生验收与后续产品改进)。
-- `15faeb8d` 将 Git Review 约束在触发它的 Editor 标签。History 与 Changes 的文件列表和差异区可独立滚动，所选文件的信息合并在差异标题行。Chromium、Firefox、WebKit 的 Workbench 生产预览定向回归各通过三项。
-- 余项与验收条件统一跟踪于[审查待办](../planning/file-workbench-followups.md#安全边界与数据完整性审查待办)。
+- `7ceb50f4` 增加文件身份和 Unix 状态变更时间。macOS 与 Gentoo 原生测试覆盖同大小／修改时间的文件替换及删除重建。Chromium、Firefox、WebKit 的 Nine Rings 与 Cross 定向回归通过，Cross 使用模拟 Tauri 事件。`638237d4` 扩大磁盘 Markdown 局部写回范围，覆盖列表、GFM 表格和可对应的脚注定义。
+- `2315086a` 将渲染查找、替换和跳转接入现有窗口分发器。三种浏览器验证 Nine Rings 数据库／磁盘视图、Cross 保留标签及源码／渲染模式。独立生产测试宿主通过；实际系统菜单与原生输入法另行验收。
+- `76e2b043` 修复 Cross 的局部只读全选，长文档 HTML 及模拟 PDF 打印已核对未挂载部分。`4cdab949` 将纯文本快速预览书签从滚动位置单独保存，依据唯一预览文本重新定位。PDF／EPUB 采用各自的修订定位规则，见[阅读状态待办](../planning/cross-followups.md#6-阅读状态原生验收与后续产品改进)。
+- `15faeb8d` 将 Git Review 约束在触发它的 Editor 标签。History 与 Changes 的文件列表和差异区可独立滚动，所选文件的信息合并在差异标题行。Chromium、Firefox、WebKit 的 Cross 生产预览定向回归各通过三项。
+- 余项与验收条件统一跟踪于[审查待办](../planning/cross-followups.md#安全边界与数据完整性审查待办)。
 
 ## 共享编辑器边界与长文档（2026-12-01）
 
 - `1d297829` 将图片读取交给宿主，通过共享组件管理图片对象 URL。`2bfabdd0` 将固定面板偏好交给宿主的存储适配器。`9ee1ae80` 增加独立编辑器生产构建及 `npm run test:editor-host`。使用实际生产产物核验 Worker、KaTeX 字体、Mermaid、正文编辑和停靠面板，Chromium、Firefox、WebKit 各通过一项。
-- 九环和 Workbench Editor 为达到 400 个受支持顶层块的干净、只读磁盘 Markdown 启用局部渲染。入口在 `LocalMarkdownWorkspace`，能力门在 `RenderedDocumentWorkspace`。两个磁盘宿主通过阅读锚点衔接重载、章节导航和模式切换。既有完整编辑会话保留撤销历史。
-- 435 块的磁盘测试在 Chromium 中测得首屏挂载 38 块，切换完整渲染后挂载 435 块。定向测试检查离屏搜索、相对图片、章节定位、Workbench 链接前进后退、载入磁盘版本、完整渲染回退和源码保真。Workbench 测试使用模拟 Tauri 桥接，安装版交互独立验收。启用条件见[统一文档工作区](../architecture/unified-document-workspace.md#磁盘-markdown-长文档阅读)。
-- 本批 `npm run check` 通过，Vitest 278 个文件、2799 项。两套前端生产构建通过。Chromium、Firefox、WebKit 的定向回归在九环各通过 13 项，在 Workbench 各通过 6 项。
+- 九环和 Cross Editor 为达到 400 个受支持顶层块的干净、只读磁盘 Markdown 启用局部渲染。入口在 `LocalMarkdownWorkspace`，能力门在 `RenderedDocumentWorkspace`。两个磁盘宿主通过阅读锚点衔接重载、章节导航和模式切换。既有完整编辑会话保留撤销历史。
+- 435 块的磁盘测试在 Chromium 中测得首屏挂载 38 块，切换完整渲染后挂载 435 块。定向测试检查离屏搜索、相对图片、章节定位、Cross 链接前进后退、载入磁盘版本、完整渲染回退和源码保真。Cross 测试使用模拟 Tauri 桥接，安装版交互独立验收。启用条件见[统一文档工作区](../architecture/unified-document-workspace.md#磁盘-markdown-长文档阅读)。
+- 本批 `npm run check` 通过，Vitest 278 个文件、2799 项。两套前端生产构建通过。Chromium、Firefox、WebKit 的定向回归在九环各通过 13 项，在 Cross 各通过 6 项。
 
 ## 当前应保留的约束
 
-- 两款应用复用 `RenderedDocumentWorkspace`、`DocumentSourceSurface`、`DocumentNavigationWorkspace` 及公共菜单／标题／状态栏，差异由宿主能力与文件服务注入。不要再次维护一套 Workbench 专用 Markdown 渲染器。
+- 两款应用复用 `RenderedDocumentWorkspace`、`DocumentSourceSurface`、`DocumentNavigationWorkspace` 及公共菜单／标题／状态栏，差异由宿主能力与文件服务注入。不要再次维护一套 Cross 专用 Markdown 渲染器。
 - 退出应用／窗口保留打开清单；主动关闭文件才删除清单项。未命名草稿、磁盘原文、只读与源码／渲染显示偏好分别维护；取消保存及关闭不得丢内容。
 - 显示设置不能写正文、增加编辑撤销步骤或重置折叠。渲染隐藏折叠图标时回收块间加号控制列。插入入口在块号菜单，块号也隐藏时通过标题栏打开当前块菜单。工具栏及菜单仍可展开，目录自身的折叠图标继续显示。
 - 原生选区绘制、ProseMirror／CodeMirror 选区、右键菜单焦点要分别核对。WebKit 可在 contextmenu 前重新选择点击单词；只检查 Chromium 不足以证明原选区保留。
 - Esc／Left 在级联菜单中逐层返回。浏览器测试应确认按钮的 `aria-expanded` 及菜单层级，不假设一次 Esc 就关闭整条菜单链。
-- `useFocusEditorTools` 的 Workbench 持久化由 `src/apps/file-workbench/toolbar-preferences.ts` 装配；保持 Nine Rings 原策略。`nr:blockWorkspaceDisplay` 继续维护软换行、高亮、微渲染及编号相关共享偏好。
+- `useFocusEditorTools` 的 Cross 持久化由 `src/apps/cross/toolbar-preferences.ts` 装配；保持 Nine Rings 原策略。`nr:blockWorkspaceDisplay` 继续维护软换行、高亮、微渲染及编号相关共享偏好。
 
 ## 编辑器设置接续
 
-- Nine Rings 编辑器设置与 Workbench 的标题栏设置通过 `EditorSettingsContent` 复用，排版继续使用 `EditorAppearancePanel`。Workbench 单独保留源码字体及配色，配置应用于磁盘文件与未命名文档；浏览窗口保留配色入口。
-- 固定目录／书签可以独立占满侧栏高度。文档状态栏与正文列的分隔线沿用 `document-rail.ts`，后续若增加窗口级信息可另设跨列区域。Workbench 相对 Markdown 链接的实测样本和实现边界见[后续待办](../planning/file-workbench-followups.md#markdown-路径跳转检查与更新)。
-- 本批通过 `npm run check`（Vitest 2743 项）、两套前端生产构建、Nine Rings 相关 Playwright Chromium 45 项与 WebKit 串行 8 项，以及 Workbench 定向 Chromium／WebKit 各 7 项。跨窗口测试通过同一浏览器环境和模拟 Tauri 桥接运行，安装版仍待验收。
+- Nine Rings 编辑器设置与 Cross 的标题栏设置通过 `EditorSettingsContent` 复用，排版继续使用 `EditorAppearancePanel`。Cross 单独保留源码字体及配色，配置应用于磁盘文件与未命名文档；浏览窗口保留配色入口。
+- 固定目录／书签可以独立占满侧栏高度。文档状态栏与正文列的分隔线沿用 `document-rail.ts`，后续若增加窗口级信息可另设跨列区域。Cross 相对 Markdown 链接的实测样本和实现边界见[后续待办](../planning/cross-followups.md#markdown-路径跳转检查与更新)。
+- 本批通过 `npm run check`（Vitest 2743 项）、两套前端生产构建、Nine Rings 相关 Playwright Chromium 45 项与 WebKit 串行 8 项，以及 Cross 定向 Chromium／WebKit 各 7 项。跨窗口测试通过同一浏览器环境和模拟 Tauri 桥接运行，安装版仍待验收。
 
 ## Markdown 跳转验证
 
-磁盘路径解析、源码和渲染标题定位、Workbench 跨标签返回、断链修复，以及同一授权根内改名后的预览写入均有定向回归。验证包括原有文件版本变化后拒绝覆盖、未保存来源标签保留、只读与可编辑模式及中文锚点。IELTS 实际示例只读验证定位到核心库「5.1 教育（Education）」。测试使用浏览器和模拟 Tauri，安装版 GUI 保留独立验收。
+磁盘路径解析、源码和渲染标题定位、Cross 跨标签返回、断链修复，以及同一授权根内改名后的预览写入均有定向回归。验证包括原有文件版本变化后拒绝覆盖、未保存来源标签保留、只读与可编辑模式及中文锚点。IELTS 实际示例只读验证定位到核心库「5.1 教育（Education）」。测试使用浏览器和模拟 Tauri，安装版 GUI 保留独立验收。
 
-## Workbench 相对图片与 macOS 验证（2026-11-20）
+## Cross 相对图片与 macOS 验证（2026-11-20）
 
 - 快速预览和内置编辑器共用 `src/hooks/useLocalMarkdownImages.ts`，从当前文档目录出发，复用授权根、路径解析和二进制图片预览服务。Markdown 源码保留原始地址。定向 Chromium／WebKit 回归覆盖浏览器目录快照切换、图片 URL 释放、模拟 Tauri 的只读／可编辑渲染与源码切换，以及越界引用不触发原始 URL 请求。
 - 本机用独立 bundle ID 构建 ARM64 `.app`，以隔离授权目录和预置的两标签清单启动。通过系统应用终止接口退出并重启后，浏览与编辑窗口均重建，两个标签保持顺序并恢复活动项。只读渲染显示授权根内的 SVG，缺失、越界及指向根外的符号链接显示替代文本。
-- 同一授权根内的“更新 Markdown 引用”已接入相对图片。Workbench 定向 Chromium／WebKit 回归各 5 项通过，覆盖模拟 Tauri 的目录改名、确认前原文保持、确认后图片和链接更新、预览后磁盘版本变化时拒绝覆盖。源码单元用例补充了移动文档后的图源重算和共享定义只更新一次。
+- 同一授权根内的“更新 Markdown 引用”已接入相对图片。Cross 定向 Chromium／WebKit 回归各 5 项通过，覆盖模拟 Tauri 的目录改名、确认前原文保持、确认后图片和链接更新、预览后磁盘版本变化时拒绝覆盖。源码单元用例补充了移动文档后的图源重算和共享定义只更新一次。
 
 ## 共享编辑器回归
 
-820px 窄窗口固定面板和跨模式书签回归已覆盖 Nine Rings 数据库／磁盘入口和 Workbench。布局读实际边界，书签核对点击后的光标和重开后的定位。全量与定向结果见[验证记录](../validation/e2e-repair-progress.md#2026-11-20-窄窗口面板与跨模式书签)。
+820px 窄窗口固定面板和跨模式书签回归已覆盖 Nine Rings 数据库／磁盘入口和 Cross。布局读实际边界，书签核对点击后的光标和重开后的定位。全量与定向结果见[验证记录](../validation/e2e-repair-progress.md#2026-11-20-窄窗口面板与跨模式书签)。
 
-## Workbench Finder 与命令行打开
+## Cross Finder 与命令行打开
 
-原生打开队列接收 Finder 文件 URL、冷启动参数和单实例转发参数。请求先匹配已有的最具体目录授权，等待标签恢复，再进入独立编辑器的规范路径去重和占用保护。Rust 27 项、共享文件宿主 40 项测试通过，Workbench WebKit 退出、重开和保存流程 4 项通过。已构建 ARM64 安装包并核对 Markdown 和纯文本的候选编辑器登记，实际 Finder、运行时命令行和其他系统交互由用户验收。
+原生打开队列接收 Finder 文件 URL、冷启动参数和单实例转发参数。请求先匹配已有的最具体目录授权，等待标签恢复，再进入独立编辑器的规范路径去重和占用保护。Rust 27 项、共享文件宿主 40 项测试通过，Cross WebKit 退出、重开和保存流程 4 项通过。已构建 ARM64 安装包并核对 Markdown 和纯文本的候选编辑器登记，实际 Finder、运行时命令行和其他系统交互由用户验收。
 
-## Workbench 同根文件迁移与保存恢复
+## Cross 同根文件迁移与保存恢复
 
 - 已保存且无相关草稿的单个普通文件可以在同一授权根内改名或移动。Editor 暂停写入，两端路径保持互斥，排他改名前持久保存迁移记录。保留活动标签、源码／渲染实例及视图偏好。已关闭文件及目录的路径偏好也随普通移动更新。
 - 损坏的会话记录和草稿保留原始数据，健康记录继续恢复。桌面普通保存对发布时被移走的实际旧版做核验，发生文件竞争时保留旧版并提示。浏览器在关闭写入流前额外核验，并在失败时取消流。
-- 本地通过 `npm run check`、两套生产构建及两套 Rust 测试和 Clippy。Workbench 生产包 Playwright Chromium／WebKit 各 103 项通过，Nine Rings 磁盘编辑相关用例各 14 项通过。编辑器桥接使用模拟 Tauri，真实安装版交互与 Windows／Linux 文件系统行为独立验收。
+- 本地通过 `npm run check`、两套生产构建及两套 Rust 测试和 Clippy。Cross 生产包 Playwright Chromium／WebKit 各 103 项通过，Nine Rings 磁盘编辑相关用例各 14 项通过。编辑器桥接使用模拟 Tauri，真实安装版交互与 Windows／Linux 文件系统行为独立验收。
 
 ## 尚未确认与后续入口
 
-- **已定位 Workbench 右栏副本的直接原因。** 本机记录先恢复四对四个标签，随后 `reveal-file` 将右栏增为五个。旧定位只查活动栏，因此给左栏已有目录另开了一项。定位现在按活动侧优先查找两侧可见行；首次读取旧状态时，只清理诊断与旧定位生成形态均能核实的末尾副本。
+- **已定位 Cross 右栏副本的直接原因。** 本机记录先恢复四对四个标签，随后 `reveal-file` 将右栏增为五个。旧定位只查活动栏，因此给左栏已有目录另开了一项。定位现在按活动侧优先查找两侧可见行；首次读取旧状态时，只清理诊断与旧定位生成形态均能核实的末尾副本。
 - `directory-tab-events` 最多 40 条，保留动作来源、时间、数量和活动侧。原生权限弹窗与定位请求之间是否有因果关系仍待实测。显式「＋」创建的同路径标签和已修改的副本继续保留。
 - 当前 macOS 会话未启用界面自动化辅助访问。原生 Command+Q、Command+Tab、系统保存／授权对话框，以及正式安装版重装后定位 Downloads 的路径仍待人工验证。
-- 独立 Editor 应用身份仍是设计待办；当前独立窗口不等同独立 app／进程。后续需先设计授权、写入租约、草稿身份与退出协调，见 Workbench 待办。
+- 独立 Editor 应用身份仍是设计待办；当前独立窗口不等同独立 app／进程。后续需先设计授权、写入租约、草稿身份与退出协调，见 Cross 待办。
 
 ## 验证基线与命令
 
-`20473822` 本地通过 `npm run check`（类型、ESLint、格式、既有脚本、Vitest、覆盖率及 IPC；Vitest 262 文件／2725 项）、`npm run build` 和 `npm run build:workbench`。这是当时结果，不是新修改后的保证。
+`20473822` 本地通过 `npm run check`（类型、ESLint、格式、既有脚本、Vitest、覆盖率及 IPC；Vitest 262 文件／2725 项）、`npm run build` 和 `npm run build:cross`。这是当时结果，不是新修改后的保证。
 
 折叠设置回归：
 
 ```sh
 npx playwright test e2e/editor/rendered-status-gutter.spec.ts --workers=1
-npx playwright test --config=playwright.workbench.config.ts --grep 'Markdown 渲染状态栏共用'
+npx playwright test --config=playwright.cross.config.ts --grep 'Markdown 渲染状态栏共用'
 ```
 
-两条命令各加 `--browser=webkit` 复核。该批 Chromium 6 项、WebKit 6 项通过，覆盖经典／清雅、普通／局部只读和 Workbench 只读／可编辑；验证可见性、重载、偏好独立、正文不变。**并未运行完整产品 E2E、安装版 GUI 或本提交远端 CI。**
+两条命令各加 `--browser=webkit` 复核。该批 Chromium 6 项、WebKit 6 项通过，覆盖经典／清雅、普通／局部只读和 Cross 只读／可编辑；验证可见性、重载、偏好独立、正文不变。**并未运行完整产品 E2E、安装版 GUI 或本提交远端 CI。**
 
 单元入口：`tests/unit/block-display-settings.test.ts`、`workbench-toolbar-preferences.test.ts`、`workbench-editor-window.test.ts`、`workbench-buffer-documents.test.ts`。不要把这些测试的历史统计相加当作全量回归。
 
-Playwright 独立套件使用不同输出目录；并发使用默认 `test-results` 会互相清理 trace。共享端口 8000 的套件串行运行；Workbench 专用 config 使用 1421。服务器／浏览器或 tsx IPC 因沙箱 EPERM 失败时按环境要求申请执行权限，不修改应用来绕过沙箱。
+Playwright 独立套件使用不同输出目录；并发使用默认 `test-results` 会互相清理 trace。共享端口 8000 的套件串行运行；Cross 专用 config 使用 1421。服务器／浏览器或 tsx IPC 因沙箱 EPERM 失败时按环境要求申请执行权限，不修改应用来绕过沙箱。
 
 建议新会话开场：
 
-> 继续 Nine Rings／File Workbench。先读 AGENTS.md、nine-rings-development skill 和 docs/development/session-handoff.md，核对分支与工作区；上次功能提交 20473822。下一项任务：……。提交／推送要求：……。
+> 继续 Nine Rings／Cross。先读 AGENTS.md、nine-rings-development skill 和 docs/development/session-handoff.md，核对分支与工作区；上次功能提交 20473822。下一项任务：……。提交／推送要求：……。

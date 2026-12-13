@@ -10,7 +10,7 @@ import {
   planMarkdownLinkEdits,
 } from "../../src/lib/local-files/markdown-link-repair";
 import { semanticMarkdownSourceHref } from "../../src/lib/markdown-source-link";
-import { LinkHistory } from "../../src/apps/file-workbench/link-navigation";
+import { LinkHistory } from "../../src/apps/cross/link-navigation";
 
 describe("local Markdown links", () => {
   it("resolves nested relative paths and keeps escaped delimiters in filenames", () => {

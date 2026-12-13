@@ -1,6 +1,6 @@
 # 磁盘 Markdown 跨文件内容嵌入
 
-本文记录设计，实施暂缓。拟支持 Nine Rings 与 File Workbench 打开的授权目录内 Markdown。
+本文记录设计，实施暂缓。拟支持 Nine Rings 与 Cross 打开的授权目录内 Markdown。
 
 Obsidian 用 `![[文件]]`、`![[文件#标题]]` 显示来源内容，并在源文件变化后更新。首批保留这一语法和更新体验，路径解析沿用两款应用已有的相对链接规则。 [Obsidian 嵌入文档](https://obsidian.md/help/embeds)
 

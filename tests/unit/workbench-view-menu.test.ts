@@ -3,7 +3,7 @@ import { createBrowserViewMenu } from "../../src/lib/local-files/browser-view-me
 import {
   installWorkbenchViewMenu,
   type ViewMenuTransport,
-} from "../../src/apps/file-workbench/native-view-menu";
+} from "../../src/apps/cross/native-view-menu";
 import {
   localFileTreeNodes,
   localFileTypeLabel,

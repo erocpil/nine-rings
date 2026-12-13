@@ -63,4 +63,4 @@ coverage/
 *.bak
 
 # Independent Tauri generated schemas (capability sources are tracked)
-/native/file-workbench/src-tauri/gen/
+/native/cross/src-tauri/gen/

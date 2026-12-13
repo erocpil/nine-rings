@@ -25,7 +25,7 @@ IMAGE_LIBRARY_TS = os.path.join(PROJECT_ROOT, "src", "lib", "image-library", "di
 LIB_RS = os.path.join(PROJECT_ROOT, "src-tauri", "src", "lib.rs")
 COMMANDS_DIR = os.path.join(PROJECT_ROOT, "src-tauri", "src", "commands")
 SHARED_COMMANDS_DIR = os.path.join(PROJECT_ROOT, "native", "file-host", "src")
-WORKBENCH_RS = os.path.join(PROJECT_ROOT, "native", "file-workbench", "src-tauri", "src", "main.rs")
+WORKBENCH_RS = os.path.join(PROJECT_ROOT, "native", "cross", "src-tauri", "src", "main.rs")
 
 # ── 1. 提取 tauri.ts 中所有 invoke(command, ...) 调用 ──
 
@@ -116,13 +116,13 @@ def main():
     # while intentionally omitting Nine Rings document/database commands.
     workbench = extract_registered_commands(WORKBENCH_RS)
     file_commands = {command for command, _, _ in image_invokes if command.startswith("local_files_")}
-    lifetime = extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "file-workbench", "native-lifecycle.ts"))
-    lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "file-workbench", "native-view-menu.ts"))
-    lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "file-workbench", "custom-tools.ts"))
-    lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "file-workbench", "editor-window.ts"))
-    lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "file-workbench", "host.ts"))
-    lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "file-workbench", "buffer-documents.ts"))
-    lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "file-workbench", "git", "port.ts"))
+    lifetime = extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "cross", "native-lifecycle.ts"))
+    lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "cross", "native-view-menu.ts"))
+    lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "cross", "custom-tools.ts"))
+    lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "cross", "editor-window.ts"))
+    lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "cross", "host.ts"))
+    lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "cross", "buffer-documents.ts"))
+    lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "cross", "git", "port.ts"))
     for command in sorted((file_commands | {command for command, _, _ in lifetime}) - workbench):
         print(f"❌ 独立工作台未注册共享文件命令: {command}")
         errors += 1

@@ -29,29 +29,29 @@ Nine Rings 原有 `browser-provider.ts`、`browser-operations.ts`、`browser-ope
 
 两个隔离宿主的契约测试覆盖读取撤权、打开文件失败、移动协调、队列串行与取消；导入边界测试防止核心重新引入应用模块。它们证明核心可以脱离 Nine Rings 服务装配。第二批进一步处理界面依赖，形成下述只读原型；原生写入和编辑生命周期仍不能用空保存检查代替。
 
-实现决策和保护规则见[共享核心决策](../decisions/003-shared-file-workbench.md)。
+实现决策和保护规则见[共享核心决策](../decisions/003-shared-cross.md)。
 
 ## 第二批实施：独立 Web 入口
 
 共享的 `FileBrowserWorkspace` 由两个入口装配：
 
 - Nine Rings：`DualPaneFileBrowser` 保留原插件接口，经 `createNineRingsBrowserHost` 接入目录授权、原有队列、设备设置、保存门禁及主区域打开。
-- File Workbench：`file-workbench.html`、`src/apps/file-workbench/main.tsx` 与 `host.ts`，按能力装配服务（第二批只读，第三批支持文本保存）；不启动 Nine Rings App、文档数据库、内置插件集、同步或 Service Worker。暂用 File Workbench 作为工作名称。
+- Cross：`cross.html`、`src/apps/cross/main.tsx` 与 `host.ts`，按能力装配服务（第二批只读，第三批支持文本保存）；不启动 Nine Rings App、文档数据库、内置插件集、同步或 Service Worker。暂用 Cross 作为工作名称。
 
 两者复用相同的列表、目录标签、路径、分页、排序、多选、快速预览、目录比较和正文搜索组件。根目录读取/选择、能力、绝对路径、状态存储、队列和变更通知由 `BrowserWorkspaceHost` 指定。共享界面缺少宿主时明确报错，不偷偷使用 Nine Rings 单例。可编辑查看器的进一步装配不在本批伪造。
 
 ### 运行与构建
 
 ```bash
-npm run dev:workbench
-# http://127.0.0.1:1421/file-workbench.html
+npm run dev:cross
+# http://127.0.0.1:1421/cross.html
 
-npm run build:workbench
-npm run preview:workbench
-# http://127.0.0.1:1421/file-workbench.html
+npm run build:cross
+npm run preview:cross
+# http://127.0.0.1:1421/cross.html
 ```
 
-构建只输出到 `.local-tools/file-workbench-dist/`，依赖优化缓存单独保存；不会覆盖 `dist/`，也不向 Nine Rings 的更新入口发布。构建门禁拒绝引入 `App.tsx`、Nine Rings `main.tsx`、文档 API 或数据库适配器入口。独立原型的设置键使用 `file-workbench:` 前缀，包含浏览状态、列宽、常用目录与配色；队列历史暂不启用，不读取或清理 Nine Rings 历史。正式部署须使用独立 origin，不在 Nine Rings 的 PWA scope 下部署；默认开发端口有助于隔离浏览器授权。
+构建只输出到 `.local-tools/cross-dist/`，依赖优化缓存单独保存；不会覆盖 `dist/`，也不向 Nine Rings 的更新入口发布。构建门禁拒绝引入 `App.tsx`、Nine Rings `main.tsx`、文档 API 或数据库适配器入口。独立原型的设置键使用 `cross:` 前缀，包含浏览状态、列宽、常用目录与配色；队列历史暂不启用，不读取或清理 Nine Rings 历史。正式部署须使用独立 origin，不在 Nine Rings 的 PWA scope 下部署；默认开发端口有助于隔离浏览器授权。
 
 ### 第三批：共享源码查看、编辑与保存
 
@@ -71,23 +71,23 @@ Web 目录句柄和快照仅在当前会话有效，重新启动需重新授权�
 
 完整 Markdown/Flow/Mermaid 渲染工作区、目录/符号/书签的宿主装配、位置与打开文件状态恢复、原生目录操作及三平台安装交付继续分批处理。原型不会为追求一次性复用而引入数据库文档 API，也不会复制第二套编辑器。
 
-独立 Playwright 配置 `playwright.workbench.config.ts` 使用自己的 1421 端口，真实目录快照验证浏览、预览、比较、工作线程搜索及设置隔离。它从 Nine Rings 默认 E2E 计划排除，由 Test workflow 中的独立 Chromium/WebKit 步骤针对生产产物执行，避免在错误宿主上重复运行。构建后可使用 `NR_WORKBENCH_PREVIEW=true npx playwright test --config playwright.workbench.config.ts --browser=chromium` 验证生产资源路径，默认配置测试开发入口。
+独立 Playwright 配置 `playwright.cross.config.ts` 使用自己的 1421 端口，真实目录快照验证浏览、预览、比较、工作线程搜索及设置隔离。它从 Nine Rings 默认 E2E 计划排除，由 Test workflow 中的独立 Chromium/WebKit 步骤针对生产产物执行，避免在错误宿主上重复运行。构建后可使用 `NR_CROSS_PREVIEW=true npx playwright test --config playwright.cross.config.ts --browser=chromium` 验证生产资源路径，默认配置测试开发入口。
 
 ## 第四批：独立桌面宿主
 
 `native/file-host` 是唯一的 Rust 授权目录与安全传输实现，原有单测一起迁移。Nine Rings 通过 `commands::local_files` 重导出接入，文件名、授权 JSON、IPC 命令和参数保持兼容；独立应用仅注册这组命令及自己的关闭握手，不包含数据库和同步命令。共享库的授权文件位置由 `LocalFiles::load(dir)` 持有，未初始化时拒绝持久化，避免写入当前目录。CI 同时测试原应用和独立 Cargo workspace，防止迁移后的依赖单测被遗漏。
 
-独立工程为 `native/file-workbench/src-tauri`，应用标识 `com.ninerings.fileworkbench`、版本 `0.1.0`，使用标准系统标题栏及单实例召回。系统应用数据目录由该标识确定，授权记录独立；WebView 使用独立应用默认配置，草稿仍存入 `file-workbench-local-recovery`。使用独立猫咪图标及托盘入口；没有全局快捷键、同步或自动升级通道。
+独立工程为 `native/cross/src-tauri`，应用标识 `com.ninerings.fileworkbench`、版本 `0.1.0`，使用标准系统标题栏及单实例召回。系统应用数据目录由该标识确定，授权记录独立；WebView 使用独立应用默认配置，草稿仍存入 `file-workbench-local-recovery`。使用独立猫咪图标及托盘入口；没有全局快捷键、同步或自动升级通道。
 
 ```bash
 # 不改变系统 PATH；复用仓库内已安装工具
-bash scripts/with-local-tools.sh npm run tauri:workbench -- dev
-bash scripts/with-local-tools.sh npm run tauri:workbench -- build \
+bash scripts/with-local-tools.sh npm run tauri:cross -- dev
+bash scripts/with-local-tools.sh npm run tauri:cross -- build \
   --target aarch64-apple-darwin --bundles app -- --locked
 # 本机已有缓存时，可在最后追加 --offline
 ```
 
-产物位于 `.local-tools/target/aarch64-apple-darwin/release/bundle/macos/File Workbench.app`。启动器必须进入独立 Tauri 工程目录；只在原项目上叠加配置仍会构建 Nine Rings。原应用及独立应用共用目标缓存，但各有清晰 Cargo lock，原 lock 仅新增路径依赖，未升级原应用工具链。
+产物位于 `.local-tools/target/aarch64-apple-darwin/release/bundle/macos/Cross.app`。启动器必须进入独立 Tauri 工程目录；只在原项目上叠加配置仍会构建 Nine Rings。原应用及独立应用共用目标缓存，但各有清晰 Cargo lock，原 lock 仅新增路径依赖，未升级原应用工具链。
 
 标题栏关闭只隐藏到托盘，保留文件编辑实例、未保存内容及运行任务；托盘左键在窗口前台时收起、隐藏/最小化或后台时召回；右键“显示”和 macOS Dock 可召回前台，单实例启动同样召回。全屏关闭先请求退出全屏，在后续非全屏尺寸事件中隐藏，避免直接销毁全屏窗口。macOS Command+Q 首次在上方提示，两秒内再次按下才进入退出流程；超时或窗口失焦重新确认。托盘“退出”直接进入离开确认。先注册退出和确认事件，再通知原生 ready，最后挂载可编辑界面；握手失败不开放编辑。实际退出仍需通过前端保存/放弃/取消及目录操作门禁，原生再次检查命令行任务，保存成功或恢复草稿事务完成后才确认退出，取消和失败保持工作区。`beforeunload` 仍用于页面离开保护，不能替代此原生握手。强制结束进程仍只恢复已提交草稿。
 
@@ -105,7 +105,7 @@ bash scripts/with-local-tools.sh npm run tauri:workbench -- build \
 
 独立宿主声明 `presentation: "compact"`；同一 `FileBrowserWorkspace` 仅调整外观，不改变提供者、文件操作能力、队列和保存协议。Nine Rings 未声明此选项，保留原界面。
 
-- 不再显示应用内的产品介绍标题和“文件浏览／活动栏为来源”等说明行，窗口/网页标题仍为 File Workbench。
+- 不再显示应用内的产品介绍标题和“文件浏览／活动栏为来源”等说明行，窗口/网页标题仍为 Cross。
 - 主工具栏使用图标、悬停提示与无障碍名称，包含文件操作、预览、比较、搜索及宿主提供的恢复草稿/配色工具。不可用的目录操作继续禁用，并明确说明原因。
 - 面包屑与路径输入共用一个地址栏：默认可点路径段，点击空白或编辑图标后输入；Enter 核验并导航，Esc 取消输入及在途校验，不跳转。
 - 名称过滤按钮位于路径历史左侧，输入框向左悬浮，不挤压布局；宽度随当前目录栏变化。关闭或 Esc 清除过滤，空过滤取消不改变文件选择；点击其它位置只收起输入框，已有过滤通过按钮高亮和提示保留可见线索。
@@ -194,7 +194,7 @@ bash scripts/with-local-tools.sh npm run tauri:workbench -- build \
 
 固定目录标签可双击或右键关闭，但会额外提醒；关闭其它/右侧若包含固定项也会确认。取消时全部保留；最后一个固定项关闭后保留空白页，可恢复最近关闭的标签。
 
-独立猫咪应用图标来自 FKFl4.jpg，PNG/ICO/ICNS 及源图位于 native/file-workbench/src-tauri/icons，生成方法见该目录 README。Nine Rings 图标不变。
+独立猫咪应用图标来自 FKFl4.jpg，PNG/ICO/ICNS 及源图位于 native/cross/src-tauri/icons，生成方法见该目录 README。Nine Rings 图标不变。
 
 ### 固定标签的目录锚点（已实现）
 
@@ -224,7 +224,7 @@ bash scripts/with-local-tools.sh npm run tauri:workbench -- build \
 
 系统About界面在应用版本后保留短Git提交号，不显示额外完整提交号或未提交更改说明。构建脚本仅采集短提交号，并监听HEAD、分支引用及packed-refs；不再为脏构建标记监听索引与前端源目录。
 
-产品继续使用 File Workbench 名称；本轮讨论的短名称仅作候选研究，不进行改名。保持 com.ninerings.fileworkbench、授权目录、草稿库和偏好前缀不变。
+产品显示为 Cross。桌面程序使用 `cross-files`，SSH 服务使用 `cross-files-server`。系统身份和恢复草稿库沿用已有值，既有原生授权和草稿可继续读取。首次打开 Cross 会把浏览器和 Editor 的偏好复制到 `cross:`，已有新值优先。
 
 ### 2026-11-12：工具启动与右键菜单
 
@@ -246,4 +246,4 @@ bash scripts/with-local-tools.sh npm run tauri:workbench -- build \
 
 ## 后续产品优化待办
 
-按批次推进的清单及当前预览限制见[File Workbench 待办](../planning/file-workbench-followups.md)。
+按批次推进的清单及当前预览限制见[Cross 待办](../planning/cross-followups.md)。

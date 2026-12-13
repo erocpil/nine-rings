@@ -3,7 +3,7 @@ import {
   workbenchMenuCommands,
   workbenchMenus,
   workbenchMenuShortcuts,
-} from "../../src/apps/file-workbench/menu-catalog";
+} from "../../src/apps/cross/menu-catalog";
 import {
   editorShortcutSpecs,
   matchesCommandShortcut,

@@ -1,10 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { createWorkbenchOperations } from "../../src/apps/file-workbench/operations";
+import { createWorkbenchOperations } from "../../src/apps/cross/operations";
 import {
   moveWorkbenchFavorites,
   moveWorkbenchFilePreferences,
   moveWorkbenchReaderPreferences,
-} from "../../src/apps/file-workbench/file-path-state";
+} from "../../src/apps/cross/file-path-state";
 import { isLocalOperationLocked } from "../../src/lib/local-files/operation-lock";
 import type { BrowserOperation } from "../../src/lib/local-files/browser-operation-contract";
 import type { LocalDraftStore } from "../../src/lib/local-files/recovery";
@@ -265,9 +265,9 @@ it("an interrupted editor move refreshes both paths without reporting a move", a
 
 it("confirmed moves carry only the moved subtree's path-scoped preferences and can replay safely", () => {
   const values = new Map([
-    ["file-workbench:view:root:old/a.md", '{"readonly":false}'],
-    ["file-workbench:bookmarks:root:old/a.md", '[{"id":"a"}]'],
-    ["file-workbench:view:root:older/a.md", '{"readonly":true}'],
+    ["cross:view:root:old/a.md", '{"readonly":false}'],
+    ["cross:bookmarks:root:old/a.md", '[{"id":"a"}]'],
+    ["cross:view:root:older/a.md", '{"readonly":true}'],
     [
       "nr:readingState:local-file:workbench:root:old/a.md",
       '{"headings":["heading"]}',
@@ -292,15 +292,9 @@ it("confirmed moves carry only the moved subtree's path-scoped preferences and c
     },
   };
   moveWorkbenchFilePreferences("root:old", "root:dest", false, storage);
-  expect(values.get("file-workbench:view:root:dest/a.md")).toBe(
-    '{"readonly":false}',
-  );
-  expect(values.get("file-workbench:bookmarks:root:dest/a.md")).toBe(
-    '[{"id":"a"}]',
-  );
-  expect(values.get("file-workbench:view:root:older/a.md")).toBe(
-    '{"readonly":true}',
-  );
+  expect(values.get("cross:view:root:dest/a.md")).toBe('{"readonly":false}');
+  expect(values.get("cross:bookmarks:root:dest/a.md")).toBe('[{"id":"a"}]');
+  expect(values.get("cross:view:root:older/a.md")).toBe('{"readonly":true}');
   expect(
     values.get("nr:readingState:local-file:workbench:root:dest/a.md"),
   ).toContain("heading");
@@ -309,12 +303,10 @@ it("confirmed moves carry only the moved subtree's path-scoped preferences and c
     "root:dest/a.md": false,
     "root:elsewhere": true,
   });
-  values.set("file-workbench:view:root:old/a.md", '{"readonly":true}');
+  values.set("cross:view:root:old/a.md", '{"readonly":true}');
   moveWorkbenchFilePreferences("root:old", "root:dest", true, storage);
-  expect(values.get("file-workbench:view:root:dest/a.md")).toBe(
-    '{"readonly":false}',
-  );
-  expect(values.has("file-workbench:view:root:old/a.md")).toBe(false);
+  expect(values.get("cross:view:root:dest/a.md")).toBe('{"readonly":false}');
+  expect(values.has("cross:view:root:old/a.md")).toBe(false);
 });
 it("moves reading records for a renamed directory without changing layout or overwriting the destination", () => {
   const pdf = JSON.stringify(["root", "old/book.pdf"]);
@@ -343,9 +335,9 @@ it("moves reading records for a renamed directory without changing layout or ove
     [destination]: { fingerprint: "other-epub", page: 7 },
     [unrelated]: { fingerprint: "other-pdf", page: 3 },
   };
-  const progress = "file-workbench:nr:file-browser-reading";
-  const extras = "file-workbench:nr:file-browser-reader-extras";
-  const layout = "file-workbench:reader-panel-layout";
+  const progress = "cross:nr:file-browser-reading";
+  const extras = "cross:nr:file-browser-reader-extras";
+  const layout = "cross:reader-panel-layout";
   values.set(progress, JSON.stringify(records));
   values.set(extras, JSON.stringify({ [pdf]: { bookmarks: [{ page: 2 }] } }));
   values.set(layout, '{"version":1,"panels":["outline"],"width":280}');

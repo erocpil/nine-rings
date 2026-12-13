@@ -3,27 +3,27 @@
 ## 2026-12-02 Markdown 图片查看与复制
 
 - Nine Rings 图片查看与磁盘 Markdown 在 Chromium、Firefox 和 WebKit 各通过 26 项，覆盖带链接的图片、原始尺寸切换后复制、拖动手势、图片库及跨域图片的成功与拒绝。
-- Workbench 生产预览在三种浏览器各通过 4 项，覆盖只读与可编辑渲染、源码并排预览、长文档局部只读和快速预览。两款应用的生产构建和 `npm run check` 通过。剪贴板测试核对 PNG 格式和像素尺寸。macOS 安装版的实况文本交互未单独复测。
+- Cross 生产预览在三种浏览器各通过 4 项，覆盖只读与可编辑渲染、源码并排预览、长文档局部只读和快速预览。两款应用的生产构建和 `npm run check` 通过。剪贴板测试核对 PNG 格式和像素尺寸。macOS 安装版的实况文本交互未单独复测。
 
 ## 2026-12-02 底栏统计与 Git 配色
 
-- Workbench 生产预览在 Chromium、Firefox 和 WebKit 各通过 11 项定向回归，覆盖零字节文件、目录和文件混选、筛选／分页入口、目录作用域、经典深浅与幽玄配色、补丁行号和原文复制。文件与 Git 操作使用模拟 Tauri 桥接。
+- Cross 生产预览在 Chromium、Firefox 和 WebKit 各通过 11 项定向回归，覆盖零字节文件、目录和文件混选、筛选／分页入口、目录作用域、经典深浅与幽玄配色、补丁行号和原文复制。文件与 Git 操作使用模拟 Tauri 桥接。
 - Nine Rings 的双栏文件浏览在三种浏览器各通过 4 项定向回归。两款应用的前端生产构建与 `npm run check` 通过。
 
 ## 2026-12-02 目录列表滚动与工具菜单
 
-- GitHub Workbench WebKit 回归中，列表滚动后「目录工具」在点击刷新前消失。新增回归在菜单打开后触发真实列表滚动，修复前可复现。工具按钮仍在原位时保留菜单，按钮移位或移除时关闭。
-- Workbench 生产预览在 Chromium、Firefox 和 WebKit 各通过 5 项定向回归。Workbench 生产构建与 `npm run check` 通过。
+- GitHub Cross WebKit 回归中，列表滚动后「目录工具」在点击刷新前消失。新增回归在菜单打开后触发真实列表滚动，修复前可复现。工具按钮仍在原位时保留菜单，按钮移位或移除时关闭。
+- Cross 生产预览在 Chromium、Firefox 和 WebKit 各通过 5 项定向回归。Cross 生产构建与 `npm run check` 通过。
 
 ## 2026-12-02 放弃磁盘文件的未保存修改
 
-- Workbench 生产预览在 Chromium、Firefox 和 WebKit 各通过 11 项定向回归。关闭后重开读取新的磁盘内容，已丢弃的草稿不再恢复。Markdown 渲染重新读取失败时保留编辑和草稿，重试成功后才清除。逐项退出中取消后续文件会保留先前选中放弃的草稿。测试使用模拟 Tauri 桥接。
-- `npm run check` 和 Workbench 生产构建通过。
+- Cross 生产预览在 Chromium、Firefox 和 WebKit 各通过 11 项定向回归。关闭后重开读取新的磁盘内容，已丢弃的草稿不再恢复。Markdown 渲染重新读取失败时保留编辑和草稿，重试成功后才清除。逐项退出中取消后续文件会保留先前选中放弃的草稿。测试使用模拟 Tauri 桥接。
+- `npm run check` 和 Cross 生产构建通过。
 
 ## 2026-12-02 Git 大差异按需加载
 
 - macOS ARM64 隔离安装包使用真实 Git 验证两级上限。约 960 KB 的 40,000 行补丁和约 1 MB 的单行补丁在点击 **Load Full Diff** 后分别约 0.21 秒和 0.30 秒进入可复制状态。超过 1 MiB 的补丁显示摘要。
-- Chromium、Firefox、WebKit 的 Workbench 生产预览各通过 7 项定向回归，覆盖长行换行、短行纯文本、未跟踪文件、超限摘要、刷新和切换文件时的迟到响应。Workbench 生产构建、`npm run check`、130 项 Rust 测试及 Clippy 通过。
+- Chromium、Firefox、WebKit 的 Cross 生产预览各通过 7 项定向回归，覆盖长行换行、短行纯文本、未跟踪文件、超限摘要、刷新和切换文件时的迟到响应。Cross 生产构建、`npm run check`、130 项 Rust 测试及 Clippy 通过。
 
 ## 2026-12-04 Git 本地写入的 macOS 安装版验收
 
@@ -33,146 +33,146 @@
 - Windows 和 Linux 安装版的交互、通知和写入失败恢复仍待实机验收。
 - `98d81002` 安装版暂存及取消暂存两个勾选文件，第三个未选文件不进入索引。`dd3da210` 安装版删除指定 Stash 后另一条仍在，关联工作树含忽略文件时拒绝移除，清理后移除目录并保留分支。`484f14a7` 安装版核对三方原文和保存结果，含冲突标记时拒绝，使用 Editor 保存后可暂存解决结果并保留进行中的合并。
 - `05435dfa` 安装版连接回环 HTTP Git 仓库。Fetch 核对跟踪引用，快进核对本地 HEAD 及正文，Push 核对裸仓库的目标分支。远端先推进时，推送被拒绝且远端提交保留。测试均使用临时仓库。
-- SSH 只读审阅通过本机 OpenSSH 回环与真实 `file-workbench-server` 核对状态、工作区差异和文件历史。服务端拒绝 Git 写入请求，索引摘要保持一致。三种浏览器通过模拟 Tauri 桥验证主窗口和 Editor 中的远程审阅入口，以及只读界面的命令可用性。
-- `1415979d` macOS 安装版连接同一回环 SSH 服务。File Workbench 右栏显示实际工作树的变更，在对侧打开 Git Review 后核对补丁和提交列表，再将同一审阅切换到 Editor。两个界面保持只读，索引摘要一致。随后撤销临时授权并恢复验收前的 Editor 文件标签。
+- SSH 只读审阅通过本机 OpenSSH 回环与真实 `cross-files-server` 核对状态、工作区差异和文件历史。服务端拒绝 Git 写入请求，索引摘要保持一致。三种浏览器通过模拟 Tauri 桥验证主窗口和 Editor 中的远程审阅入口，以及只读界面的命令可用性。
+- `1415979d` macOS 安装版连接同一回环 SSH 服务。Cross 右栏显示实际工作树的变更，在对侧打开 Git Review 后核对补丁和提交列表，再将同一审阅切换到 Editor。两个界面保持只读，索引摘要一致。随后撤销临时授权并恢复验收前的 Editor 文件标签。
 
 ## 2026-12-04 安装与 CI 回归
 
 - Windows Git Review 核验磁盘文件和索引、读取提交配置时，为外部 Git 参数沿用现有路径转换。Rust 内部仍使用规范化路径核对授权和文件身份。原生测试覆盖批量暂存、冲突解决、Stash、工作树操作和提交。
-- Workbench 长 Markdown 链接后退和前进复用虚拟阅读位置。WebKit 挂载新一组阅读块时会暂时夹紧滚动位置，定位保留已请求的锚点，直到目标块挂载并完成测量。以文档末尾标题仍在视口验收，九环补测了局部只读标题、边界和源码切换。
-- 标题栏测试独立装配应用样式和悬停提示，避免主应用同时挂载窗口上沿。Workbench 的刷新、预览和快捷键测试使用各自明确的目录、焦点和菜单状态。持续集成允许一次浏览器用例重试，首轮失败仍保留轨迹和结果。
+- Cross 长 Markdown 链接后退和前进复用虚拟阅读位置。WebKit 挂载新一组阅读块时会暂时夹紧滚动位置，定位保留已请求的锚点，直到目标块挂载并完成测量。以文档末尾标题仍在视口验收，九环补测了局部只读标题、边界和源码切换。
+- 标题栏测试独立装配应用样式和悬停提示，避免主应用同时挂载窗口上沿。Cross 的刷新、预览和快捷键测试使用各自明确的目录、焦点和菜单状态。持续集成允许一次浏览器用例重试，首轮失败仍保留轨迹和结果。
 
 ## 2026-12-02 Git 行溯源与提交图
 
-- Workbench 生产预览在 Chromium、Firefox 和 WebKit 各通过 7 项 Git 定向回归。新增用例检查从源码行打开改名前的提交、未保存时暂停查询、分支及标签标记、提交图翻页和差异保留。浏览器交互使用模拟 Tauri 桥接。
-- Git 读取器、Workbench 和共享文件宿主共通过 133 项 Rust 测试。真实 Git 仓库用例检查跨改名归属、未提交行、轻量和附注标签，以及分页边界两侧的合并分支。Workbench 生产构建、`npm run check` 和 Git 读取器及 Workbench Clippy 通过。
+- Cross 生产预览在 Chromium、Firefox 和 WebKit 各通过 7 项 Git 定向回归。新增用例检查从源码行打开改名前的提交、未保存时暂停查询、分支及标签标记、提交图翻页和差异保留。浏览器交互使用模拟 Tauri 桥接。
+- Git 读取器、Cross 和共享文件宿主共通过 133 项 Rust 测试。真实 Git 仓库用例检查跨改名归属、未提交行、轻量和附注标签，以及分页边界两侧的合并分支。Cross 生产构建、`npm run check` 和 Git 读取器及 Cross Clippy 通过。
 
 ## 2026-12-02 Git 审阅刷新与跨窗口位置
 
-- 隔离的 macOS ARM64 Workbench 安装包通过实际 WebView、Tauri 和 Apple Git 验证。含 20,000 个未跟踪文件的工作树中，外部 `git add` 完成后约 0.64 秒观察到补丁更新。转到 Editor 保留暂存差异。暂存 30,000 行改动后，两窗显示增删摘要，完整补丁的复制入口随之隐藏。
-- `npm run check` 通过，其中 Vitest 通过 2,819 项。两套前端生产构建通过。Workbench 生产预览在 Chromium、Firefox、WebKit 各通过 11 项定向回归，跨窗及监听事件使用模拟 Tauri。原生 Workbench 工作区 129 项 Rust 测试和 Clippy 通过，覆盖真实仓库的部分暂存、跨页改名、关联工作树授权和大补丁。
+- 隔离的 macOS ARM64 Cross 安装包通过实际 WebView、Tauri 和 Apple Git 验证。含 20,000 个未跟踪文件的工作树中，外部 `git add` 完成后约 0.64 秒观察到补丁更新。转到 Editor 保留暂存差异。暂存 30,000 行改动后，两窗显示增删摘要，完整补丁的复制入口随之隐藏。
+- `npm run check` 通过，其中 Vitest 通过 2,819 项。两套前端生产构建通过。Cross 生产预览在 Chromium、Firefox、WebKit 各通过 11 项定向回归，跨窗及监听事件使用模拟 Tauri。原生 Cross 工作区 129 项 Rust 测试和 Clippy 通过，覆盖真实仓库的部分暂存、跨页改名、关联工作树授权和大补丁。
 - Gentoo SSH 连接超时。Windows 和 Linux 安装版的 Git 发现、监听降级与窗口交互仍待实机核验。
 
 ## 2026-12-01 Git 审阅与双栏分隔线
 
-- Workbench 生产预览 Chromium／WebKit 各通过 245 项。Git 审阅、状态栏及分隔线在 Chromium、Firefox、WebKit 共通过 24 项定向验证。跨窗口路由使用模拟 Tauri 桥接，检查已有文件标签、新标签、目录审阅及其他标签的未保存正文。
-- Firefox 全量额外发现的 11 个失败用例，在 `1a963a44` 的隔离生产构建逐项复现。Nine Rings 共享状态栏回归共通过 39 项。两套前端生产构建、`npm run check`、Workbench 原生工作区 125 项 Rust 测试及 Clippy 均通过。
+- Cross 生产预览 Chromium／WebKit 各通过 245 项。Git 审阅、状态栏及分隔线在 Chromium、Firefox、WebKit 共通过 24 项定向验证。跨窗口路由使用模拟 Tauri 桥接，检查已有文件标签、新标签、目录审阅及其他标签的未保存正文。
+- Firefox 全量额外发现的 11 个失败用例，在 `1a963a44` 的隔离生产构建逐项复现。Nine Rings 共享状态栏回归共通过 39 项。两套前端生产构建、`npm run check`、Cross 原生工作区 125 项 Rust 测试及 Clippy 均通过。
 
 ## 2026-12-01 局部只读历史与 PDF 拖选
 
 - 九环将显式跳转和滚动布局校正的锚点分开。后退测试在虚拟阅读区仍有滚动收尾时执行，继续核对历史请求完成以及前后两处的滚动位置。Chromium、Firefox、WebKit 合计 46 项通过，2 项按浏览器能力跳过。
-- Workbench 的 PDF 拖选用例在同一帧读取画布和文字位置，等待两者具备有效尺寸后再拖选。生产包在三种浏览器共通过 21 项定向回归，覆盖逐页和连续模式、正文复制、阅读停靠及长 Markdown。
+- Cross 的 PDF 拖选用例在同一帧读取画布和文字位置，等待两者具备有效尺寸后再拖选。生产包在三种浏览器共通过 21 项定向回归，覆盖逐页和连续模式、正文复制、阅读停靠及长 Markdown。
 
 ## 2026-11-26 Markdown 目录标题层级配色
 
-- Workbench 定向回归在 Chromium 和 WebKit 各通过 12 项。目录配色用例覆盖源码和渲染、经典与全部八种非经典样式，以及各自深浅配色。逐级检查常态、悬停和当前位置背景的对比度，H1–H6 默认文字颜色在测试矩阵中均达到 4.5∶1。
+- Cross 定向回归在 Chromium 和 WebKit 各通过 12 项。目录配色用例覆盖源码和渲染、经典与全部八种非经典样式，以及各自深浅配色。逐级检查常态、悬停和当前位置背景的对比度，H1–H6 默认文字颜色在测试矩阵中均达到 4.5∶1。
 - Nine Rings 在两浏览器共通过 6 项，覆盖普通和虚拟只读目录、关闭层级配色与自定义配色。两套前端生产构建和 Nine Rings 包体积检查通过。
 
 ## 2026-11-26 Editor 窗口级目录浏览
 
-- Workbench 生产预览的文件树定向套件在 Chromium 和 WebKit 各通过 17 项，Chromium 另通过窗口模式用例定向复验。覆盖跨目录标签、模拟浏览窗口打开新文件、未命名文档、手动目录历史、主动定位和目录分页复用。生产构建与 `npm run check` 通过。
+- Cross 生产预览的文件树定向套件在 Chromium 和 WebKit 各通过 17 项，Chromium 另通过窗口模式用例定向复验。覆盖跨目录标签、模拟浏览窗口打开新文件、未命名文档、手动目录历史、主动定位和目录分页复用。生产构建与 `npm run check` 通过。
 
 ## 2026-11-26 Editor 软件菜单的右键选区
 
 - 新增回归覆盖源码／Markdown 渲染、只读／可编辑，分别验证直接右键和菜单打开前注入临时单词选区。此前无选区时光标定位到点击处，正文无选词高亮；已有选区的用例继续通过。
-- Workbench 生产预览 Chromium 全量 208 项通过。WebKit 全量 206 项通过，两个目录快照用例在文件列表出现前超时。串行复验这两个用例及 8 项右键选区回归，10 项全部通过。Nine Rings 数据库及磁盘右键相关回归在两浏览器共 78 项通过。
+- Cross 生产预览 Chromium 全量 208 项通过。WebKit 全量 206 项通过，两个目录快照用例在文件列表出现前超时。串行复验这两个用例及 8 项右键选区回归，10 项全部通过。Nine Rings 数据库及磁盘右键相关回归在两浏览器共 78 项通过。
 - `npm run check`、两款应用的生产构建和 Nine Rings 包体积检查通过。
 
-## 2026-11-25 Workbench Editor 恢复已关闭标签
+## 2026-11-25 Cross Editor 恢复已关闭标签
 
-- Workbench 生产预览在 Chromium 和 WebKit 各通过 204 项。新增回归用模拟 Tauri 菜单事件检查连续恢复、原位插入、重开后的历史、错误后重试和弹层期间的拦截。
+- Cross 生产预览在 Chromium 和 WebKit 各通过 204 项。新增回归用模拟 Tauri 菜单事件检查连续恢复、原位插入、重开后的历史、错误后重试和弹层期间的拦截。
 - ARM64 隔离应用使用临时文件和独立应用标识验收系统菜单及 ⌘⇧T。检查每次只恢复一个标签、关闭最后一个标签后重启、历史为空时菜单置灰、跳过缺失及无授权的文件、恢复保留的草稿 ID 和正文。
-- Workbench 原生与共享文件宿主的 100 项测试、原生 Clippy、Nine Rings 原生 `cargo check`、`npm run check` 和 Workbench 生产构建通过。
+- Cross 原生与共享文件宿主的 100 项测试、原生 Clippy、Nine Rings 原生 `cargo check`、`npm run check` 和 Cross 生产构建通过。
 
-## 2026-11-25 Workbench Editor 磁盘变更状态栏
+## 2026-11-25 Cross Editor 磁盘变更状态栏
 
 - 检查当前文件、单个后台文件与多文件变更，核对处理弹层恢复、键盘焦点、批量载入、只读保护和保存冲突。固定目录下测量按钮与面板的实际边界。经典及幽玄样式分别检查动画结束后仍可打开入口、减少动态效果时保持静态高亮。隐藏普通状态栏时，源码与渲染都保留待处理按钮。
-- Workbench 生产预览在 Chromium 和 WebKit 各通过全量 203 项，文件操作使用模拟 Tauri 桥接。Nine Rings 的数据库和磁盘工作区定向 Chromium／WebKit 共 54 项通过。两款应用的生产构建、Nine Rings 包体积检查和 `npm run check`（Vitest 2793 项）通过。
+- Cross 生产预览在 Chromium 和 WebKit 各通过全量 203 项，文件操作使用模拟 Tauri 桥接。Nine Rings 的数据库和磁盘工作区定向 Chromium／WebKit 共 54 项通过。两款应用的生产构建、Nine Rings 包体积检查和 `npm run check`（Vitest 2793 项）通过。
 
 ## 2026-11-25 共享编辑器块复制
 
 - Nine Rings 定向回归在 Chromium 通过 76 项，在 WebKit 通过 75 项并跳过 1 项 Chromium 专用打印检查。覆盖数据库文档、磁盘 Markdown、虚拟只读、完整渲染、折叠后复制和全部界面风格。检查剪贴板文本、按钮大小与位置、复制失败反馈、表格选区和 PDF 导出。
-- Workbench 生产预览 Chromium 和 WebKit 各通过全量 200 项。虚拟只读按钮样式修正后，最终产物在两浏览器各通过 8 项定向复验，覆盖只读、渲染编辑、源码并排预览、代码复制和表格操作。剪贴板内容与 Workbench 文件操作分别使用浏览器测试替身和模拟 Tauri 桥接。
+- Cross 生产预览 Chromium 和 WebKit 各通过全量 200 项。虚拟只读按钮样式修正后，最终产物在两浏览器各通过 8 项定向复验，覆盖只读、渲染编辑、源码并排预览、代码复制和表格操作。剪贴板内容与 Cross 文件操作分别使用浏览器测试替身和模拟 Tauri 桥接。
 - `npm run check`（Vitest 2793 项）、两款应用的生产构建和 Nine Rings 包体积检查通过。
 
-## 2026-11-23 Workbench Editor 文件标签
+## 2026-11-23 Cross Editor 文件标签
 
-- Workbench 生产预览在 Chromium 和 WebKit 各通过 116 项。最终版本另在两浏览器各通过 3 项定向复验，检查两行提示、拖拽与键盘排序、关闭其它标签时取消保护以及原有文件路径提示。标签重开使用模拟 Tauri 桥接，实际原生排序由 Rust 会话测试覆盖。
-- `npm run check`、两款应用的生产构建、Workbench 原生 Rust 与共享文件服务的 87 项测试以及原生 Clippy 通过。
+- Cross 生产预览在 Chromium 和 WebKit 各通过 116 项。最终版本另在两浏览器各通过 3 项定向复验，检查两行提示、拖拽与键盘排序、关闭其它标签时取消保护以及原有文件路径提示。标签重开使用模拟 Tauri 桥接，实际原生排序由 Rust 会话测试覆盖。
+- `npm run check`、两款应用的生产构建、Cross 原生 Rust 与共享文件服务的 87 项测试以及原生 Clippy 通过。
 
 ## 2026-11-22 桌面符号链接打开
 
-- macOS 原生测试覆盖相对与授权根实际路径下的绝对链接、目标缺失、越界、目录、链接链和循环，以及列出后目标被更换的情况。Workbench 与共享文件宿主共通过 86 项，Nine Rings 原生测试和两套 Clippy 通过。
-- Workbench 生产预览 Chromium 和 WebKit 各通过 3 项定向回归，包含链接状态、实际文件节点、越界提示与含链接多选的写入按钮。Nine Rings 双栏工具套件在两浏览器各通过 23 项，更新后的文件树与双栏链接用例也分别通过。`npm run check`、两套生产构建及 Nine Rings 包体积检查通过。Windows 和 Linux 的原生符号链接未在本机验收。
+- macOS 原生测试覆盖相对与授权根实际路径下的绝对链接、目标缺失、越界、目录、链接链和循环，以及列出后目标被更换的情况。Cross 与共享文件宿主共通过 86 项，Nine Rings 原生测试和两套 Clippy 通过。
+- Cross 生产预览 Chromium 和 WebKit 各通过 3 项定向回归，包含链接状态、实际文件节点、越界提示与含链接多选的写入按钮。Nine Rings 双栏工具套件在两浏览器各通过 23 项，更新后的文件树与双栏链接用例也分别通过。`npm run check`、两套生产构建及 Nine Rings 包体积检查通过。Windows 和 Linux 的原生符号链接未在本机验收。
 
 ## 2026-11-22 批量重命名规则与预设
 
-- Workbench 生产预览在 Chromium 和 WebKit 各通过 2 项定向回归，覆盖隐藏目标冲突、无效正则、规则组合、预设重开与更新、删除以及确认后按选中顺序执行。Nine Rings 双栏工具套件在两个浏览器各通过 22 项。
-- `npm run check` 及两套生产构建通过。Workbench 与共享文件宿主的 Rust 测试在 macOS 共通过 85 项，包含 APFS 上仅修改文件名大小写。Nine Rings 原生 Rust 测试与两套 Clippy 通过。
+- Cross 生产预览在 Chromium 和 WebKit 各通过 2 项定向回归，覆盖隐藏目标冲突、无效正则、规则组合、预设重开与更新、删除以及确认后按选中顺序执行。Nine Rings 双栏工具套件在两个浏览器各通过 22 项。
+- `npm run check` 及两套生产构建通过。Cross 与共享文件宿主的 Rust 测试在 macOS 共通过 85 项，包含 APFS 上仅修改文件名大小写。Nine Rings 原生 Rust 测试与两套 Clippy 通过。
 
-## 2026-11-22 File Workbench 代码审查
+## 2026-11-22 Cross 代码审查
 
 - 审查范围覆盖双栏浏览、目录授权与路径租约、文件操作和队列、预览与链接、编辑会话与草稿、外部打开、工具执行及原生关闭流程。共享文件保存和文件操作通知的修改同时作用于 Nine Rings。
 - 组合原生与浏览器回归，检查另存目标在发布前被创建或改写、发布时被替换文件的权限变化，以及首次保存后的路径和磁盘修订。旧标签清单与新文档记录能一起恢复。模拟 Tauri 桥接核对标签写入失败后仍显示原文件，以及文档读取失败后退出并恢复标签。队列单测覆盖跨卷移动部分发布和回收站操作的刷新通知。
-- Workbench 最终生产预览 Chromium 与 WebKit 各 112 项通过，无失败和跳过。早一轮 WebKit 目录快照右键用例超时，该用例随后在定向和最终全量复验均通过。Nine Rings 的文件操作、磁盘 Markdown、PDF／HTML 导出定向套件在 Chromium 通过 34 项，WebKit 通过 33 项并按用例条件跳过 1 项 Chromium 专用的 PDF 检查。
-- `npm run check` 通过，Vitest 为 271 个文件和 2766 项。两款应用的生产构建与 Nine Rings 包体积检查通过。本机 macOS 上，Workbench 和共享文件宿主原生 Rust 测试分别通过 32 项和 52 项，Nine Rings 原生 Rust 通过 108 项并按条件忽略 1 项需要私有备份的演练。两套 Rust Clippy 通过。macOS 安装版交互及 Windows、Linux 原生运行未在本轮验收。
+- Cross 最终生产预览 Chromium 与 WebKit 各 112 项通过，无失败和跳过。早一轮 WebKit 目录快照右键用例超时，该用例随后在定向和最终全量复验均通过。Nine Rings 的文件操作、磁盘 Markdown、PDF／HTML 导出定向套件在 Chromium 通过 34 项，WebKit 通过 33 项并按用例条件跳过 1 项 Chromium 专用的 PDF 检查。
+- `npm run check` 通过，Vitest 为 271 个文件和 2766 项。两款应用的生产构建与 Nine Rings 包体积检查通过。本机 macOS 上，Cross 和共享文件宿主原生 Rust 测试分别通过 32 项和 52 项，Nine Rings 原生 Rust 通过 108 项并按条件忽略 1 项需要私有备份的演练。两套 Rust Clippy 通过。macOS 安装版交互及 Windows、Linux 原生运行未在本轮验收。
 
 ## 2026-11-21 GitHub E2E 生产预览与回归收尾
 
 `cddd43e0` 的远端 Test 中，Nine Rings 主套件 1650 通过、3 失败、1 项重试通过。折叠代码块和布局用例在初始化读取开发模块时丢失页面执行上下文。源码并排工具栏用例把两种模式的工具栏宽度做等值比较，在 Linux 上读到 6px 的滚动条占宽差异。本批改用实际编辑器和文档入口初始化，并分别核对两种模式的正文、工具栏和状态栏边界。
 
-同一次远端运行中，Workbench 生产预览的 Chromium、WebKit 各 75 通过、23 失败。失败用例直接从浏览器请求了生产包中没有的 `/src` 或 `/node_modules` 模块。本批改用实际挂载的 CodeMirror、真实界面入口和模拟原生 IPC。修正后的本机生产预览两浏览器各 100 项全部通过。Nine Rings 主套件拆成四个分片，WebKit、Workbench 生产预览、PWA 各自运行，原 `E2E (Playwright)` 汇总所有适用任务。
+同一次远端运行中，Cross 生产预览的 Chromium、WebKit 各 75 通过、23 失败。失败用例直接从浏览器请求了生产包中没有的 `/src` 或 `/node_modules` 模块。本批改用实际挂载的 CodeMirror、真实界面入口和模拟原生 IPC。修正后的本机生产预览两浏览器各 100 项全部通过。Nine Rings 主套件拆成四个分片，WebKit、Cross 生产预览、PWA 各自运行，原 `E2E (Playwright)` 汇总所有适用任务。
 
 四个主套件分片共列出 1665 项且互不重复。Nine Rings 定向复验通过 33 项，生产／PWA 通过 22 项。离线冷启动用例确认实际写入 IndexedDB 后再断网，避免依赖短暂的保存提示。`npm run check` 通过。
 
 ## 2026-11-20 块模式与弹层悬停提示
 
-经典样式的块模式右上角提示在旧实现下向上偏移 41 像素。统一定位后，原生弹层按自身可见范围放置提示，工作区弹层把提示显示在遮罩上方，块模式使用 × 关闭图标。Chromium／WebKit 定向回归分别通过 Nine Rings 各 14 项和 Workbench 各 3 项。覆盖经典和全部八种非经典样式、桌面与 390px 窗口、滚动弹层边缘、源码格式化差异、图片查看、磁盘块模式、快捷键弹层与文件路径提示。
+经典样式的块模式右上角提示在旧实现下向上偏移 41 像素。统一定位后，原生弹层按自身可见范围放置提示，工作区弹层把提示显示在遮罩上方，块模式使用 × 关闭图标。Chromium／WebKit 定向回归分别通过 Nine Rings 各 14 项和 Cross 各 3 项。覆盖经典和全部八种非经典样式、桌面与 390px 窗口、滚动弹层边缘、源码格式化差异、图片查看、磁盘块模式、快捷键弹层与文件路径提示。
 
 ## 2026-11-20 共享磁盘文件修订检查
 
-Nine Rings 与 Workbench Editor 共用检查时机、文件元信息与修订复核，以及过期结果过滤。两端继续处理各自的重载、位置、草稿和冲突提示。新增 Nine Rings 用例验证恢复焦点时能发现同大小、同修改时间的磁盘改动，未保存的源码保留，磁盘版本可供比较。
+Nine Rings 与 Cross Editor 共用检查时机、文件元信息与修订复核，以及过期结果过滤。两端继续处理各自的重载、位置、草稿和冲突提示。新增 Nine Rings 用例验证恢复焦点时能发现同大小、同修改时间的磁盘改动，未保存的源码保留，磁盘版本可供比较。
 
-Nine Rings 磁盘 Markdown 回归在 Chromium 与 WebKit 各 12 项通过，覆盖源码、渲染、只读、保存期间继续输入和版本冲突。Workbench 自动重读、保存保护及路径绑定在两个浏览器各 4 项通过，独立窗口使用模拟 Tauri 桥接。完整 `npm run check` 与两套生产构建通过。
+Nine Rings 磁盘 Markdown 回归在 Chromium 与 WebKit 各 12 项通过，覆盖源码、渲染、只读、保存期间继续输入和版本冲突。Cross 自动重读、保存保护及路径绑定在两个浏览器各 4 项通过，独立窗口使用模拟 Tauri 桥接。完整 `npm run check` 与两套生产构建通过。
 
-## 2026-11-20 Workbench Editor 检查磁盘外部修改
+## 2026-11-20 Cross Editor 检查磁盘外部修改
 
 - 模拟 Tauri 桥接覆盖窗口恢复焦点后的同长度修改、只读源码选区恢复、只读 Markdown 自动重读、源码与渲染切换、未保存渲染正文与磁盘版的差异比较，以及原文件消失时保留当前内容。已有保存冲突用例继续核对磁盘原文和写入次数。
 - 首次保存后绑定路径的本机文档在重新激活时重读磁盘，并将新版本写入本机草稿基准。Rust 回归核对重开后草稿和新的基准可用，对应磁盘文件保持原外部内容。
-- Workbench Chromium 全量 100 通过。WebKit 首轮 99 通过、1 项在打开目录快照时超时，重新以三个 worker 完整运行后 100 通过。Nine Rings 外部改动自动重读定向 Chromium 1 项通过。Workbench 原生 Rust 28 项、Clippy、`npm run check` 和 Workbench 生产构建通过。macOS 安装版仍待实机验收。
+- Cross Chromium 全量 100 通过。WebKit 首轮 99 通过、1 项在打开目录快照时超时，重新以三个 worker 完整运行后 100 通过。Nine Rings 外部改动自动重读定向 Chromium 1 项通过。Cross 原生 Rust 28 项、Clippy、`npm run check` 和 Cross 生产构建通过。macOS 安装版仍待实机验收。
 
 ## 2026-11-20 主分支 CI 与全量复验
 
-- `423ccb27`、`cddd43e0` 和 Workbench 原生 Clippy 修复 `1f75eb57` 已推送至 `origin/main`。`cddd43e0` 的 Rust 门禁报出 4 处多余借用和 2 处多余克隆。`1f75eb57` 的 Rust 测试、Clippy、IPC 契约检查、通用 CI 和三平台 Tauri 构建通过。按变更路径，后一个提交跳过前端 Playwright。`cddd43e0` 的原生平台 E2E 六项通过，Test 工作流中的全量 Playwright 仍在运行。 [原生修复的 Test 工作流](https://github.com/erocpil/nine-rings/actions/runs/44756588684) [前一提交的原生平台 E2E](https://github.com/erocpil/nine-rings/actions/runs/44755132073) [前一提交的全量 Playwright](https://github.com/erocpil/nine-rings/actions/runs/44755132149/job/136352852622)
+- `423ccb27`、`cddd43e0` 和 Cross 原生 Clippy 修复 `1f75eb57` 已推送至 `origin/main`。`cddd43e0` 的 Rust 门禁报出 4 处多余借用和 2 处多余克隆。`1f75eb57` 的 Rust 测试、Clippy、IPC 契约检查、通用 CI 和三平台 Tauri 构建通过。按变更路径，后一个提交跳过前端 Playwright。`cddd43e0` 的原生平台 E2E 六项通过，Test 工作流中的全量 Playwright 仍在运行。 [原生修复的 Test 工作流](https://github.com/erocpil/nine-rings/actions/runs/44756588684) [前一提交的原生平台 E2E](https://github.com/erocpil/nine-rings/actions/runs/44755132073) [前一提交的全量 Playwright](https://github.com/erocpil/nine-rings/actions/runs/44755132149/job/136352852622)
 - Nine Rings 在干净的 `cddd43e0` 上完整运行 Chromium，1700 通过、2 失败、0 跳过。折叠代码块用例在初始化时遇到页面导航中断，定向重复三次通过。九环风格用例过早读取了当前行颜色，本地调整为等待点击的段落出现有效高亮后再比较两种模式的颜色。该文件的 Chromium 定向复验 9 项、WebKit 3 项通过。
 - Nine Rings 在 `1f75eb57` 加上本批高亮测试修正后再次完整运行 Chromium，1700 通过、2 失败、0 跳过。局部只读全景和 390px 主题用例都在初始化时遇到 `Execution context was destroyed`。前者定向重复三次通过，后者重复三次中有一次复现，导航触发原因尚待定位。
-- File Workbench 的 Chromium 全量 98 项通过，WebKit 全量 98 项通过，两轮均无失败或跳过。浏览器回归使用模拟 Tauri 桥接，macOS 安装版由用户验收。
+- Cross 的 Chromium 全量 98 项通过，WebKit 全量 98 项通过，两轮均无失败或跳过。浏览器回归使用模拟 Tauri 桥接，macOS 安装版由用户验收。
 
 ## 2026-11-20 窄窗口面板与跨模式书签
 
-- 窗口从 1280px 缩到 820×620，测量标题线、正文外框、状态栏及固定面板的真实边界，核对面板分组无重叠。覆盖 Nine Rings 数据库文档和磁盘 Markdown 的源码及渲染、左右停靠、经典及全部八种非经典风格。Workbench 覆盖四种配色、Markdown 的源码／渲染和只读／可编辑，以及 C 源码的符号、书签标签组与同词面板组合。
-- 数据库和磁盘书签分别验证源码修改、渲染插入、点击后的实际光标位置和保存重开。Workbench 通过模拟 Tauri 文件写入核验预期修订号；重开后先把光标移到其他位置再点击书签。Nine Rings 数据库用例核对保存后的渲染新增正文、原书签身份及其所在段落。
-- 回归中的旧测试改用共享分隔线测量、精准选择全局设置按钮、真实右键事件和当前平台的主修饰键。查找与跳转块弹层挂在页面层级，四个用例改按该层级定位，Chromium／WebKit 都通过。Workbench Markdown 链接用两个独立文件验证跳转和返回。
-- Nine Rings 完整 Chromium 首轮 1702 项，1677 通过、25 失败、0 跳过。修正后用同一配置复验首轮全部 25 个失败用例，25 个均通过。最终分支仍待全量复验。Workbench 完整 Chromium 首轮 97 通过、1 失败，修正后的第二轮 98 通过、0 失败、0 跳过。窄窗口和书签定向用例在 Chromium 和 WebKit 均通过，原生窗口操作仍待实机验收。
+- 窗口从 1280px 缩到 820×620，测量标题线、正文外框、状态栏及固定面板的真实边界，核对面板分组无重叠。覆盖 Nine Rings 数据库文档和磁盘 Markdown 的源码及渲染、左右停靠、经典及全部八种非经典风格。Cross 覆盖四种配色、Markdown 的源码／渲染和只读／可编辑，以及 C 源码的符号、书签标签组与同词面板组合。
+- 数据库和磁盘书签分别验证源码修改、渲染插入、点击后的实际光标位置和保存重开。Cross 通过模拟 Tauri 文件写入核验预期修订号；重开后先把光标移到其他位置再点击书签。Nine Rings 数据库用例核对保存后的渲染新增正文、原书签身份及其所在段落。
+- 回归中的旧测试改用共享分隔线测量、精准选择全局设置按钮、真实右键事件和当前平台的主修饰键。查找与跳转块弹层挂在页面层级，四个用例改按该层级定位，Chromium／WebKit 都通过。Cross Markdown 链接用两个独立文件验证跳转和返回。
+- Nine Rings 完整 Chromium 首轮 1702 项，1677 通过、25 失败、0 跳过。修正后用同一配置复验首轮全部 25 个失败用例，25 个均通过。最终分支仍待全量复验。Cross 完整 Chromium 首轮 97 通过、1 失败，修正后的第二轮 98 通过、0 失败、0 跳过。窄窗口和书签定向用例在 Chromium 和 WebKit 均通过，原生窗口操作仍待实机验收。
 - 类型、ESLint、格式及脚本测试通过。首轮覆盖率测试与 E2E 并行时，磁盘图片读取单测超时，单独复验通过。随后用两个 worker 复验覆盖率，267 文件／2751 项通过，IPC 契约检查通过。
 
 以 `639737ee` 启动完整 Chromium 复验，1702 项中 1700 通过、2 失败、0 跳过。本轮开发修改发布说明时，开发服务器记录了一次设置页热更新。手机「更多工具」用例曾在缩窗切换期间读到空的计算颜色，调整为先等待有效按下背景，再做跨视图等值比较。PDF 横向翻页通过了画布断言，但捕获到编辑器挂载警告；单独重复三次通过。两个全量失败用例随后以同一配置复验通过，记录独立于全量结果。
 
 ## 2026-11-20 固定导航面板拖拽与标签组
 
-两款应用的桌面固定面板支持同侧上下拆分、标签合并、分隔条调整与恢复默认。旧文档／紧凑布局读到首次有效拖放为止。自定义布局按数据库／磁盘来源记录分区、标签、活动项和高度。不可用面板只在展示时筛除。Workbench 后台源码的同词匹配曾清除前台的紧凑固定状态，独立窗口补测复现后将更新限制在活动源码视图。
+两款应用的桌面固定面板支持同侧上下拆分、标签合并、分隔条调整与恢复默认。旧文档／紧凑布局读到首次有效拖放为止。自定义布局按数据库／磁盘来源记录分区、标签、活动项和高度。不可用面板只在展示时筛除。Cross 后台源码的同词匹配曾清除前台的紧凑固定状态，独立窗口补测复现后将更新限制在活动源码视图。
 
-影响结论为 SAFE，范围是已验证的面板交互和状态恢复。完整 `npm run check` 通过（Vitest 265 文件、2739 项），两套前端生产构建通过。最终 Chromium／WebKit 面板定向回归分别为 Nine Rings 各 12 项、Workbench 各 5 项，包含指针取消与分隔条、键盘标签与重排、默认布局恢复、经典与清雅、数据库／磁盘、源码／渲染、局部只读和模拟独立编辑窗口重开。
+影响结论为 SAFE，范围是已验证的面板交互和状态恢复。完整 `npm run check` 通过（Vitest 265 文件、2739 项），两套前端生产构建通过。最终 Chromium／WebKit 面板定向回归分别为 Nine Rings 各 12 项、Cross 各 5 项，包含指针取消与分隔条、键盘标签与重排、默认布局恢复、经典与清雅、数据库／磁盘、源码／渲染、局部只读和模拟独立编辑窗口重开。
 
 扩展回归的 Nine Rings Chromium 为 17 项通过、1 项失败，WebKit 18 项通过。Chromium 失败处是同时按 Control 和 Meta 点击同词时没有打开匹配列表，原提交 `f3821b35` 在相同断言复现。实际 Tauri 安装版窗口重启和跨窗口交互待实机验收。
 
 ## 2026-11-20 磁盘编辑会话共用规则
 
-Nine Rings 的本地文件视图与 File Workbench 的源码视图共用书签偏移映射、草稿检查点和 Markdown 模式交接。新增回归最初在 Nine Rings 实际跳到旧偏移 15，修正后跳到 29，并核验撤销／重做、渲染回写和旧记录重开。Workbench 回归核验后台渲染视图恢复后点击书签实际选中目标段落，以及浏览器重载后源码选择仍落到原内容。
+Nine Rings 的本地文件视图与 Cross 的源码视图共用书签偏移映射、草稿检查点和 Markdown 模式交接。新增回归最初在 Nine Rings 实际跳到旧偏移 15，修正后跳到 29，并核验撤销／重做、渲染回写和旧记录重开。Cross 回归核验后台渲染视图恢复后点击书签实际选中目标段落，以及浏览器重载后源码选择仍落到原内容。
 
-影响结论为 SAFE，范围是已验证的磁盘编辑和共享渲染入口。检查点重新读取异步持久化后的内容和基线，区分磁盘写入回执与随后草稿、投影错误。经典与非经典布局、数据库源码／渲染、磁盘只读／编辑和 Workbench 标签关闭均有定向回归。
+影响结论为 SAFE，范围是已验证的磁盘编辑和共享渲染入口。检查点重新读取异步持久化后的内容和基线，区分磁盘写入回执与随后草稿、投影错误。经典与非经典布局、数据库源码／渲染、磁盘只读／编辑和 Cross 标签关闭均有定向回归。
 
-完整 `npm run check` 通过（Vitest 264 文件、2735 项），两套前端生产构建通过。Chromium 与 WebKit 定向回归分别为 Nine Rings 各 17 项、Workbench 各 12 项。Workbench 原生关闭和重启流程使用模拟桥接，安装版进程与系统对话框仍待实机验收。
+完整 `npm run check` 通过（Vitest 264 文件、2735 项），两套前端生产构建通过。Chromium 与 WebKit 定向回归分别为 Nine Rings 各 17 项、Cross 各 12 项。Cross 原生关闭和重启流程使用模拟桥接，安装版进程与系统对话框仍待实机验收。
 
 扩展运行中，Nine Rings 渲染回归的桌面和窄窗口用例均在正文查找快捷键处超时，原提交 `f21d86f3` 可复现这两项。初次 WebKit 定向组合有一项在 `browserContext.newPage` 提前关闭，后续同组合 17 项通过。
 
@@ -182,20 +182,20 @@ Nine Rings 的本地文件视图与 File Workbench 的源码视图共用书签�
 
 影响分析：SAFE（验证范围未发现回归）。检查 EditorContextMenu 的外部事件、焦点、命令引用和活跃状态；editor-command-surface 的锚点转发；EditorToolbarContents 的 popover 定位及点击；BlockActionMenu 的完成、输入／颜色应用及键盘返回。接口以新增菜单归属和完成通知扩展，不改动原工具栏动作、选区保护、读写权限和正文事务。父级收到完成通知不重复切换工具栏按钮，避免同一 React 批次中先关闭又打开；不同实例不用全局当前菜单。无归属的独立块菜单保持原关闭规则。
 
-验证：完整 npm run check 通过，260 个 Vitest 文件／2709 项。Chromium 阅读菜单与完整块菜单回归 42 项通过；WebKit 阅读菜单 7 项通过，覆盖经典／清雅、手机工具入口、左右避让、保留父级、同级切换、外部关闭、Esc／Left／Right、字号最终操作一次及单步撤销。Workbench 级联交互 Chromium／WebKit 各 2 项通过（柔和浅色、清雅），共用加强后的交互 helper。两宿主生产构建通过。没有执行完整 E2E 或本机安装版 GUI。
+验证：完整 npm run check 通过，260 个 Vitest 文件／2709 项。Chromium 阅读菜单与完整块菜单回归 42 项通过；WebKit 阅读菜单 7 项通过，覆盖经典／清雅、手机工具入口、左右避让、保留父级、同级切换、外部关闭、Esc／Left／Right、字号最终操作一次及单步撤销。Cross 级联交互 Chromium／WebKit 各 2 项通过（柔和浅色、清雅），共用加强后的交互 helper。两宿主生产构建通过。没有执行完整 E2E 或本机安装版 GUI。
 
 日志：/tmp/nr-context-cascade-{check,final,webkit,build,workbench-build}.log、/tmp/nr-workbench-context-cascade{,-chromium}.log。
 
 
-## 2026-11-19：Workbench 弹层按钮与失焦悬停清理
+## 2026-11-19：Cross 弹层按钮与失焦悬停清理
 
-Workbench 的普通弹层操作按钮补齐主题文本、表面、边框、悬停、焦点及禁用状态；通过 html[data-workbench-palette] 覆盖传送到 body 的弹层，基础规则低于组件类优先级，不覆盖图标尺寸、菜单项、已有危险与选中语义。
+Cross 的普通弹层操作按钮补齐主题文本、表面、边框、悬停、焦点及禁用状态；通过 html[data-workbench-palette] 覆盖传送到 body 的弹层，基础规则低于组件类优先级，不覆盖图标尺寸、菜单项、已有危险与选中语义。
 
 DocTree、LocalFilesPanel 和 QuickTooltips 共用 watchWindowHoverDismiss：窗口 blur、pagehide、页面隐藏时关闭提示并取消延迟；focus 不自动恢复。磁盘路径请求使用递增序号，失焦、离开或新的悬停会使旧响应失效，包含重新悬停同一路径的情况。旧请求失败也不能清除新请求的计时器引用。
 
-影响分析：SAFE（本批已验证路径未发现回归）。检查三个提示消费者的计时器、异步回写、卸载清理和重新悬停流程；共享订阅卸载时解除所有监听。只清理显示状态，不修改选择、文件、权限、树展开和编辑会话；不把隐藏提示当作文件存在性校验。Workbench 的样式仅限独立宿主，不改变 Nine Rings 按钮规则。
+影响分析：SAFE（本批已验证路径未发现回归）。检查三个提示消费者的计时器、异步回写、卸载清理和重新悬停流程；共享订阅卸载时解除所有监听。只清理显示状态，不修改选择、文件、权限、树展开和编辑会话；不把隐藏提示当作文件存在性校验。Cross 的样式仅限独立宿主，不改变 Nine Rings 按钮规则。
 
-验证：完整 npm run check 通过，260 个 Vitest 文件／2709 项测试，新增窗口生命周期与监听释放单测。Workbench 四种配色按钮 Chromium／WebKit 各 4 项通过，包含未保存离开弹层、关闭图标尺寸和取消后仍保留编辑。Nine Rings 悬停失焦、延迟和同路径旧响应 WebKit 2 项通过；Chromium 加共享提示定位回归共 4 项通过。两个生产构建通过。没有运行完整 E2E，也未模拟操作系统真实 Command+Tab；测试验证其对应 blur／focus 生命周期，安装版仍可据此做实机验收。
+验证：完整 npm run check 通过，260 个 Vitest 文件／2709 项测试，新增窗口生命周期与监听释放单测。Cross 四种配色按钮 Chromium／WebKit 各 4 项通过，包含未保存离开弹层、关闭图标尺寸和取消后仍保留编辑。Nine Rings 悬停失焦、延迟和同路径旧响应 WebKit 2 项通过；Chromium 加共享提示定位回归共 4 项通过。两个生产构建通过。没有运行完整 E2E，也未模拟操作系统真实 Command+Tab；测试验证其对应 blur／focus 生命周期，安装版仍可据此做实机验收。
 
 日志：/tmp/nr-dialog-hover-{check,build,workbench-build}.log、/tmp/nr-hover-window-{chromium,webkit}.log、/tmp/nr-workbench-dialog-theme{,-webkit}.log。
 
@@ -206,29 +206,29 @@ DocTree、LocalFilesPanel 和 QuickTooltips 共用 watchWindowHoverDismiss：窗
 
 影响分析：SAFE（已验证路径未发现回归）。检查 EditorContextMenu → invokeEditorCommand → 工具栏状态与弹层几何快照的完整调用链，悬停只转发声明有子菜单且未禁用的命令，不执行普通编辑动作；非鼠标指针保留点击路径。所有 MoreToolsButton 调用方仍使用原来的工具栏显隐入口，数据库／磁盘正文、撤销、只读状态、文件保存不变。CSS 回归发现清雅磁盘渲染标题 hover 规则覆盖按下背景，已排除此按钮；手机显式沿用同一背景。
 
-验证：完整 npm run check 通过（259 个 Vitest 文件、2708 项），两个生产构建通过。Chromium：数据库按钮状态／阅读及右键定位 10 项，Workbench 按钮状态 1 项。WebKit：数据库更多工具与右键定位及只读源码 7 项，Workbench 右键子菜单与按钮 3 项，磁盘模式经典及全部八种非经典风格 9 项；最终按钮专项 5 项含 390px 手机均通过（其中桌面 4 项为重复复验）。未执行完整 E2E 或安装版 GUI。
+验证：完整 npm run check 通过（259 个 Vitest 文件、2708 项），两个生产构建通过。Chromium：数据库按钮状态／阅读及右键定位 10 项，Cross 按钮状态 1 项。WebKit：数据库更多工具与右键定位及只读源码 7 项，Cross 右键子菜单与按钮 3 项，磁盘模式经典及全部八种非经典风格 9 项；最终按钮专项 5 项含 390px 手机均通过（其中桌面 4 项为重复复验）。未执行完整 E2E 或安装版 GUI。
 
 日志：/tmp/nr-tools-hover-{check,chromium,webkit,build,workbench-build}.log、/tmp/nr-workbench-tools-hover{,-webkit}.log、/tmp/nr-local-more-tools.log、/tmp/nr-more-tools-final.log。
 
 
 ## 2026-11-19：渲染状态栏块号与折叠设置
 
-完整渲染与局部只读复用 RenderedGutterSettings，Nine Rings 数据库／磁盘 Markdown、File Workbench 的内置／独立编辑器通过同一宿主配置回调保存显示设置。编号插件接管、隐藏块号或关闭相对编号时，相关内置选项按依赖禁用；代码块行号仍独立可调。不在渲染正文引入源码行号、不可见字符或缩进转换。
+完整渲染与局部只读复用 RenderedGutterSettings，Nine Rings 数据库／磁盘 Markdown、Cross 的内置／独立编辑器通过同一宿主配置回调保存显示设置。编号插件接管、隐藏块号或关闭相对编号时，相关内置选项按依赖禁用；代码块行号仍独立可调。不在渲染正文引入源码行号、不可见字符或缩进转换。
 
-影响分析：SAFE（已验证范围未发现回归）。检查 RenderedDocumentWorkspace.FullDocumentWorkspace、ReadonlyVirtualNote、LocalMarkdownWorkspace 的配置传递，以及 WorkbenchSourceView 的源码／渲染与保留会话。新组件仅调用既有 onEditorConfigChange 和 saveBlockWorkspacePreferences；不提交正文事务、不切换只读权限、不重建编辑实例。Workbench source-editor 写入成功后才通知已保留会话，保存失败不发布事件；卸载清理监听。折叠设置沿用 EditorFoldIconContext 和编号插件优先级，默认样式不覆盖已有按范围自定义。未修改 Rust、IPC、文件保存协议及授权。
+影响分析：SAFE（已验证范围未发现回归）。检查 RenderedDocumentWorkspace.FullDocumentWorkspace、ReadonlyVirtualNote、LocalMarkdownWorkspace 的配置传递，以及 WorkbenchSourceView 的源码／渲染与保留会话。新组件仅调用既有 onEditorConfigChange 和 saveBlockWorkspacePreferences；不提交正文事务、不切换只读权限、不重建编辑实例。Cross source-editor 写入成功后才通知已保留会话，保存失败不发布事件；卸载清理监听。折叠设置沿用 EditorFoldIconContext 和编号插件优先级，默认样式不覆盖已有按范围自定义。未修改 Rust、IPC、文件保存协议及授权。
 
-验证：完整 npm run check 通过（259 个 Vitest 文件／2708 项），含持久化成功后通知及失败不通知单测。Nine Rings Chromium／WebKit 各 5 项（新渲染设置 4 项：经典／清雅、完整／局部只读；既有源码设置 1 项）通过。Workbench Chromium 集中回归 13 项、WebKit 新增设置及会话同步 3 项通过；覆盖只读／可编辑、格式切换、正文和未保存状态保留、存储失败、重开恢复、保存与关闭。最终 WebKit 新渲染 4 项又确认折叠符号实际更新。两宿主生产构建通过，未运行完整 E2E 或安装版 GUI。
+验证：完整 npm run check 通过（259 个 Vitest 文件／2708 项），含持久化成功后通知及失败不通知单测。Nine Rings Chromium／WebKit 各 5 项（新渲染设置 4 项：经典／清雅、完整／局部只读；既有源码设置 1 项）通过。Cross Chromium 集中回归 13 项、WebKit 新增设置及会话同步 3 项通过；覆盖只读／可编辑、格式切换、正文和未保存状态保留、存储失败、重开恢复、保存与关闭。最终 WebKit 新渲染 4 项又确认折叠符号实际更新。两宿主生产构建通过，未运行完整 E2E 或安装版 GUI。
 
 日志：/tmp/nr-rendered-gutter-{check,build,workbench-build}.log、/tmp/nr-rendered-status-{chromium,webkit,final}.log、/tmp/nr-workbench-rendered-{status-webkit,gutter-final}.log。
 
 
-## 2026-11-18：Workbench 编辑连续性与相对文件导航
+## 2026-11-18：Cross 编辑连续性与相对文件导航
 
-范围：文件格式覆盖、标题未保存标记、保存／异常反馈、关闭当前文件快捷键与原生菜单、分隔条防拖选，以及 Nine Rings 本地相对链接和文件树跟随。功能边界及独立 Editor 应用提案见[产品待办](../planning/file-workbench-followups.md)。
+范围：文件格式覆盖、标题未保存标记、保存／异常反馈、关闭当前文件快捷键与原生菜单、分隔条防拖选，以及 Nine Rings 本地相对链接和文件树跟随。功能边界及独立 Editor 应用提案见[产品待办](../planning/cross-followups.md)。
 
 影响分析：SAFE（本批已验证路径未发现回归）。检查 WorkbenchSourceView 的保存、草稿、关闭与活动会话生命周期；新增原生菜单事件只发给当前窗口，由活动会话执行既有退出保护。未更改文件写入协议和授权范围。DocumentTitleField 的 modified、LocalMarkdownWorkspace 的 onError 均为可选参数，原调用方保留行为。DocumentLink 仅补充无协议相对路径校验，并阻止上游可编辑链接处理器重复 window.open；路径解析及权限检查仍由宿主负责。LocalFilesPanel 只跟随已确认的本地主区域请求，不触发再次打开，不修改数据库树。
 
-验证：完整 npm run check 通过，259 个 Vitest 文件／2707 项测试通过；File Workbench Rust 14 项通过；Workbench 编辑器定向 Chromium、WebKit 各 10 项通过；Nine Rings 相对链接导航 Chromium、WebKit 各 2 项通过（可编辑、只读，断言无额外窗口及文件树定位）。Nine Rings 与 Workbench 两个生产构建通过。未运行完整 E2E，也未实测安装版 GUI；原生菜单以 Rust 编译测试和事件模拟验证，不能代替本机快捷键验收。
+验证：完整 npm run check 通过，259 个 Vitest 文件／2707 项测试通过；Cross Rust 14 项通过；Cross 编辑器定向 Chromium、WebKit 各 10 项通过；Nine Rings 相对链接导航 Chromium、WebKit 各 2 项通过（可编辑、只读，断言无额外窗口及文件树定位）。Nine Rings 与 Cross 两个生产构建通过。未运行完整 E2E，也未实测安装版 GUI；原生菜单以 Rust 编译测试和事件模拟验证，不能代替本机快捷键验收。
 
 调试中实际发现并修复：上游链接校验将 sub/related.md 的 href 清空；可编辑链接的 mouseup 处理早于 React click，单独阻止 click 传播仍会弹出额外窗口，需在共享链接插件中拦截相对路径的上游处理。关闭测试改为等待完整保存协议而非仅等待未保存星号消失，保留草稿清理期间的关闭门禁。
 
@@ -237,7 +237,7 @@ DocTree、LocalFilesPanel 和 QuickTooltips 共用 watchWindowHoverDismiss：窗
 
 ## 2026-11-17：磁盘标题信息卡时间补齐
 
-Nine Rings LocalFileView与File Workbench SourceView接入同一useLocalFileDetails、localFileInfoTimes：使用既有文件属性端口的创建／访问时间，修改时间保持源码快照语义，渲染和源码标题共用结果；Nine Rings右侧属性面板同步受益。有效Unix零时间可显示；null、非有限或超出Date范围的时间不伪造。浏览器缺失创建／访问字段时仍显示暂无记录。
+Nine Rings LocalFileView与Cross SourceView接入同一useLocalFileDetails、localFileInfoTimes：使用既有文件属性端口的创建／访问时间，修改时间保持源码快照语义，渲染和源码标题共用结果；Nine Rings右侧属性面板同步受益。有效Unix零时间可显示；null、非有限或超出Date范围的时间不伪造。浏览器缺失创建／访问字段时仍显示暂无记录。
 
 影响分析结论：SAFE（已验证路径未发现回归）。检查LocalFileView.fileInfo与SourceView.titleInfo的所有呈现消费者，以及localFileService.fileProperties→Rust file_properties的字段契约；未修改IPC、磁盘写入、快照或权限模型。新hook只在打开、快照更新、激活和窗口focus时异步读取元信息；身份校验、AbortController与卸载标记阻止旧响应回写，不随源码输入读取，失败不阻断原编辑流程。
 
@@ -250,7 +250,7 @@ Nine Rings LocalFileView与File Workbench SourceView接入同一useLocalFileDeta
 
 PDF增加旋转、适应整页、懒加载连续视图、按需缩略图、内部链接；PDF／EPUB共用书签、会话返回历史和带指纹的阅读偏好。EPUB增加全书查找、跨行内标记高亮、排版／配色、章节各自位置、脚注弹层及Esc分层。参考Preview和calibre的交互组织，决策及链接见[架构决策](../architecture-decisions.md)。
 
-验证：完整npm run check通过（254个Vitest文件／2694项，含脚本、覆盖率、格式和IPC）。File Workbench完整Chromium58项通过，WebKit阅读专项4项通过；Nine Rings共享预览WebKit4项通过，其中经典／非经典及390px布局覆盖EPUB新工具，字号控件宽度修正后又通过手机定向验证。原有EPUB资料库导入、目录、进度恢复WebKit1项通过。增补连续模式有符号页内偏移、旧记录兼容、阅读偏好预算、失效指纹和损坏元数据单元测试。
+验证：完整npm run check通过（254个Vitest文件／2694项，含脚本、覆盖率、格式和IPC）。Cross完整Chromium58项通过，WebKit阅读专项4项通过；Nine Rings共享预览WebKit4项通过，其中经典／非经典及390px布局覆盖EPUB新工具，字号控件宽度修正后又通过手机定向验证。原有EPUB资料库导入、目录、进度恢复WebKit1项通过。增补连续模式有符号页内偏移、旧记录兼容、阅读偏好预算、失效指纹和损坏元数据单元测试。
 
 定位并修复：加载提示占高造成适应整页的渲染反馈循环；连续整页同时显示两页时错把顶部可见页当成选中页保存；WebKit noscript sandbox阻断宿主点击；新viewer依赖首次开发加载重载授权会话；EPUB字号选择文字截断。书籍脚本仍经清洗及CSP阻止，脚注点击和脚本不执行均有真实归档回归。连续组件懒加载后工作台PDF块从约515KiB降到约365KiB（以最终构建记录为准），未调高警告阈值。
 
@@ -261,25 +261,25 @@ PDF增加旋转、适应整页、懒加载连续视图、按需缩略图、内�
 
 ## 2026-11-16：磁盘 PDF／EPUB 只读预览
 
-PDF增加目录、逐页全文文本查找／定位高亮与页码／缩放／页内位置记忆；EPUB复用资料库解析与章节安全呈现，但不导入数据库。新增可选取消信号与预览解压预算，原有资料库调用继续保持默认行为。原生文件服务仅扩展EPUB预览类型，继续执行授权、路径、分段和32MiB检查。细节见[工作台待办](../planning/file-workbench-followups.md)及[架构决策](../architecture-decisions.md)。
+PDF增加目录、逐页全文文本查找／定位高亮与页码／缩放／页内位置记忆；EPUB复用资料库解析与章节安全呈现，但不导入数据库。新增可选取消信号与预览解压预算，原有资料库调用继续保持默认行为。原生文件服务仅扩展EPUB预览类型，继续执行授权、路径、分段和32MiB检查。细节见[工作台待办](../planning/cross-followups.md)及[架构决策](../architecture-decisions.md)。
 
-验证：完整npm run check通过（253个Vitest文件／2691项，含脚本、覆盖率、格式与IPC检查）；共享原生文件宿主37项通过。File Workbench完整Chromium 56项通过，随后补充PDF目录／搜索高亮并通过Chromium及WebKit专项各2项；Nine Rings共享预览在Chromium／WebKit各4项通过，包含经典／非经典及390px手机布局。原有EPUB资料库WebKit导入、目录、进度恢复1项通过。新增状态编码、取消／超时、解压限额、原生归档字节与预览导航测试；损坏文件与脚本不执行由真实EPUB回归覆盖。
+验证：完整npm run check通过（253个Vitest文件／2691项，含脚本、覆盖率、格式与IPC检查）；共享原生文件宿主37项通过。Cross完整Chromium 56项通过，随后补充PDF目录／搜索高亮并通过Chromium及WebKit专项各2项；Nine Rings共享预览在Chromium／WebKit各4项通过，包含经典／非经典及390px手机布局。原有EPUB资料库WebKit导入、目录、进度恢复1项通过。新增状态编码、取消／超时、解压限额、原生归档字节与预览导航测试；损坏文件与脚本不执行由真实EPUB回归覆盖。
 
 影响结论：SAFE（上述已覆盖路径未发现回归）。核对BrowserDirectoryHost/BrowserPreview消费者、FileBrowserQuickPreview分支、Workbench主区域／兄弟文件导航、localFileService与Rust read_asset_range扩展名和预算。parseEpubArchiveAsync的旧调用保持默认参数，safeChapterDocument的资料库桥接仍默认开启；磁盘投影禁用桥接脚本并使用无脚本sandbox。安装版GUI和Windows／Linux实机未执行，不能据此保证原生GUI表现。
 
 本机记录：/tmp/nr-reader-final-check.log、/tmp/nr-reader-native.log、/tmp/nr-reader-workbench-all.log、/tmp/nr-reader-final-targeted.log、/tmp/nr-reader-final-webkit.log、/tmp/nr-reader-nine-rings{,-webkit}.log、/tmp/nr-reader-existing-library.log。构建记录：/tmp/nr-reader-{build,workbench-build}.log。
 
 
-## 2026-11-16：File Workbench 列表、冲突与路径级保护
+## 2026-11-16：Cross 列表、冲突与路径级保护
 
-分批交付：列表展示设置14a35162（字体／行高／列显隐／日期，统一默认与左右栏覆盖），重名冲突对照与保留双方8dd9237f；本批补上原生路径租约和关联草稿保护。只允许无关路径继续目录操作，不移动打开文件或草稿身份；未知旧身份、失效授权仍保守阻止。安全替换、打开文件的移动／改名事务继续留作后续，不以删除原目标模拟替换。设计与影响审查见[统一决策](../architecture-decisions.md)和[工作台待办](../planning/file-workbench-followups.md)。
+分批交付：列表展示设置14a35162（字体／行高／列显隐／日期，统一默认与左右栏覆盖），重名冲突对照与保留双方8dd9237f；本批补上原生路径租约和关联草稿保护。只允许无关路径继续目录操作，不移动打开文件或草稿身份；未知旧身份、失效授权仍保守阻止。安全替换、打开文件的移动／改名事务继续留作后续，不以删除原目标模拟替换。设计与影响审查见[统一决策](../architecture-decisions.md)和[工作台待办](../planning/cross-followups.md)。
 
 最终检查：完整npm run check通过（250个Vitest文件／2682项，含脚本测试、覆盖率、格式和IPC）；共享原生文件宿主37项、独立工作台14项Rust测试通过。工作台Chromium／WebKit整组各49项通过；此后新增的长虚拟列表行高定位专项在两内核通过，目录冲突详情专项在WebKit再次通过。Nine Rings共享双栏及文件操作Chromium24项通过。两宿主生产构建均通过，无新增chunk警告。原生GUI、Windows／Linux实机验收未执行，继续由用户完成。
 
 本机证据：`/tmp/nr-workbench-three-batches-{check,e2e,webkit}.log`、`/tmp/nr-shared-browser-three-batches.log`、`/tmp/nr-scoped-{file-host,workbench}-tests.log`、`/tmp/nr-three-batches-{build,workbench-build}.log`。保留这些为本轮快照，不将定向补测累计为新的完整E2E总数。
 
 
-## 2026-11-14：File Workbench Markdown 两批能力
+## 2026-11-14：Cross Markdown 两批能力
 
 待办先提交为9765d950，用户确认本批范围是Markdown直接渲染编辑，以及块号／菜单／块模式，不包括独立窗口。抽出RenderedDocumentWorkspace，NoteEditor保持数据库组合入口及原类型导出；通用渲染器通过可选Context取得数据库引用搜索，文件适配器不装配API／存储适配器入口。不是重写另一套Markdown编辑器。公共接口调用方已核对：NoteEditor仅App懒入口；LocalMarkdownWorkspace由原LocalFileView及新增工作台调用；BlockWorkspaceHost只有公共渲染器传入新增可选能力，EditorToolbarContents原调用默认保持PDF导出。
 
@@ -291,20 +291,20 @@ SourceView继续管理原始文本、磁盘基线、草稿及保存。活动渲�
 
 新增交互回归还覆盖：锁定／解锁后直接编辑、未flush输入立即保存、模式往返保留渲染撤销／重做、外部修订拒绝覆盖、导出原文、不装配nine_rings数据库、只读块菜单、块查找、行号／折叠、四类块模式及回写。位置测试继续45／70px容差，按真正的标题／工具栏下方正文边界测量；滚轮意图先取消启动恢复，不用延时或放宽阈值掩盖竞态。不同产品并行回归使用不同服务端口和输出目录，避免Playwright相互清理trace。
 
-影响分析SAFE（已验证范围）：公共渲染主体移动后仅保留宿主注入差异，数据库保护／链接／插件组合仍在原入口；源码／渲染、pending／flush、缓存／草稿、只读／保存中、导出与链接的跨模块路径已审查，无新增持久字段或文件权限。完整npm run check通过（245个Vitest文件／2644项及独立脚本、类型、lint、格式和IPC），工作台Chromium／WebKit完整各41项通过。原产品Markdown相关Chromium／WebKit各12项及数据库引用Context专项2项通过。Nine Rings Web与macOS ARM64 File Workbench.app构建通过；工作台数据库入口边界检查保持启用；未替换已安装应用。最终生产产物WebKit专项2项通过，覆盖原文导出、编辑／保存／冲突、块模式及草稿恢复／丢弃；资源预算通过，未放宽阈值。
+影响分析SAFE（已验证范围）：公共渲染主体移动后仅保留宿主注入差异，数据库保护／链接／插件组合仍在原入口；源码／渲染、pending／flush、缓存／草稿、只读／保存中、导出与链接的跨模块路径已审查，无新增持久字段或文件权限。完整npm run check通过（245个Vitest文件／2644项及独立脚本、类型、lint、格式和IPC），工作台Chromium／WebKit完整各41项通过。原产品Markdown相关Chromium／WebKit各12项及数据库引用Context专项2项通过。Nine Rings Web与macOS ARM64 Cross.app构建通过；工作台数据库入口边界检查保持启用；未替换已安装应用。最终生产产物WebKit专项2项通过，覆盖原文导出、编辑／保存／冲突、块模式及草稿恢复／丢弃；资源预算通过，未放宽阈值。
 
 真实macOS安装版交互、超大Markdown性能及完整原生剪贴板实机验收仍未执行。独立窗口和持久侧面板保留为后续任务。
 
 日志：`/tmp/nr-workbench-markdown-{final-check,final-chromium,final-webkit,production,main-build,native-build,bundle-size,drafts}.log`，`/tmp/nr-workbench-{shared-regression,shared-webkit,reference-context}.log`。
 
 
-## 2026-11-14：File Workbench 双标题栏缩放
+## 2026-11-14：Cross 双标题栏缩放
 
 用户确认系统标题栏与预览文件名栏均无法双击恢复。前者过去只依赖 AppKit，后者没有接线；本机系统未设置 AppleActionOnDoubleClick，但未运行真实鼠标事件复现，不能认定底层框架丢失 standard frame 已经被证实。新增进程内主窗口标题区 monitor 与只允许 main 调用的 workbench_toggle_maximize，二者在主线程使用同一普通框恢复状态。排除实际交通灯按钮、WebView工具按钮／输入及其他窗口，全屏不改变尺寸；进程退出移除monitor，不改关闭到托盘门禁。
 
 影响分析 SAFE（已验证范围）：检查 setup／退出、tray／ClosePolicy、所有主窗口缩放入口及文件标题事件；新增命令无持久数据字段和文件权限。Native Cargo.lock只增加已锁定的objc2／block2直接依赖，无版本升级。原生10项测试及Clippy（拒绝警告）／rustfmt通过，覆盖反复放大恢复与工作区几何变化后仍恢复原位置尺寸。Chromium／WebKit完整工作台各39项通过，IPC模拟覆盖双击两次与工具按钮不触发；完整npm run check通过（245个Vitest文件／2644项及独立脚本、类型、lint、格式、IPC）。
 
-macOS ARM64 release及File Workbench.app打包通过，使用--locked，没有替换已安装应用。
+macOS ARM64 release及Cross.app打包通过，使用--locked，没有替换已安装应用。
 
 UNCERTAIN：真实安装版的系统标题鼠标事件与Windows／Linux窗口管理器尚未实机验收，浏览器IPC模拟不代表原生鼠标验证。
 
@@ -339,7 +339,7 @@ Markdown 渲染、HTML／源码、图片及 PDF 整页预览统一用右上角 �
 
 影响分析SAFE（已验证范围）：检查预览位置所有读写、模式首次进入／往返、搜索首次定位优先级、只读文本跨度来源、折叠状态回调及两个共享并排预览调用方；不改变文档权威、保存、撤销、IPC或权限。首轮Chromium因亚像素舍入把首字误判为下一折行，导致57px偏差；修正为1px容差，保持45／70px的内容几何断言，不放宽原断言掩盖问题。渲染几何按宽度、高度、源长度缓存，解析／折叠更新失效，跳过隐藏和重复边界；非Markdown纯文本不启用字符锚点测量。
 
-完整Chromium／WebKit工作台各37项通过；完整npm run check通过（244个Vitest文件／2642项及独立脚本、类型、lint、格式和IPC）。新增右键“打开方式→内置编辑器”回归，通过原生IPC模拟验证渲染／源码、编辑预览和未保存确认。使用用户指定文件只读内容进行Chromium／WebKit各2项专项与最终生产WebKit2项验证，覆盖中段标题、列表段落与双栏快速／独立全视图；源文件未修改，测试编辑只在内存中。CI无本机文件时使用含标题、嵌套列表、引用与长段落的合成文本，不把用户文件内容提交进仓库。两产品前端及macOS ARM64 File Workbench.app构建通过，未替换系统应用；真实安装版GUI仍需用户验收。
+完整Chromium／WebKit工作台各37项通过；完整npm run check通过（244个Vitest文件／2642项及独立脚本、类型、lint、格式和IPC）。新增右键“打开方式→内置编辑器”回归，通过原生IPC模拟验证渲染／源码、编辑预览和未保存确认。使用用户指定文件只读内容进行Chromium／WebKit各2项专项与最终生产WebKit2项验证，覆盖中段标题、列表段落与双栏快速／独立全视图；源文件未修改，测试编辑只在内存中。CI无本机文件时使用含标题、嵌套列表、引用与长段落的合成文本，不把用户文件内容提交进仓库。两产品前端及macOS ARM64 Cross.app构建通过，未替换系统应用；真实安装版GUI仍需用户验收。
 
 日志：`/tmp/nr-preview-anchor-{check,chromium,webkit,framework,framework-chromium,framework-webkit,production,main-build,native-build}.log`。
 
@@ -352,7 +352,7 @@ PDF此前canvas像素尺寸等于CSS尺寸，在Retina上被放大。输出采�
 
 预览一次会话内分别保存源码／渲染的top、left，换文件重置。派生Markdown完成后用可选onPreviewReady布局回调恢复渲染位置，普通pre在layout阶段恢复，CodeMirror通过稳定onReady及完整read／write测量恢复源码；不写入文档／同步设置，不更改撤销模型。检查MarkdownSplitPreview既有两个并排调用方，新回调可选且缺省不改变其行为。
 
-影响分析SAFE（已验证范围）：Retina WebKit用例验证canvas实际像素／CSS宽度比大于1.95且不超预算，验证编号与正文计算字号一致，以及快速／全视图分别滚动后往返恢复；仍禁止Blob URL请求以保留原生PDF问题的回归。首次实现缺少CodeMirror测量read函数，类型检查和恢复用例均捕获，补齐后通过。完整Chromium工作台36项、WebKit开发针对性1项及最终生产3项通过；完整npm run check通过（244个Vitest文件／2642项及独立脚本、类型、lint、格式、IPC）。主产品前端及macOS ARM64 File Workbench.app构建通过，系统安装目录未替换。真实安装版GUI仍待用户验收。
+影响分析SAFE（已验证范围）：Retina WebKit用例验证canvas实际像素／CSS宽度比大于1.95且不超预算，验证编号与正文计算字号一致，以及快速／全视图分别滚动后往返恢复；仍禁止Blob URL请求以保留原生PDF问题的回归。首次实现缺少CodeMirror测量read函数，类型检查和恢复用例均捕获，补齐后通过。完整Chromium工作台36项、WebKit开发针对性1项及最终生产3项通过；完整npm run check通过（244个Vitest文件／2642项及独立脚本、类型、lint、格式、IPC）。主产品前端及macOS ARM64 Cross.app构建通过，系统安装目录未替换。真实安装版GUI仍待用户验收。
 
 日志：`/tmp/nr-preview-polish-{check,chromium,production,rust,clippy,main-build,native-build}.log`及`/tmp/nr-preview-retina-webkit.log`。
 
@@ -361,16 +361,16 @@ PDF此前canvas像素尺寸等于CSS尺寸，在Retina上被放大。输出采�
 
 用户在6564190a安装版报告PDF读取blob:tauri://localhost/...返回状态0，PDF.js将其判为UnexpectedResponseException。首批HTTP生产预览通过不代表已验证自定义协议。改为宿主返回只读PDF Blob，组件arrayBuffer转Uint8Array后调用getDocument({data})，消除PDF URL请求路径；CSP和Rust／IPC不变。检查所有预览返回值消费者和释放逻辑，图片仍回收对象URL，PDF取消／撤权后丢弃Blob引用，Worker及页面任务仍销毁。Markdown快速／全视图复用明确的“渲染／源码”按钮组，高亮当前模式，窄窗下两项完整可见。
 
-影响分析SAFE（已验证路径）：PDF请求机制的回归同时拦截window.fetch与XHR的Blob URL读取，真实两页PDF仍须显示、翻页、缩放及正常关闭；不以放宽HTTP状态判断或CSP绕过问题。单元测试验证PDF端口返回二进制Blob、不创建对象URL、撤权拒绝迟到结果和预算检查。完整npm run check通过（244个Vitest文件／2642项及独立脚本、类型、lint、格式、IPC）。WebKit开发针对性2项、最终生产WebKit／Chromium各3项通过；覆盖文本／图片、连续预览、损坏PDF回退、Markdown源码和渲染切换及780px窗口几何。两产品前端构建和macOS ARM64 File Workbench.app构建通过，产物仅写入.local-tools，未替换已安装应用。实际安装版GUI修复后仍需用户复测，不能将HTTP浏览器模拟称为原生实测。
+影响分析SAFE（已验证路径）：PDF请求机制的回归同时拦截window.fetch与XHR的Blob URL读取，真实两页PDF仍须显示、翻页、缩放及正常关闭；不以放宽HTTP状态判断或CSP绕过问题。单元测试验证PDF端口返回二进制Blob、不创建对象URL、撤权拒绝迟到结果和预算检查。完整npm run check通过（244个Vitest文件／2642项及独立脚本、类型、lint、格式、IPC）。WebKit开发针对性2项、最终生产WebKit／Chromium各3项通过；覆盖文本／图片、连续预览、损坏PDF回退、Markdown源码和渲染切换及780px窗口几何。两产品前端构建和macOS ARM64 Cross.app构建通过，产物仅写入.local-tools，未替换已安装应用。实际安装版GUI修复后仍需用户复测，不能将HTTP浏览器模拟称为原生实测。
 
 日志：`/tmp/nr-preview-bytes-{unit,check,webkit,production-webkit,production-chromium,main-build,build,native-build}.log`。
 
 
-About补充：仅保留应用名称和版本，清除short_version、credits、comments中的提交号／脏构建标记；全仓库引用检查确认WORKBENCH_GIT元信息只用于原About和测试，因此一并删除构建脚本的Git读取与监听。更新原有元信息测试验证相关字段为空，未删除测试。File Workbench原生9项及native workspace Clippy通过，并重新构建macOS ARM64 .app；系统安装目录未改动。日志：`/tmp/nr-workbench-about-{test,clippy}.log`与上述native-build日志。
+About补充：仅保留应用名称和版本，清除short_version、credits、comments中的提交号／脏构建标记；全仓库引用检查确认WORKBENCH_GIT元信息只用于原About和测试，因此一并删除构建脚本的Git读取与监听。更新原有元信息测试验证相关字段为空，未删除测试。Cross原生9项及native workspace Clippy通过，并重新构建macOS ARM64 .app；系统安装目录未改动。日志：`/tmp/nr-workbench-about-{test,clippy}.log`与上述native-build日志。
 
-## 2026-11-13：File Workbench 扩展预览
+## 2026-11-13：Cross 扩展预览
 
-待办记录在 `docs/planning/file-workbench-followups.md`，第一批新增 PDF 与 Markdown，后续文件操作进度、快捷键、目录大小等保持未完成。共享预览提供者新增可选 PDF 端口和返回类型，复用授权分段读取与取消检查；Rust 仅扩展资产白名单和32MiB PDF预算，IPC签名不变。PDF逐页画布／文本层在关闭或切换时取消，文档Worker销毁，Blob由预览所有者释放。Markdown复用只读块渲染与原SourceView保存／草稿边界，禁用数据库图片解析及直接本地链接跳转。
+待办记录在 `docs/planning/cross-followups.md`，第一批新增 PDF 与 Markdown，后续文件操作进度、快捷键、目录大小等保持未完成。共享预览提供者新增可选 PDF 端口和返回类型，复用授权分段读取与取消检查；Rust 仅扩展资产白名单和32MiB PDF预算，IPC签名不变。PDF逐页画布／文本层在关闭或切换时取消，文档Worker销毁，Blob由预览所有者释放。Markdown复用只读块渲染与原SourceView保存／草稿边界，禁用数据库图片解析及直接本地链接跳转。
 
 影响分析 SAFE（已验证范围）：检查两个宿主及预览接口调用方、连续预览与原生关闭分类、源编辑会话和图片上下文；默认上下文保留原数据库图片行为。单元测试覆盖PDF二进制读取、预算、迟到结果释放及预检生命周期失效；Rust覆盖PDF白名单、大小及越界路径。完整 `npm run check` 通过：244个Vitest文件／2642项及独立脚本、类型、lint、格式、Schema和IPC；共享原生文件服务30项通过，native workspace Clippy通过。
 
@@ -403,7 +403,7 @@ Chromium 相关4项通过；WebKit 相关5项通过（增加四位块号／折�
 
 影响分析结论 SAFE（限本次已验证路径）：变化涉及共享几何和滚动测量，不改变正文、保存或历史协议。检查 `MarkdownSourceEditor`、`ReadonlyVirtualNote` 的容器和清理生命周期；新增 `document-boundaries.spec.ts` 比较标题、工具栏、正文与状态栏的实际坐标。测试覆盖 390／1280px、经典／纸页、普通／专注、只读／可编辑、渲染／源码、本地 Markdown 和实际占宽的滚动条。开发中测试捕获手机专注工具栏旧规则覆盖共享边界的问题，已修复；创建和关闭分栏助手也按真实桌面／手机入口调整，未删除既有断言。
 
-验证：完整 `npm run check` 通过（244 个 Vitest 文件、2639 项，以及独立脚本、类型、lint、格式和 IPC）；Chromium 边界 8 项通过；WebKit 边界、源码标题／状态栏、本地导航 23 项通过。Nine Rings 与 File Workbench 生产构建通过。未执行完整产品 E2E 或 Tauri／手机真机验收。证据位于 `/tmp/nr-boundaries-*.log`。
+验证：完整 `npm run check` 通过（244 个 Vitest 文件、2639 项，以及独立脚本、类型、lint、格式和 IPC）；Chromium 边界 8 项通过；WebKit 边界、源码标题／状态栏、本地导航 23 项通过。Nine Rings 与 Cross 生产构建通过。未执行完整产品 E2E 或 Tauri／手机真机验收。证据位于 `/tmp/nr-boundaries-*.log`。
 
 
 
@@ -457,13 +457,13 @@ Chromium 相关4项通过；WebKit 相关5项通过（增加四位块号／折�
 
 ## 2026-11-12：工具单击直接启动与分组右键菜单
 
-CustomTools唯一宿主调用方为File Workbench main；增加可选direct参数，默认仍为预览确认。单击构造arguments为空的调用副本，通过prepare、expectedPlan和原生运行复核直接启动；配置不变。捕获输出仍复用轮询/终止和离开门禁，准备中或运行中再次调用只打开现有结果，不并发替换任务。失败打开结果面板，卸载后不更新状态。
+CustomTools唯一宿主调用方为Cross main；增加可选direct参数，默认仍为预览确认。单击构造arguments为空的调用副本，通过prepare、expectedPlan和原生运行复核直接启动；配置不变。捕获输出仍复用轮询/终止和离开门禁，准备中或运行中再次调用只打开现有结果，不并发替换任务。失败打开结果面板，卸载后不更新状态。
 
 工具右键复用FileBrowserContextMenu，提供无参数启动、选中文件调用、配置参数运行、编辑/复制、移动/分隔和删除；分隔符省略执行项。文件调用复用已有workbenchDropInvocation，来源冻结、占位符和防重复追加保持一致。工具列表变更只在持久化成功后发布，错误通过下方通知呈现，删除配置不终止进程。macOS Control点击不触发额外启动。运行后Execute禁用时，Chromium可能把焦点移到body；工具执行内容在阶段切换时校验焦点并接回，保证Esc仍关闭本弹层，不修改共享弹层或文件菜单契约。
 
 新增浏览器场景覆盖空选择禁用、无选择/多选择单击均不传参数且无确认弹层、右键多文件预览再执行、配置参数不变、复制/移动/插入与删除分隔符、删除工具及存储失败保留原配置。原通用工具/关闭桥接/命令预览用例改为右键配置运行，保留原验证内容；捕获输出用例另验证单击无参数立即运行。大量删除用例仍逐项执行200次队列持久化，原5秒只等到约109次完成，改为最多20秒等待完整批次，不删除断言或跳过测试。
 
-完整npm run check通过244文件/2636项，最终typecheck与lint通过，ARM64 File Workbench.app构建通过。中间浏览器运行记录：WebKit首轮27通过/3失败（两项旧调用方式及批次等待）；调整后29通过/1失败（批次等待）；开发服务器后续29通过/1失败（源码编辑用例中热更新触发整页重载，日志有hmr invalidate和navigation）。Chromium中间29通过/1失败揭示执行后焦点丢失，已补上焦点校验。最终改为固定生产包验证：WebKit 30项全部通过（33.4s），Chromium 30项全部通过（30.8s）。日志为/tmp/nr-tool-context-prod-webkit.log、/tmp/nr-tool-context-prod-chromium.log。
+完整npm run check通过244文件/2636项，最终typecheck与lint通过，ARM64 Cross.app构建通过。中间浏览器运行记录：WebKit首轮27通过/3失败（两项旧调用方式及批次等待）；调整后29通过/1失败（批次等待）；开发服务器后续29通过/1失败（源码编辑用例中热更新触发整页重载，日志有hmr invalidate和navigation）。Chromium中间29通过/1失败揭示执行后焦点丢失，已补上焦点校验。最终改为固定生产包验证：WebKit 30项全部通过（33.4s），Chromium 30项全部通过（30.8s）。日志为/tmp/nr-tool-context-prod-webkit.log、/tmp/nr-tool-context-prod-chromium.log。
 
 日志：/tmp/nr-tool-context-check.log、/tmp/nr-tool-context-final-type.log、/tmp/nr-tool-context-final-lint.log、/tmp/nr-tool-context-build.log。影响分析结论：SAFE（已核对唯一回调方、prepare/execute链路、配置保存和共享菜单边界）；浏览器使用原生端口替身，系统应用启动的实机验收仍由用户执行。
 
@@ -479,19 +479,19 @@ CustomTools配置列表将分隔符改为有名称的可选按钮，选中后复
 
 完整npm run check通过244文件/2636项，Rust工作台9项通过；类型与最终lint通过。新WebKit专项3项通过（6.6s），共享目录标签/多选拖放2项通过（7.5s）。首轮Chromium的5项失败揭示macOS Control右键冲突，最终按用户要求改为本机主修饰键；调整期间一个JSX多余括号被typecheck发现并修复，同轮浏览器前2项受未完成构建影响，27项通过，须以最终复跑结果为准。后续结果补充如下。
 
-用户决定暂不改名，继续使用 File Workbench，不更改应用身份和数据目录。
+用户决定暂不改名，继续使用 Cross，不更改应用身份和数据目录。
 
-最终补修macOS Control+点击触发右键后，列表尾随click抢走菜单焦点的问题：该路径不再执行普通列表选择/聚焦，Esc可正常关闭菜单。Chromium完整工作台29项通过（35.6s），最新ARM64 File Workbench.app构建通过。最终生产包WebKit完整工作台29项通过（32.2s）；最终结果日志为/tmp/nr-tools-ready-chromium.log、/tmp/nr-tools-ready-webkit.log、/tmp/nr-tools-ready-build.log。影响结论：SAFE（已检查共享打开、拖放身份、执行确认和菜单焦点路径；原生系统交互的实机验收仍待确认）。
+最终补修macOS Control+点击触发右键后，列表尾随click抢走菜单焦点的问题：该路径不再执行普通列表选择/聚焦，Esc可正常关闭菜单。Chromium完整工作台29项通过（35.6s），最新ARM64 Cross.app构建通过。最终生产包WebKit完整工作台29项通过（32.2s）；最终结果日志为/tmp/nr-tools-ready-chromium.log、/tmp/nr-tools-ready-webkit.log、/tmp/nr-tools-ready-build.log。影响结论：SAFE（已检查共享打开、拖放身份、执行确认和菜单焦点路径；原生系统交互的实机验收仍待确认）。
 
 日志：/tmp/nr-tool-opening-check.log、/tmp/nr-tools-about-rust.log、/tmp/nr-tool-opening-focused.log、/tmp/nr-tool-opening-chromium.log、/tmp/nr-tools-platform-chromium.log、/tmp/nr-tool-opening-shared.log、/tmp/nr-tools-final-build.log、/tmp/nr-tools-final-lint.log。系统About原生面板和默认应用启动仍需安装包实测，浏览器验证使用原生端口替身。
 
 ## 2026-11-12：原生跨栏拖放被Tauri处理器拦截
 
-用户实测独立File Workbench不能跨栏拖放。此前答复依据前端实现与浏览器测试，未核对原生窗口配置，结论不完整。检查当前依赖：tauri-utils默认drag_drop_enabled=true，tauri-runtime-wry把拖放转为原生事件后返回true；Wry macOS的draggingEntered/Updated/performDragOperation只有在该处理器返回false时才交给WKWebView。两款宿主没有任何DragDropEvent/onDragDropEvent消费者，因而原生层拦截了实际由DOM实现的流程。
+用户实测独立Cross不能跨栏拖放。此前答复依据前端实现与浏览器测试，未核对原生窗口配置，结论不完整。检查当前依赖：tauri-utils默认drag_drop_enabled=true，tauri-runtime-wry把拖放转为原生事件后返回true；Wry macOS的draggingEntered/Updated/performDragOperation只有在该处理器返回false时才交给WKWebView。两款宿主没有任何DragDropEvent/onDragDropEvent消费者，因而原生层拦截了实际由DOM实现的流程。
 
 修复两个主窗口显式dragDropEnabled=false，保留原DOM拖动身份、多选快照、目标目录、Shift移动、确认/取消及操作队列协议。未改写入能力、目录授权、草稿预检或冲突策略；不新增系统文件拖入授权。影响分析检查所有原生拖放事件订阅（无）和DOM拖放调用，原共享拖放实现继续唯一负责操作提案。配置测试同时锁定两个宿主，避免只修浏览器不修原生包。
 
-验证：完整npm run check通过244文件/2635项。新增独立入口实际鼠标拖动测试，原生接口替身记录真实确认队列的调用：多选拖动先确认、取消无写入、再次确认复制保留来源；Shift目录拖入目标子目录后移除来源并保留后代。Chromium1项通过（2.8s）、WebKit1项通过（3.9s）；Nine Rings既有WebKit拖放回归1项通过（4.7s），包括拒绝伪造token。ARM64 File Workbench.app构建通过，Nine Rings库cargo check通过（2.31s）。原生Cocoa/WebView2事件分发无法由浏览器替身直接测试，仍须用新包实机拖放；本次依赖源代码证据及配置门禁覆盖了拦截条件，未将浏览器测试当作原生实测。
+验证：完整npm run check通过244文件/2635项。新增独立入口实际鼠标拖动测试，原生接口替身记录真实确认队列的调用：多选拖动先确认、取消无写入、再次确认复制保留来源；Shift目录拖入目标子目录后移除来源并保留后代。Chromium1项通过（2.8s）、WebKit1项通过（3.9s）；Nine Rings既有WebKit拖放回归1项通过（4.7s），包括拒绝伪造token。ARM64 Cross.app构建通过，Nine Rings库cargo check通过（2.31s）。原生Cocoa/WebView2事件分发无法由浏览器替身直接测试，仍须用新包实机拖放；本次依赖源代码证据及配置门禁覆盖了拦截条件，未将浏览器测试当作原生实测。
 
 日志：/tmp/nr-native-drag-check.log、/tmp/nr-native-drag-focused.log、/tmp/nr-native-drag-chromium.log、/tmp/nr-native-drag-shared.log、/tmp/nr-native-drag-build.log、/tmp/nr-native-drag-nine-check.log。结论SAFE（已验证配置和共享操作路径），原生手势验收待用户确认。
 
@@ -501,11 +501,11 @@ CustomTools配置列表将分隔符改为有名称的可选按钮，选中后复
 
 新增可选readImagePreview宿主端口，使用同一分段读取、授权和取消检查，直接积累二进制Blob分段，不进行Base64扩展。对象URL由预览拥有：关闭、切换、取消和解码失败时释放，提供者在取消/授权变化时也释放刚生成但尚未交出的URL。独立宿主仍不依赖数据库，边界门禁增加对可移植browser-preview模块本身的检查，而非删除依赖约束。
 
-真实文件通过隔离目录副本进入File Workbench WebKit完整预览，显式等待img.decode()并截图确认像素显示；两次打开分别1768/1352ms，尺寸均正确、URL长度63，关闭后确认撤销，两次对象URL不同。原图未修改，临时副本已清理。证据：/tmp/nr-large-image-probe.log、/tmp/nr-large-image-workbench.log、/tmp/nr-large-image-preview.png。时间仅代表此主机和本次浏览器环境，不等同原生IPC性能承诺。
+真实文件通过隔离目录副本进入Cross WebKit完整预览，显式等待img.decode()并截图确认像素显示；两次打开分别1768/1352ms，尺寸均正确、URL长度63，关闭后确认撤销，两次对象URL不同。原图未修改，临时副本已清理。证据：/tmp/nr-large-image-probe.log、/tmp/nr-large-image-workbench.log、/tmp/nr-large-image-preview.png。时间仅代表此主机和本次浏览器环境，不等同原生IPC性能承诺。
 
-File Workbench托盘左键改为Down事件时判断：前台且未最小化则收起，隐藏、最小化或后台则召回；右键显示/Dock保持只召回。关闭按钮与托盘共用同一全屏隐藏路径，不重复实现延迟状态。Rust测试覆盖后台召回、前台收起、隐藏召回及最小化时的陈旧焦点。Nine Rings本次托盘不可见先通过open -a系统入口召回，日志确认tray icon created；随后用户确认Stats占用了菜单栏空间。两款应用创建独立状态项，没有据此修改Nine Rings托盘行为。
+Cross托盘左键改为Down事件时判断：前台且未最小化则收起，隐藏、最小化或后台则召回；右键显示/Dock保持只召回。关闭按钮与托盘共用同一全屏隐藏路径，不重复实现延迟状态。Rust测试覆盖后台召回、前台收起、隐藏召回及最小化时的陈旧焦点。Nine Rings本次托盘不可见先通过open -a系统入口召回，日志确认tray icon created；随后用户确认Stats占用了菜单栏空间。两款应用创建独立状态项，没有据此修改Nine Rings托盘行为。
 
-完整npm run check通过244文件/2633项，含Blob字节准确性及取消时释放测试；原生工作台8项测试通过。最终生产WebKit完整26项通过（31.0s），ARM64 File Workbench.app构建通过。Chromium为25通过/1失败，旧预览关闭后方向键定位用例再次出现间歇失败；新增Blob切换和释放断言通过；失败用例与退出、Blob切换、大图中断合并复测4项全部通过（7.1s），仍保留间歇失败记录，不声称已解决该独立竞态。原生托盘点击仍需系统实测。
+完整npm run check通过244文件/2633项，含Blob字节准确性及取消时释放测试；原生工作台8项测试通过。最终生产WebKit完整26项通过（31.0s），ARM64 Cross.app构建通过。Chromium为25通过/1失败，旧预览关闭后方向键定位用例再次出现间歇失败；新增Blob切换和释放断言通过；失败用例与退出、Blob切换、大图中断合并复测4项全部通过（7.1s），仍保留间歇失败记录，不声称已解决该独立竞态。原生托盘点击仍需系统实测。
 
 ## 2026-11-11：不支持预览的文件、系统属性及大图中断
 
@@ -519,13 +519,13 @@ File Workbench托盘左键改为Down事件时判断：前台且未最小化则�
 
 真实Finder/Windows/Linux系统属性窗口及设备内存极限仍需各平台人工验收；浏览器以授权文件替身验证系统调用优先与回退。结论SAFE（已验证读取、取消、保存与授权边界）；UNCERTAIN（未实测的系统交接与物理内存极限）。日志：/tmp/nr-preview-check.log、/tmp/nr-preview-unit.log、/tmp/nr-preview-rust.log、/tmp/nr-preview-focused.log、/tmp/nr-preview-chromium.log、/tmp/nr-preview-final-chromium.log、/tmp/nr-preview-final-build.log、/tmp/nr-preview-nine-check.log、/tmp/nr-preview-final-lint.log、/tmp/nr-preview-webkit.log、/tmp/nr-preview-shared.log。
 
-## 2026-11-11：File Workbench 关闭到托盘与连续退出确认
+## 2026-11-11：Cross 关闭到托盘与连续退出确认
 
 独立宿主接入托盘显示/退出及左键召回，macOS Dock Reopen也召回；标题栏关闭只隐藏，保留编辑实例、草稿和运行任务。全屏关闭先退出全屏，非全屏尺寸事件消费一次隐藏请求，召回时取消尚未消费的请求。系统Quit替换为确认事件，前端复用createQuitConfirmation的两秒窗口；失焦、超时及卸载清理提示。托盘退出仍直接进入原离开门禁，只有源文件保存/放弃/草稿决定和目录任务检查通过后才调用workbench_confirm_close，原生ToolJobs.active再次拦截。
 
 影响分析核对原生CloseRequested/ExitRequested/单实例/Reopen、View菜单默认Quit替换、所有installWorkbenchClose和workbench_confirm_close引用、SourceView.pendingClose/checkpoint以及host.operations.assertIdle。未修改Nine Rings宿主或文档存储；新增可选listenQuit端口兼容原测试替身。先注册两类监听再ready，任一失败移除监听且不开放编辑；卸载拒绝迟到请求。
 
-验证：完整npm run check通过，244文件/2626项；独立Rust测试7项通过；ARM64 File Workbench.app完整构建通过。新增单测覆盖双按、超时、失焦、取消后重试、双监听卸载和注册失败；浏览器替身覆盖真实入口握手、上方提示和确认后退出命令。首轮Chromium为22通过/2失败（预览后键盘目标、大量删除5秒内未完成），对应两项与新退出用例独立复测3项全部通过；生产WebKit24项全部通过（28.9s）。原生系统托盘点击、全屏动画及Command+Q仍需实际安装包人工验收，浏览器替身不验证系统菜单投递。最终完整Chromium复跑24项全部通过（31.7s），首轮两项保留为间歇失败记录，不据此声称已修复其竞态。结论SAFE（已验证的退出门禁、监听生命周期与前端交互）；UNCERTAIN（真实系统托盘、全屏过渡和键盘菜单投递，待人工验收）。
+验证：完整npm run check通过，244文件/2626项；独立Rust测试7项通过；ARM64 Cross.app完整构建通过。新增单测覆盖双按、超时、失焦、取消后重试、双监听卸载和注册失败；浏览器替身覆盖真实入口握手、上方提示和确认后退出命令。首轮Chromium为22通过/2失败（预览后键盘目标、大量删除5秒内未完成），对应两项与新退出用例独立复测3项全部通过；生产WebKit24项全部通过（28.9s）。原生系统托盘点击、全屏动画及Command+Q仍需实际安装包人工验收，浏览器替身不验证系统菜单投递。最终完整Chromium复跑24项全部通过（31.7s），首轮两项保留为间歇失败记录，不据此声称已修复其竞态。结论SAFE（已验证的退出门禁、监听生命周期与前端交互）；UNCERTAIN（真实系统托盘、全屏过渡和键盘菜单投递，待人工验收）。
 
 日志：/tmp/nr-workbench-tray-check.log、/tmp/nr-workbench-tray-rust.log、/tmp/nr-workbench-tray-build.log、/tmp/nr-workbench-tray-e2e.log、/tmp/nr-workbench-tray-retest.log、/tmp/nr-workbench-tray-webkit.log、/tmp/nr-workbench-tray-final.log。
 
@@ -555,7 +555,7 @@ File Workbench托盘左键改为Down事件时判断：前台且未最小化则�
 
 影响分析核对该共享组件在FileBrowserWorkspace的活动/停放目录区调用、key/revision与请求取消、加载更多和自动刷新apply、位置持久化及键盘导航。依赖控制流不变，无需新增接口。新增回归同时验证批量删除205→5、外部删除后手动刷新205→5、持久化scrollTop=0、End键选择最后剩余文件、全部删除后空目录；修复前断言5项实际1项，修复后通过。测试使用隔离的原生接口替身，不删除用户文件。
 
-验证：完整npm run check通过（243文件 / 2619项，类型/lint/格式/独立脚本/覆盖率/IPC）；独立Chromium **22 passed（30.6s）**、最终生产WebKit **22 passed（28.8s）**；Nine Rings共享浏览/工具/操作Chromium **42 passed（1.4m）**，包含位置恢复、自动刷新可见项和多选、分页错误不循环重试。两种前端构建和ARM64 File Workbench.app构建通过，无超限chunk警告。无Rust产品代码变化，未额外重复原生单测。结论SAFE（已验证路径）：刷新、分页、选择与键盘导航未见回归，真实平台的回收站实现沿用原契约。
+验证：完整npm run check通过（243文件 / 2619项，类型/lint/格式/独立脚本/覆盖率/IPC）；独立Chromium **22 passed（30.6s）**、最终生产WebKit **22 passed（28.8s）**；Nine Rings共享浏览/工具/操作Chromium **42 passed（1.4m）**，包含位置恢复、自动刷新可见项和多选、分页错误不循环重试。两种前端构建和ARM64 Cross.app构建通过，无超限chunk警告。无Rust产品代码变化，未额外重复原生单测。结论SAFE（已验证路径）：刷新、分页、选择与键盘导航未见回归，真实平台的回收站实现沿用原契约。
 
 用户追加的固定标签目录锚点问题仅调研并记录为待定设计，见dual-pane-standalone.md；没有把固定改成限制子树或改变双击关闭。参考Total Commander官方更新说明，建议名称/基准路径固定、自由导航默认开启、显式返回入口，可选限制子树与切换时自动返回。
 
@@ -567,7 +567,7 @@ File Workbench托盘左键改为Down事件时判断：前台且未最小化则�
 
 影响分析：核对 BrowserWorkspaceHost 的全部构造方与 FileBrowserTabs 唯一组件调用方。新增接口均可选，模型 selectBrowserTab/modifyBrowserTabs 默认保护不变，只有确认路径传入覆盖参数。revokeBrowserRoot 只匹配身份并覆盖extraGroups/closed，保留父授权中相同子路径。底层local_files_remove命令字段不变，revoke_root在写入成功后才从内存移除ID；读/写失败保留内存授权。真实文件测试覆盖父子双向独立撤销、记录重载及路径仍可读取，另测写入目录路径失败与未初始化路径失败，避免仅靠编译结论。
 
-用户指定FKFl4.jpg保存为独立图标源图，Tauri CLI生成PNG/ICO/ICNS，工作台配置与网页favicon仅引用独立目录。原图逐字节相同；Nine Rings src-tauri/icons的SHA256全部未变。ARM64 File Workbench.app已重建，实际包内Resources/icon.icns与新源文件逐字节一致；未修改/覆盖系统Applications里的已安装应用。
+用户指定FKFl4.jpg保存为独立图标源图，Tauri CLI生成PNG/ICO/ICNS，工作台配置与网页favicon仅引用独立目录。原图逐字节相同；Nine Rings src-tauri/icons的SHA256全部未变。ARM64 Cross.app已重建，实际包内Resources/icon.icns与新源文件逐字节一致；未修改/覆盖系统Applications里的已安装应用。
 
 验证：完整npm run check通过（243文件 / 2619项；类型、lint、格式、独立脚本、覆盖率与IPC），补充已关闭历史夹具后的15项重点单测通过。Rust workspace **29项文件服务 + 6项独立测试通过**，clippy workspace all-targets -D warnings通过。独立Chromium **21 passed（24.1s）**、最终生产WebKit **21 passed（21.5s）**；Nine Rings共享工具/标签Chromium **20 passed（42.7s）**。两种前端生产构建及独立ARM64 .app构建通过，无超限chunk警告。
 
@@ -593,7 +593,7 @@ File Workbench托盘左键改为Down事件时判断：前台且未最小化则�
 
 影响分析：追踪 `custom-tools.ts:22` 的所有调用、`CustomTools.tsx:18` 的两个工具栏实例、`main.tsx:38` 的宿主持有状态及 native close 握手。执行状态集中在 `ToolExecution.tsx:8`，预览时冻结选择，执行前重新解析并比较完整计划；关闭/重新查看不重复执行，序列轮询清理计时器并拒绝卸载后回写。原生 `tools.rs:190` 保留旧启动返回数字协议，两个新增查询/终止命令在 main 注册并限制主窗口；参数沿用授权路径及逐项展开，未引入 shell。`track_child:158` 统一管道读取、等待回收，退出门禁只检查仍运行的进程，后代保留输出管道不无限阻止退出。每通道末尾128KiB、有界任务/历史记录；终止只针对当前进程，不能声称清理整个进程树。共享 FileBrowserTabs 的全部关闭调用与回归已检查更新。
 
-验证：完整 `npm run check` 通过（243 文件 / 2616 项，含类型、lint、格式、独立脚本、覆盖率与 IPC）；Rust workspace 27 项文件服务 + 6 项独立测试通过，新增真实子进程 stdout/stderr/非零退出、终止回收、输出上限及读取失败覆盖，clippy 无警告。Nine Rings 共享工具/标签 Chromium 20 passed；独立生产 Chromium 19 passed、WebKit 19 passed，无跳过。两种前端构建、ARM64 File Workbench.app 构建通过，未产生超限 chunk 警告。已查看工具执行截图，确认完整命令、进度、详细输出、终止和关闭均在可视区。
+验证：完整 `npm run check` 通过（243 文件 / 2616 项，含类型、lint、格式、独立脚本、覆盖率与 IPC）；Rust workspace 27 项文件服务 + 6 项独立测试通过，新增真实子进程 stdout/stderr/非零退出、终止回收、输出上限及读取失败覆盖，clippy 无警告。Nine Rings 共享工具/标签 Chromium 20 passed；独立生产 Chromium 19 passed、WebKit 19 passed，无跳过。两种前端构建、ARM64 Cross.app 构建通过，未产生超限 chunk 警告。已查看工具执行截图，确认完整命令、进度、详细输出、终止和关闭均在可视区。
 
 初轮两个旧用例使用全页 status 与保存提示冲突，已改为限定执行弹层，保留所有断言。另一次完整 Chromium 回归出现预览返回后 ArrowUp 未定位43.txt；该原有流程连续独立复跑5次通过，随后完整生产19项通过，WebKit也通过。未凭单次重跑删除用例或扩大超时，记录这次偶发迹象供后续定位。
 
@@ -617,7 +617,7 @@ File Workbench托盘左键改为Down事件时判断：前台且未最小化则�
 
 上一批目录操作/配色已提交为 `79e75392`。独立文本标题栏补齐 title，接入原 QuickTooltips；文本和图片统一 × 关闭。共享 QuickPreview 的 onNavigate 改为可选，未提供时不展示空导航按钮，也不接管上下方向键；原 Nine Rings 调用方仍提供逐项导航。新增可选 autoFocus 默认关闭，独立图片入口才聚焦查看区；关闭的无障碍名称继续兼容原有调用与测试。
 
-影响分析：追踪 Workbench 的 showFile、closeFile、SourceView.requestClose/finishClose、未保存确认、nativeClose 和共享 QuickPreview 的两个调用方。只有真正执行 onClose 才恢复来源列表，取消未保存确认不触发；主窗口确认退出也不调用列表恢复。主组件记录原列表与双轴位置，在解除 hidden/inert 后下一帧恢复，若已有新弹层或用户已转移焦点则让出；重新打开视图会取消旧帧。WebKit 首次测试暴露隐藏/显示后约 30px 的原生滚动调整，两次测量确认 clientHeight/scrollHeight 不变，因此不能仅依赖 focus.preventScroll，现显式恢复保存的位置。
+影响分析：追踪 Cross 的 showFile、closeFile、SourceView.requestClose/finishClose、未保存确认、nativeClose 和共享 QuickPreview 的两个调用方。只有真正执行 onClose 才恢复来源列表，取消未保存确认不触发；主窗口确认退出也不调用列表恢复。主组件记录原列表与双轴位置，在解除 hidden/inert 后下一帧恢复，若已有新弹层或用户已转移焦点则让出；重新打开视图会取消旧帧。WebKit 首次测试暴露隐藏/显示后约 30px 的原生滚动调整，两次测量确认 clientHeight/scrollHeight 不变，因此不能仅依赖 focus.preventScroll，现显式恢复保存的位置。
 
 文件列表原 WebKit 样式只定义 width，横向高度由系统决定；现局部同时设置宽高 6px，并使用标准 thin，未全局更改其它滚动区域。新增真实浏览器流程覆盖虚拟列表末尾、图片/文本关闭、按钮图标一致及快速提示、双轴精确恢复、Esc、右侧栏返回后立即用方向键继续选择；断言伪元素宽高均 6px。
 
@@ -641,7 +641,7 @@ File Workbench托盘左键改为Down事件时判断：前台且未最小化则�
 
 ## 2026-11-10：工作台地址与过滤工作流
 
-File Workbench 的目录栏增加 Command/Ctrl+L 路径聚焦、Command/Ctrl+F 名称过滤。监听绑定在各自目录栏并在隐藏/卸载时解除，不在 window 上接管编辑器快捷键；已打开输入再次调用时聚焦而不关闭。过滤输入 Enter 阻止表单提交并回到列表，保留条件；Esc 清除。底部持续展示条件及清除按钮，长条件截断并保留完整提示；无匹配结果与空目录区分。没有扩大文件授权或新增正文、递归目录扫描。
+Cross 的目录栏增加 Command/Ctrl+L 路径聚焦、Command/Ctrl+F 名称过滤。监听绑定在各自目录栏并在隐藏/卸载时解除，不在 window 上接管编辑器快捷键；已打开输入再次调用时聚焦而不关闭。过滤输入 Enter 阻止表单提交并回到列表，保留条件；Esc 清除。底部持续展示条件及清除按钮，长条件截断并保留完整提示；无匹配结果与空目录区分。没有扩大文件授权或新增正文、递归目录扫描。
 
 影响分析：追踪两个宿主的 FileBrowserLocations 调用、FileBrowserWorkspace 键盘捕获/预览/Tab、FileBrowserPane 的查询键/分页/取消、输入表单提交和列表焦点。新快捷键只在紧凑布局启用，原 Nine Rings 过滤输入保留；共享列表的条件反馈及 Esc 清除两者均可使用。核查文件大小发现 Web FileSystemHandle 列表的 `size: 0` 也可能表示尚未获取属性，因此保留原延迟属性解析，避免把未知大小误报成空文件；真实零字节快照纳入回归。
 
@@ -702,7 +702,7 @@ File Workbench 的目录栏增加 Command/Ctrl+L 路径聚焦、Command/Ctrl+F �
 
 - `native/file-host/src/local_files.rs:222` 的 `LocalFiles` 在 `load`（298 行）保存宿主提供的授权记录位置；`persist`（321 行）不再读取 Nine Rings 的 `DataDir`。两个临时目录的隔离/重开测试及未初始化拒绝持久化覆盖边界。原记录名称和结构、主窗口限制、路径/链接检查、写入修订和传输算法保留，原有 20 项文件服务测试完整迁移。
 - `src-tauri/src/commands/mod.rs:18` 重导出共享命令，原 `lib.rs` 调用方保持不变；独立桌面注册相同文件命令，不注册数据库命令。原应用 lock 只新增路径依赖。IPC 静态检查同时核对两个宿主及独立关闭握手；CI 的 `native/**` 变更会触发共享 workspace 测试，依赖 crate 的测试不会被原应用 `cargo test` 自动运行。
-- `native/file-workbench/src-tauri/src/main.rs:14`、51、82 行的 ready/关闭/退出与 `native-lifecycle.ts:8` 形成确认协议；先监听再 ready，随后开放编辑。`SourceView.tsx:95` 的离开请求支持继续动作，取消清除待退出动作；保存或事务失败保持原视图，成功后才调用原生确认。后台硬终止不能等待此协议，只恢复已提交草稿。
+- `native/cross/src-tauri/src/main.rs:14`、51、82 行的 ready/关闭/退出与 `native-lifecycle.ts:8` 形成确认协议；先监听再 ready，随后开放编辑。`SourceView.tsx:95` 的离开请求支持继续动作，取消清除待退出动作；保存或事务失败保持原视图，成功后才调用原生确认。后台硬终止不能等待此协议，只恢复已提交草稿。
 - `source-download.ts:19` 的宿主导出协议区分取消、成功和 Web 下载回落；`LocalSourceHost.saveCopy` 接入唯一工作台宿主。`localFileService.saveAs` 参数放宽为实际消费的 BOM/换行字段，既有 `LocalFileView` 调用仍兼容。生产 E2E 初次发现 Chromium 弹出 FSA 另存窗口而原 Web 下载测试等待超时，已保持 Web 直接下载，仅桌面接入系统另存；原测试保留。
 
 验证记录：
@@ -722,7 +722,7 @@ File Workbench 的目录栏增加 Command/Ctrl+L 路径聚焦、Command/Ctrl+F �
 
 影响分析与定位：
 
-- `source-save.ts:15` 的 `saveLocalSource` 由 `LocalFileView.tsx:478` 和 `apps/file-workbench/SourceView.tsx:106` 同时使用。磁盘回执先更新基线，随后重读活跃内容处理草稿；当前内容继续变化或恢复收尾有警告时，两个保存器都不报告可以安全离开的成功值。`source-download.ts` 同时用于两个入口的副本下载，保留 BOM/换行并在下载点击失败时释放 URL。
+- `source-save.ts:15` 的 `saveLocalSource` 由 `LocalFileView.tsx:478` 和 `apps/cross/SourceView.tsx:106` 同时使用。磁盘回执先更新基线，随后重读活跃内容处理草稿；当前内容继续变化或恢复收尾有警告时，两个保存器都不报告可以安全离开的成功值。`source-download.ts` 同时用于两个入口的副本下载，保留 BOM/换行并在下载点击失败时释放 URL。
 - `recovery.ts:16` 的工厂保留旧数据库、store、字段、默认函数签名与策略；独立数据库为 `file-workbench-local-recovery`，不同数据库隔离，同库实例共享有序 lane。删除改为事务完成确认，过期清理核对旧值，避免清掉刚发布的新草稿；IndexedDB 事务失败但 error 为 null 时也给出明确原因。
 - 独立 `retainUntilResolved` 策略不淘汰/过期未处理草稿。第五份之后的新身份写入回滚，保留已存内容并阻止确认离开；同一身份更新不占新名额，可在恢复入口下载、取消删除或再次确认删除。没有将旧的自动淘汰行为当作可靠的持久化承诺。
 - `WorkbenchSourceView` 的 `checkpoint`、`requestClose`、`bindHandle` 和 `beforeunload` 负责宿主生命周期。新调用方必须传稳定的 `onReady`；初版每次 render 新建回调导致源码视图重建、读写 compartment/撤销状态回退，已在宿主中修复并由真实撤销测试覆盖。已有源码编辑器本身未复制或另建分支。
@@ -743,7 +743,7 @@ File Workbench 的目录栏增加 Command/Ctrl+L 路径聚焦、Command/Ctrl+F �
 
 `DualPaneFileBrowser` 保留 Nine Rings 插件入口，改为装配唯一的 `FileBrowserWorkspace`。`BrowserWorkspaceHost` 明确提供授权根、能力、目录提供者、队列、设置、变更通知与搜索，`FileBrowserPane` 和路径控件不再导入实际文件服务或插件单例。Nine Rings 的默认设置键、队列生命周期、原生能力探测和主区域保存门禁保留；没有改动 Rust 或持久化文档格式。
 
-独立入口 `file-workbench.html` 通过同一共享界面和只读文件服务工作。原型不启动 Nine Rings App/数据库/同步/Service Worker；设置、列宽、常用目录、配色均有独立前缀。它复用现有授权引擎但只申请读取权限，禁用写入按钮，直接调用队列或底层写入也被拒绝。没有用空草稿检查冒充可编辑宿主。页面终止时撤销身份并释放授权根，BFCache 暂停不误撤销仍可恢复的页面。
+独立入口 `cross.html` 通过同一共享界面和只读文件服务工作。原型不启动 Nine Rings App/数据库/同步/Service Worker；设置、列宽、常用目录、配色均有独立前缀。它复用现有授权引擎但只申请读取权限，禁用写入按钮，直接调用队列或底层写入也被拒绝。没有用空草稿检查冒充可编辑宿主。页面终止时撤销身份并释放授权根，BFCache 暂停不误撤销仍可恢复的页面。
 
 影响审查范围：追踪原 `DualPaneFileBrowser` 的引用和所有文件浏览子组件；追踪 `readBrowserFavorites`/`saveBrowserFavorites` 的现有调用及新增存储端口；核对 `LocalFileSearch` 的文档树旧入口与双栏新入口；核对旧队列激活所有权、弹层 Portal 的上下文、打开后隐藏/恢复浏览界面、授权代次和页面关闭。共享列表/路径缺少宿主会明确报错；新增静态边界回归拒绝从这些共享组件导入 Nine Rings 具体服务。构建插件进一步拒绝将 App、主入口、文档 API 和数据库适配器入口装入独立产物。
 
@@ -762,7 +762,7 @@ File Workbench 的目录栏增加 Command/Ctrl+L 路径聚焦、Command/Ctrl+F �
 
 ## 2026-11-09：双栏独立产品的共享核心第一批
 
-用户确认同一仓库、两种宿主、核心功能同源。按[决策 003](../decisions/003-shared-file-workbench.md)先提取可移植模型、目录提供者、文件操作执行器及串行队列，Nine Rings 旧入口通过适配器实际委托共享实现。浏览状态、目录比较和选择逻辑继续复用；独立应用入口、宿主 UI 端口、共享 Rust 库及独立安装包尚未建立。
+用户确认同一仓库、两种宿主、核心功能同源。按[决策 003](../decisions/003-shared-cross.md)先提取可移植模型、目录提供者、文件操作执行器及串行队列，Nine Rings 旧入口通过适配器实际委托共享实现。浏览状态、目录比较和选择逻辑继续复用；独立应用入口、宿主 UI 端口、共享 Rust 库及独立安装包尚未建立。
 
 影响分析逐项追踪 `localDirectoryProvider` 的打开/检查点调用、`runBrowserOperation` 的保存门禁/租约/路径迁移、`getBrowserOperationQueue` 的插件撤销和历史写入。`browser-provider.ts:12` 保留原调用入口；`browser-operations.ts` 绑定实际授权、草稿检查与会话协调；`browser-operation-core.ts:48` 起明确区分尚未写入的冲突和已提交后的协调失败，后者标记 uncertain 而不再次写入；`browser-operation-queue.ts:19` 保留按激活身份复用与撤销队列。租约按原对象传递，并以方法调用释放，兼容宿主持有接收者状态。持久化历史只用于结果核对，不进入重放入口。
 
@@ -3057,7 +3057,7 @@ Rust 后续 Clippy 阶段另发现本地写入入口参数数量超限：内部�
 
 `c4d7089f` 的原生平台 E2E 六组（macOS 14／Windows 2022／Ubuntu 22.04 × Chromium／WebKit）均已通过；其后提交仅继续修复 Rust 门禁和 Linux 打包，前端代码保持该验证基线。
 
-## 2026-11-14：Workbench 固定目录回归
+## 2026-11-14：Cross 固定目录回归
 
 - Chromium：现有 Markdown 定向组 5/5 通过。
 - WebKit：同组初跑 4/5，通过新增几何断言发现固定目录与正文重叠。
@@ -3067,7 +3067,7 @@ Rust 后续 Clippy 阶段另发现本地写入入口参数数量超限：内部�
 
 ## 2026-11-14：复用源码布局修正渲染结构
 
-- File Workbench 通过 LocalMarkdownWorkspace 的可选 separateTitle 宿主参数，将共享渲染器标题移到正文滚动容器外；其它调用方保持原默认结构。
+- Cross 通过 LocalMarkdownWorkspace 的可选 separateTitle 宿主参数，将共享渲染器标题移到正文滚动容器外；其它调用方保持原默认结构。
 - 复用固定面板与正文列的原有边距规则。移除叠加宽度补丁和独立同步滚动条；正文列直接提供原生滚动条。
 - Chromium、WebKit 的 Markdown 定向组分别 5/5 通过，包含固定目录与正文、工具栏无重叠以及展开工具栏面板不移动的几何断言。
 - 新增原生滚动范围和滚动操作断言，WebKit 定向用例 1/1 通过。
@@ -3077,7 +3077,7 @@ Rust 后续 Clippy 阶段另发现本地写入入口参数数量超限：内部�
 
 - 首次默认完整 E2E：1,646 项，1,614 通过、32 失败，33.2 分钟。运行中定位并修复问题，不能视为冻结版本全绿。
 - 修复后的失败集合集中复验：31 通过、1 失败（目录末项变高后的 Bot 定位）。该问题再修复后 Chromium 连续三次通过；WebKit另行验证。不将这些分批数量相加声称完整套件全绿。
-- 独立 File Workbench 全套首次 41 通过、1 失败；冻结后的再次全套 42/42 通过。书签新增回归涵盖分散修改、持久偏移、页面重载与实际跳转。
+- 独立 Cross 全套首次 41 通过、1 失败；冻结后的再次全套 42/42 通过。书签新增回归涵盖分散修改、持久偏移、页面重载与实际跳转。
 - 实际修复：标签保留正文列以免遮挡固定目录；同词面板标题命中共享高度；局部只读标题不随固定面板缩窄；设置离开时冲刷防抖保存；目录测量后再次尊重显式滚动目的地。
 - 更新过期测试契约：独立标题不再限于滚动容器内，标题固定字号，默认左侧与拖动方向，顶部16px插入按钮留白，状态栏负责保存提示，移动端共享触控尺寸。未删除原测试。
 - 原生 Tauri GUI 由用户验证。远端 CI 尚未覆盖本批本地提交；未推送。
@@ -3088,7 +3088,7 @@ Bot 修复后冻结代码的原失败集合最终复验：32/32 通过（单 wor
 
 原生共享服务增加请求专属可选通道，按完整文件复制、同步和来源复核累计字节；结束同时通过命令响应返回最终计数，旧调用保留字符串返回。前端覆盖请求隔离、倒退/非法/迟到消息、消费者抛错、完成确认和加载期间撤销激活。底层 fs::copy、独占发布、跨磁盘移动校验及未知写入核对策略不变。
 
-本批独立 File Workbench 全套42/42、Nine Rings文件操作12/12通过；Chromium与WebKit定向验证当前路径、字节、平均速度、停止等待及最终响应计数。真实文件服务32项Rust测试、Clippy -D warnings通过，两个Tauri宿主cargo check通过。浏览器IPC使用受控消息夹具；Rust测试使用真实临时二进制/空文件，二者不等同于原生GUI端到端验收。生命周期收尾修改另以单元和定向回归复核。
+本批独立 Cross 全套42/42、Nine Rings文件操作12/12通过；Chromium与WebKit定向验证当前路径、字节、平均速度、停止等待及最终响应计数。真实文件服务32项Rust测试、Clippy -D warnings通过，两个Tauri宿主cargo check通过。浏览器IPC使用受控消息夹具；Rust测试使用真实临时二进制/空文件，二者不等同于原生GUI端到端验收。生命周期收尾修改另以单元和定向回归复核。
 
 独立工作台开发服务原来会观察本机工具目录和测试快照HTML，导致验证期间页面误刷新；现与主应用一致排除工具、构建产物及快照。一次受误刷新影响的定向失败未算为通过，后续完整工作台回归通过。单文件内部逐块进度、原生GUI实测仍未覆盖。
 
@@ -3101,7 +3101,7 @@ Bot 修复后冻结代码的原失败集合最终复验：32/32 通过（单 wor
 
 窗口批次初次完整Workbench回归45通过／1失败，暴露关闭预览后虚拟行与实际scrollTop不一致；无滚动事件的赋值需同步虚拟窗口，并忽略隐藏列表的临时滚动钳制。该用例修复后连续5次通过。随后一次整组45失败／1通过，原因是未提供revealFile与location时两个可选值均为undefined，比较为真后访问revealFile.node；已增加显式非空守卫。保留原测试、未放宽断言，修正后整组46项全部通过；后续又加入目录操作占用说明和活动标签焦点复验。
 
-跨窗口浏览器测试用可信IPC协议夹具，覆盖多标签正文／撤销／选区、仅保存活动文档、打开定位不会随标签切换重复应用、关闭取消与逐项草稿确认、双次退出提示、创建失败保留浏览列表及操作占用修订去旧。Rust测试覆盖唯一窗口授权、旧实例拒绝、写入租约、路径去重、容量限制、关闭请求编号及取消不丢会话。它们不是本机原生窗口实测，实机验收步骤见file-workbench-followups。
+跨窗口浏览器测试用可信IPC协议夹具，覆盖多标签正文／撤销／选区、仅保存活动文档、打开定位不会随标签切换重复应用、关闭取消与逐项草稿确认、双次退出提示、创建失败保留浏览列表及操作占用修订去旧。Rust测试覆盖唯一窗口授权、旧实例拒绝、写入租约、路径去重、容量限制、关闭请求编号及取消不丢会话。它们不是本机原生窗口实测，实机验收步骤见cross-followups。
 
 最终本地结果：`npm run check`（248个Vitest文件／2672项，另含既有脚本测试、类型、Lint、格式、覆盖率与IPC）通过；后续焦点增量另经类型／Lint和交互复验。Workbench完整46/46、Nine Rings共享双栏14/14、WebKit定向4/4通过。Rust工作台14项＋共享文件宿主34项全部通过，clippy `-D warnings`通过；Nine Rings Rust检查和前端生产构建通过。原生macOS arm64应用已成功构建过，提交后重建以包含最终修正；不以产物构建替代GUI验收。未推送／未核对本批远端CI，也未运行全仓库完整E2E。
 
@@ -3110,75 +3110,75 @@ Bot 修复后冻结代码的原失败集合最终复验：32/32 通过（单 wor
 ## 2026-11-17 正文右键子菜单锚点与侧向展开
 
 - 修复调用按钮随父菜单卸载后被测为零坐标的问题；调用前保存矩形及方向，直接工具栏调用不沿用旧锚点。
-- 文档等分组及其命令子菜单共用侧向布局，右侧不足时向左避让。Nine Rings 与 File Workbench 复用同一命令转发及几何计算。
+- 文档等分组及其命令子菜单共用侧向布局，右侧不足时向左避让。Nine Rings 与 Cross 复用同一命令转发及几何计算。
 - 验证：`npm run check` 通过（257 个 Vitest 文件、2701 项测试）；两款应用生产构建通过。
 - Nine Rings 阅读菜单与正文右键回归：Chromium 19 passed；WebKit 18 passed、1 skipped（原生剪贴板能力门禁）。包含桌面／手机工具栏原有定位、经典／清雅右键定位和命令执行。
-- File Workbench 独立编辑器浅色／清雅定位：Chromium 2 passed；WebKit 2 passed。测试核验配色实际生效、分组侧向位置、父菜单关闭后标题级别菜单位置和级别命令可执行。
+- Cross 独立编辑器浅色／清雅定位：Chromium 2 passed；WebKit 2 passed。测试核验配色实际生效、分组侧向位置、父菜单关闭后标题级别菜单位置和级别命令可执行。
 - 影响分析结论：SAFE（在上述覆盖范围内未发现回归）。涉及 `editor-command-surface`、`EditorContextMenu`、`EditorToolbarContents`、`BlockActionMenu`；选区工具的原有向下定位回归通过。未修改正文、保存接口或 Rust/TypeScript 契约。本机 Tauri 安装版交互尚未实测。
 
-## 2026-11-17 File Workbench 编辑器排版及双栏等宽
+## 2026-11-17 Cross 编辑器排版及双栏等宽
 
 - 编辑器共用排版变量与字体栈，偏好独立保存；源码／渲染基础字号默认18px，源码默认等宽，设置只改变显示。
 - 新增回归覆盖浅色／清雅配色下字体、行距、块间距的真实计算样式，保留编辑实例、后台会话同步、重新打开恢复、默认重置和未产生文件写入；另验证分隔条中点吸附、双击、键盘和比例恢复。
-- `npm run check` 通过：258个Vitest文件、2704项测试；Nine Rings及File Workbench构建通过。
+- `npm run check` 通过：258个Vitest文件、2704项测试；Nine Rings及Cross构建通过。
 - Chromium新增排版／等宽和菜单回归5 passed；WebKit新增排版／等宽3 passed，既有Markdown编辑保存、粘贴和独立多标签编辑回归6 passed。
-- 影响结论：SAFE（上述覆盖范围内未发现回归）。新增本地偏好只由File Workbench宿主使用，不改变正文、文件身份、草稿、保存协议或Rust命令。共享源码字体CSS新增可选变量，未设置时保持既有等宽回退；共享分隔条继续沿用原比例持久化路径。本机Tauri观感仍由用户验收。
+- 影响结论：SAFE（上述覆盖范围内未发现回归）。新增本地偏好只由Cross宿主使用，不改变正文、文件身份、草稿、保存协议或Rust命令。共享源码字体CSS新增可选变量，未设置时保持既有等宽回退；共享分隔条继续沿用原比例持久化路径。本机Tauri观感仍由用户验收。
 
 ## 2026-11-17 查找、跳转工具浮层统一定位
 
 - 跳转块原先使用编辑器顶端6px／右侧92px的绝对坐标，会覆盖标题。查找／替换存在同类定位，源码查找／跳转行使用另一套固定偏移；现共用浮层几何与命令入口锚点。
 - 工具栏下方展开，右键菜单侧向展开，快捷键从正文可视区顶部展开；面板浮动、不改变正文尺寸，手机横竖屏及替换展开后按实际尺寸重新避让。局部只读跳转复用共享块跳转面板。
 - 扩大回归发现并修复快捷键收回跳转框时焦点缺失导致下次聚焦正文光标／滚动归零的问题；先关闭浮层再恢复编辑焦点，关闭不主动滚动正文。Esc优先关闭当前工具。
-- 最终 `npm run check` 通过（258个Vitest文件、2705项测试）；Nine Rings及File Workbench生产构建通过。
+- 最终 `npm run check` 通过（258个Vitest文件、2705项测试）；Nine Rings及Cross生产构建通过。
 - Nine Rings阅读菜单、查找替换、块跳转、源码工具栏与括号选区：Chromium 33 passed；WebKit 33 passed。覆盖经典／清雅及手机／桌面。专注模式查找与主窗口隐藏另验WebKit 1 passed。
-- File Workbench源码／渲染工具定位及右键标题级别：Chromium 4 passed；WebKit 4 passed，包含浅色与清雅配色。
+- Cross源码／渲染工具定位及右键标题级别：Chromium 4 passed；WebKit 4 passed，包含浅色与清雅配色。
 - 影响分析：SAFE（上述验证范围内未发现回归）。调用链涉及编辑器命令转发、React工具面板、局部只读块跳转及CodeMirror面板生命周期；同一编辑实例、选区、正文、保存和IPC契约保留。旧定位断言更新为入口锚点和固定浮层，不删除行为用例。未宣称完整产品E2E或本机TauriGUI验收。
 
 ## 2026-11-20 Markdown 链接、正文边界和目录标签恢复
 
 - Nine Rings 定向 E2E 在 Chromium 和 WebKit 各通过 12 项，涵盖数据库与磁盘 Markdown、普通渲染与局部只读、经典与清雅风格、文件保存与书签跳转。验证链接预览会让出右键菜单，剪贴板记录原始相对地址。
-- File Workbench 定向 E2E 在 Chromium 和 WebKit 各通过 5 项，涵盖只读／编辑的正文上边缘、渲染／源码链接右键、标题对齐、书签恢复及目录标签恢复。模拟 Tauri 桥接验证定位复用左栏标签，显式新建的同路径标签在重载后仍保留。
+- Cross 定向 E2E 在 Chromium 和 WebKit 各通过 5 项，涵盖只读／编辑的正文上边缘、渲染／源码链接右键、标题对齐、书签恢复及目录标签恢复。模拟 Tauri 桥接验证定位复用左栏标签，显式新建的同路径标签在重载后仍保留。
 - `npm run check` 通过（266 个 Vitest 文件、2742 项测试），两款应用的前端生产构建通过。
 - 本机安装版的历史记录确认标签数在 `reveal-file` 时从左四右四变为左四右五。修复后的恢复路径已用同形状的旧状态验证。原生安装、重新启动与系统权限弹窗流程未重跑。
 
 ## 2026-11-20 折叠左栏与表格插入光标
 
 - Nine Rings 定向 E2E 在 Chromium 和 WebKit 各通过 17 项。验证经典／清雅、普通／局部只读及 390px 手机宽度下的正文宽度、折叠状态和块操作入口。表格回归覆盖正文右键、工具栏、块级菜单、四个插入方向、跨行合并后的光标位置与既有撤销流程。
-- File Workbench 定向 E2E 在 Chromium 和 WebKit 各通过 4 项。验证只读渲染回收折叠列空间，可编辑保留插入入口，源码偏好独立，磁盘 Markdown 右键添加列后可直接在同一行输入。
+- Cross 定向 E2E 在 Chromium 和 WebKit 各通过 4 项。验证只读渲染回收折叠列空间，可编辑保留插入入口，源码偏好独立，磁盘 Markdown 右键添加列后可直接在同一行输入。
 - `npm run check` 通过（266 个 Vitest 文件、2742 项测试），两款应用的前端生产构建通过。浏览器验证覆盖上述路径，原生安装版交互和完整 E2E 套件未运行。
 
 ## 2026-11-20 紧凑左栏与 Markdown 工具顺序
 
 - Nine Rings 在 Chromium 和 WebKit 各运行 101 项相关 E2E，各有 100 项通过。剩余一项在源码工具栏挂载前读取了按钮。等待排序可见后，源码工具栏整组在两浏览器各通过 8 项。
 - 验证经典／清雅及 390px 手机布局，编辑、普通只读和局部只读的左栏可随块号与折叠设置收窄或归零。块号菜单和标题栏入口可插入段落，插入后可直接输入。已有折叠状态和恢复后的加号均有断言。
-- File Workbench 在两浏览器各通过 7 项定向 E2E。覆盖磁盘 Markdown 的两种工具栏顺序、编辑和只读的折叠列、标题栏插入段落后的源码回读，以及既有链接和表格右键交互。
+- Cross 在两浏览器各通过 7 项定向 E2E。覆盖磁盘 Markdown 的两种工具栏顺序、编辑和只读的折叠列、标题栏插入段落后的源码回读，以及既有链接和表格右键交互。
 - `npm run check` 通过（266 个 Vitest 文件、2742 项测试），两款应用前端生产构建通过。原生安装版交互未验收。
 
 ## 2026-11-20 表格行内代码、磁盘刷新和状态栏边界
 
 - Nine Rings 磁盘 Markdown 回归在 Chromium 和 WebKit 各通过 10 项。实测表格先在末尾、再在开头补反引号，最后输入空格后只给原内容加代码格式。空格及后续输入为普通文本，切到源码时仅序列化一对定界反引号。直接键入闭合反引号的路径也有覆盖。
 - 无本机编辑时磁盘变更自动载入并提示，有未保存编辑时进入对比与冲突处理。原策略通过浏览器文件系统夹具验证。经典、清雅、纸感下，状态栏折叠设置位于工作区右边界内，测试覆盖 1280px、固定目录的 900px 窗口和 390px／320px 窄屏，以及渲染只读和可编辑。
-- File Workbench 定向回归在两浏览器各通过 4 项。`npm run check` 通过（266 个 Vitest 文件、2742 项测试），两款应用的前端生产构建通过。未运行原生安装版验收。
+- Cross 定向回归在两浏览器各通过 4 项。`npm run check` 通过（266 个 Vitest 文件、2742 项测试），两款应用的前端生产构建通过。未运行原生安装版验收。
 
 ## 2026-11-20 占位滚动条下的状态栏分隔线
 
 - 先前的工作区外缘检查没有比较分隔线端点。桌面非经典风格在模拟 12px 占位滚动条时，按钮超出分隔线 12px。移除风格对状态栏横向边距的覆盖，让按钮继续遵循共享边距。
-- 以正文滚动区的实际可用宽度和共享边距为独立基准，经典及全部枚举的非经典风格中，横线和按钮右沿均对齐，Chromium 和 WebKit 各通过该复验。相关 E2E 在两浏览器各通过 Nine Rings 16 项及 File Workbench 4 项。`npm run check` 和两款前端生产构建通过。修复后的原生安装版未验收。
+- 以正文滚动区的实际可用宽度和共享边距为独立基准，经典及全部枚举的非经典风格中，横线和按钮右沿均对齐，Chromium 和 WebKit 各通过该复验。相关 E2E 在两浏览器各通过 Nine Rings 16 项及 Cross 4 项。`npm run check` 和两款前端生产构建通过。修复后的原生安装版未验收。
 
 ## 2026-11-20 正文外框与三条分隔线统一
 
 - Nine Rings 在 Chromium 和 WebKit 各通过 38 项相关 E2E，涵盖数据库和磁盘、普通及局部只读、源码和渲染、窄屏、固定目录、并排预览及状态栏插件。测量包括经典与全部枚举风格的横线端点和正文限宽，旧的全宽标题盒子断言改为核对绘出的横线。
-- File Workbench 在两浏览器各通过 7 项定向 E2E。对只读及编辑的源码和渲染分别切换 0px、12px、0px 滚动条占位，验证三条横线与正文一致，并确认零占位时可用宽度恢复 12px。
+- Cross 在两浏览器各通过 7 项定向 E2E。对只读及编辑的源码和渲染分别切换 0px、12px、0px 滚动条占位，验证三条横线与正文一致，并确认零占位时可用宽度恢复 12px。
 - 两款应用的前端生产构建和 `npm run check` 通过（266 个 Vitest 文件，2742 项测试）。实际滚动条形态由系统和浏览器决定。本批用浏览器模拟占宽，未运行原生安装版验收。
 
-## 2026-11-21 Workbench 同名替换实盘验证
+## 2026-11-21 Cross 同名替换实盘验证
 
 - 在 macOS 14.8.2 本机 APFS 数据卷和隔离的区分大小写 APFS 磁盘映像上，共享文件宿主各通过 7 项替换测试。回归核对了中文文件名回执和 SHA-256、保留新版本后从 `previous` 恢复旧文件、交换前权限变化、外部子进程在交换边界写入、目录被替代及授权拒绝。磁盘映像已卸载。
 - 原实现可在预览后、发布前最后阶段替换被外部改为只读的 Unix 目标，并报告成功。修订加入权限位，交换前再读取两端权限，检测到变化时停止并清理暂存；交换后仍以实际新旧文件核验结果决定是否要求人工核对。备份增加可读的 `targetDisplayName`，同时保留既有原生编码的 `targetName`。
-- 本地原生测试通过，独立工作台 31 项、共享文件宿主 49 项。Rust Clippy、`npm run check` 和 Workbench 前端生产构建通过。使用模拟 Tauri 桥接的 Workbench 生产包回归在 Chromium、Firefox 和 WebKit 各通过 5 项，覆盖替换确认、备份路径、已有会话迁移和外部修改冲突。
+- 本地原生测试通过，独立工作台 31 项、共享文件宿主 49 项。Rust Clippy、`npm run check` 和 Cross 前端生产构建通过。使用模拟 Tauri 桥接的 Cross 生产包回归在 Chromium、Firefox 和 WebKit 各通过 5 项，覆盖替换确认、备份路径、已有会话迁移和外部修改冲突。
 - 影响结论为 SAFE，限于已验证的 APFS 普通文件路径。工作台前端完整透传确认修订。Rust 的 `replacement::atomic::replace` 在租约内校验并报告结果，Windows 的替换语义沿用原实现并复用回执布局。真实安装版交互与 Windows／Linux 交付卷专项验证仍待完成。
 
-## 2026-11-25：File Workbench 共享实现与生产包审查
+## 2026-11-25：Cross 共享实现与生产包审查
 
 审查从浏览窗口的装配入口、共享文件提供者、原生编辑会话和文件操作队列追到实际的列表、读取、保存、查找及恢复。文件浏览和原生文件服务仍通过同一契约供两款应用调用。Editor 的文件身份、原文修订、草稿和写入租约继续由宿主负责，布局偏好为本机界面状态。
 
@@ -3193,17 +3193,17 @@ Bot 修复后冻结代码的原失败集合最终复验：32/32 通过（单 wor
 
 完整生产包的初次检查记录了 188 项通过和两个停靠菜单时序失败。已加入同尺寸 resize、分页游标、部分操作失败、搜索文字层和设置／会话流转的回归。浏览器测试中的原生桥接使用仓库夹具。原生 Rust 套件和本机安装启动单独统计。
 
-最终 Workbench 生产包的 Chromium 全套 191 项通过，WebKit 串行全套 191 项通过。WebKit 并发首轮有一个 Playwright 上传目录步骤超时，单项复查与串行全套均通过。串行 `npm run check` 通过，Vitest 为 275 个文件、2789 项。原生独立工作台和共享文件宿主合计 93 项 Rust 测试通过，原生 Clippy 通过。Nine Rings 原生套件 108 项通过，1 项显式忽略。本机验证两套 ARM64 构建、安装后的本地签名和实际启动。
+最终 Cross 生产包的 Chromium 全套 191 项通过，WebKit 串行全套 191 项通过。WebKit 并发首轮有一个 Playwright 上传目录步骤超时，单项复查与串行全套均通过。串行 `npm run check` 通过，Vitest 为 275 个文件、2789 项。原生独立工作台和共享文件宿主合计 93 项 Rust 测试通过，原生 Clippy 通过。Nine Rings 原生套件 108 项通过，1 项显式忽略。本机验证两套 ARM64 构建、安装后的本地签名和实际启动。
 
 ## 2026-11-25：桌面原生文件通知
 
-- macOS ARM64 的共享文件宿主及 Workbench 原生测试共 96 项通过。Nine Rings 原生测试 108 项通过，1 项按原设置忽略。两套 Rust Clippy、`npm run check` 及两套生产构建通过。Vitest 为 276 个文件、2793 项。
-- Workbench 生产包的 Chromium 和 WebKit 全套各 195 项通过。新增用例覆盖定向刷新、监听失效恢复、后台标签的同大小文档变化与草稿保护，以及保存对话框授权的单个文件。Nine Rings 本地文件和双栏范围在 Chromium、WebKit 各 79 项通过。Chromium 并行首轮有一次开发服务页面上下文重载，固定源码的串行全量复跑通过。
-- 在独立应用标识的本机 Workbench 安装包中，通过 macOS 辅助功能树观察真实 APFS 变化。外部新增、改名和删除后，两栏列表和 Editor 展开树均更新，单次测量约 0.2 秒内。恢复原修改时间并保持文件大小的原子替换约 0.21 秒后提示。选择稍后处理保留原正文，明确载入后才采用磁盘版本。窗口在后台时的文件变化可在回到前台时核验。
+- macOS ARM64 的共享文件宿主及 Cross 原生测试共 96 项通过。Nine Rings 原生测试 108 项通过，1 项按原设置忽略。两套 Rust Clippy、`npm run check` 及两套生产构建通过。Vitest 为 276 个文件、2793 项。
+- Cross 生产包的 Chromium 和 WebKit 全套各 195 项通过。新增用例覆盖定向刷新、监听失效恢复、后台标签的同大小文档变化与草稿保护，以及保存对话框授权的单个文件。Nine Rings 本地文件和双栏范围在 Chromium、WebKit 各 79 项通过。Chromium 并行首轮有一次开发服务页面上下文重载，固定源码的串行全量复跑通过。
+- 在独立应用标识的本机 Cross 安装包中，通过 macOS 辅助功能树观察真实 APFS 变化。外部新增、改名和删除后，两栏列表和 Editor 展开树均更新，单次测量约 0.2 秒内。恢复原修改时间并保持文件大小的原子替换约 0.21 秒后提示。选择稍后处理保留原正文，明确载入后才采用磁盘版本。窗口在后台时的文件变化可在回到前台时核验。
 - macOS 的列表、树和正文会话影响检查结论为 SAFE。刷新仍经过授权读取与在途快照检查，内容核验沿用草稿和冲突处理。Windows、Linux 及网络卷的原生运行时表现仍待对应环境实测。
 
-## 2026-11-25：Workbench Editor 多文件关闭清单
+## 2026-11-25：Cross Editor 多文件关闭清单
 
-- Workbench 生产包 Chromium 和 WebKit 全套各 199 项通过。新增回归覆盖源代码和 Markdown 渲染同时有未保存修改、已知和保存时才发现的磁盘冲突、只读与首次保存的排除、Esc 回到原标签、草稿写入失败及重试、原生关闭桥接。已有测试继续覆盖逐项丢弃在取消退出时不会执行。清单验证了经典及清雅风格。
-- `npm run check` 通过，Vitest 为 276 个文件和 2793 项。共享文件宿主和 Workbench 原生测试共 96 项通过。macOS ARM64 安装包构建通过。
-- 用隔离应用标识启动真实 macOS Workbench，打开两个授权测试文件并编辑。从原生关闭窗口进入清单，一次保存两个文件。分别核验原文件修改及编辑窗口已关闭，浏览窗口仍运行。影响结论为 SAFE，限于上述证据。批量关闭继续沿用既有逐文件保存、草稿及窗口确认协议。
+- Cross 生产包 Chromium 和 WebKit 全套各 199 项通过。新增回归覆盖源代码和 Markdown 渲染同时有未保存修改、已知和保存时才发现的磁盘冲突、只读与首次保存的排除、Esc 回到原标签、草稿写入失败及重试、原生关闭桥接。已有测试继续覆盖逐项丢弃在取消退出时不会执行。清单验证了经典及清雅风格。
+- `npm run check` 通过，Vitest 为 276 个文件和 2793 项。共享文件宿主和 Cross 原生测试共 96 项通过。macOS ARM64 安装包构建通过。
+- 用隔离应用标识启动真实 macOS Cross，打开两个授权测试文件并编辑。从原生关闭窗口进入清单，一次保存两个文件。分别核验原文件修改及编辑窗口已关闭，浏览窗口仍运行。影响结论为 SAFE，限于上述证据。批量关闭继续沿用既有逐文件保存、草稿及窗口确认协议。

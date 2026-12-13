@@ -27,8 +27,8 @@ import {
   serializeWorkbenchTools,
   validateWorkbenchTool,
   type WorkbenchTool,
-} from "../../src/apps/file-workbench/custom-tools";
-import { nextWorkbenchPreview } from "../../src/apps/file-workbench/preview-navigation";
+} from "../../src/apps/cross/custom-tools";
+import { nextWorkbenchPreview } from "../../src/apps/cross/preview-navigation";
 
 it("stacked rows keep distinct tabs, active source/target and parked rows across serialization", () => {
   let state = parseBrowserWorkspace(null);

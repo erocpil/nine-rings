@@ -1,10 +1,10 @@
 /* One outer editing rail. Number/fold gutters and reading-width limits remain
    inside this rail; dock margins remain owned by document-panels.css. */
-:is(.app, .file-workbench-app) { --document-edge-inset: 12px; }
+:is(.app, .cross-app) { --document-edge-inset: 12px; }
 @media (max-width: 768px) {
-  :is(.app, .file-workbench-app) { --document-edge-inset: 8px; }
+  :is(.app, .cross-app) { --document-edge-inset: 8px; }
 }
-:is(.app, .file-workbench-app) :is(.note-title-row, .vr-title, .vr-actions) {
+:is(.app, .cross-app) :is(.note-title-row, .vr-title, .vr-actions) {
   box-sizing: border-box;
   padding-inline: var(--document-edge-inset);
   border-bottom: 1px solid transparent;
@@ -13,25 +13,25 @@
   background-position: center bottom;
   background-repeat: no-repeat;
 }
-:is(.app, .file-workbench-app) .note-editor .editor-menu.toolbar-scrollable,
+:is(.app, .cross-app) .note-editor .editor-menu.toolbar-scrollable,
 .app.app-mobile-workspace .note-editor.focus-mode.focus-toolbar-expanded .editor-menu.toolbar-scrollable {
   width: calc(100% - 2 * var(--document-edge-inset));
   margin-inline: var(--document-edge-inset);
   padding-inline: 0;
   background-size: 100% 1px;
 }
-:is(.app, .file-workbench-app) .markdown-source-title-row,
-:is(.app, .file-workbench-app) .local-file-titlebar {
+:is(.app, .cross-app) .markdown-source-title-row,
+:is(.app, .cross-app) .local-file-titlebar {
   margin-inline: 0 var(--editor-scrollbar-width, 0px);
 }
 /* In Workbench source mode the title and editor are siblings. Draw the title
    rule over the same inset track as the source toolbar, including its native
    scrollbar gutter, instead of using the full-width local-files border. */
-:is(.app, .file-workbench-app) .local-files-toolbar.local-file-titlebar {
+:is(.app, .cross-app) .local-files-toolbar.local-file-titlebar {
   position: relative;
   border-bottom-color: transparent;
 }
-:is(.app, .file-workbench-app) .local-files-toolbar.local-file-titlebar::after {
+:is(.app, .cross-app) .local-files-toolbar.local-file-titlebar::after {
   content: "";
   position: absolute;
   /* The title row's right margin already reserves the scrollbar gutter. */
@@ -41,20 +41,20 @@
   background: var(--border);
   pointer-events: none;
 }
-:is(.app, .file-workbench-app) .markdown-source-toolbar-host {
+:is(.app, .cross-app) .markdown-source-toolbar-host {
   box-sizing: border-box;
   padding-inline: var(--document-edge-inset) calc(var(--document-edge-inset) + var(--editor-scrollbar-width, 0px));
 }
-:is(.app, .file-workbench-app) .markdown-source-toolbar-host > .markdown-source-tools { padding-inline: 0; }
-:is(.app, .file-workbench-app) .tag-bar { padding-inline: var(--document-edge-inset); }
-:is(.app, .file-workbench-app) .note-editor .editor-stats {
+:is(.app, .cross-app) .markdown-source-toolbar-host > .markdown-source-tools { padding-inline: 0; }
+:is(.app, .cross-app) .tag-bar { padding-inline: var(--document-edge-inset); }
+:is(.app, .cross-app) .note-editor .editor-stats {
   position: relative;
   box-sizing: border-box;
   padding-inline: var(--document-edge-inset) calc(var(--document-edge-inset) + var(--editor-scrollbar-width, 0px));
   border-top: 0;
   background-image: none;
 }
-:is(.app, .file-workbench-app) .note-editor .editor-stats::before {
+:is(.app, .cross-app) .note-editor .editor-stats::before {
   content: "";
   position: absolute;
   top: 0;
@@ -63,24 +63,24 @@
   background: var(--border);
   pointer-events: none;
 }
-:is(.app, .file-workbench-app) .note-editor-scroll > .editor-content-shell,
-:is(.app, .file-workbench-app) .vr-note .vr-body {
+:is(.app, .cross-app) .note-editor-scroll > .editor-content-shell,
+:is(.app, .cross-app) .vr-note .vr-body {
   box-sizing: border-box;
   width: calc(100% - 2 * var(--document-edge-inset));
   margin-inline: auto;
 }
-:is(.app, .file-workbench-app) .vr-note .vr-body { padding-inline: 0; }
-:is(.app, .file-workbench-app) .markdown-cm-host .cm-editor { margin-inline: var(--document-edge-inset); }
+:is(.app, .cross-app) .vr-note .vr-body { padding-inline: 0; }
+:is(.app, .cross-app) .markdown-cm-host .cm-editor { margin-inline: var(--document-edge-inset); }
 
 /* The shared 16px body inset already clears the first block controls. */
-:is(.app, .file-workbench-app) .note-editor .note-editor-sticky {
+:is(.app, .cross-app) .note-editor .note-editor-sticky {
   border-bottom: 0;
   padding-bottom: 0;
 }
 
 /* Virtual read-only headers sit outside their scrolling body. Keep dock margins
    intact and account for its scrollbar inside the header instead. */
-:is(.app, .file-workbench-app) .vr-note :is(.vr-title, .vr-actions) {
+:is(.app, .cross-app) .vr-note :is(.vr-title, .vr-actions) {
   padding-inline-end: calc(var(--document-edge-inset) + var(--editor-scrollbar-width, 0px));
   background-size: calc(100% - 2 * var(--document-edge-inset) - var(--editor-scrollbar-width, 0px)) 1px;
   background-position: left var(--document-edge-inset) bottom 0;
@@ -104,19 +104,19 @@
   --document-rail-end: var(--document-edge-inset);
   --document-rail-width: calc(100% - 2 * var(--document-edge-inset));
 }
-:root :is(.app, .file-workbench-app) :is(.note-title-row.document-title-bar, .vr-title, .vr-actions)[data-document-rail] {
+:root :is(.app, .cross-app) :is(.note-title-row.document-title-bar, .vr-title, .vr-actions)[data-document-rail] {
   background-size: var(--document-rail-width) 1px;
   background-position: left var(--document-rail-start) bottom 0;
 }
-:root :is(.app, .file-workbench-app) .local-file-titlebar:is([data-document-rail], [data-document-dock-title])::after { content: none; }
-:root :is(.app, .file-workbench-app) :is(.note-title-row.document-title-bar, .vr-title)[data-document-dock-title] {
+:root :is(.app, .cross-app) .local-file-titlebar:is([data-document-rail], [data-document-dock-title])::after { content: none; }
+:root :is(.app, .cross-app) :is(.note-title-row.document-title-bar, .vr-title)[data-document-dock-title] {
   background-size: calc(100% - 2 * var(--document-edge-inset)) 1px;
   background-position: left var(--document-edge-inset) bottom 0;
 }
-:root :is(.app, .file-workbench-app) .note-title-row:is(.markdown-source-title-row, .local-file-titlebar)[data-document-dock-title] {
+:root :is(.app, .cross-app) .note-title-row:is(.markdown-source-title-row, .local-file-titlebar)[data-document-dock-title] {
   margin-inline-end: 0;
 }
-:root :is(.app, .file-workbench-app) .note-editor .document-toolbar.editor-menu[data-document-rail] {
+:root :is(.app, .cross-app) .note-editor .document-toolbar.editor-menu[data-document-rail] {
   box-sizing: border-box;
   width: var(--document-rail-width);
   margin-inline: var(--document-rail-start) 0;
@@ -124,45 +124,45 @@
   border-bottom: 1px solid transparent;
   background: linear-gradient(var(--border), var(--border)) left bottom / 100% 1px no-repeat;
 }
-:root :is(.app, .file-workbench-app) .markdown-source-toolbar-host[data-document-rail],
-:root :is(.app, .file-workbench-app) .note-editor .editor-status-bar[data-document-rail] {
+:root :is(.app, .cross-app) .markdown-source-toolbar-host[data-document-rail],
+:root :is(.app, .cross-app) .note-editor .editor-status-bar[data-document-rail] {
   padding-inline: var(--document-rail-start) var(--document-rail-end);
 }
-:root :is(.app, .file-workbench-app) .note-editor .editor-status-bar[data-document-rail] {
+:root :is(.app, .cross-app) .note-editor .editor-status-bar[data-document-rail] {
   --status-rule-image: linear-gradient(var(--border), var(--border));
   --status-rule-size: var(--document-rail-width) 1px;
   --status-rule-position: left var(--document-rail-start) top 0;
   background-repeat: no-repeat;
 }
-:root :is(.app, .file-workbench-app) .note-editor .editor-status-bar[data-document-rail]:not([data-status-idle-glow]) {
+:root :is(.app, .cross-app) .note-editor .editor-status-bar[data-document-rail]:not([data-status-idle-glow]) {
   background-image: var(--status-rule-image);
   background-size: var(--status-rule-size);
   background-position: var(--status-rule-position);
 }
-:root :is(.app, .file-workbench-app) .note-editor .editor-status-bar[data-document-rail]::before { content: none; }
+:root :is(.app, .cross-app) .note-editor .editor-status-bar[data-document-rail]::before { content: none; }
 
 .exhibition-shell[data-text-width="narrow"],
-html[data-workbench-palette][data-text-width="narrow"] .file-workbench-app {
+html[data-workbench-palette][data-text-width="narrow"] .cross-app {
   --style-content-width: 690px;
 }
 .exhibition-shell[data-text-width="standard"],
-html[data-workbench-palette][data-text-width="standard"] .file-workbench-app {
+html[data-workbench-palette][data-text-width="standard"] .cross-app {
   --style-content-width: calc(50% + 345px - var(--document-edge-inset, 12px));
 }
 .exhibition-shell[data-text-width="wide"],
-html[data-workbench-palette][data-text-width="wide"] .file-workbench-app {
+html[data-workbench-palette][data-text-width="wide"] .cross-app {
   --style-content-width: 100%;
 }
 
 @media (min-width: 769px) and (pointer: fine) {
-  .file-workbench-app .note-editor-scroll > .editor-content-shell,
-  .file-workbench-app:not(.workbench-manual) .markdown-preview-scroll > .ProseMirror {
+  .cross-app .note-editor-scroll > .editor-content-shell,
+  .cross-app:not(.workbench-manual) .markdown-preview-scroll > .ProseMirror {
     max-width: min(var(--style-content-width, 100%), var(--style-custom-content-width, 100%));
     margin-inline: auto;
   }
   html:is([data-interface-style="calm"], [data-interface-style="calm-compact"], [data-interface-style="paper"], [data-interface-style="minimal"], [data-interface-style="nine-rings"], [data-interface-style="mono-aware"], [data-interface-style="yugen"], [data-interface-style="wabi-sabi"])
     .app .markdown-cm-source[data-document-language="markdown"] .cm-editor,
-  .file-workbench-app .markdown-cm-host .cm-editor {
+  .cross-app .markdown-cm-host .cm-editor {
     /* The CM box contains its scrollbar. The reading limit covers its text
        and line-number gutter, which end at the scroller's client edge. */
     --document-cap-scrollbar: var(--editor-scrollbar-width, 0px);
@@ -171,7 +171,7 @@ html[data-workbench-palette][data-text-width="wide"] .file-workbench-app {
     width: calc(100% - 2 * var(--document-edge-inset));
   }
   .exhibition-shell[data-text-width="standard"] .markdown-cm-source[data-document-language="markdown"] .cm-editor,
-  html[data-workbench-palette][data-text-width="standard"] .file-workbench-app .markdown-cm-host .cm-editor {
+  html[data-workbench-palette][data-text-width="standard"] .cross-app .markdown-cm-host .cm-editor {
     --source-reading-limit: calc(var(--style-content-width) - var(--document-cap-scrollbar, 0px) / 2);
   }
 }

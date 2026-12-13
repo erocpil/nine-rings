@@ -5,7 +5,7 @@ import {
   parseWorkbenchTypography,
   saveWorkbenchTypography,
   workbenchTypographyVariables,
-} from "../../src/apps/file-workbench/typography";
+} from "../../src/apps/cross/typography";
 afterEach(() => vi.unstubAllGlobals());
 it("uses independent 18px defaults and sanitizes persisted values", () => {
   expect(parseWorkbenchTypography(null)).toEqual(DEFAULT_TYPOGRAPHY);

@@ -1,8 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  createWorkbenchHost,
-  WORKBENCH_ID,
-} from "../../src/apps/file-workbench/host";
+import { createWorkbenchHost, WORKBENCH_ID } from "../../src/apps/cross/host";
 import { browserSettings } from "../../src/lib/local-files/browser-settings";
 import {
   readBrowserFavorites,
@@ -32,7 +29,7 @@ it("separates workspace state, columns, favorites and theme from Nine Rings keys
   const values = storage();
   vi.stubGlobal("window", { dispatchEvent: vi.fn() });
   const nr = browserSettings(),
-    workbench = browserSettings("file-workbench:");
+    workbench = browserSettings("cross:");
   for (const key of [
     "nr:local-file-browser",
     "nr:file-browser-columns:0",

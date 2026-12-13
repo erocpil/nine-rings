@@ -1,11 +1,11 @@
 /* Shared geometry for source/render views and both application hosts. */
-:is(.app, .file-workbench-app) {
+:is(.app, .cross-app) {
   --document-title-height: 40px;
   --document-title-font-size: 16px;
   --document-status-height: 30px;
   --document-chrome-button-size: 28px;
 }
-:is(.app, .file-workbench-app) .document-title-bar {
+:is(.app, .cross-app) .document-title-bar {
   min-height: var(--document-title-height);
   box-sizing: border-box;
   display: flex;
@@ -15,17 +15,17 @@
   padding-block: 4px;
   flex-shrink: 0;
 }
-:is(.app, .file-workbench-app) .document-title-bar :is(.note-title, .note-title-input, .document-source-name, .local-file-titlebar > strong) {
+:is(.app, .cross-app) .document-title-bar :is(.note-title, .note-title-input, .document-source-name, .local-file-titlebar > strong) {
   font-size: var(--document-title-font-size);
   font-weight: 500;
   line-height: 1.4;
 }
-:is(.app, .file-workbench-app) .document-title-bar > strong {
+:is(.app, .cross-app) .document-title-bar > strong {
   font-size: var(--document-title-font-size);
   font-weight: 500;
   line-height: 1.4;
 }
-:is(.app, .file-workbench-app) .document-title-bar :is(.btn-icon, .focus-btn, .markdown-view-toggle, .note-readonly-action) {
+:is(.app, .cross-app) .document-title-bar :is(.btn-icon, .focus-btn, .markdown-view-toggle, .note-readonly-action) {
   box-sizing: border-box;
   flex: 0 0 var(--document-chrome-button-size);
   width: var(--document-chrome-button-size);
@@ -38,8 +38,8 @@
   justify-content: center;
   border-radius: 5px;
 }
-:is(.app, .file-workbench-app) .document-title-bar .toolbar-icon { width: 16px; height: 16px; }
-:is(.app, .file-workbench-app) .editor-status-bar {
+:is(.app, .cross-app) .document-title-bar .toolbar-icon { width: 16px; height: 16px; }
+:is(.app, .cross-app) .editor-status-bar {
   box-sizing: border-box;
   min-height: var(--document-status-height);
   height: var(--document-status-height);
@@ -47,7 +47,7 @@
   align-items: center;
   flex-wrap: nowrap;
 }
-:is(.app, .file-workbench-app) .editor-status-bar :is(.btn-icon, .focus-btn, .editor-status-select, .editor-status-create) {
+:is(.app, .cross-app) .editor-status-bar :is(.btn-icon, .focus-btn, .editor-status-select, .editor-status-create) {
   min-height: 24px;
   height: 24px;
   box-sizing: border-box;
@@ -57,12 +57,12 @@
   justify-content: center;
 }
 @media (max-width: 768px) {
-  :is(.app, .file-workbench-app) { --document-title-height: 44px; --document-chrome-button-size: 32px; --document-status-height: 32px; }
+  :is(.app, .cross-app) { --document-title-height: 44px; --document-chrome-button-size: 32px; --document-status-height: 32px; }
 }
 
 /* One row metric for source/render commands and the adjacent dock header. */
-:is(.app, .file-workbench-app) { --document-toolbar-height: 36px; }
-:is(.app, .file-workbench-app) .note-editor :is(.document-toolbar, .markdown-source-tools) {
+:is(.app, .cross-app) { --document-toolbar-height: 36px; }
+:is(.app, .cross-app) .note-editor :is(.document-toolbar, .markdown-source-tools) {
   box-sizing: border-box;
   height: var(--document-toolbar-height);
   min-height: var(--document-toolbar-height);
@@ -70,7 +70,7 @@
   padding-block: 1px;
   flex-shrink: 0;
 }
-:is(.app, .file-workbench-app) :is(.document-panel-slot, .document-panel-matches-slot) :is(.document-outline-header, .document-bookmark-header, .document-source-matches-header) {
+:is(.app, .cross-app) :is(.document-panel-slot, .document-panel-matches-slot) :is(.document-outline-header, .document-bookmark-header, .document-source-matches-header) {
   box-sizing: border-box;
   height: var(--document-toolbar-height);
   min-height: var(--document-toolbar-height);
@@ -78,16 +78,16 @@
   padding-block: 1px;
 }
 
-:is(.app, .file-workbench-app) {
+:is(.app, .cross-app) {
   --document-tool-size: 28px;
   --document-tool-icon-size: 16px;
   --document-tool-gap: 4px;
 }
-:is(.app, .file-workbench-app) .note-editor :is(.document-toolbar.toolbar-scrollable, .markdown-source-tools) {
+:is(.app, .cross-app) .note-editor :is(.document-toolbar.toolbar-scrollable, .markdown-source-tools) {
   gap: var(--document-tool-gap);
 }
-:is(.app, .file-workbench-app) .note-editor .document-toolbar.toolbar-scrollable .menu-btn:not(.toolbar-split-caret),
-:is(.app, .file-workbench-app) .note-editor .markdown-source-tools > button {
+:is(.app, .cross-app) .note-editor .document-toolbar.toolbar-scrollable .menu-btn:not(.toolbar-split-caret),
+:is(.app, .cross-app) .note-editor .markdown-source-tools > button {
   box-sizing: border-box;
   min-width: var(--document-tool-size);
   height: var(--document-tool-size);
@@ -97,7 +97,7 @@
   line-height: 18px;
   border-radius: 4px;
 }
-:is(.app, .file-workbench-app) .note-editor :is(.document-toolbar.toolbar-scrollable, .markdown-source-tools) .toolbar-icon {
+:is(.app, .cross-app) .note-editor :is(.document-toolbar.toolbar-scrollable, .markdown-source-tools) .toolbar-icon {
   width: var(--document-tool-icon-size);
   height: var(--document-tool-icon-size);
   flex-shrink: 0;
@@ -105,12 +105,12 @@
 
 /* The 24px insertion control is centred at the first block's top edge.
    Reserve its upper 12px plus breathing room in both document views. */
-:is(.app, .file-workbench-app) { --editor-content-top-gap: 16px; }
-:is(.app, .file-workbench-app) .note-editor .note-editor-scroll > .editor-content-shell {
+:is(.app, .cross-app) { --editor-content-top-gap: 16px; }
+:is(.app, .cross-app) .note-editor .note-editor-scroll > .editor-content-shell {
   margin-top: 0;
   padding-top: var(--editor-content-top-gap);
 }
-:is(.app, .file-workbench-app) .note-editor .document-toolbar.toolbar-scrollable {
+:is(.app, .cross-app) .note-editor .document-toolbar.toolbar-scrollable {
   margin-bottom: 0;
 }
 

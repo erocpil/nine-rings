@@ -242,7 +242,7 @@ impl FileMutationLease {
                 // The move may already have changed the filesystem. Keep the
                 // two path reservations and let startup verify the journal.
                 self.retain_until_restart.store(true, Ordering::Relaxed);
-                return Err("MOVE_RELOCATION_UNCERTAIN: 无法确认移动结果，两端路径已保留保护。请重启 File Workbench 核对移动记录。".into());
+                return Err("MOVE_RELOCATION_UNCERTAIN: 无法确认移动结果，两端路径已保留保护。请重启 Cross 核对移动记录。".into());
             }
         };
         paths.remove(source);

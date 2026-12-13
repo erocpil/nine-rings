@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   installWorkbenchClose,
   type WorkbenchCloseTransport,
-} from "../../src/apps/file-workbench/native-lifecycle";
+} from "../../src/apps/cross/native-lifecycle";
 import { exportLocalSource } from "../../src/lib/local-files/source-download";
 function fixture() {
   let event = () => {};
@@ -146,7 +146,7 @@ it("a failed quit subscription never signals native ready and removes close list
 });
 
 it.each([
-  "native/file-workbench/src-tauri/tauri.conf.json",
+  "native/cross/src-tauri/tauri.conf.json",
   "src-tauri/tauri.conf.json",
 ])("%s leaves drag/drop to the shared DOM confirmation flow", (filename) => {
   const config = JSON.parse(

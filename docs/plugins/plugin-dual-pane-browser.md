@@ -229,6 +229,6 @@ Web 使用授权句柄或本次目录快照中的 File，预检单文件最多 1
 
 ### 原生宿主的 HTML5 拖放配置
 
-Nine Rings与独立File Workbench的主WebView都显式设置`dragDropEnabled: false`。本项目拖放由共享DOM组件处理，未注册Tauri DragDropEvent消费者；默认原生处理器会把拖放转换为Tauri事件并消费，导致浏览器中能用、原生包中收不到DOM drop。尤其当前Wry macOS实现会在其处理器返回true时不转交WKWebView，而Tauri默认处理器始终返回true。Windows同样要求关闭WebView2的原生拦截才能使用HTML5拖放。
+Nine Rings与独立Cross的主WebView都显式设置`dragDropEnabled: false`。本项目拖放由共享DOM组件处理，未注册Tauri DragDropEvent消费者；默认原生处理器会把拖放转换为Tauri事件并消费，导致浏览器中能用、原生包中收不到DOM drop。尤其当前Wry macOS实现会在其处理器返回true时不转交WKWebView，而Tauri默认处理器始终返回true。Windows同样要求关闭WebView2的原生拦截才能使用HTML5拖放。
 
 关闭该处理器不代表增加系统文件导入或目录权限；目标仍必须属于已授权目录、具有写入能力，且只接受本视图生成的内部拖动身份。配置回归同时检查两个宿主，独立入口交互测试覆盖多选、取消后再次拖动、确认后才写入及Shift拖动目录到指定子目录。

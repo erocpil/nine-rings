@@ -1,0 +1,70 @@
+{
+  "$schema": "../../../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Cross",
+  "version": "0.1.0",
+  "identifier": "com.ninerings.fileworkbench",
+  "build": {
+    "beforeDevCommand": "npm --prefix ../.. run dev:cross:server",
+    "devUrl": "http://127.0.0.1:1421/cross.html",
+    "beforeBuildCommand": "npm --prefix ../.. run build:cross",
+    "frontendDist": "../../../.local-tools/cross-dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Cross",
+        "url": "cross.html",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 720,
+        "minHeight": 480,
+        "dragDropEnabled": false,
+        "decorations": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; font-src 'self' data:; media-src blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["md", "markdown"],
+        "contentTypes": ["net.daringfireball.markdown"],
+        "name": "Markdown",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["txt"],
+        "contentTypes": ["public.plain-text"],
+        "name": "Plain Text",
+        "role": "Editor",
+        "rank": "Alternate"
+      }
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "infoPlist": "Info.plist"
+    },
+    "linux": {
+      "deb": {
+        "conflicts": ["file-workbench"],
+        "replaces": ["file-workbench"]
+      }
+    },
+    "icon": [
+      "icons/icon.png",
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

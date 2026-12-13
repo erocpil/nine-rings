@@ -1,4 +1,4 @@
-//! Shared scoped filesystem host for Nine Rings and File Workbench.
+//! Shared scoped filesystem host for Nine Rings and Cross.
 //! Applications provide their own data directory; file rules and IPC stay identical.
 #[cfg(feature = "desktop")]
 mod external_open;

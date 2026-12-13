@@ -175,17 +175,17 @@ npx vite --port 8000
 # → http://localhost:8000
 ```
 
-### 独立文件工作台原型
+### Cross
 
-运行 `npm run dev:workbench`，打开 `http://127.0.0.1:1421/file-workbench.html`。原型与 Nine Rings 共用双栏浏览、比较、搜索和预览代码，独立保存浏览设置。现已复用源码编辑器，可全文查看、编辑和导出副本；支持写入的授权目录可保存原文件，目录快照不能覆盖原文件。具备恢复草稿和未保存离开保护，完整 Markdown 渲染与目录操作继续分批接入；已增加独立 macOS 桌面入口。
+运行 `npm run dev:cross`，打开 `http://127.0.0.1:1421/cross.html`。原型与 Nine Rings 共用双栏浏览、比较、搜索和预览代码，独立保存浏览设置。现已复用源码编辑器，可全文查看、编辑和导出副本；支持写入的授权目录可保存原文件，目录快照不能覆盖原文件。具备恢复草稿和未保存离开保护，完整 Markdown 渲染与目录操作继续分批接入；已增加独立 macOS 桌面入口。
 
-`bash scripts/with-local-tools.sh npm run tauri:workbench -- dev` 启动独立桌面开发版；macOS ARM64 构建使用 `bash scripts/with-local-tools.sh npm run tauri:workbench -- build --target aarch64-apple-darwin --bundles app -- --locked`。共享原生文件服务在 `native/file-host/`，授权与草稿使用独立应用数据。
+`bash scripts/with-local-tools.sh npm run tauri:cross -- dev` 启动独立桌面开发版；macOS ARM64 构建使用 `bash scripts/with-local-tools.sh npm run tauri:cross -- build --target aarch64-apple-darwin --bundles app -- --locked`。共享原生文件服务在 `native/file-host/`，授权与草稿使用独立应用数据。
 
-构建生成的 `File Workbench.app` 位于 `.local-tools/target/aarch64-apple-darwin/release/bundle/macos/`。如已安装旧版，请先退出正在运行的 Workbench，再用新包替换 `/Applications` 里的应用。运行中的旧实例可能接收新进程转发的打开请求。
+构建生成的 `Cross.app` 位于 `.local-tools/target/aarch64-apple-darwin/release/bundle/macos/`。如已安装旧版，请先退出旧应用，再用新包替换 `/Applications` 里的应用。应用数据沿用原系统标识存放，首次启动会继承已有设置。
 
-安装后可以从 Finder 的「打开方式」选择 File Workbench 打开 Markdown 或纯文本，也可以运行 `open -a "/Applications/File Workbench.app" "$PWD/notes.md"`。直接运行应用包内的 `Contents/MacOS/file-workbench` 时，可传入多个文件路径，支持按调用目录解析相对路径。请先在 File Workbench 授权文件所在目录。已经打开的文件会激活原标签。
+安装后可以从 Finder 的「打开方式」选择 Cross 打开 Markdown 或纯文本，也可以运行 `open -a "/Applications/Cross.app" "$PWD/notes.md"`。直接运行应用包内的 `Contents/MacOS/cross-files` 时，可传入多个文件路径，支持按调用目录解析相对路径。请先在 Cross 授权文件所在目录。已经打开的文件会激活原标签。
 
-`npm run build:workbench` 输出到 `.local-tools/file-workbench-dist/`，不会覆盖 Nine Rings 构建。范围、限制及后续步骤见[独立产品计划](docs/future-evolution/dual-pane-standalone.md)。
+`npm run build:cross` 输出到 `.local-tools/cross-dist/`，不会覆盖 Nine Rings 构建。范围、限制及后续步骤见[独立产品计划](docs/future-evolution/dual-pane-standalone.md)。
 
 ### Web 构建
 

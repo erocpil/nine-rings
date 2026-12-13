@@ -1664,7 +1664,7 @@
   --outline-custom-color: var(--text);
 }
 
-:where(.app[data-hierarchy-outline-mode="default"], .file-workbench-app)
+:where(.app[data-hierarchy-outline-mode="default"], .cross-app)
   .document-outline-list:not([data-source-symbols="true"]) .document-outline-item[data-hierarchy-level] .document-outline-link,
 .app[data-hierarchy-outline-mode="default"] .vr-outline-row[data-hierarchy-level]:not([data-panel-display]) .vr-outline-title {
   color: var(--outline-default-color);

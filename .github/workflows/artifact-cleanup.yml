@@ -40,7 +40,7 @@ jobs:
             fi
 
             case "$artifact_name" in
-              file-workbench-windows-x64 | file-workbench-linux-x64)
+              cross-files-windows-x64 | cross-files-linux-x64)
                 # A manual Workbench release reads both artifacts from its
                 # own build, even when another build finishes first.
                 continue

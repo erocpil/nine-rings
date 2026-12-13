@@ -1040,7 +1040,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "file-workbench"
+name = "cross-files"
 version = "0.1.0"
 dependencies = [
  "block2",
@@ -1059,7 +1059,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tempfile",
  "workbench-git-reader",
- "workbench-remote",
+ "cross-remote",
 ]
 
 [[package]]
@@ -5184,7 +5184,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "workbench-remote"
+name = "cross-remote"
 version = "0.1.0"
 dependencies = [
  "nine-rings-file-host",

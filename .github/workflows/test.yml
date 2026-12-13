@@ -51,8 +51,10 @@ jobs:
               - 'vitest.config.ts'
               - 'playwright*.config.ts'
               - 'vite.config.*'
-              - 'vite.workbench.config.ts'
-              - 'file-workbench.html'
+              - 'vite.cross.config.ts'
+              - 'cross.html'
+              - 'cross-manual.html'
+              - 'docs/features/cross-user-manual.md'
               - 'tsconfig*.json'
               - 'index.html'
               - '.github/workflows/test.yml'
@@ -91,9 +93,9 @@ jobs:
               - 'scripts/gen-schema.py'
             ipc:
               - 'native/**'
-              - 'src/apps/file-workbench/native-lifecycle.ts'
-              - 'src/apps/file-workbench/native-view-menu.ts'
-              - 'src/apps/file-workbench/custom-tools.ts'
+              - 'src/apps/cross/native-lifecycle.ts'
+              - 'src/apps/cross/native-view-menu.ts'
+              - 'src/apps/cross/custom-tools.ts'
               - 'src-tauri/src/**'
               - 'src/lib/storage/tauri.ts'
               - 'src/lib/storage/tauri-driver.ts'
@@ -248,8 +250,8 @@ jobs:
           path: test-results/
           retention-days: 7
 
-  e2e-workbench:
-    name: Workbench production E2E (${{ matrix.browser }})
+  e2e-cross:
+    name: Cross production E2E (${{ matrix.browser }})
     needs: changes
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-24.04
@@ -265,15 +267,15 @@ jobs:
           cache: 'npm'
       - run: npm ci
       - run: npx playwright install ${{ matrix.browser }} --with-deps
-      - run: npm run build:workbench
-      - run: npx playwright test --config=playwright.workbench.config.ts --browser=${{ matrix.browser }} --reporter=line,json --output=test-results/workbench
+      - run: npm run build:cross
+      - run: npx playwright test --config=playwright.cross.config.ts --browser=${{ matrix.browser }} --reporter=line,json --output=test-results/cross
         env:
-          NR_WORKBENCH_PREVIEW: 'true'
-          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/workbench.json
+          NR_CROSS_PREVIEW: 'true'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/cross.json
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: e2e-workbench-${{ matrix.browser }}
+          name: e2e-cross-${{ matrix.browser }}
           path: test-results/
           retention-days: 7
 
@@ -303,7 +305,7 @@ jobs:
 
   e2e:
     name: E2E (Playwright)
-    needs: [changes, e2e-core, e2e-webkit, e2e-workbench, e2e-production]
+    needs: [changes, e2e-core, e2e-webkit, e2e-cross, e2e-production]
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.production == 'true') }}
     runs-on: ubuntu-24.04
     steps:
@@ -311,14 +313,14 @@ jobs:
         env:
           CORE: ${{ needs.e2e-core.result }}
           WEBKIT: ${{ needs.e2e-webkit.result }}
-          WORKBENCH: ${{ needs.e2e-workbench.result }}
+          CROSS: ${{ needs.e2e-cross.result }}
           PRODUCTION: ${{ needs.e2e-production.result }}
           FRONTEND_REQUIRED: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend == 'true' }}
           PRODUCTION_REQUIRED: ${{ github.event_name == 'schedule' || inputs.suite == 'full' || needs.changes.outputs.production == 'true' }}
         run: |
-          printf 'Core %s | WebKit %s | Workbench %s | Production %s\n' "$CORE" "$WEBKIT" "$WORKBENCH" "$PRODUCTION"
+          printf 'Core %s | WebKit %s | Cross %s | Production %s\n' "$CORE" "$WEBKIT" "$CROSS" "$PRODUCTION"
           if [ "$FRONTEND_REQUIRED" = true ]; then
-            test "$CORE" = success && test "$WEBKIT" = success && test "$WORKBENCH" = success || exit 1
+            test "$CORE" = success && test "$WEBKIT" = success && test "$CROSS" = success || exit 1
           fi
           if [ "$PRODUCTION_REQUIRED" = true ]; then
             test "$PRODUCTION" = success

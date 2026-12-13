@@ -123,7 +123,7 @@ H1～H6 独立字号及代码/引用/Mermaid/flow 块字体、字号通过 AppCo
 
 - 正文右键分组在父菜单旁展开，后续命令子菜单紧邻调用项，右侧不足则向左，并约束在视口内。
 - 工具栏与选区工具仍按原有向下／向上避让规则打开；直接调用时清除历史转发锚点，不能沿用上一次右键位置。
-- `editor-command-surface` 负责调用锚点，`anchored-menu-position` 负责通用几何计算；`EditorContextMenu`、`EditorToolbarContents` 和 `BlockActionMenu` 共用它们。数据库、磁盘及 File Workbench 不另建定位分支。
+- `editor-command-surface` 负责调用锚点，`anchored-menu-position` 负责通用几何计算；`EditorContextMenu`、`EditorToolbarContents` 和 `BlockActionMenu` 共用它们。数据库、磁盘及 Cross 不另建定位分支。
 - 影响检查涵盖只读阅读工具、可编辑格式下拉、选区命令、块菜单和后续直接工具栏调用；没有修改持久化数据、Tauri 命令或跨语言契约。
 
 ### 查找与跳转工具浮层
