@@ -10,6 +10,7 @@ mod git_review;
 mod macos_zoom;
 mod remote;
 mod tools;
+mod tray;
 mod view_menu;
 mod window_activation;
 #[cfg(any(target_os = "macos", test))]
@@ -175,20 +176,6 @@ fn hide_workbench(app: &tauri::AppHandle) {
         let _ = window.hide();
     }
 }
-fn toggle_workbench(app: &tauri::AppHandle) {
-    let Some(window) = app.get_webview_window("main") else {
-        return;
-    };
-    if close_policy::should_hide(
-        window.is_visible().unwrap_or(false),
-        window.is_minimized().unwrap_or(true),
-        window.is_focused().unwrap_or(false),
-    ) {
-        hide_workbench(app);
-    } else {
-        show_workbench(app);
-    }
-}
 fn main() {
     #[cfg(target_os = "linux")]
     // SAFETY: this runs before the Tauri runtime and WebKitGTK initialization.
@@ -221,44 +208,7 @@ fn main() {
             if let Some(window) = app.get_webview_window("main") {
                 macos_zoom::install(&window)?;
             }
-            let show = tauri::menu::MenuItem::with_id(
-                app,
-                "workbench.show",
-                "显示 Cross",
-                true,
-                None::<&str>,
-            )?;
-            let quit =
-                tauri::menu::MenuItem::with_id(app, "workbench.quit", "退出", true, None::<&str>)?;
-            let menu = tauri::menu::Menu::with_items(app, &[&show, &quit])?;
-            let mut tray = tauri::tray::TrayIconBuilder::with_id("workbench")
-                .tooltip("Cross · 左键显隐 · 右键菜单")
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "workbench.show" => show_workbench(app),
-                    "workbench.quit" => {
-                        show_workbench(app);
-                        let _ = app.emit_to("main", "workbench:request-close", ());
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if matches!(
-                        event,
-                        tauri::tray::TrayIconEvent::Click {
-                            button: tauri::tray::MouseButton::Left,
-                            button_state: tauri::tray::MouseButtonState::Down,
-                            ..
-                        }
-                    ) {
-                        toggle_workbench(tray.app_handle());
-                    }
-                });
-            if let Some(icon) = app.default_window_icon() {
-                tray = tray.icon(icon.clone());
-            }
-            tray.build(app)?;
+            tray::install(app)?;
             let directory = app.path().app_data_dir()?;
             std::fs::create_dir_all(&directory)?;
             let library = local_files::LocalFiles::load(&directory);

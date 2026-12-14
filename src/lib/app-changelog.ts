@@ -1,6 +1,11 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-15",
+    title: "Cross 菜单栏",
+    changes: ["修复 macOS 菜单栏图标切换 Cross 与 Editor 窗口的问题。"],
+  },
+  {
     date: "2026-12-14",
     title: "Cross Git Review",
     changes: [
