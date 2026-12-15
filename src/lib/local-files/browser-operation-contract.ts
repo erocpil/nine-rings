@@ -37,6 +37,8 @@ export interface BrowserOperationLease { release(): void }
 export interface BrowserOperationHost<Lease extends BrowserOperationLease> {
   assertActive(): void;
   assertPathClean(rootId: string, node: string, lease?: Lease): Promise<void>;
+  /** A draft owned by the source may only travel via an open editor. */
+  checkRenameSource?(rootId: string, node: string): Promise<"clean" | "editor">;
   lock(rootId: string, node: string): Lease;
   files: {
     transfer(rootId: string, node: string, targetRootId: string, parent: string, name: string, moving: boolean, onProgress?: (progress: TransferProgress) => void): Promise<string>;

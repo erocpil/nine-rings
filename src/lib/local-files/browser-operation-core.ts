@@ -9,6 +9,10 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
     const progress: BrowserProgress = { completed: 0, skipped: 0, total: operation.nodes.length || 1, current: "" };
     const check = () => { signal.throwIfAborted(); host.assertActive(); };
     const nodes = operation.nodes.length ? [...operation.nodes] : [""];
+    const checkSource = (node: string, lease?: Lease) =>
+      operation.kind === "rename" && host.checkRenameSource && host.files.relocateOpen
+        ? host.checkRenameSource(operation.rootId, node)
+        : host.assertPathClean(operation.rootId, node, lease);
     if (operation.kind === "batch-rename") {
       const names = nodes.map(node => operation.names?.[node] ?? "");
       if (names.some(value => fileSegments(value).length !== 1 || value !== value.trim()) || new Set(names.map(value => value.toLowerCase())).size !== names.length) throw new Error("无效或重复的批量重命名目标");
@@ -23,7 +27,7 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
       if (!fileSegments(node).length || node.split("/").slice(0, -1).join("/") !== operation.parent) throw new Error("选中项不属于当前目录");
       onProgress({ ...progress, current: `${node}（检查未保存编辑）` });
       emit({ node, targetName: operation.names?.[node] ?? (operation.kind === "rename" ? name.trim() : node.split("/").pop()!), status: "checking" });
-      try { await host.assertPathClean(operation.rootId, node); emit({ node, targetName: operation.names?.[node] ?? (operation.kind === "rename" ? name.trim() : node.split("/").pop()!), status: "pending" }); }
+      try { await checkSource(node); emit({ node, targetName: operation.names?.[node] ?? (operation.kind === "rename" ? name.trim() : node.split("/").pop()!), status: "pending" }); }
       catch (error) { emit({ node, targetName: operation.names?.[node] ?? node.split("/").pop()!, status: "failed", error: String(error) }); throw error; }
     }
     let conflictPolicy: ConflictDecision | undefined;
@@ -34,11 +38,12 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
       let originalTargetName = targetName;
       let duplicate = 1;
       let attempted = false;
+      let requiresEditor = false;
       let release: (() => void) | undefined;
       try {
         if (node) {
           const lease = host.lock(operation.rootId, node); release = () => lease.release();
-          await host.assertPathClean(operation.rootId, node, lease);
+          requiresEditor = await checkSource(node, lease) === "editor";
           check();
         }
         delete progress.transfer;
@@ -54,33 +59,41 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
           try {
             emit({ node, targetName, status: "running" });
             attempted = true;
-            const moveOpenFallback = async (write: Promise<string>, rootId: string, parent: string) => {
-              try { return await write; }
-              catch (error) {
-                if (operation.kind === "move" && /^(?:Error: )?MOVE_COPY_PUBLISHED:/.test(String(error))) {
-                  host.notify({ kind: "refresh", rootId: operation.rootId, node, targetRootId: rootId, targetNode: [parent, targetName].filter(Boolean).join("/") });
-                  throw error;
-                }
-                const relocate = host.files.relocateOpen;
-                if (!relocate || nodes.length !== 1 || rootId !== operation.rootId || !/^(?:Error: )?PATH_IN_USE:/.test(String(error))) throw error;
-                if (signal.aborted) throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 已停止移动");
-                try {
-                  const target = operation.kind === "rename" && operation.inlineRename
-                    ? await relocate(rootId, node, parent, targetName, signal, true)
-                    : await relocate(rootId, node, parent, targetName, signal);
-                  movedByEditor = true;
-                  return target;
-                }
-                catch (cause) {
-                  if (/MOVE_RELOCATION_PUBLISHED:/.test(String(cause))) {
-                    const targetNode = [parent, targetName].filter(Boolean).join("/");
-                    host.notify({ kind: "move", rootId, node, targetRootId: rootId, targetNode });
-                  } else if (/MOVE_RELOCATION_UNCERTAIN:/.test(String(cause))) {
-                    const targetNode = [parent, targetName].filter(Boolean).join("/");
-                    host.notify({ kind: "refresh", rootId, node, targetRootId: rootId, targetNode });
+            const moveOpenFallback = async (write: Promise<string> | null, rootId: string, parent: string) => {
+              const relocate = host.files.relocateOpen;
+              if (write) {
+                try { return await write; }
+                catch (error) {
+                  if (operation.kind === "move" && /^(?:Error: )?MOVE_COPY_PUBLISHED:/.test(String(error))) {
+                    host.notify({ kind: "refresh", rootId: operation.rootId, node, targetRootId: rootId, targetNode: [parent, targetName].filter(Boolean).join("/") });
+                    throw error;
                   }
-                  throw cause;
+                  if (!relocate || nodes.length !== 1 || rootId !== operation.rootId || !/^(?:Error: )?PATH_IN_USE:/.test(String(error))) throw error;
                 }
+              }
+              if (!relocate) throw new Error("PATH_IN_USE: 请先处理文件草稿");
+              if (signal.aborted) throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 已停止移动");
+              try {
+                const target = operation.kind === "rename" && operation.inlineRename
+                  ? await relocate(rootId, node, parent, targetName, signal, true)
+                  : await relocate(rootId, node, parent, targetName, signal);
+                movedByEditor = true;
+                return target;
+              }
+              catch (cause) {
+                if (requiresEditor && /MOVE_RELOCATION_NOT_WRITTEN: (?:PATH_IN_USE:|来源标签已关闭)/.test(String(cause))) {
+                  // A closed tab cannot adopt a recovery draft. Restore the
+                  // normal draft diagnostic, including its recovery action.
+                  await host.assertPathClean(operation.rootId, node);
+                }
+                if (/MOVE_RELOCATION_PUBLISHED:/.test(String(cause))) {
+                  const targetNode = [parent, targetName].filter(Boolean).join("/");
+                  host.notify({ kind: "move", rootId, node, targetRootId: rootId, targetNode });
+                } else if (/MOVE_RELOCATION_UNCERTAIN:/.test(String(cause))) {
+                  const targetNode = [parent, targetName].filter(Boolean).join("/");
+                  host.notify({ kind: "refresh", rootId, node, targetRootId: rootId, targetNode });
+                }
+                throw cause;
               }
             };
             if (operation.kind === "copy" || operation.kind === "move") {
@@ -95,8 +108,8 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
               try { if (operation.kind === "move" && !movedByEditor) await host.reconcileMove(operation.rootId, node, operation.targetRootId, next, operation.targetRootName); }
               finally { host.notify({ kind: operation.kind === "move" ? "move" : "refresh", rootId: operation.rootId, node, targetRootId: operation.targetRootId, targetNode: next }); }
             } else if (operation.kind === "rename" || operation.kind === "batch-rename") {
-              const write = host.files.move(operation.rootId, node, operation.parent, targetName);
-              const next = operation.kind === "rename" ? await moveOpenFallback(write, operation.rootId, operation.parent) : await write;
+              const write = () => host.files.move(operation.rootId, node, operation.parent, targetName);
+              const next = operation.kind === "rename" ? await moveOpenFallback(requiresEditor ? null : write(), operation.rootId, operation.parent) : await write();
               confirmed = true;
               try { if (!movedByEditor) await host.reconcileMove(operation.rootId, node, operation.rootId, next, operation.rootName); }
               finally { host.notify({ kind: "move", rootId: operation.rootId, node, targetRootId: operation.rootId, targetNode: next }); }

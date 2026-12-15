@@ -468,3 +468,62 @@ it("a filesystem error merely mentioning a protected-path marker stays uncertain
   expect(host.queue.getSnapshot()[0].items[0].status).toBe("uncertain");
   host.dispose();
 });
+
+it("only the editor may rename an exact source with a draft, including when the tab was just closed", async () => {
+  const host = setup(async (_, node) => "/root/" + node);
+  const blocked = vi.fn();
+  host.subscribeDraftBlocks(blocked);
+  vi.mocked(host.drafts.list).mockResolvedValue([
+    { identity: "root:folder" },
+  ] as Awaited<ReturnType<LocalDraftStore["list"]>>);
+  const operation = {
+    ...host.operation,
+    kind: "rename" as const,
+    inlineRename: true,
+  };
+  host.queue.enqueue(operation, "renamed");
+  await vi.waitFor(() =>
+    expect(host.queue.getSnapshot()[0].status).toBe("completed"),
+  );
+  expect(host.files.relocateOpen).toHaveBeenCalledWith(
+    "root",
+    "folder",
+    "",
+    "renamed",
+    expect.any(AbortSignal),
+    true,
+  );
+  expect(blocked).not.toHaveBeenCalled();
+  host.files.relocateOpen.mockRejectedValueOnce(
+    new Error("MOVE_RELOCATION_NOT_WRITTEN: 来源标签已关闭"),
+  );
+  host.queue.enqueue(operation, "next");
+  await vi.waitFor(() =>
+    expect(host.queue.getSnapshot()[1].status).toBe("failed"),
+  );
+  expect(blocked).toHaveBeenCalledWith({
+    identity: "root:folder",
+    path: "/root/folder",
+    unresolved: false,
+  });
+  expect(host.files.move).not.toHaveBeenCalled();
+  host.dispose();
+});
+
+it.each(["root:renamed", "alias:folder", "root:folder/note.md"])(
+  "rejects a conflicting rename draft %s before either move route",
+  async (identity) => {
+    const host = setup(async (_, node) => "/root/" + node);
+    vi.mocked(host.drafts.list).mockResolvedValue([
+      { identity: "root:folder" },
+      { identity },
+    ] as Awaited<ReturnType<LocalDraftStore["list"]>>);
+    host.queue.enqueue({ ...host.operation, kind: "rename" }, "renamed");
+    await vi.waitFor(() =>
+      expect(host.queue.getSnapshot()[0].status).toBe("failed"),
+    );
+    expect(host.files.move).not.toHaveBeenCalled();
+    expect(host.files.relocateOpen).not.toHaveBeenCalled();
+    host.dispose();
+  },
+);

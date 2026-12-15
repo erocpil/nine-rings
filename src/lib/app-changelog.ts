@@ -2,8 +2,10 @@
 export const APP_CHANGELOG = [
   {
     date: "2026-12-15",
-    title: "渲染选区与 Cross 菜单栏",
+    title: "渲染编辑、Cross 改名与菜单栏",
     changes: [
+      "Cross 和 Editor 支持给未保存的本地文件在原目录内改名，编辑内容随标签保留。",
+      "磁盘 Markdown 的普通格式提示自动收起，也可手动关闭。",
       "渲染模式下，末行下方的滚动留白不再参与正文选择。",
       "修复 macOS 菜单栏图标切换 Cross 与 Editor 窗口的问题。",
     ],

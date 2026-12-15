@@ -4586,7 +4586,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           const item = state.files.find(file => file.id === pending.id)!;
           const oldNode = item.file.node.id;
           if (args.revision && args.revision === sources[oldNode]) {
-            Object.assign(item.file, { sessionKey: item.id, relocatedFrom: `root:${oldNode}` });
+            Object.assign(item.file, { sessionKey: (item.file as { sessionKey?: string }).sessionKey ?? item.id, relocatedFrom: `root:${oldNode}` });
             sources[pending.targetNode] = sources[oldNode]!;
             delete sources[oldNode];
             item.id = `/root/${pending.targetNode}`;
@@ -5974,7 +5974,172 @@ test("编辑标签只在会话清单保存成功后切换", async ({ page }) => 
   await expect(page.locator(".cm-content:visible")).toContainText("return 2");
 });
 
-test("已打开文件只在干净时迁移，源码实例、选区、撤销和偏好跟随新路径", async ({ page }) => {
+test("Editor 文件树改名保留未保存的源码、撤销历史和草稿，切换 Markdown 后格式提示自动消失", async ({ page }) => {
+  const original = "#   Title\n\nOriginal paragraph.";
+  await setupIndependentEditor(page, { "docs/active.txt": original }, "docs/active.txt", {}, false, 50);
+  await enableTreeRename(page);
+  const content = page.locator(".cm-content:visible");
+  const drafts = () => readFileRecoveryDrafts(page, "file-workbench-local-recovery");
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await content.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText(" edited");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ identity: "root:docs/active.txt", source: original + " edited" })]);
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  await tree.getByRole("button", { name: "active.txt", exact: true }).press("F2");
+  const input = tree.getByRole("textbox", { name: "重命名", exact: true });
+  await input.fill("renamed.md");
+  await input.press("Enter");
+  await expect(page.getByRole("tab", { name: "未保存 renamed.md", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ identity: "root:docs/renamed.md", source: original + " edited", baseSource: original })]);
+  expect(await page.evaluate(() => (window as any).__editorFixture.sources)).toEqual({ "docs/renamed.md": original });
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+  await content.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await sourceInfo(content)).value).toBe(original);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(async () => (await sourceInfo(content)).value).toBe(original + " edited");
+  await page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true }).click();
+  const notice = page.getByText("渲染编辑可能调整 Markdown 格式。", { exact: false });
+  await expect(notice).toBeVisible();
+  await expect(notice).toBeHidden({ timeout: 8500 });
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  await page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true }).click();
+  await expect(notice).toHaveCount(0);
+  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.writes)).toEqual(["docs/renamed.md"]);
+  await expect.poll(drafts).toEqual([]);
+});
+
+test("未保存的渲染编辑立即改名后可从新路径恢复，磁盘内容保持原样", async ({ page }) => {
+  const original = "#   Title\n\nBefore\n";
+  await setupIndependentEditor(page, { "old.md": original }, "old.md");
+  const body = page.locator(".workbench-rendered-session .ProseMirror:visible");
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await page.getByRole("button", { name: "关闭 Markdown 格式提示" }).click();
+  await body.getByText("Before", { exact: true }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" edited");
+  await page.evaluate(() => (window as any).__editorRequestRelocation("new.md"));
+  const tab = page.getByRole("tab", { name: "未保存 new.md", exact: true });
+  await expect(tab).toBeVisible();
+  await expect(body).toContainText("Before edited");
+  await expect(page.getByRole("button", { name: "关闭 Markdown 格式提示" })).toHaveCount(0);
+  await expect.poll(() => readFileRecoveryDrafts(page, "file-workbench-local-recovery")).toEqual([
+    expect.objectContaining({ identity: "root:new.md", source: expect.stringContaining("Before edited"), baseSource: original }),
+  ]);
+  expect(await page.evaluate(() => {
+    const fixture = (window as any).__editorFixture;
+    localStorage.setItem("fixture-editor-disk-on-reload", JSON.stringify(fixture.sources));
+    return fixture.sources;
+  })).toEqual({ "new.md": original });
+  await page.reload();
+  await expect(tab).toBeVisible();
+  await expect(body).toContainText("Before edited");
+  await expect(page.getByRole("button", { name: "恢复草稿", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.writes)).toEqual(["new.md"]);
+});
+
+test("Cross 双栏给 Editor 已修改的文件改名，两个窗口共享草稿且只保存新路径", async ({ page, context }) => {
+  const editor = await context.newPage();
+  const original = "# Note\n\nBefore\n";
+  await setupIndependentEditor(editor, { "note.md": original }, "note.md");
+  await editor.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await editor.locator(".ProseMirror:visible").getByText("Before", { exact: true }).click();
+  await editor.keyboard.press("End");
+  await editor.keyboard.insertText(" edited");
+  const drafts = () => readFileRecoveryDrafts(editor, "file-workbench-local-recovery");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ identity: "root:note.md", source: expect.stringContaining("Before edited") })]);
+  await page.exposeFunction("moveOpenFile", async (name: string) => {
+    await editor.evaluate(target => (window as any).__editorRequestRelocation(target), name);
+    await expect(editor.getByRole("tab", { name: "未保存 " + name, exact: true })).toBeVisible();
+    return name;
+  });
+  await page.addInitScript(() => {
+    let name = "note.md";
+    (window as any).__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      async invoke(command: string, args: any) {
+        if (command === "plugin:event|listen") return 1;
+        if (command === "workbench_window_role") return "browser";
+        if (command === "local_files_roots") return [{ id: "root", name: "Root" }];
+        if (command === "local_files_display_path") return "/root";
+        if (command === "local_files_list") return { nodes: [{ id: name, name, directory: false, size: 15 }], next: null };
+        if (command === "local_files_move") throw new Error("普通改名不能绕过编辑器");
+        if (command === "workbench_move_open_file" && args.node === name && args.rootId === "root" && !args.parent) {
+          name = await (window as any).moveOpenFile(args.name);
+          return name;
+        }
+      },
+    };
+  });
+  await page.goto("/cross.html");
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  await left.getByRole("option", { name: /^note\.md/ }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "重命名", exact: true }).click();
+  const input = left.getByRole("textbox", { name: "重命名", exact: true });
+  await input.fill("new.txt");
+  await input.press("Enter");
+  await expect(left.getByRole("option", { name: /^new\.txt/ })).toBeVisible();
+  await editor.bringToFront();
+  await expect(editor.locator(".cm-content:visible")).toContainText("Before edited");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ identity: "root:new.txt", baseSource: original })]);
+  expect(await editor.evaluate(() => (window as any).__editorFixture.sources)).toEqual({ "new.txt": original });
+  await editor.getByRole("button", { name: "保存文件", exact: true }).click();
+  await expect.poll(() => editor.evaluate(() => (window as any).__editorFixture.writes)).toEqual(["new.txt"]);
+  await expect.poll(drafts).toEqual([]);
+});
+
+test("改名后草稿事务中断保留旧键，重启时按回执补齐新路径", async ({ page }) => {
+  await setupIndependentEditor(page, { "old.txt": "disk text" }, "old.txt");
+  const editor = page.locator(".cm-content:visible");
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await replaceSource(editor, "local changes");
+  const drafts = () => readFileRecoveryDrafts(page, "file-workbench-local-recovery");
+  await page.evaluate(() => {
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (value, ...rest) {
+      const request = add.call(this, value, ...rest);
+      if (this.name === "drafts" && value.identity === "root:new.txt") {
+        const transaction = this.transaction;
+        queueMicrotask(() => transaction.abort());
+      }
+      return request;
+    };
+    (window as any).__editorRequestRelocation("new.txt");
+  });
+  await expect(page.getByRole("dialog", { name: "草稿迁移待重试" })).toBeVisible();
+  await expect.poll(drafts).toEqual([expect.objectContaining({ identity: "root:old.txt", source: "local changes" })]);
+  await page.evaluate(() => localStorage.setItem("fixture-editor-disk-on-reload", JSON.stringify((window as any).__editorFixture.sources)));
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "未保存 new.txt" })).toBeVisible();
+  await expect(editor).toHaveText("local changes");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ identity: "root:new.txt", source: "local changes" })]);
+  expect(await page.evaluate(() => (window as any).__editorFixture.sources["new.txt"])).toBe("disk text");
+});
+
+test("磁盘变更稍后处理时拒绝改名，原标签和未保存正文仍在", async ({ page }) => {
+  await setupIndependentEditor(page, { "old.txt": "disk text" }, "old.txt");
+  const editor = page.locator(".cm-content:visible");
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await replaceSource(editor, "local changes");
+  await page.evaluate(() => {
+    (window as any).__editorFixture.sources["old.txt"] = "external changes";
+    window.dispatchEvent(new Event("focus"));
+  });
+  await page.getByRole("dialog", { name: "磁盘文件变更", exact: true }).getByRole("button", { name: "稍后处理" }).click();
+  await page.evaluate(() => (window as any).__editorRequestRelocation("new.txt"));
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.relocations)).toMatchObject([
+    { reason: expect.stringContaining("磁盘版本已变化") },
+  ]);
+  await expect(page.getByRole("tab", { name: "未保存 old.txt" })).toBeVisible();
+  await expect(editor).toHaveText("local changes");
+  expect(await page.evaluate(() => (window as any).__editorFixture.sources)).toEqual({ "old.txt": "external changes" });
+});
+
+test("已打开文件只在干净时跨目录迁移，源码实例、选区、撤销和偏好跟随新路径", async ({ page }) => {
   await setupIndependentEditor(page);
   const editor = page.locator(".cm-content:visible");
   const relocate = () => page.evaluate(() => (window as any).__editorRequestRelocation("sub/moved.c"));
@@ -10769,11 +10934,7 @@ test("Editor 收藏可在关闭标签和重启后打开，与 Cross 共用目录
   await expect(favorite("移除收藏目录 docs")).toBeInViewport();
 });
 
-test("Editor 慢速二次点击文件名可原地改名并保留打开的标签", async ({ page }) => {
-  await setupIndependentEditor(page, { "docs/active.txt": "original", "docs/child/other.txt": "other" }, "docs/active.txt", {}, false, 50);
-  await displayWorkbenchPalette(page, "yugen");
-  await page.getByRole("tab", { name: "docs/active.txt", exact: true }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "添加到收藏", exact: true }).click();
+async function enableTreeRename(page: Page) {
   await page.evaluate(() => {
     const fixtureWindow = window as any;
     const bridge = fixtureWindow.__TAURI_INTERNALS__;
@@ -10797,6 +10958,14 @@ test("Editor 慢速二次点击文件名可原地改名并保留打开的标签"
       return result;
     };
   });
+}
+
+test("Editor 慢速二次点击文件名可原地改名并保留打开的标签", async ({ page }) => {
+  await setupIndependentEditor(page, { "docs/active.txt": "original", "docs/child/other.txt": "other" }, "docs/active.txt", {}, false, 50);
+  await displayWorkbenchPalette(page, "yugen");
+  await page.getByRole("tab", { name: "docs/active.txt", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "添加到收藏", exact: true }).click();
+  await enableTreeRename(page);
   await page.getByRole("button", { name: "文件树", exact: true }).click();
   const tree = page.getByRole("complementary", { name: "文件树", exact: true });
   const name = tree.getByText("active.txt", { exact: true });

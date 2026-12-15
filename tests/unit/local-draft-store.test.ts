@@ -127,3 +127,46 @@ it("retains unresolved drafts without expiry and refuses overflow instead of evi
   await store.write({ ...draft("sixth"), identity: "r:5" });
   expect((await store.read("r:5"))?.source).toBe("sixth");
 });
+
+it("moves a prepared draft at capacity only after a matching receipt, with idempotent replay", async () => {
+  const changed = vi.fn();
+  const store = createLocalDraftStore("test-drafts-rename", changed, {
+    retainUntilResolved: true,
+  });
+  for (let i = 0; i < 4; i++)
+    await store.write({ ...draft("existing"), identity: `root:${i}` });
+  const original = {
+    ...draft("unsaved"),
+    position: { rendered: false, from: 1, to: 2, left: 0, top: 10 },
+  };
+  const target = "root:b.md";
+  const prepared = { ...original, renameTarget: target };
+  await store.write(prepared);
+  await store.finishRename(original.identity, "root:wrong.md");
+  expect(await store.read(original.identity)).toEqual(prepared);
+  await store.finishRename(original.identity, target);
+  await store.finishRename(original.identity, target);
+  expect(await store.read(original.identity)).toBeNull();
+  expect(await store.read(target)).toEqual({ ...original, identity: target });
+  expect(await store.list()).toHaveLength(5);
+  expect(changed).toHaveBeenCalledTimes(6);
+});
+
+it("leaves both drafts intact on conflict and orders a retry before the next save", async () => {
+  const store = createLocalDraftStore("test-drafts-rename-retry", vi.fn());
+  const name = "root:new.c";
+  const original = { ...draft("unsaved"), renameTarget: name };
+  const other = { ...draft("other"), identity: name };
+  await Promise.all([store.write(original), store.write(other)]);
+  await expect(
+    store.finishRename(original.identity, name),
+  ).rejects.toBeTruthy();
+  expect(await store.read(original.identity)).toEqual(original);
+  expect(await store.read(name)).toEqual(other);
+  await Promise.all([
+    store.remove(name),
+    store.finishRename(original.identity, name),
+    store.remove(name),
+  ]);
+  expect(await store.list()).toEqual([]);
+});

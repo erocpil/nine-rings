@@ -19,6 +19,8 @@ export interface LocalFileDraft {
   lineEnding: "lf" | "crlf" | "cr" | "mixed";
   savedAt: number;
   position?: LocalDraftPosition;
+  /** Prepared on the old key. Only a committed editor relocation may rekey it. */
+  renameTarget?: string;
 }
 /** Same transactional draft protocol, separate databases per application. */
 export function createLocalDraftStore(databaseName: string, notify: () => void, options: { retainUntilResolved?: boolean } = {}): {
@@ -26,6 +28,7 @@ export function createLocalDraftStore(databaseName: string, notify: () => void, 
   list(): Promise<LocalFileDraft[]>;
   write(value: LocalFileDraft): Promise<void>;
   remove(identity: string): Promise<void>;
+  finishRename(from: string, to: string): Promise<void>;
 } {
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(databaseName)) throw new Error("无效的恢复草稿库名称");
   const pending = lanes.get(databaseName) ?? new Map<string, Promise<void>>();
@@ -114,9 +117,45 @@ export function createLocalDraftStore(databaseName: string, notify: () => void, 
     finally { db.close(); }
   }
 
-  return { read: readLocalDraft, list: listLocalDrafts, write: writeLocalDraft, remove: removeLocalDraft };
+  function finishRename(from: string, to: string): Promise<void> {
+    if (from === to) return Promise.resolve();
+    // Reserve both lanes synchronously. A save on the new path must not clear
+    // its draft before this transaction finishes. Replaying a receipt is safe.
+    const targetPending = pending.get(to);
+    const result = enqueue(from, async () => {
+      await targetPending?.catch(() => {});
+      const db = await openDb();
+      try {
+        const moved = await new Promise<boolean>((resolve, reject) => {
+          const transaction = db.transaction(STORE, "readwrite");
+          const store = transaction.objectStore(STORE);
+          const request = store.get(from);
+          let matched = false;
+          request.onsuccess = () => {
+            const draft = request.result as LocalFileDraft | undefined;
+            if (!draft || draft.renameTarget !== to) return;
+            matched = true;
+            const next = { ...draft, identity: to };
+            delete next.renameTarget;
+            // add, never put: a competing draft must leave both keys intact.
+            store.add(next);
+            store.delete(from);
+          };
+          transaction.oncomplete = () => resolve(matched);
+          transaction.onabort = () => reject(transaction.error ?? new Error("恢复草稿迁移已取消"));
+        });
+        if (moved) notify();
+      } finally { db.close(); }
+    });
+    pending.set(to, result);
+    const done = () => { if (pending.get(to) === result) pending.delete(to); };
+    void result.then(done, done);
+    return result;
+  }
+
+  return { read: readLocalDraft, list: listLocalDrafts, write: writeLocalDraft, remove: removeLocalDraft, finishRename };
 }
-export type LocalDraftStore = ReturnType<typeof createLocalDraftStore>;
+export type LocalDraftStore = Pick<ReturnType<typeof createLocalDraftStore>, "read" | "list" | "write" | "remove">;
 const defaults = createLocalDraftStore("nine-rings-local-file-recovery", announceLocalFileSessions);
 export const readLocalDraft = defaults.read;
 export const listLocalDrafts = defaults.list;

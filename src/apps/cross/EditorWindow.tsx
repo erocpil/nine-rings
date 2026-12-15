@@ -64,6 +64,9 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   const fileSwitcherTrigger = useRef<HTMLElement | null>(null);
   const switcherButton = useRef<HTMLButtonElement>(null);
   const [state, setState] = useState<WorkbenchEditorState>({ files: [], current: null, revision: -1, closing: null });
+  const [migrationError, setMigrationError] = useState("");
+  const [migrationAttempt, setMigrationAttempt] = useState(0);
+  const retryMigration = () => { setMigrationError(""); setMigrationAttempt(value => value + 1); };
   const previousFiles = useRef<WorkbenchEditorState["files"]>([]);
   const relocatedViews = useRef(new Map<string, string>());
   const migratedPreferences = useRef(new Map<string, string>());
@@ -189,7 +192,22 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
 
   useEffect(() => {
     let live = true, dispose: (() => void) | undefined;
-    void watchWorkbenchEditor(port, value => {
+    // Complete the native receipt before a retained view can checkpoint under
+    // its new key, or a restored view can mistake the disk copy for the draft.
+    class MigrationError extends Error {}
+    const read = async () => {
+      const snapshot = await port.read();
+      for (const { file } of snapshot.files) {
+        if (!live || !file.relocatedFrom) continue;
+        try { await host.finishRenameDraft(file.relocatedFrom, `${file.rootId}:${file.node.id}`); }
+        catch (cause) {
+          throw new MigrationError(`文件已改名，草稿迁移尚未完成。请检查本机存储和目标路径的恢复草稿后重试。 ${String(cause)}`);
+        }
+      }
+      if (live) setMigrationError("");
+      return snapshot;
+    };
+    void watchWorkbenchEditor({ ...port, read }, value => {
       if (!live) return;
       const retainedIds = new Set(value.files.map(item => item.id));
       for (const id of relocatedViews.current.keys()) if (!retainedIds.has(id)) relocatedViews.current.delete(id);
@@ -199,6 +217,12 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
         const previous = previousFiles.current.find(candidate => editorSessionKey(candidate) === editorSessionKey(item));
         if (previous && previous.id !== item.id) {
           relocatedViews.current.set(item.id, from);
+          setDirty(status => {
+            if (status[previous.id] === undefined) return status;
+            const next = { ...status, [item.id]: status[previous.id] };
+            delete next[previous.id];
+            return next;
+          });
           history.current.relocate(previous.id, item.id);
           setLink(request => request?.id === previous.id ? { ...request, id: item.id } : request);
         }
@@ -225,9 +249,13 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       if (!closing.current) setCurrent(value.current);
       const ids = new Set(value.files.map(file => file.id));
       for (const id of closeRefs.current.keys()) if (!ids.has(id)) closeRefs.current.delete(id);
-    }, report).then(stop => { if (live) dispose = stop; else stop(); }).catch(report);
+    }, cause => {
+      if (!live) return;
+      if (cause instanceof MigrationError) setMigrationError(cause.message);
+      else report(cause);
+    }).then(stop => { if (live) dispose = stop; else stop(); }).catch(report);
     return () => { live = false; dispose?.(); };
-  }, [port, report, settings]);
+  }, [host, port, report, settings, migrationAttempt]);
   useEffect(() => {
     for (const [id, from] of migratedPreferences.current) {
       migratedPreferences.current.delete(id);
@@ -693,7 +721,8 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     {!nativeApplicationMenu && <WorkbenchMenuBar role="editor" onError={report} />}
     {settingsOpen && <WorkbenchEditorSettingsDialog typography={typography} config={preferencesConfig} store={preferences} workspaceSettings={settings} standalone onClose={() => setSettingsOpen(false)} />}
     {quitHint && <div className="workbench-quit-overlay"><div className="workbench-quit-card" role="status"><kbd>⌘Q</kbd><strong>{quitHint}</strong><span>继续使用则无需操作</span></div></div>}
-    {error && <WorkspaceDialog title="编辑器操作异常" onClose={() => setError("")}><p role="alert">{error}</p></WorkspaceDialog>}
+    {migrationError && <WorkspaceDialog title="草稿迁移待重试" onClose={retryMigration}><p role="alert">{migrationError}</p><button type="button" onClick={retryMigration}>重试</button></WorkspaceDialog>}
+    {error && !migrationError && <WorkspaceDialog title="编辑器操作异常" onClose={() => setError("")}><p role="alert">{error}</p></WorkspaceDialog>}
     <div className="workbench-editor-tabbar">
       <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title={reviewingGit ? "Close Git Review to use the file tree" : "显示或隐藏文件树"} data-tooltip-always="true" aria-expanded={treeVisible && !reviewingGit} aria-controls="workbench-editor-tree" disabled={reviewingGit} onClick={toggleTree}><ToolbarIcon name="folder" /></button>
       <EditorFileTabs files={editorTabs} current={selectedTab} previous={state.files.find(file => editorSessionKey(file) === tabAccess.current.previous)?.id} dirty={dirty} changed={pendingDiskChanges} processing={processingTab} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report}

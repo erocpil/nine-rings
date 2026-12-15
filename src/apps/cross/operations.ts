@@ -23,8 +23,9 @@ export function createWorkbenchOperations(host: Pick<BrowserOperationHost<Browse
     throw new Error(`PATH_IN_USE: ${message}`);
   };
   const assertActive = () => { if (disposed) throw new Error("工作台已关闭"); host.assertActive(); };
-  const clean = async (rootId: string, node: string) => {
+  const checkDrafts = async (rootId: string, node: string, rename = false): Promise<"clean" | "editor"> => {
     assertActive();
+    let requiresEditor = false;
     const unresolved = await drafts.list();
     if (unresolved.length) {
       const resolvePath = host.resolvePath;
@@ -43,13 +44,19 @@ export function createWorkbenchOperations(host: Pick<BrowserOperationHost<Browse
             `无法核验恢复草稿“${name}”的授权路径；请先处理该草稿。`);
         }
         if (protectedPathsOverlap(target, protectedPath)) {
+          if (rename && draft.identity === `${rootId}:${node}`) {
+            requiresEditor = true;
+            continue;
+          }
           return blockDraft({ identity: draft.identity, path: protectedPath, unresolved: false },
             `此路径关联恢复草稿“${name}”；请先保存或处理相关草稿。`);
         }
       }
     }
     assertActive();
+    return requiresEditor ? "editor" : "clean";
   };
+  const clean = async (rootId: string, node: string) => { await checkDrafts(rootId, node); };
   const destination = async <T>(rootId: string, node: string, action: () => Promise<T>): Promise<T> => {
     const lease = lockLocalOperation(rootId, node);
     try { await clean(rootId, node); return await action(); } finally { lease.release(); }
@@ -60,6 +67,7 @@ export function createWorkbenchOperations(host: Pick<BrowserOperationHost<Browse
   const runner = createBrowserOperationRunner({
     assertActive,
     assertPathClean: clean,
+    checkRenameSource: (rootId, node) => checkDrafts(rootId, node, true),
     lock: lockLocalOperation,
     files: {
       transfer: (rootId, node, targetRootId, parent, name, moving, onProgress) => destination(targetRootId, path(parent, name), () => host.files.transfer(rootId, node, targetRootId, parent, name, moving, onProgress)),

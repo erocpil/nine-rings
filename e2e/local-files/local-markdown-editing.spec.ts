@@ -482,6 +482,8 @@ test("磁盘 Markdown 共用渲染编辑器，原文往返、撤销、立即保�
   const editor = workspace.locator(".ProseMirror:visible");
   await expect(editor).toHaveAttribute("contenteditable", "true");
   await expect(workspace.getByText("渲染编辑可能调整 Markdown 格式。", { exact: false })).toBeVisible();
+  await workspace.getByRole("button", { name: "关闭 Markdown 格式提示" }).click();
+  await expect(workspace.getByText("渲染编辑可能调整 Markdown 格式。", { exact: false })).toHaveCount(0);
   await expectCompactCodeActions(editor.locator(".code-block-wrap"));
   await expect(editor.locator("img")).toHaveJSProperty("naturalWidth", 20);
   expect(await disk()).toBe(source); expect(await writes()).toBe(0);

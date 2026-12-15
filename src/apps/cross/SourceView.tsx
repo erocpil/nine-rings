@@ -119,15 +119,15 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const initialView = useMemo(() => readWorkbenchFileView(settings, identity), [settings, identity]);
   const [source, setSource] = useState(""), sourceRef = useRef("");
   const [languageOverride, setLanguageOverride] = useState(() => readWorkbenchFileLanguage(settings, identity));
-  const sessionName = useRef(file.node.name);
   const renderedSession = useRef(identity);
-  const detectedLanguage = documentLanguageFromFilename(persistDocument ? file.node.name : sessionName.current, source);
+  const detectedLanguage = documentLanguageFromFilename(file.node.name, source);
   const language = languageOverride ?? detectedLanguage;
   const markdown = language === "markdown";
   const previewAvailable = documentHasPreview(language);
   const diagramFormat = language === "flow" ? "Flow" : "Mermaid";
   const startsRendered = markdown && !file.location && initialView.rendered !== false;
-  const [renderMarkdown, setRenderMarkdown] = useState(startsRendered);
+  const [renderRequested, setRenderMarkdown] = useState(startsRendered);
+  const renderMarkdown = markdown && renderRequested;
   const [diagramPreview, setDiagramPreview] = useState(!markdown && previewAvailable && !file.location && initialView.rendered === true);
   const showDiagram = !markdown && previewAvailable && diagramPreview;
   const showSource = !renderMarkdown && !showDiagram;
@@ -137,6 +137,12 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const splitVisible = active && splitAvailable && split.preview;
   const [renderMounted, setRenderMounted] = useState(startsRendered);
   const [sourceMounted, setSourceMounted] = useState(!startsRendered);
+  useLayoutEffect(() => {
+    if (!markdown && renderRequested) {
+      setRenderMarkdown(false);
+      setSourceMounted(true);
+    }
+  }, [markdown, renderRequested]);
   const previewRoot = useRef<HTMLElement>(null);
   const [readonlyFeedback, setReadonlyFeedback] = useState(false);
   const readonlyFeedbackTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -481,21 +487,42 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       let reason: string | undefined;
       try {
         const baseline = baseRef.current;
-        if (!baseline || loading || busy.current || reading.current || candidate || !draftAvailable || leave || changeStore.conflict()?.id === changeId ||
+        if (diskChangePending || changeStore.snapshot().some(change => change.id === changeId) || changeStore.conflict()?.id === changeId) {
+          throw new Error("磁盘版本已变化，请先处理后再重命名或移动。");
+        }
+        if (!baseline || loading || busy.current || reading.current || candidate || !draftAvailable || leave || replacementPending ||
             handle.current?.view.composing || renderedEditor.current?.view.composing || document.querySelector("dialog[open], [role=dialog]")) {
-          throw new Error("标签正在编辑或处理对话框，请完成后再移动。");
+          throw new Error("请先处理恢复草稿或完成当前编辑操作，再重命名或移动。");
         }
         if ((handle.current && !handle.current.view.state.readOnly) || renderedEditor.current?.isEditable) {
           throw new Error("无法暂停标签写入，请稍后重试。");
         }
-        if (current() !== baseline.source || await host.drafts.read(identity)) {
+        const text = current();
+        const draft = await host.drafts.read(identity);
+        const sameDirectory = file.node.id.split("/").slice(0, -1).join("/") === relocation.targetNode.split("/").slice(0, -1).join("/");
+        if (!sameDirectory && (text !== baseline.source || draft)) {
           throw new Error("此标签有未保存内容或恢复草稿，请保存或处理草稿后再移动。");
         }
+        if (draft && !matchesDraftBase(draft, identity, baseline)) throw new Error("请先处理原文件的恢复草稿。");
+        const target = `${file.rootId}:${relocation.targetNode}`;
+        if (await host.drafts.read(target)) throw new Error("新路径已有恢复草稿，请先处理。");
         if (!live) return;
-        if (baseRef.current !== baseline || current() !== baseline.source || busy.current || reading.current) {
+        const saved = capturePosition();
+        if (text !== baseline.source) {
+          // Keep the old key valid until the native journal confirms the move.
+          await host.drafts.write({
+            identity, renameTarget: target, source: text, baseSource: baseline.source,
+            baseRevision: baseline.revision, bom: baseline.bom, lineEnding: baseline.lineEnding,
+            savedAt: Date.now(), position: saved,
+          });
+        } else if (draft) {
+          throw new Error("请先处理原文件的恢复草稿。");
+        }
+        if (!live) return;
+        if (baseRef.current !== baseline || current() !== text || busy.current || reading.current) {
           throw new Error("编辑或磁盘版本已发生变化，请重新移动。");
         }
-        movePosition.current = capturePosition();
+        movePosition.current = saved;
         revision = baseline.revision;
       } catch (cause) { reason = String(cause); }
       if (!live) return;
@@ -506,7 +533,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     // readonly effects. A backend lease already blocks writes to both paths.
     queueMicrotask(() => { if (live) void respond().catch(cause => { if (live) setError(String(cause)); }); });
     return () => { live = false; };
-  }, [relocation, relocationReply, loading, candidate, draftAvailable, leave, changeStore, changeId, host, identity, current, capturePosition, handle]);
+  }, [relocation, relocationReply, loading, candidate, draftAvailable, leave, changeStore, changeId, diskChangePending, replacementPending, host, identity, file.node.id, file.rootId, current, capturePosition, handle]);
   useDiskChange({
     store: changeStore,
     id: changeId,
@@ -546,20 +573,20 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     onError(cause) { if (active) setDiskIssue(`暂时无法重新读取磁盘文件，当前内容已保留。${String(cause)}`); },
   });
   useEffect(() => {
-    if (!dirty || candidate || saving || leave || error) return;
+    if (!dirty || candidate || saving || leave || error || relocation) return;
     const timer = window.setTimeout(() => { void checkpoint().catch(cause => setError(`草稿暂存失败：${String(cause)}`)); }, untitled ? 150 : 500);
     return () => clearTimeout(timer);
-  }, [dirty, source, candidate, saving, checkpoint, untitled, leave, error]);
+  }, [dirty, source, candidate, saving, checkpoint, untitled, leave, error, relocation]);
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
       if (busy.current || renderedFlush.current?.pending() || (baseRef.current && sourceRef.current !== baseRef.current.source)) {
         event.preventDefault(); event.returnValue = "";
-        if (!busy.current) void checkpoint().catch(() => {});
+        if (!busy.current && !relocation) void checkpoint().catch(() => {});
       }
     };
     window.addEventListener("beforeunload", guard);
     return () => window.removeEventListener("beforeunload", guard);
-  }, [current, checkpoint]);
+  }, [current, checkpoint, relocation]);
   const pendingClose = useRef<{ finish: (decision: WorkbenchCloseDecision) => void; allowDiscard: boolean } | null>(null);
   const finishClose = useCallback((decision: WorkbenchCloseDecision = "keep") => {
     const pending = pendingClose.current;
@@ -571,7 +598,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     pendingClose.current = null; setLeave(null); setError(""); setNotice(""); onCloseCancelled?.();
   };
   const requestClose = useCallback<WorkbenchCloseRequest>((afterLeave, allowDiscard = !afterLeave, reason) => {
-    if (busy.current || loading || handle.current?.view.composing || renderedEditor.current?.view.composing) {
+    if (relocation || busy.current || loading || handle.current?.view.composing || renderedEditor.current?.view.composing) {
       setNotice("文件正在加载、编辑或保存，请等待完成后再关闭。"); onCloseCancelled?.(); return;
     }
     const proceed = () => {
@@ -600,7 +627,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     };
     if (reason !== "replace") { proceed(); return; }
     const baseline = baseRef.current;
-    if (reading.current || relocation || leave || !baseline || handle.current?.view.composing || renderedEditor.current?.view.composing) {
+    if (reading.current || leave || !baseline || handle.current?.view.composing || renderedEditor.current?.view.composing) {
       setNotice("当前文件尚未就绪，请完成手头操作后再替换标签。");
       onCloseCancelled?.();
       return;
@@ -841,7 +868,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const canToggleReadonly = editable && !accessLocked && !diskChangePending && !replacementPending;
   const toggleReadonly = () => setReadonly(value => !value);
   const showSettings = () => setSettingsOpen(true);
-  const canReload = !diskChangePending && !untitled && !loading && !saving;
+  const canReload = !relocation && !diskChangePending && !untitled && !loading && !saving;
   const reload = () => { if (dirty) setLeave("reload"); else void read(); };
   const changeFileLanguage = (value: string) => {
     try { saveWorkbenchFileLanguage(settings, identity, value); setLanguageOverride(value === AUTO_DOCUMENT_LANGUAGE ? null : value); }

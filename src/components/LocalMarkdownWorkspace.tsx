@@ -234,6 +234,17 @@ export function LocalMarkdownWorkspace({
     } catch { return "无法核对渲染编辑是否保留 Markdown 原文。需要保留原有写法时，可切换到源码编辑。"; }
     return markdownFormatNotice;
   }, [active, initial, readonly, source]);
+  const [dismissedNotices, setDismissedNotices] = useState<readonly string[]>([]);
+  const notice = dismissedNotices.includes(formatNotice) ? "" : formatNotice;
+  const dismissNotice = useCallback(() => {
+    setDismissedNotices(previous => [...previous, notice]);
+  }, [notice]);
+  useEffect(() => {
+    // Specific risks to source structure require explicit dismissal.
+    if (notice !== markdownFormatNotice) return;
+    const timeout = window.setTimeout(dismissNotice, 6000);
+    return () => window.clearTimeout(timeout);
+  }, [notice, dismissNotice]);
   const flush = useCallback(() => {
     clearTimeout(timer.current);
     const edit = pending.current;
@@ -414,7 +425,9 @@ export function LocalMarkdownWorkspace({
               embedImages: true,
               savedLabel: "已保存到磁盘；不参与数据库备份",
               titleActions,
-              afterTitle: <>{afterTitle}{formatNotice && <p role="status" className="local-files-message">{formatNotice}</p>}</>,
+              afterTitle: <>{afterTitle}{notice && <p role="status" className="local-files-message">
+                <button type="button" aria-label="关闭 Markdown 格式提示" onClick={dismissNotice}>×</button>{notice}
+              </p>}</>,
               statusAlert,
               statusActions,
               separateTitle,
