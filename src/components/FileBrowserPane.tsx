@@ -639,14 +639,30 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const paneTools = navigation.map(tool => <DirectoryButton key={tool.id} tool={tool} />);
   const listingTools = [...listing].reverse().map(tool => <DirectoryButton key={tool.id} tool={tool} />);
   const currentPath = root && hintPath?.rootId === rootId && hintPath.node === node ? hintPath.path : null;
+  const expandDirectories = async () => {
+    if (tree.expanding) { tree.stop(); return; }
+    const result = await tree.expandAll();
+    if (!result) return;
+    const reasons = [
+      result.limited && "已达到本次读取上限",
+      result.failed && `${result.failed} 个目录无法读取`,
+      next !== null && "当前目录仍有未加载的项目",
+    ].filter(Boolean);
+    if (reasons.length) showMessage(`仅部分展开，${reasons.join("，")}`, "warning");
+  };
+  const treeTools: DirectoryAction[] = treeView ? [
+    { id: "expand", running: tree.expanding, label: tree.expanding ? "停止展开" : "展开所有目录",
+      disabled: !tree.expanding && (!tree.canExpand || !canToggleTree), run: () => void expandDirectories() },
+    { id: "collapse", label: "折叠所有目录", disabled: (!tree.hasExpanded && !tree.expanding) || !canToggleTree,
+      run: () => { tree.collapseAll(); restoreRootRows(true); } },
+  ] : [];
   const directoryTools: DirectoryAction[] = [
     { id: "roots", label: "选择已授权目录", children: [
       { label: "添加授权目录", run: onChoose },
       ...roots.map(item => ({ label: item.name + (item.transient ? "（本次授权）" : ""), checked: item.id === rootId, separator: item === roots[0], run: () => chooseRoot(item.id) })),
     ] },
     ...listing,
-    ...(treeView ? [{ id: "collapse" as const, label: "折叠所有目录", disabled: !tree.hasExpanded || !canToggleTree,
-      run: () => { tree.collapseAll(); restoreRootRows(true); } }] : []),
+    ...treeTools,
     { id: "copyPath", label: "复制当前目录路径", disabled: !currentPath, run: () => currentPath && copy(currentPath, "目录路径") },
     ...(rowControl ? [{ label: "纵向目录数", children: [1, 2, 3, 4].map(value => ({
       label: `${value} 个目录`, checked: value === rowControl.count, run: () => rowControl.change(value),
@@ -828,6 +844,8 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     </footer>
     {menu && visible && <FileBrowserContextMenu target={menu.target} close={() => setMenu(null)} actions={menuActions} />}
     {backgroundMenu && visible && <FileBrowserContextMenu target={backgroundMenu} close={() => setBackgroundMenu(null)} label="当前目录菜单" actions={clipboard.pasteAction(clipboardTarget(), "粘贴", backgroundMenu.trigger)} />}
-    {message && <div className="file-browser-notice" role="status">{message}</div>}
+    {tree.expanding ? <div className="file-browser-notice" role="status">
+      正在展开目录… <button type="button" onClick={tree.stop}>停止展开</button>
+    </div> : message && <div className="file-browser-notice" role="status">{message}</div>}
   </section>;
 }

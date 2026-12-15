@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { expandBrowserTree, TREE_LIMITS } from "../lib/local-files/browser-tree-expansion";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { useLocalFileTree, type LocalFileTreePort } from "./useLocalFileTree";
 import type { BrowserDirectoryProvider } from "../lib/local-files/browser-contract";
 import type { FileNode, FileRoot } from "../lib/local-files/file-model";
@@ -16,10 +17,26 @@ export function useFileBrowserTree({ enabled, visible, busy, rootId, node, roots
   const base = `${rootId}:${node}`;
   const [state, setState] = useState({ scope, ...EMPTY });
   const { expanded, children } = state.scope === scope ? state : EMPTY;
+  useEffect(() => {
+    // Release large child pages even when the user stays in list view.
+    setState(current => current.scope === scope ? current : { scope, ...EMPTY });
+  }, [scope]);
   const requestScope = useMemo(() => ({ scope, options, pending: new Map<string, AbortController>() }), [scope, options]);
   const requests = requestScope.pending;
   const listingKey = localFileListKey(options);
   const [, updateRequests] = useState(0);
+  const batch = useRef<AbortController | null>(null);
+  const [expanding, setExpanding] = useState(false);
+  const stop = useCallback(() => {
+    batch.current?.abort();
+    batch.current = null;
+    setExpanding(false);
+  }, []);
+  // Also invalidate a batch if the root listing changed during the scan.
+  useLayoutEffect(() => {
+    stop();
+    return () => { batch.current?.abort(); batch.current = null; };
+  }, [requestScope, revision, visible, nodes, stop]);
   useEffect(() => () => {
     for (const request of requests.values()) request.abort();
   }, [requests]);
@@ -40,9 +57,9 @@ export function useFileBrowserTree({ enabled, visible, busy, rootId, node, roots
   }), [provider, supportsChanges]);
 
   const { reload } = useLocalFileTree({ directory, active: visible && enabled, ready: enabled && Boolean(rootId),
-    roots, expanded: watched, pages, options, busy: busy || requests.size > 0, baseDirectory: base, setPages, onError });
+    roots, expanded: watched, pages, options, busy: busy || expanding || requests.size > 0, baseDirectory: base, setPages, onError });
   const previousRefresh = useRef({ revision, options });
-  const reading = busy || requests.size > 0;
+  const reading = busy || expanding || requests.size > 0;
   useEffect(() => {
     if (reading || !visible || !enabled) return;
     if (previousRefresh.current.revision === revision && previousRefresh.current.options === options) return;
@@ -50,7 +67,45 @@ export function useFileBrowserTree({ enabled, visible, busy, rootId, node, roots
     void reload().catch(error => onError(String(error)));
   }, [revision, options, reading, visible, enabled, reload, onError]);
 
+  const expandAll = async () => {
+    if (!enabled || !visible || requests.size || busy || batch.current) return;
+    const operation = new AbortController();
+    batch.current = operation;
+    setExpanding(true);
+    try {
+      const limits = roots.find(root => root.id === rootId)?.remoteHost ? TREE_LIMITS.remote : TREE_LIMITS.local;
+      const result = await expandBrowserTree({
+        parent: node, items: nodes, limits, signal: operation.signal,
+        cached: path => {
+          const page = children[`${rootId}:${path}`];
+          return page?.listingKey === listingKey ? page : undefined;
+        },
+        read: (path, offset) => readBrowserPage(provider, rootId, path, offset, options, operation.signal),
+      });
+      if (operation.signal.aborted) return;
+      setState(current => {
+        if (operation.signal.aborted) return current;
+        const previous = current.scope === scope ? current : EMPTY;
+        const expanded = new Set(previous.expanded), children = { ...previous.children };
+        for (const [path, page] of result.updates) {
+          const key = `${rootId}:${path}`;
+          expanded.add(key);
+          children[key] = { ...page, listingKey };
+        }
+        return { scope, expanded, children };
+      });
+      return result;
+    } catch (error) {
+      if (!operation.signal.aborted) onError(String(error));
+    } finally {
+      if (batch.current === operation) {
+        batch.current = null;
+        setExpanding(false);
+      }
+    }
+  };
   const read = async (path: string, offset: number) => {
+    if (batch.current) stop();
     const key = `${rootId}:${path}`;
     if (requests.has(key)) return;
     const request = new AbortController();
@@ -69,6 +124,7 @@ export function useFileBrowserTree({ enabled, visible, busy, rootId, node, roots
     }
   };
   const collapseAll = () => {
+    stop();
     for (const request of requests.values()) request.abort();
     requests.clear();
     setState({ scope, ...EMPTY });
@@ -76,6 +132,7 @@ export function useFileBrowserTree({ enabled, visible, busy, rootId, node, roots
   const toggle = (item: FileNode) => {
     const key = `${rootId}:${item.id}`;
     if (!enabled || !item.directory || item.link) return;
+    if (batch.current) stop();
     if (expanded.has(key)) {
       for (const [path, request] of requests) if (path === key || path.startsWith(`${key}/`)) { request.abort(); requests.delete(path); }
       setState(current => ({
@@ -106,6 +163,7 @@ export function useFileBrowserTree({ enabled, visible, busy, rootId, node, roots
 
   return {
     nodes: flat, toggle, collapseAll, hasExpanded: expanded.size > 0,
+    expandAll, expanding, stop, canExpand: !busy && !requests.size && nodes.some(item => item.directory && !item.link),
     branch: (item: FileNode) => {
       const key = `${rootId}:${item.id}`;
       const page = children[key]?.listingKey === listingKey ? children[key] : undefined;

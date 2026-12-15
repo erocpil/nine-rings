@@ -683,3 +683,4 @@
 @media (max-width: 620px) {
   .directory-tool-settings-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 3fr 2fr; height: 55vh; }
 }
+.file-browser-notice button { pointer-events: auto; margin-left: 8px; color: var(--accent); font: inherit; }

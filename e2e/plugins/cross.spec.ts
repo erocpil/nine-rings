@@ -13688,3 +13688,44 @@ test("目录栏命令折叠所有目录时保留树形，取消分支读取并�
   await expect(left.locator('[aria-expanded="true"][role="treeitem"]')).toHaveCount(0);
   await expect(page.getByRole("button", { name: "复制到另一栏", exact: true })).toBeDisabled();
 });
+
+test("目录栏命令批量展开跳过不可读分支，停止后不接收迟到结果", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, {
+    "from/a": null, "from/a/deep": null, "from/a/deep/file.txt": "a",
+    "from/denied": null, "from/z": null, "from/z/ok.txt": "ok",
+  });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const more = left.getByRole("button", { name: "目录工具", exact: true });
+  const expand = page.getByRole("menuitem", { name: "展开所有目录", exact: true });
+  await more.click();
+  await expect(expand).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await left.getByRole("button", { name: "树形视图", exact: true }).click();
+  await page.evaluate(() => {
+    const fixture = window as any, port = fixture.__TAURI_INTERNALS__, invoke = port.invoke;
+    let wait = true;
+    port.invoke = async (command: string, args: any) => {
+      if (command === "local_files_list") {
+        if (args.node === "from/denied") throw new Error("permission denied");
+        if (args.node === "from/a" && wait) {
+          wait = false;
+          await new Promise(resolve => { fixture.__releaseBatch = resolve; });
+        }
+      }
+      return invoke(command, args);
+    };
+  });
+  await more.click();
+  await expand.click();
+  await left.getByRole("button", { name: "停止展开", exact: true }).click();
+  await page.evaluate(() => (window as any).__releaseBatch());
+  await expect.poll(() => page.evaluate(() => (window as any).__roadmapListings)).toContain("from/a");
+  await expect(left.getByRole("treeitem")).toHaveCount(3);
+  expect(await page.evaluate(() => (window as any).__roadmapListings)).not.toContain("from/z");
+  await more.click();
+  await expand.click();
+  await expect(left.locator('[data-node-id="from/a/deep/file.txt"]')).toBeVisible();
+  await expect(left.locator('[data-node-id="from/z/ok.txt"]')).toBeVisible();
+  await expect(left.getByText(/1 个目录无法读取/)).toBeVisible();
+  await expect(left.locator('[data-node-id="from/denied"]')).toHaveAttribute("aria-expanded", "false");
+});

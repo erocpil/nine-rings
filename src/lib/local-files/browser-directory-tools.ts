@@ -20,7 +20,7 @@ export const DIRECTORY_TOOLS = {
   back: ["后退目录", "chevronLeft"], forward: ["前进目录", "chevronRight"],
   parent: ["上级目录", "arrowUp"], home: ["返回固定目录", "pageTop"],
   tree: ["树形视图", "folderTree"], hidden: ["显示隐藏项", "eye"],
-  collapse: ["折叠所有目录", "folderCollapse"],
+  expand: ["展开所有目录", "folderExpand"], collapse: ["折叠所有目录", "folderCollapse"],
   refresh: ["刷新目录", "refresh"], favorite: ["收藏当前目录", "star"],
   favorites: ["常用目录", "bookmark"], history: ["路径历史", "history"],
   copyPath: ["复制当前目录路径", "copy"], roots: ["选择已授权目录", "folder"],

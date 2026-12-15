@@ -143,7 +143,9 @@ it("scopes the tree binding to Cross and keeps existing Ctrl+F8 assignments", ()
   expect(defaultBrowserShortcuts(true, true).tree).toEqual([]);
   expect(defaultBrowserShortcuts(false, false).tree).toEqual([]);
   const config = readBrowserShortcuts(store("{}"), false, true);
-  expect(browserShortcutAction(event("F8", { ctrlKey: true }), config, false)).toBe("tree");
+  expect(
+    browserShortcutAction(event("F8", { ctrlKey: true }), config, false),
+  ).toBe("tree");
   expect(browserShortcutAction(event("F8"), config, false)).toBe("trash");
   const prior = readBrowserShortcuts(store('{"copy":["Mod+F8"]}'), false, true);
   expect(prior.tree).toEqual([]);

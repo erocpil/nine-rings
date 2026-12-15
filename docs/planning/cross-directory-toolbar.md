@@ -1,6 +1,20 @@
 # Cross 目录工具栏审查与实施计划
 
-2026-12-15 · 基线 `df2aa844` · 已完成实现前审查，以下产品改动待实施。返回 [Cross 待办](cross-followups.md)。
+2026-12-15 · 基线 `df2aa844` · 原始审查与实施计划。交付记录见下方。返回 [Cross 待办](cross-followups.md)。
+
+## 交付记录
+
+六个阶段已实现。命令整理、窄栏收纳、视图切换、隐藏项与路径复制、自定义、全部折叠分别见 `d7a8e4ef`、`3ef68cd8`、`22ffdd5e`、`089033f3`、`a5ac491d`、`36fe4832`。批量展开入口见 [useFileBrowserTree](../../src/hooks/useFileBrowserTree.ts)，预算和广度优先遍历见 [expandBrowserTree](../../src/lib/local-files/browser-tree-expansion.ts)。
+
+- 视图切换默认键仅在 Windows／Linux 使用 `Ctrl+F8`，macOS 留给用户配置。过滤输入固定在路径右侧，以便窄栏仍能向左展开。可以关闭其常驻按钮。
+- 批量展开从已列出的根级项目开始，每次串行读取，本地最多新增 100 页、5000 项，远程 24 页、1000 项。整页超限时不发布残缺页。用户停止时丢弃本轮结果，已发出的系统调用可能仍会完成。已读完整分支在下一轮复用。
+- 用一万个模拟目录和每次延迟 10 毫秒的模拟远程读取验证页数上限和峰值并发为 1。实际网络、平台快捷键、安装版菜单和长期监听负荷仍需实机验收。下方保留原计划作为验收清单，进度以 [Cross 待办](cross-followups.md) 为准。
+
+### 本次验证范围
+
+- `npm run check`、Cross 生产构建、Cross 原生 Rust 测试 45 项通过。Vitest 282 个文件、2838 项通过。另行检查布局与批量展开两个纯逻辑模块，行、分支和函数均全部覆盖。
+- 生产构建下 28 个 Cross 定向场景在 Chromium、Firefox、WebKit 共 84 项通过。Nine Rings 三份双栏浏览套件在 Chromium 重跑 49 项通过。回归包括模拟桌面桥接，未安装或发布应用。
+- 影响分析为 SAFE，范围限于上述自动化验证。重点检查 [runListCommand](../../src/components/FileBrowserWorkspace.tsx#L388) 的命令分派、[restoreRootRows](../../src/components/FileBrowserPane.tsx#L445) 的隐藏选区清理、[DirectoryLayoutProvider](../../src/components/FileBrowserDirectorySettings.tsx#L11) 的保存顺序以及 [expandAll](../../src/hooks/useFileBrowserTree.ts#L70) 的过期结果处理。
 
 ## 结论
 

@@ -5,6 +5,7 @@ import { ToolbarIcon } from "./ToolbarIcon";
 
 export interface DirectoryAction extends FileBrowserMenuAction {
   id?: DirectoryToolId;
+  running?: boolean;
 }
 export interface DirectoryTool extends DirectoryAction {
   id: DirectoryToolId;
@@ -17,7 +18,7 @@ export function DirectoryButton({ tool, divider, onOpen, expanded }: {
   return <button type="button" className="btn-icon" data-directory-tool={tool.id} data-divider={divider || undefined}
     aria-label={tool.label} title={tool.hint ?? tool.label} disabled={tool.disabled} aria-pressed={tool.checked}
     aria-haspopup={tool.children ? "menu" : undefined} aria-expanded={tool.children ? Boolean(expanded) : undefined}
-    onClick={event => tool.children ? onOpen?.(event.currentTarget) : tool.run?.()}><ToolbarIcon name={DIRECTORY_TOOLS[tool.id][1]} /></button>;
+    onClick={event => tool.children ? onOpen?.(event.currentTarget) : tool.run?.()}><ToolbarIcon name={tool.running ? "close" : DIRECTORY_TOOLS[tool.id][1]} /></button>;
 }
 
 export function useDirectoryButtonSlots(form: RefObject<HTMLFormElement | null>, compact?: boolean, filterVisible = true) {
