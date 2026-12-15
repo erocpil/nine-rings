@@ -11,6 +11,7 @@ export const APP_CHANGELOG = [
       "Cross 和 Editor 支持给未保存的本地文件在原目录内改名，编辑内容随标签保留。",
       "磁盘 Markdown 的普通格式提示自动收起，也可手动关闭。",
       "渲染模式下，末行下方的滚动留白不再参与正文选择。",
+      "Nine Rings 和 Cross Editor 改善了 macOS 上列表与正文自动换行后的光标高度。",
       "修复 macOS 菜单栏图标切换 Cross 与 Editor 窗口的问题。",
     ],
   },

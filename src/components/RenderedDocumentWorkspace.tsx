@@ -93,6 +93,7 @@ import {
   setCodeBlockLineNumbersEnabled
 } from "../extensions/CodeBlockLineNumbers";
 import { EditorBlockGutter } from "./EditorBlockGutter";
+import { RenderedTextCaret } from "./RenderedTextCaret";
 import { DocumentRenderBody } from "./DocumentRenderBody";
 import { EDITOR_NAVIGATION_EVENT, useEditorScrollPersistence } from "../hooks/useEditorScrollPersistence";
 import { headingFoldAnchors } from "../lib/heading-fold-anchors";
@@ -4941,6 +4942,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
             onPointerCancel={handleReadonlyHeadingPointerCancel}
             onPointerUp={handleReadonlyHeadingPointerUp}
         >
+          {documentActive && !readonly && !isMobileToolbarViewport && !selectedBlockIndexes.size && <RenderedTextCaret editor={editor} />}
           {documentHover.preview}
         </DocumentRenderBody>
         {readonly && annotationPopover && (() => {

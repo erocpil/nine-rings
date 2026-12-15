@@ -800,6 +800,27 @@
 .ProseMirror[contenteditable="true"] { caret-color: var(--editor-caret-color); }
 @media (forced-colors: active) { :root { --editor-caret-color: Highlight; } }
 
+.rendered-text-caret { display: none; }
+@media screen and (forced-colors: none) {
+  .editor-content-shell:has(> .rendered-text-caret:not([hidden])) > .editor-content > .ProseMirror[contenteditable="true"]:focus {
+    caret-color: transparent;
+  }
+  .rendered-text-caret:not([hidden]) {
+    display: block;
+    position: absolute;
+    z-index: 1;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--editor-caret-color);
+    pointer-events: none;
+    user-select: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rendered-text-caret:not([hidden]) { animation: rendered-caret-blink 1s steps(1) infinite; }
+}
+@keyframes rendered-caret-blink { 50% { opacity: 0; } }
+
 :root { --editor-dark-ink: initial; --editor-light-ink: var(--text); }
 :root:is(.theme-dark, .theme-azure-dark, .theme-nord, .theme-dracula) { --editor-dark-ink: var(--text); --editor-light-ink: initial; }
 

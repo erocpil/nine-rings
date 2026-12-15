@@ -1,3 +1,4 @@
+import { expectWrappedCaret, wrappedItem } from "../helpers/rendered-caret";
 import { expectRenderedTailSelection } from "../helpers/rendered-tail";
 import { expectOfflineEpubResources } from "../helpers/epub-resources";
 import { captureImageClipboard, viewDocumentImage } from "../helpers/document-image";
@@ -6575,6 +6576,21 @@ test("独立编辑器分别载入两个磁盘版本并保留后台标签的源�
   await expect.poll(async () => (await sourceInfo(area)).value.slice(0, 14)).toContain("beta EDIT 1");
   await expect.poll(() => sourceInfo(area)).toMatchObject({ selectionStart: 1500, selectionEnd: 1505 });
   await expect.poll(() => scroll.evaluate((element, previous) => Math.abs(element.scrollTop - previous), previousScroll)).toBeLessThanOrEqual(4);
+});
+
+test("独立编辑器各风格列表换行后的光标高度", async ({ page, browserName }) => {
+  await setupIndependentEditor(page, { "caret.md": `1. ${wrappedItem}\n` }, "caret.md");
+  const body = page.locator(".note-editor:visible .tiptap.ProseMirror");
+  await expect(body).toHaveAttribute("contenteditable", "false");
+  await expect(page.locator(".rendered-text-caret")).toHaveCount(0);
+  await page.getByRole("button", { name: "点击设为可编辑" }).click();
+  for (const palette of ["light", "paper", "mono-aware", "nine-rings", "dark"]) {
+    await displayWorkbenchPalette(page, palette);
+    await expectWrappedCaret(body, browserName);
+  }
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  await expect(page.locator(".cm-content:visible")).toBeVisible();
+  await expect(page.locator(".rendered-text-caret:visible")).toHaveCount(0);
 });
 
 test("磁盘 Markdown 只读和编辑时末行下方的留白不参与选择", async ({ page }) => {
