@@ -1,3 +1,4 @@
+import { DirectoryLayoutProvider } from "./FileBrowserDirectorySettings";
 import { recordBrowserTabEvent, repairLegacyRevealDuplicate } from "../lib/local-files/browser-tab-diagnostics";
 import { FileBrowserDirectorySize } from "./FileBrowserDirectorySize";
 import { BrowserDirectorySizeCache } from "../lib/local-files/browser-directory-size";
@@ -43,7 +44,7 @@ const FileBrowserArchive = lazy(() => import("./FileBrowserArchive").then(module
 
 interface Props { paneExtension?: FileBrowserPaneExtension; onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string; directory?: boolean }; openDirectory?: { root: FileRoot; side: 0 | 1 }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void; onOpenCreatedFile?: (file: BrowserFileOpen) => Promise<void>; applicationMenu?: boolean }
 export function FileBrowserWorkspace(props: Props) {
-  return <FileBrowserHostContext.Provider value={props.workspace}><FileBrowserWorkspaceBody {...props} /></FileBrowserHostContext.Provider>;
+  return <FileBrowserHostContext.Provider value={props.workspace}><DirectoryLayoutProvider><FileBrowserWorkspaceBody {...props} /></DirectoryLayoutProvider></FileBrowserHostContext.Provider>;
 }
 function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRootId, revealFile, openDirectory, onClose, toolbarExtras, commands = [], onToolContext, onShell, onOpenCreatedFile, applicationMenu = false }: Props) {
   const compact = workspace.presentation === "compact";

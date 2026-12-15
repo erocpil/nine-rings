@@ -1,21 +1,26 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { directoryButtonSlots } from "../lib/local-files/browser-directory-tools";
-import type { ComponentProps } from "react";
+import { directoryButtonSlots, DIRECTORY_TOOLS, type DirectoryToolId } from "../lib/local-files/browser-directory-tools";
 import type { FileBrowserMenuAction } from "./FileBrowserContextMenu";
 import { ToolbarIcon } from "./ToolbarIcon";
 
-export interface DirectoryTool extends FileBrowserMenuAction {
-  id: "back" | "forward" | "parent" | "home" | "refresh" | "list-settings" | "tree" | "hidden";
-  icon: ComponentProps<typeof ToolbarIcon>["name"];
+export interface DirectoryAction extends FileBrowserMenuAction {
+  id?: DirectoryToolId;
+}
+export interface DirectoryTool extends DirectoryAction {
+  id: DirectoryToolId;
   run: () => void;
 }
 
-export function DirectoryButton({ tool }: { tool: DirectoryTool }) {
-  return <button type="button" className="btn-icon" data-directory-tool={tool.id} aria-label={tool.label} title={tool.hint ?? tool.label}
-    disabled={tool.disabled} aria-pressed={tool.checked} onClick={tool.run}><ToolbarIcon name={tool.icon} /></button>;
+export function DirectoryButton({ tool, divider, onOpen, expanded }: {
+  tool: DirectoryAction & { id: DirectoryToolId }; divider?: boolean; expanded?: boolean; onOpen?(element: HTMLButtonElement): void;
+}) {
+  return <button type="button" className="btn-icon" data-directory-tool={tool.id} data-divider={divider || undefined}
+    aria-label={tool.label} title={tool.hint ?? tool.label} disabled={tool.disabled} aria-pressed={tool.checked}
+    aria-haspopup={tool.children ? "menu" : undefined} aria-expanded={tool.children ? Boolean(expanded) : undefined}
+    onClick={event => tool.children ? onOpen?.(event.currentTarget) : tool.run?.()}><ToolbarIcon name={DIRECTORY_TOOLS[tool.id][1]} /></button>;
 }
 
-export function useDirectoryButtonSlots(form: RefObject<HTMLFormElement | null>, compact?: boolean) {
+export function useDirectoryButtonSlots(form: RefObject<HTMLFormElement | null>, compact?: boolean, filterVisible = true) {
   const more = useRef<HTMLButtonElement>(null);
   const [slots, setSlots] = useState(0);
   const focused = useRef<Element | null>(null);
@@ -37,7 +42,7 @@ export function useDirectoryButtonSlots(form: RefObject<HTMLFormElement | null>,
     for (const element of [bar, badge, filter, button]) if (element) observer.observe(element);
     measure();
     return () => observer.disconnect();
-  }, [compact, form]);
+  }, [compact, form, filterVisible]);
   useLayoutEffect(() => {
     if (focused.current && !focused.current.isConnected && document.activeElement === document.body) more.current?.focus({ preventScroll: true });
     focused.current = null;

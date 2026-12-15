@@ -1,4 +1,4 @@
-import { DirectoryButton, type DirectoryTool } from "./FileBrowserDirectoryTools";
+import { DirectoryButton, type DirectoryAction, type DirectoryTool } from "./FileBrowserDirectoryTools";
 import { useBrowserDisplay } from "../hooks/useBrowserDisplay";
 import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
 import { flushSync } from "react-dom";
@@ -604,21 +604,21 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const showDisplaySettings = () => setDisplaySettings(true);
   const clipboardCommands = clipboard.actions(clipboardSource(selected), clipboardTarget(), "粘贴", scrollRef.current ?? undefined);
   const navigation: DirectoryTool[] = [
-    { id: "back", label: "后退目录", icon: "chevronLeft", disabled: pane.index <= 0, run: () => stepHistory(-1) },
-    { id: "forward", label: "前进目录", icon: "chevronRight", disabled: pane.index >= pane.history.length - 1, run: () => stepHistory(1) },
-    { id: "parent", label: "上级目录", icon: "arrowUp", disabled: !canGoUp, run: goUp },
+    { id: "back", label: "后退目录", disabled: pane.index <= 0, run: () => stepHistory(-1) },
+    { id: "forward", label: "前进目录", disabled: pane.index >= pane.history.length - 1, run: () => stepHistory(1) },
+    { id: "parent", label: "上级目录", disabled: !canGoUp, run: goUp },
   ];
   const listing: DirectoryTool[] = [
-    { id: "refresh", label: "刷新目录", icon: "refresh", run: refreshDirectory, disabled: !root },
-    { id: "list-settings", label: "文件列表展示", icon: "sliders", run: showDisplaySettings, disabled: !root },
+    { id: "refresh", label: "刷新目录", run: refreshDirectory, disabled: !root },
+    { id: "list-settings", label: "文件列表展示", run: showDisplaySettings, disabled: !root },
   ];
   const nativeTools = [...navigation, ...listing];
-  if (compact) navigation.push({ id: "tree", label: "树形视图", icon: "folderTree", checked: treeView,
+  if (compact) navigation.push({ id: "tree", label: "树形视图", checked: treeView,
     hint: treeView ? "切换到列表视图" : "切换到树形视图", disabled: !canToggleTree, run: toggleTree });
-  if (compact) navigation.push({ id: "hidden", label: "显示隐藏项", icon: "eye", checked: pane.showHidden,
+  if (compact) navigation.push({ id: "hidden", label: "显示隐藏项", checked: pane.showHidden,
     hint: pane.showHidden ? "关闭隐藏项显示" : "显示隐藏项", disabled: !root || Boolean(rename.entry), run: () => onChange(toggleBrowserHidden) });
   if (compact && away) navigation.push({
-    id: "home", label: "返回固定目录", icon: "pageTop", disabled: fixedDirectory.missing,
+    id: "home", label: "返回固定目录", disabled: fixedDirectory.missing,
     hint: fixedDirectory.missing ? "固定目录已失效" : "返回固定目录（Alt+Home）",
     run: () => navigateChange(current => navigateBrowserPane(current, fixedDirectory.rootId, fixedDirectory.node)),
   });
@@ -632,17 +632,17 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const paneTools = navigation.map(tool => <DirectoryButton key={tool.id} tool={tool} />);
   const listingTools = [...listing].reverse().map(tool => <DirectoryButton key={tool.id} tool={tool} />);
   const currentPath = root && hintPath?.rootId === rootId && hintPath.node === node ? hintPath.path : null;
-  const directoryTools: FileBrowserMenuAction[] = [
-    { label: "选择已授权目录", children: [
+  const directoryTools: DirectoryAction[] = [
+    { id: "roots", label: "选择已授权目录", children: [
       { label: "添加授权目录", run: onChoose },
       ...roots.map(item => ({ label: item.name + (item.transient ? "（本次授权）" : ""), checked: item.id === rootId, separator: item === roots[0], run: () => chooseRoot(item.id) })),
     ] },
     ...listing,
-    { label: "复制当前目录路径", disabled: !currentPath, run: () => currentPath && copy(currentPath, "目录路径") },
+    { id: "copyPath", label: "复制当前目录路径", disabled: !currentPath, run: () => currentPath && copy(currentPath, "目录路径") },
     ...(rowControl ? [{ label: "纵向目录数", children: [1, 2, 3, 4].map(value => ({
       label: `${value} 个目录`, checked: value === rowControl.count, run: () => rowControl.change(value),
     })) }] : []),
-    ...(onShell && !root?.remoteHost ? [{ label: "在当前目录执行命令", disabled: !root, run: () => onShell(rootId, node) }] : []),
+    ...(onShell && !root?.remoteHost ? [{ id: "shell" as const, label: "在当前目录执行命令", disabled: !root, run: () => onShell(rootId, node) }] : []),
   ];
   const badge = <span className="file-browser-pane-badge">{side === 0 ? "左栏" : "右栏"} · {active ? "来源" : target === false ? "待选" : "目标"}</span>;
   const breadcrumbs = <FileBrowserBreadcrumbs root={root?.name ?? "未选择目录"} parts={pieces} enabled={Boolean(rootId)} compact={compact} navigate={navigate} />;

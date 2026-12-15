@@ -662,3 +662,24 @@
   user-select: text;
 }
 @media (max-width: 768px) { .file-browser-quick-preview .file-browser-preview-list-toggle { display: none; } }
+
+.file-browser-path [data-directory-tool][data-divider] { box-shadow: -1px 0 var(--border); }
+.directory-tool-settings { display: grid; gap: 12px; padding: 12px 16px 16px; min-width: 0; }
+.directory-tool-settings p { color: var(--text-secondary); margin: 0; }
+.directory-tool-settings-body { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px; height: clamp(208px, 48vh, 380px); }
+.directory-tool-order, .directory-tool-available { display: flex; flex-direction: column; overflow: auto; scrollbar-width: thin; border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
+.directory-tool-order > div, .directory-tool-available > * { display: flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 6px; flex: none; border-radius: 5px; }
+.directory-tool-settings .toolbar-icon { flex: none; width: 16px; height: 16px; }
+.directory-tool-order .btn-icon { width: 24px; height: 26px; padding: 0; flex: none; }
+.directory-tool-order .directory-path-marker { background: var(--bg); color: var(--text-secondary); justify-content: center; }
+.directory-tool-order [data-moving], .directory-tool-order [aria-pressed=true], .directory-tool-available button:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.directory-tool-grip { cursor: grab; touch-action: none; padding: 4px; font-size: 18px; color: var(--text-secondary); }
+.directory-tool-name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.directory-tool-available button { color: inherit; font: inherit; border: none; background: transparent; text-align: start; gap: 8px; cursor: pointer; }
+.directory-tool-available button::after { content: "+"; margin-left: auto; color: var(--text-secondary); }
+.directory-tool-settings footer { display: flex; gap: 8px; }
+.directory-tool-settings footer > :first-child { margin-right: auto; }
+.directory-tool-settings [role=alert] { color: var(--danger); }
+@media (max-width: 620px) {
+  .directory-tool-settings-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 3fr 2fr; height: 55vh; }
+}

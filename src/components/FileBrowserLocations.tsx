@@ -1,4 +1,5 @@
-import { DirectoryButton, useDirectoryButtonSlots, type DirectoryTool } from "./FileBrowserDirectoryTools";
+import { FileBrowserDirectorySettings, useDirectoryLayout } from "./FileBrowserDirectorySettings";
+import { DirectoryButton, type DirectoryAction, useDirectoryButtonSlots, type DirectoryTool } from "./FileBrowserDirectoryTools";
 import { fitDirectoryButtons } from "../lib/local-files/browser-directory-tools";
 import { useBrowserShortcuts } from "../hooks/useBrowserShortcuts";
 import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
@@ -9,7 +10,7 @@ import type { FileRoot } from "../lib/local-files/file-model";
 import { BROWSER_FAVORITES_EVENT, BROWSER_FAVORITES_KEY, readBrowserFavorites, resolveBrowserDirectoryInput, saveBrowserFavorites } from "../lib/local-files/browser-preferences";
 import { browserLocation, type BrowserPaneState } from "../lib/local-files/browser-state";
 import { NotesContextMenu, type NotesMenuTarget } from "./NotesContextMenu";
-import { FileBrowserContextMenu, type FileBrowserMenuAction } from "./FileBrowserContextMenu";
+import { FileBrowserContextMenu } from "./FileBrowserContextMenu";
 import { FileBrowserFilterSettings } from "./FileBrowserFilterSettings";
 import type { FileListFilterInput } from "../lib/local-files/file-list-filter";
 import { ToolbarIcon } from "./ToolbarIcon";
@@ -17,7 +18,7 @@ import type { BrowserDirectoryProvider } from "../lib/local-files/browser-contra
 
 export function FileBrowserLocations({ pane, roots, visible, provider, onNavigate, onHistory, onError, breadcrumbs, filter, leading, navigation, directoryTools, compact, applicationMenu = false }: {
   navigation?: DirectoryTool[];
-  breadcrumbs?: ReactNode; leading?: ReactNode; directoryTools?: FileBrowserMenuAction[]; compact?: boolean; filter?: { value: string; settings: FileListFilterInput; active: boolean; onChange(value: string): void; onSettings(settings: FileListFilterInput): void; onClear(): void };
+  breadcrumbs?: ReactNode; leading?: ReactNode; directoryTools?: DirectoryAction[]; compact?: boolean; filter?: { value: string; settings: FileListFilterInput; active: boolean; onChange(value: string): void; onSettings(settings: FileListFilterInput): void; onClear(): void };
   pane: BrowserPaneState; roots: FileRoot[]; visible: boolean; provider: BrowserDirectoryProvider; applicationMenu?: boolean;
   onNavigate: (rootId: string, node: string) => void; onHistory: (index: number) => void; onError: (message: string) => void;
 }) {
@@ -34,9 +35,10 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
   const editButton = useRef<HTMLButtonElement>(null), filterButton = useRef<HTMLButtonElement>(null), filterHost = useRef<HTMLDivElement>(null);
   const filterId = useId();
   const form = useRef<HTMLFormElement>(null);
-  const { slots, more } = useDirectoryButtonSlots(form, compact);
-  const buttons = fitDirectoryButtons(navigation ?? [], slots);
-  const renderTool = (tool: DirectoryTool) => <DirectoryButton key={tool.id} tool={tool} />;
+  const { layout } = useDirectoryLayout();
+  const [customizing, setCustomizing] = useState(false);
+  const filterVisible = Boolean(filter && (layout.filter || filter.active || filterOpen || filterSettingsOpen));
+  const { slots, more } = useDirectoryButtonSlots(form, compact, filterVisible);
   const hasBreadcrumbs = Boolean(breadcrumbs), hasFilter = Boolean(filter);
   const editPath = useCallback(() => { setMenu(null); setFilterOpen(false); setEditing(true); pathInput.current?.focus(); pathInput.current?.select(); }, []);
   const showFilter = useCallback(() => {
@@ -74,7 +76,7 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
     const observer = new ResizeObserver(measure);
     if (pane) observer.observe(pane);
     return () => observer.disconnect();
-  }, [filterOpen]);
+  }, [filterOpen, slots]);
   useEffect(() => {
     if (!filterOpen) return;
     const outside = (event: PointerEvent) => { if (!filterHost.current?.contains(event.target as Node)) setFilterOpen(false); };
@@ -124,7 +126,7 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
     const other = current.filter(item => item.rootId !== rootId || item.node !== node);
     save(other.length !== current.length ? other : [...current, { rootId, node, rootLabel: roots.find(root => root.id === rootId)?.name }]);
   };
-  const closeFilter = () => { setFilterOpen(false); if (filter?.active) filter.onClear(); filterButton.current?.focus({ preventScroll: true }); };
+  const closeFilter = () => { setFilterOpen(false); if (filter?.active) filter.onClear(); (layout.filter ? filterButton.current : more.current)?.focus({ preventScroll: true }); };
   useNativeMenuActions({
     "browser.address": { run: editPath, enabled: !busy },
     "browser.filter": { run: showFilter, enabled: hasFilter },
@@ -132,15 +134,53 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
     "browser.favorites": { run: () => { if (address.current) openMenu("favorites", address.current); }, enabled: favorites.length > 0 },
     "browser.favorite": { run: toggleFavorite, checked: starred },
   }, applicationMenu && visible && Boolean(rootId) && !filterSettingsOpen);
-  return <form ref={form} className="file-browser-path" data-merged={compact || undefined} onSubmit={event => { event.preventDefault(); void submit(); }}>
+  const additional: DirectoryAction[] = [
+    ...directoryTools ?? [],
+    { id: "history", label: "路径历史", disabled: !pane.history.length, children: historyActions, separator: true },
+    { id: "favorite", label: "收藏当前目录", disabled: !rootId, checked: starred, run: toggleFavorite },
+    { id: "favorites", label: "常用目录", disabled: !favorites.length, children: favoriteActions },
+  ];
+  const commands = [...navigation ?? [], ...additional];
+  const candidates = layout.order.flatMap(id => {
+    const command = commands.find(action => action.id === id);
+    return command?.id ? [{ ...command, id: command.id }] : [];
+  });
+  const { visible: shown } = fitDirectoryButtons(candidates, slots);
+  const inline = new Set(shown.map(item => item.id));
+  const renderGroup = (beforePath: boolean) => shown.filter(tool =>
+    (layout.order.indexOf(tool.id) < layout.order.indexOf("path")) === beforePath
+  ).map((tool, index) => <DirectoryButton key={tool.id} tool={tool} divider={index > 0 && layout.dividers.includes(tool.id)}
+    expanded={tools?.id === tool.id} onOpen={trigger => {
+      const bounds = trigger.getBoundingClientRect();
+      setTools(tools?.id === tool.id ? null : { id: tool.id, title: tool.label, x: bounds.left, y: bounds.bottom, trigger });
+    }} />);
+  const popup = tools && tools.id !== "directory-tools" ? additional.find(item => item.id === tools.id) : null;
+  useLayoutEffect(() => {
+    if (tools && !tools.trigger.isConnected) {
+      setTools(null);
+      more.current?.focus({ preventScroll: true });
+    }
+  }, [tools, slots, layout, more]);
+  const openSettings = () => { setTools(null); setCustomizing(true); };
+  const actions: DirectoryAction[] = [
+    ...additional,
+    ...(navigation ?? []).filter(tool => !inline.has(tool.id)),
+    ...(!filterVisible && filter ? [{ label: "过滤名称", disabled: !rootId, run: showFilter }] : []),
+    { label: "自定义目录工具栏", separator: true, run: openSettings },
+  ];
+  return <form ref={form} onContextMenu={event => {
+    if (!compact || !(event.target instanceof Element) || !form.current?.contains(event.target)
+      || event.target.closest(".file-browser-address, input, textarea")) return;
+    event.preventDefault(); event.stopPropagation(); openSettings();
+  }} className="file-browser-path" data-merged={compact || undefined} onSubmit={event => { event.preventDefault(); void submit(); }}>
     {leading}
-    {buttons.visible.filter(tool => tool.id !== "tree" && tool.id !== "hidden").map(renderTool)}
+    {renderGroup(true)}
     <div ref={address} tabIndex={compact && !editing ? 0 : undefined} className={breadcrumbs ? "file-browser-address" : "file-browser-path-input"} onDoubleClick={event => { if (breadcrumbs && !editing && !(event.target as Element).closest("button")) setEditing(true); }}>
       {breadcrumbs && !editing ? <div className="file-browser-address-breadcrumbs" onClick={event => { if (!(event.target as Element).closest("button")) setEditing(true); }}>{breadcrumbs}</div> : <input ref={pathInput} aria-label="根内相对路径" value={value} disabled={!rootId} aria-busy={busy} onKeyDown={event => { if (event.nativeEvent.isComposing) return; if (compact && event.key === "Enter") { event.preventDefault(); if (!busy) void submit(); } if (breadcrumbs && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); controller.current?.abort(); setBusy(false); setValue(node); setEditing(false); (editButton.current ?? address.current)?.focus({ preventScroll: true }); } }} onChange={event => { controller.current?.abort(); setBusy(false); setValue(event.target.value); }} placeholder="相对路径；桌面版也可粘贴已授权目录的完整路径" />}
     </div>
     {!compact && <button ref={editButton} type={breadcrumbs && !editing ? "button" : "submit"} className="btn-icon" aria-label={breadcrumbs && !editing ? "编辑路径" : "前往路径"} title={breadcrumbs && !editing ? `编辑路径${shortcuts.address.length ? `（${shortcuts.address.map(key => displayBrowserShortcut(key, mac)).join(" / ")}）` : ""}` : "验证并前往路径"} disabled={!rootId || busy} onClick={event => { if (breadcrumbs && !editing) { event.preventDefault(); setMenu(null); setEditing(true); } }}><ToolbarIcon name={breadcrumbs && !editing ? "edit" : "check"} /></button>}
-    {buttons.visible.filter(tool => tool.id === "tree" || tool.id === "hidden").map(renderTool)}
-    {filter && <div ref={filterHost} className="file-browser-filter-tool">
+    {renderGroup(false)}
+    {filterVisible && filter && <div ref={filterHost} className="file-browser-filter-tool">
       <button ref={filterButton} type="button" className="btn-icon" aria-label="过滤名称" title={`过滤名称${filter.value ? `：${filter.value}` : ""}${shortcuts.filter.length ? `（${shortcuts.filter.map(key => displayBrowserShortcut(key, mac)).join(" / ")}）` : ""}`} aria-expanded={filterOpen} aria-controls={filterId} aria-pressed={filter.active} disabled={!rootId} onClick={() => { setMenu(null); if (filterOpen) closeFilter(); else setFilterOpen(true); }}><ToolbarIcon name="filter" /></button>
       {filterOpen && <><button type="button" className="btn-icon" aria-label="筛选选项" title="筛选选项" aria-haspopup="dialog"
         onClick={() => { setFilterOpen(false); setFilterSettingsOpen(true); }}><ToolbarIcon name="sliders" /></button>
@@ -153,17 +193,13 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
         onClose={() => setFilterSettingsOpen(false)} restoreFocusRef={filterButton} /> }
     </div>}
     {compact ? <>
-      <button ref={more} type="button" className="btn-icon" aria-label="目录工具" title="目录工具" aria-haspopup="menu" aria-expanded={Boolean(tools)} onClick={event => {
+      <button ref={more} type="button" className="btn-icon" aria-label="目录工具" title="目录工具" aria-haspopup="menu" aria-expanded={tools?.id === "directory-tools"} onClick={event => {
         const trigger = event.currentTarget, bounds = trigger.getBoundingClientRect();
-        setTools(tools ? null : { id: "directory-tools", title: "目录工具", x: bounds.left, y: bounds.bottom, trigger });
+        setTools(tools?.id === "directory-tools" ? null : { id: "directory-tools", title: "目录工具", x: bounds.left, y: bounds.bottom, trigger });
       }}><ToolbarIcon name="chevronDown" /></button>
-      {tools && visible && <FileBrowserContextMenu label="目录工具" target={tools} ignoreTrigger close={() => setTools(null)} actions={[
-        ...directoryTools ?? [],
-        ...buttons.overflow,
-        { label: "路径历史", disabled: !pane.history.length, children: historyActions, separator: true },
-        { label: "收藏当前目录", disabled: !rootId, checked: starred, run: toggleFavorite },
-        { label: "常用目录", disabled: !favorites.length, children: favoriteActions },
-      ]} />}
+      {tools && visible && <FileBrowserContextMenu key={tools.id} label={tools.title} target={tools} ignoreTrigger
+        close={() => { setTools(null); if (!tools.trigger.isConnected) more.current?.focus(); }} actions={popup?.children ?? actions} />}
+      {customizing && visible && <FileBrowserDirectorySettings restore={more} onClose={() => setCustomizing(false)} />}
     </> : <>
       <button type="button" className="btn-icon" aria-label="路径历史" title="当前标签的路径历史" disabled={!pane.history.length} onClick={event => openMenu("history", event.currentTarget)}><ToolbarIcon name="history" /></button>
       <button type="button" className="btn-icon" aria-label="收藏当前目录" title={starred ? "移除当前常用目录" : "收藏当前目录"} aria-pressed={starred} disabled={!rootId} onClick={toggleFavorite}><ToolbarIcon name="star" /></button>

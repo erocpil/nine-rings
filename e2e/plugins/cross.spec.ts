@@ -13594,3 +13594,72 @@ test("目录栏命令隐藏项按标签同步，复制路径取当前目录而�
   await page.getByRole("menuitem", { name: "复制当前目录路径" }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__folderPath)).toBe("/fixture/from/sub");
 });
+
+test("目录栏命令自定义共用排列，拖动、隐藏和重启后可恢复", async ({ page }) => {
+  await page.setViewportSize({ width: 1760, height: 840 });
+  await setupRoadmapFileBrowser(page, { "from/sub": null, "to/file.txt": "a" });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  const settings = page.getByRole("dialog", { name: "自定义目录工具栏" });
+  const more = left.getByRole("button", { name: "目录工具", exact: true });
+  await more.click({ button: "right" });
+  await settings.getByRole("button", { name: "添加刷新目录" }).click();
+  await settings.getByRole("button", { name: "添加路径历史" }).click();
+  await settings.getByRole("button", { name: "隐藏前进目录" }).click();
+  await settings.getByRole("button", { name: "刷新目录前的分隔线" }).click();
+  await settings.getByRole("checkbox", { name: "始终在右侧显示过滤名称" }).uncheck();
+  const grip = settings.getByRole("listitem").filter({ hasText: "树形视图" }).locator(".directory-tool-grip");
+  const first = settings.getByRole("listitem").first();
+  await grip.hover();
+  await page.mouse.down();
+  await first.hover({ position: { x: 8, y: 4 } });
+  await page.mouse.up();
+  await expect(first).toContainText("树形视图");
+  await settings.getByRole("button", { name: "应用" }).click();
+  for (const pane of [left, right]) {
+    await expect(pane.locator("[data-directory-tool]").first()).toHaveAttribute("data-directory-tool", "tree");
+    await expect(pane.getByRole("button", { name: "前进目录", exact: true })).toHaveCount(0);
+    await expect(pane.getByRole("button", { name: "刷新目录", exact: true })).toHaveAttribute("data-divider", "true");
+  }
+  await page.reload();
+  await expect(right.getByRole("button", { name: "刷新目录", exact: true })).toBeVisible();
+  await left.getByRole("button", { name: "路径历史", exact: true }).click();
+  await expect(page.getByRole("menu", { name: "路径历史", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await more.click();
+  await page.getByRole("menuitem", { name: "过滤名称", exact: true }).click();
+  const filter = left.getByRole("searchbox", { name: "过滤文件名称" });
+  await expect(filter).toBeFocused();
+  await filter.fill("sub");
+  await filter.press("Enter");
+  await expect(left.getByRole("button", { name: "过滤名称", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await more.click();
+  await page.getByRole("menuitem", { name: "自定义目录工具栏" }).click();
+  await settings.getByRole("button", { name: "恢复默认" }).click();
+  await settings.getByRole("button", { name: "应用" }).click();
+  await expect(right.getByRole("button", { name: "刷新目录", exact: true })).toHaveCount(0);
+  await expect(left.getByRole("button", { name: "前进目录", exact: true })).toBeVisible();
+});
+
+for (const palette of ["light", "mono-aware"]) test(`目录栏命令设置在窄窗口可操作且保存失败保留原布局 ${palette}`, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 680 });
+  await setupRoadmapFileBrowser(page, { "from/sub": null });
+  await displayWorkbenchPalette(page, palette);
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key === "cross:directory-toolbar-v1") throw new Error("blocked");
+      write.call(this, key, value);
+    };
+  });
+  const pane = page.getByRole("region", { name: "左侧目录", exact: true });
+  await pane.getByRole("button", { name: "目录工具", exact: true }).click();
+  await page.getByRole("menuitem", { name: "自定义目录工具栏" }).click();
+  const settings = page.getByRole("dialog", { name: "自定义目录工具栏" });
+  await settings.getByRole("button", { name: "隐藏上级目录" }).click();
+  await settings.getByRole("button", { name: "应用" }).click();
+  await expect(settings.getByRole("alert")).toContainText("原布局已保留");
+  expect(await settings.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await settings.getByRole("button", { name: "取消" }).click();
+  await expect(pane.getByRole("button", { name: "上级目录", exact: true })).toBeVisible();
+});
