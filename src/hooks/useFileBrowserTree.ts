@@ -68,6 +68,11 @@ export function useFileBrowserTree({ enabled, visible, busy, rootId, node, roots
       if (!request.signal.aborted) updateRequests(value => value + 1);
     }
   };
+  const collapseAll = () => {
+    for (const request of requests.values()) request.abort();
+    requests.clear();
+    setState({ scope, ...EMPTY });
+  };
   const toggle = (item: FileNode) => {
     const key = `${rootId}:${item.id}`;
     if (!enabled || !item.directory || item.link) return;
@@ -100,7 +105,7 @@ export function useFileBrowserTree({ enabled, visible, busy, rootId, node, roots
   }, [enabled, nodes, rootId, expanded, children, listingKey]);
 
   return {
-    nodes: flat, toggle,
+    nodes: flat, toggle, collapseAll, hasExpanded: expanded.size > 0,
     branch: (item: FileNode) => {
       const key = `${rootId}:${item.id}`;
       const page = children[key]?.listingKey === listingKey ? children[key] : undefined;

@@ -442,11 +442,15 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     return true;
   };
   const canToggleTree = Boolean(compact && visible && root && !loading && loadedKey.current === key && !rename.entry);
-  const changeTreeView = (tree: boolean) => {
-    if (!canToggleTree || tree === treeView) return;
+  const restoreRootRows = (showTree: boolean) => {
     const ids = new Set(rootNodes.map(item => item.id));
     const top = scrollRef.current?.scrollTop ?? scroll;
-    const scrollTop = browserRefreshScroll(nodes, rootNodes, top, ROW, height);
+    const first = Math.floor(top / ROW);
+    // A long expanded subtree can fill the entire viewport. Anchor on the
+    // containing root row when that subtree disappears.
+    let at = first;
+    while (at > 0 && nodes[at] && !ids.has(nodes[at].id)) at--;
+    const scrollTop = browserRefreshScroll(nodes, rootNodes, top - (first - at) * ROW, ROW, height);
     if (anchor.current && !ids.has(anchor.current)) anchor.current = null;
     if (cursor.current && !ids.has(cursor.current)) contextCursor.current = null;
     // A nested selection must never become a file operation on an invisible item or on its parent.
@@ -454,8 +458,11 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     onChange(current => {
       const entry = browserLocation(current);
       if (entry?.rootId !== rootId || entry.node !== node) return current;
-      return { ...updateBrowserLocation(current, { scrollTop, selected: entry.selected.filter(id => ids.has(id)) }), view: tree ? "tree" : undefined };
+      return { ...updateBrowserLocation(current, { scrollTop, selected: entry.selected.filter(id => ids.has(id)) }), view: showTree ? "tree" : undefined };
     });
+  };
+  const changeTreeView = (showTree: boolean) => {
+    if (canToggleTree && showTree !== treeView) restoreRootRows(showTree);
   };
   const toggleTree = () => changeTreeView(!treeView);
   useImperativeHandle(previewRef, () => ({ hasLink, canToggleTree, toggleTree, rename() {
@@ -638,6 +645,8 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
       ...roots.map(item => ({ label: item.name + (item.transient ? "（本次授权）" : ""), checked: item.id === rootId, separator: item === roots[0], run: () => chooseRoot(item.id) })),
     ] },
     ...listing,
+    ...(treeView ? [{ id: "collapse" as const, label: "折叠所有目录", disabled: !tree.hasExpanded || !canToggleTree,
+      run: () => { tree.collapseAll(); restoreRootRows(true); } }] : []),
     { id: "copyPath", label: "复制当前目录路径", disabled: !currentPath, run: () => currentPath && copy(currentPath, "目录路径") },
     ...(rowControl ? [{ label: "纵向目录数", children: [1, 2, 3, 4].map(value => ({
       label: `${value} 个目录`, checked: value === rowControl.count, run: () => rowControl.change(value),

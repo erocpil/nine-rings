@@ -13663,3 +13663,28 @@ for (const palette of ["light", "mono-aware"]) test(`目录栏命令设置在窄
   await settings.getByRole("button", { name: "取消" }).click();
   await expect(pane.getByRole("button", { name: "上级目录", exact: true })).toBeVisible();
 });
+
+test("目录栏命令折叠所有目录时保留树形，取消分支读取并清理子项选择", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/a": null, "from/a/file": "a", "from/b": null, "from/b/late": "b" });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  await left.getByRole("button", { name: "树形视图", exact: true }).click();
+  await left.getByRole("button", { name: "展开 a", exact: true }).click();
+  await left.locator('[data-node-id="from/a/file"]').click();
+  await page.evaluate(() => {
+    const fixture = window as any, port = fixture.__TAURI_INTERNALS__, invoke = port.invoke;
+    port.invoke = async (command: string, args: any) => {
+      if (command === "local_files_list" && args.node === "from/b")
+        await new Promise(resolve => { fixture.__releaseRead = resolve; });
+      return invoke(command, args);
+    };
+  });
+  await left.getByRole("button", { name: "展开 b", exact: true }).click();
+  await page.waitForFunction(() => !!(window as any).__releaseRead);
+  await left.getByRole("button", { name: "目录工具", exact: true }).click();
+  await page.getByRole("menuitem", { name: "折叠所有目录", exact: true }).click();
+  await page.evaluate(() => (window as any).__releaseRead());
+  await expect.poll(() => page.evaluate(() => (window as any).__roadmapListings)).toContain("from/b");
+  await expect(left.getByRole("treeitem")).toHaveCount(2);
+  await expect(left.locator('[aria-expanded="true"][role="treeitem"]')).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "复制到另一栏", exact: true })).toBeDisabled();
+});
