@@ -13478,3 +13478,23 @@ test("Cross Git 开关与双栏仓库隔离，Editor 保留正文并查看磁盘
   await expect(page.getByRole("button", { name: "Git Review", exact: true })).toHaveCount(0);
   await expect(editor.getByRole("button", { name: "Git Review", exact: true })).toHaveCount(0);
 });
+
+test("目录栏命令只刷新目标行，导航保持另一栏不变", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/sub": null, "to/other": null });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  await right.getByRole("option", { name: /^other/ }).click();
+  await left.getByRole("option", { name: /^sub/ }).dblclick();
+  await expect(left.locator(".file-browser-address")).toContainText("sub");
+  await left.getByRole("button", { name: "后退目录", exact: true }).click();
+  await expect(left.getByRole("option", { name: /^sub/ })).toBeVisible();
+  await page.evaluate(() => {
+    (window as any).__roadmapListings.length = 0;
+    (window as any).__roadmapFiles["from/new"] = null;
+  });
+  await left.getByRole("button", { name: "目录工具", exact: true }).click();
+  await page.getByRole("menuitem", { name: "刷新目录", exact: true }).click();
+  await expect(left.getByRole("option", { name: /^new/ })).toBeVisible();
+  await expect(right.getByRole("option", { name: /^other/ })).toHaveAttribute("aria-selected", "true");
+  expect(await page.evaluate(() => (window as any).__roadmapListings)).not.toContain("to");
+});

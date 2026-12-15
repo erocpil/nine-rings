@@ -6,6 +6,7 @@ import {
   navigateBrowserPane,
   parseBrowserState,
   selectBrowserItems,
+  toggleBrowserHidden,
   updateBrowserLocation,
 } from "../../src/lib/local-files/browser-state";
 
@@ -76,4 +77,18 @@ it("normalizes persisted UI state and rejects invalid or oversized input", () =>
     }),
   ])
     expect(parseBrowserState(raw)).toEqual(emptyBrowserState());
+});
+
+it("changes hidden items only at a real location and keeps previous history intact", () => {
+  const empty = emptyBrowserState().panes[0];
+  expect(toggleBrowserHidden(empty)).toBe(empty);
+  const first = navigateBrowserPane(empty, "root", "one");
+  const second = updateBrowserLocation(navigateBrowserPane(first, "root", "two"), {
+    selected: ["two/file"], scrollTop: 90,
+  });
+  const toggled = toggleBrowserHidden(second);
+  expect(toggled.showHidden).toBe(true);
+  expect(toggled.history[0]).toBe(first.history[0]);
+  expect(browserLocation(toggled)).toMatchObject({ selected: [], scrollTop: 0 });
+  expect(toggleBrowserHidden(toggled).showHidden).toBe(false);
 });

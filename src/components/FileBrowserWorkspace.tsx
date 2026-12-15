@@ -15,7 +15,7 @@ import { FileBrowserRootManager } from "./FileBrowserRootManager";
 import type { BrowserToolContext } from "../lib/local-files/browser-tool-context";
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type SetStateAction, type ReactNode } from "react";
 import type { FileNode, FileRoot } from "../lib/local-files/file-model";
-import { FILE_BROWSER_STATE_KEY, browserLocation, browserSelectionParent, navigateBrowserPane, updateBrowserLocation, type BrowserPaneState } from "../lib/local-files/browser-state";
+import { FILE_BROWSER_STATE_KEY, browserLocation, browserSelectionParent, navigateBrowserPane, toggleBrowserHidden, type BrowserPaneState } from "../lib/local-files/browser-state";
 import { MAX_BROWSER_TABS, browserTabAllows, browserTabAnchor, transferBrowserTab, revokeBrowserRoot, activeBrowserPanes, activateBrowserRow, browserSideRows, setBrowserRowCount, updateBrowserRow, addBrowserTab, revealBrowserFile, exchangeBrowserPanes, mirrorBrowserPath, modifyBrowserTabs, reorderBrowserTab, parseBrowserWorkspace, reconcileBrowserTabs, selectBrowserTab, updateBrowserTab } from "../lib/local-files/browser-tabs";
 import type { BrowserOperation } from "../lib/local-files/browser-operation-contract";
 import { browserJobSettled } from "../lib/local-files/browser-queue-core";
@@ -321,7 +321,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
   useEffect(() => workspace.viewMenu?.onToggleHidden(() => {
     const current = latestState.current, side = current.active;
     if (!active || !browserLocation(activeBrowserPanes(current)[side])) return;
-    changePane(side, pane => ({ ...updateBrowserLocation(pane, { selected: [], scrollTop: 0 }), showHidden: !pane.showHidden }));
+    changePane(side, toggleBrowserHidden);
   }), [workspace, active, changePane]);
   useEffect(() => {
     if (!active) return;
@@ -381,17 +381,21 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     catch (reason) { if (!controller.signal.aborted) setError(String(reason)); }
     finally { if (!controller.signal.aborted) setOpening(false); }
   };
-  const runListCommand = (action: Exclude<(typeof browserShortcutCommands)[number]["id"], "address" | "filter">) => {
+  type ListCommand = Exclude<(typeof browserShortcutCommands)[number]["id"], "address" | "filter">;
+  // A workspace refresh intentionally includes the other panes. The folder menu refreshes only its row.
+  const refreshWorkspace = () => { sizeCache.invalidate(); setSizeScope(null); setListingRevision(value => value + 1); };
+  const runListCommand = (action: ListCommand) => {
     switch (action) {
       case "home": setState(current => modifyBrowserTabs(current, current.active, current.groups[current.active].tabs[current.groups[current.active].active].tabId, "home")); break;
       case "preview": setQuickPreview(value => !value); break;
-      case "refresh": sizeCache.invalidate(); setSizeScope(null); setListingRevision(value => value + 1); break;
+      case "refresh": refreshWorkspace(); break;
       case "queue": setQueueOpen(true); break;
       case "compare": openComparison(); break;
       case "search": if (currentLocation) setTool({ kind: "search", scope: { rootId: currentLocation.rootId, node: currentLocation.node } }); break;
       case "exchange": setQuickPreview(false); setState(exchangeBrowserPanes); focusList(state.active === 0 ? 1 : 0); break;
       case "mirror": if (currentLocation) { setQuickPreview(false); setState(mirrorBrowserPath); focusList(state.active); } break;
-      default: startOperation(action);
+      case "copy": case "move": case "rename": case "batch-rename": case "file": case "directory": case "trash": startOperation(action); break;
+      default: action satisfies never;
     }
   };
   const activeGroup = state.groups[state.active];
@@ -413,7 +417,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     "browser.hidden-files": {
       enabled: Boolean(currentLocation && roots.some(root => root.id === currentLocation.rootId)),
       checked: panes[state.active].showHidden,
-      run: () => changePane(state.active, pane => ({ ...updateBrowserLocation(pane, { selected: [], scrollTop: 0 }), showHidden: !pane.showHidden })),
+      run: () => changePane(state.active, toggleBrowserHidden),
     },
     "browser.preview": { run: () => runListCommand("preview"), checked: quickPreview },
     "browser.home": { enabled: Boolean(activeAnchor && !activeAnchor.missing), run: () => runListCommand("home") },
@@ -435,13 +439,14 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     const rootNames = new Map(roots.map(root => [root.id, root.name]));
     const locationLabel = (rootId: string, node: string) => [rootNames.get(rootId) ?? rootId, node].filter(Boolean).join("/");
     const paneName = (side: 0 | 1) => side === 0 ? "左栏" : "右栏";
-    const unavailable = (id: string) => {
+    const unavailable = (id: ListCommand) => {
       switch (id) {
         case "home": { const anchor = browserTabAnchor(activeTab); return !anchor || anchor.missing ? "当前标签没有可用的固定目录" : undefined; }
         case "mirror": case "search": return !currentLocation ? "请先选择目录" : undefined;
         case "compare": return !currentLocation || !targetLocation ? "两栏都需要一个目录" : undefined;
         case "refresh": case "preview": case "queue": case "exchange": return undefined;
-        default: return operationUnavailable(id as BrowserOperation["kind"]);
+        case "copy": case "move": case "rename": case "batch-rename": case "file": case "directory": case "trash": return operationUnavailable(id);
+        default: return id satisfies never;
       }
     };
     const list = browserShortcutCommands.flatMap(({ id, label }) => id === "address" || id === "filter" ? [] : [{

@@ -56,6 +56,11 @@ export function moveBrowserHistory(pane: BrowserPaneState, direction: -1 | 1): B
   if (!pane.history.length) return pane;
   return { ...pane, index: Math.max(0, Math.min(pane.history.length - 1, pane.index + direction)) };
 }
+export function toggleBrowserHidden(pane: BrowserPaneState): BrowserPaneState {
+  if (!browserLocation(pane)) return pane;
+  return { ...updateBrowserLocation(pane, { selected: [], scrollTop: 0 }), showHidden: !pane.showHidden };
+}
+
 export function updateBrowserLocation(pane: BrowserPaneState, patch: Partial<Pick<BrowserLocation, "selected" | "scrollTop">>): BrowserPaneState {
   const location = browserLocation(pane);
   if (!location) return pane;
