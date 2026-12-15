@@ -13568,3 +13568,29 @@ test("目录栏命令返回列表清除不可见子项且不选中父目录", as
   await expect(left.locator('[data-node-id="from/nested"]')).toHaveAttribute("aria-selected", "false");
   await expect(page.getByRole("button", { name: "复制到另一栏", exact: true })).toBeDisabled();
 });
+
+test("目录栏命令隐藏项按标签同步，复制路径取当前目录而非文件", async ({ page }) => {
+  await page.setViewportSize({ width: 1540, height: 800 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: async (value: string) => { (window as any).__folderPath = value; },
+    } });
+  });
+  await setupRoadmapFileBrowser(page, { "from/sub": null, "from/sub/file.txt": "text" });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  const button = (pane: typeof right) => pane.getByRole("button", { name: "显示隐藏项", exact: true });
+  await button(left).click();
+  await expect(button(left)).toHaveAttribute("aria-pressed", "true");
+  await expect(button(right)).toHaveAttribute("aria-pressed", "false");
+  await page.getByRole("button", { name: "View", exact: true }).click();
+  const hidden = page.getByRole("menuitemcheckbox", { name: "显示隐藏项（当前栏）", exact: true });
+  await expect(hidden).toHaveAttribute("aria-checked", "true");
+  await hidden.click();
+  await expect(button(left)).toHaveAttribute("aria-pressed", "false");
+  await left.getByRole("option", { name: /^sub/ }).dblclick();
+  await left.getByRole("option", { name: /file.txt/ }).click();
+  await left.getByRole("button", { name: "目录工具", exact: true }).click();
+  await page.getByRole("menuitem", { name: "复制当前目录路径" }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__folderPath)).toBe("/fixture/from/sub");
+});

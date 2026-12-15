@@ -615,6 +615,8 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const nativeTools = [...navigation, ...listing];
   if (compact) navigation.push({ id: "tree", label: "树形视图", icon: "folderTree", checked: treeView,
     hint: treeView ? "切换到列表视图" : "切换到树形视图", disabled: !canToggleTree, run: toggleTree });
+  if (compact) navigation.push({ id: "hidden", label: "显示隐藏项", icon: "eye", checked: pane.showHidden,
+    hint: pane.showHidden ? "关闭隐藏项显示" : "显示隐藏项", disabled: !root || Boolean(rename.entry), run: () => onChange(toggleBrowserHidden) });
   if (compact && away) navigation.push({
     id: "home", label: "返回固定目录", icon: "pageTop", disabled: fixedDirectory.missing,
     hint: fixedDirectory.missing ? "固定目录已失效" : "返回固定目录（Alt+Home）",
@@ -629,12 +631,14 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   }, applicationMenu && active && visible && !refreshPaused && !displaySettings);
   const paneTools = navigation.map(tool => <DirectoryButton key={tool.id} tool={tool} />);
   const listingTools = [...listing].reverse().map(tool => <DirectoryButton key={tool.id} tool={tool} />);
+  const currentPath = root && hintPath?.rootId === rootId && hintPath.node === node ? hintPath.path : null;
   const directoryTools: FileBrowserMenuAction[] = [
     { label: "选择已授权目录", children: [
       { label: "添加授权目录", run: onChoose },
       ...roots.map(item => ({ label: item.name + (item.transient ? "（本次授权）" : ""), checked: item.id === rootId, separator: item === roots[0], run: () => chooseRoot(item.id) })),
     ] },
     ...listing,
+    { label: "复制当前目录路径", disabled: !currentPath, run: () => currentPath && copy(currentPath, "目录路径") },
     ...(rowControl ? [{ label: "纵向目录数", children: [1, 2, 3, 4].map(value => ({
       label: `${value} 个目录`, checked: value === rowControl.count, run: () => rowControl.change(value),
     })) }] : []),

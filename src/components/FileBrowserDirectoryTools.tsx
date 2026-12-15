@@ -5,7 +5,7 @@ import type { FileBrowserMenuAction } from "./FileBrowserContextMenu";
 import { ToolbarIcon } from "./ToolbarIcon";
 
 export interface DirectoryTool extends FileBrowserMenuAction {
-  id: "back" | "forward" | "parent" | "home" | "refresh" | "list-settings" | "tree";
+  id: "back" | "forward" | "parent" | "home" | "refresh" | "list-settings" | "tree" | "hidden";
   icon: ComponentProps<typeof ToolbarIcon>["name"];
   run: () => void;
 }
