@@ -6,6 +6,14 @@ macOS ARM64、Linux x86_64 和 Windows 工作流都会在推送到 `main` 及针
 
 ---
 
+## Cross 的 macOS 下载
+
+[Cross macOS 预发布](https://github.com/erocpil/nine-rings/releases?q=cross-macos-arm64) 提供 Apple 芯片版 DMG 和同名 SHA-256 文件。要求 macOS 11.0 以上。退出旧版本，打开磁盘映像，将 Cross.app 拖入 Applications。应用使用本地临时签名，未经 Apple 公证。
+
+`cross-macos.yml` 在推送到 main 时并行构建应用，核对构建提交、映像完整性、应用标识、版本、架构、最低系统版本和签名。仅当同一提交的 Test 推送任务成功且仍是 main 最新提交时，才发布 `cross-macos-arm64-ci-<8 位提交号>`。PR 只执行构建与验证。Test 重跑成功后可重跑失败的发布任务。自动清理仅保留最近两份该渠道的预发布，原有手动发布保留。
+
+在仓库根目录本地复验时，先用隔离工具链执行 `npm run tauri:cross -- build --target aarch64-apple-darwin --bundles app -- --locked`，再执行 `bash scripts/package-cross-macos.sh .local-tools/target/aarch64-apple-darwin/release .local-tools/cross-dmg`。在输出目录用 `shasum -a 256 -c Cross-*.dmg.sha256` 校验下载文件。
+
 ## 当前项目的固定工具链
 
 本地验证优先使用[隔离工具链与安装记录](./local-toolchain.md)：Node 22.23.3、Rust 1.98.1、项目内 Tauri CLI 和已跟踪的 `src-tauri/Cargo.lock`。所有构建使用 `--locked`。 Tauri 2.11.6 搭配固定的 `tauri-build =2.6.3` / `tauri-codegen =2.6.3`；codegen 2.7 的 Windows 图标资源 API 与该主库不兼容，升级时需一起验证运行时、生成器和 JS API。以下旧环境安装示例用于平台依赖参考，不替代上述固定版本。
@@ -446,6 +454,7 @@ npm install
 | --- | --- |
 | `ci.yml` | Schema、Web 构建及包体预算；符合条件时发布 Release |
 | `test.yml` | 按变更路径执行前端/Rust/Flutter/Schema 等检查，包含严格 lint |
+| `cross-macos.yml` | Cross 的 Apple 芯片版 DMG 验证和预发布 |
 | `tauri-macos.yml` | main 推送、PR 或手动触发；macos-15 ARM64，生成并验证 DMG |
 | `tauri-windows.yml` | main 推送、PR 或手动触发；Windows 安装包 |
 | `tauri-linux.yml` | 手动触发 Linux 打包 |

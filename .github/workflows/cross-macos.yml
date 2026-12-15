@@ -1,0 +1,111 @@
+name: Cross macOS ARM64 Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cross-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/native/target
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+        with:
+          toolchain: '1.98.1'
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          workspaces: 'native -> target'
+          key: cross-macos-arm64-release
+          cache-bin: false
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+      - run: npm ci
+      - name: Build Cross and verify the signed app inside the disk image
+        run: |
+          npm run tauri:cross -- build --target aarch64-apple-darwin --bundles app -- --locked
+          bash scripts/package-cross-macos.sh "$CARGO_TARGET_DIR/aarch64-apple-darwin/release" artifacts
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: cross-files-macos-arm64
+          path: artifacts/*
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: bundle
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Require a successful Test push run for this exact commit
+        run: |
+          set -euo pipefail
+          query="repos/$GH_REPO/actions/workflows/test.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&per_page=1"
+          while true; do
+            result=$(gh api "$query" --jq '.workflow_runs[0] | .conclusion // .status // "missing"')
+            case "$result" in
+              success) break ;;
+              queued|in_progress|waiting|pending|requested) sleep 30 ;;
+              *) echo "::error::Test for $GITHUB_SHA returned $result. Re-run publication after Test succeeds."; exit 1 ;;
+            esac
+          done
+      - uses: actions/download-artifact@v8
+        with:
+          name: cross-files-macos-arm64
+          path: artifacts
+      - name: Publish verified Cross prerelease
+        working-directory: artifacts
+        run: |
+          set -euo pipefail
+          short=${GITHUB_SHA:0:8}
+          tag="cross-macos-arm64-ci-$short"
+          files=(Cross-*.dmg)
+          test "${#files[@]}" -eq 1
+          dmg=${files[0]}
+          [[ "$dmg" =~ ^Cross-([0-9]+\.[0-9]+\.[0-9]+)-macos-arm64-$short\.dmg$ ]]
+          version=${BASH_REMATCH[1]}
+          test -s "$dmg"
+          sha256sum -c "$dmg.sha256"
+          if [[ $(gh api "repos/$GH_REPO/commits/main" --jq .sha) != "$GITHUB_SHA" ]]; then
+            echo "Skipping superseded main commit $GITHUB_SHA"
+            exit 0
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+            echo "Already published $tag"
+            exit 0
+          fi
+          gh release create "$tag" "$dmg" "$dmg.sha256" --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title "Cross $version — macOS ARM64 ($short)" \
+            --notes "Cross for Apple silicon, macOS 11.0 or later. Built from $GITHUB_SHA.
+
+          Quit Cross, open the DMG and drag Cross.app to Applications. A SHA-256 checksum is attached. The app is ad-hoc signed and has not been notarized by Apple."

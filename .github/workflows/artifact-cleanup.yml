@@ -5,6 +5,7 @@ on:
     workflows:
       - Tauri Windows Build
       - Tauri macOS ARM64 Build
+      - Cross macOS ARM64 Build
       - Tauri Linux Build
     types: [completed]
   schedule:
@@ -40,9 +41,9 @@ jobs:
             fi
 
             case "$artifact_name" in
-              cross-files-windows-x64 | cross-files-linux-x64)
-                # A manual Workbench release reads both artifacts from its
-                # own build, even when another build finishes first.
+              cross-files-windows-x64 | cross-files-linux-x64 | cross-files-macos-arm64)
+                # Cross publication reads its own build after checks finish.
+                # Let the per-run retention period expire these artifacts.
                 continue
                 ;;
               nine-rings-tauri-windows-x64 | \
@@ -107,6 +108,7 @@ jobs:
           explicit_prefixes=(
             "windows-ci-"
             "macos-arm64-ci-"
+            "cross-macos-arm64-ci-"
             "macos-x64-ci-"
             "linux-x86_64-ci-"
           )
