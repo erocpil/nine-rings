@@ -103,3 +103,18 @@ export async function listenGitOpen(notify: () => void) {
   const { listen } = await import("@tauri-apps/api/event");
   return listen("workbench:git-open", notify);
 }
+
+export interface GitInitTarget { location: GitLocation; path: string; ignoreExists: boolean }
+export interface GitInitOptions { targets: GitInitTarget[]; existing: GitInitTarget | null }
+
+export async function gitInitOptions(location: GitLocation) {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<GitInitOptions>("workbench_git_init_options", { location });
+}
+
+export async function initializeGit(location: GitLocation, target: GitInitTarget, branch: string, ignore: boolean) {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string | null>("workbench_git_initialize", {
+    location, target: target.location, expectedPath: target.path, branch, ignore,
+  });
+}

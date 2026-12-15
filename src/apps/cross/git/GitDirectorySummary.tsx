@@ -36,7 +36,7 @@ export function GitDirectorySummary({ repository, scope, status, error, readAt, 
   const changes = status?.changes.filter(change => gitChangeInScope(change, scope));
   const counts = gitChangeCounts(changes ?? []);
   const collapsed = scope && status?.changes.some(change => change.working === "?" && change.path.endsWith("/") && scope.startsWith(change.path));
-  const message = changes ? (changes.length ? `${changes.length} changed` : collapsed ? "Untracked tree" : "Clean") : "Status unavailable";
+  const message = changes ? (changes.length ? `${changes.length} changed` : collapsed ? "Untracked tree" : "Clean") : "Git ⚠";
   const labels = gitStatusLabels(counts);
   const details = [branch, message, ...labels].filter(Boolean).join(" · ");
   const extraDetails = [error, shortcutHint].filter((value): value is string => Boolean(value));

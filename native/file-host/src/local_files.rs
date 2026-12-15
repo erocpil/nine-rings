@@ -207,6 +207,31 @@ impl LocalFiles {
         Ok((root, path))
     }
 
+    /// For explicit project-root selection, find the outermost *existing*
+    /// grant covering an already resolved path. Reject stale or linked ancestors.
+    pub fn enclosing_grant(&self, path: &Path) -> Result<(String, PathBuf), String> {
+        let (id, root) = self
+            .roots
+            .lock()
+            .map_err(|_| "Directory grants are unavailable.")?
+            .iter()
+            .filter(|(_, root)| path.starts_with(root))
+            .min_by_key(|(_, root)| root.components().count())
+            .map(|(id, root)| (id.clone(), root.clone()))
+            .ok_or("The directory grant has expired.")?;
+        let node = path
+            .strip_prefix(&root)
+            .map_err(|_| "Invalid project path.")?
+            .iter()
+            .map(|part| part.to_str().ok_or("Unsupported project path."))
+            .collect::<Result<Vec<_>, _>>()?
+            .join("/");
+        if self.authorized_scope(&id, &node)? != (root.clone(), path.to_owned()) {
+            return Err("The directory grant changed.".into());
+        }
+        Ok((id, root))
+    }
+
     pub fn load(dir: &Path) -> Self {
         let grants: Vec<Grant> = fs::read(dir.join("local-file-roots.json"))
             .ok()

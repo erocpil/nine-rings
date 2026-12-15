@@ -3,6 +3,7 @@ import type { FileBrowserPaneExtension, FileBrowserPreviewSource } from "../../.
 import type { BrowserWorkspaceHost } from "../../../lib/local-files/browser-workspace-contract";
 import { worktreeNode, type GitChange, type GitLocation, type GitRepository, type GitStatus } from "../../../features/git-review/model";
 import { useGitRefresh } from "../../../features/git-review/useGitRefresh";
+import { GitSetup, useGitSetupRevision } from "./GitSetup";
 import { GitDirectorySummary } from "./GitDirectorySummary";
 import { gitReviewPort, openGitReview } from "./port";
 import { useGitReviewEnabled, useGitReviewWrapping } from "./settings";
@@ -67,7 +68,8 @@ function FollowingGitReview({ initial, source, side, revision, close, wrap, setW
   </Suspense>;
 }
 
-function GitDirectory({ location, revision, worktree, load, reviewOpen, toggleReview, reportError }: {
+function GitDirectory({ location, revision, worktree, load, reviewOpen, toggleReview, reportError, missing, failure, open }: {
+  missing: boolean; failure?: string; open: (target: GitLocation) => void;
   location: GitLocation;
   revision: string;
   worktree?: Worktree;
@@ -84,8 +86,20 @@ function GitDirectory({ location, revision, worktree, load, reviewOpen, toggleRe
     void load({ rootId, node }, refresh).catch(() => {});
   }, [rootId, node, revision, load]);
   useGitRefresh(gitReviewPort, location, () => { void load({ rootId, node }, true).catch(() => {}); });
-  if (!worktree) return reviewOpen ? <button type="button" className="git-browser-summary" lang="en"
-    aria-label="Git Review" aria-expanded="true" onClick={toggleReview}>Git Review</button> : null;
+  return <GitSetup key={locationKey(location)} location={location} available={missing} failure={failure} open={open}>
+    {worktree ? <KnownGitDirectory {...{ location, worktree, reviewOpen, toggleReview, reportError }} /> : reviewOpen ? <button type="button" className="git-browser-summary" lang="en"
+    aria-label="Git Review" aria-expanded="true" onClick={toggleReview}>Git Review</button> : null}
+  </GitSetup>;
+}
+
+function KnownGitDirectory({ location, worktree, reviewOpen, toggleReview, reportError }: {
+  location: GitLocation;
+  worktree: Worktree;
+  reviewOpen: boolean;
+  toggleReview: () => void;
+  reportError: (message: string) => void;
+}) {
+  const { node } = location;
   const { snapshot: { status, error, readAt }, repository } = worktree;
   const scope = node === repository.repoNode ? "" : node.slice(repository.repoNode ? repository.repoNode.length + 1 : 0);
   return <GitDirectorySummary {...{ repository, scope, status, error, readAt }} expanded={reviewOpen}
@@ -101,7 +115,8 @@ function GitDirectory({ location, revision, worktree, load, reviewOpen, toggleRe
 export function useBrowserGit({ settings, subscribeMutations }: Pick<BrowserWorkspaceHost, "settings" | "subscribeMutations">): FileBrowserPaneExtension | undefined {
   const enabled = useGitReviewEnabled(settings);
   const wrapping = useGitReviewWrapping(settings);
-  const [claims, setClaims] = useState(new Map<string, string | null>());
+  const setupRevision = useGitSetupRevision(enabled);
+  const [claims, setClaims] = useState(new Map<string, string | null | { error: string }>());
   const [worktrees, setWorktrees] = useState(new Map<string, Worktree>());
   const [review, setReview] = useState<{ target: ReviewTarget; source: 0 | 1; id: number }>();
   const [revision, setRevision] = useState(0);
@@ -129,9 +144,14 @@ export function useBrowserGit({ settings, subscribeMutations }: Pick<BrowserWork
   const load = useCallback(async (location: GitLocation, refresh = false) => {
     const epoch = generation.current;
     const requestedAt = performance.now();
-    const repository = await gitReviewPort.repository(location);
-    if (generation.current !== epoch) return;
     const id = locationKey(location);
+    let repository: GitRepository | null;
+    try { repository = await gitReviewPort.repository(location); }
+    catch (cause) {
+      if (generation.current === epoch) setClaims(current => remember(current, id, { error: String(cause) }, 128));
+      return;
+    }
+    if (generation.current !== epoch) return;
     const key = repository ? worktreeKey(location.rootId, repository) : null;
     setClaims(current => current.get(id) === key ? current : remember(current, id, key, 128));
     if (!key || !repository) return;
@@ -165,7 +185,7 @@ export function useBrowserGit({ settings, subscribeMutations }: Pick<BrowserWork
 
   const findWorktree = (location: GitLocation) => {
     const claim = claims.get(locationKey(location));
-    if (claim !== undefined) return claim ? worktrees.get(claim) : undefined;
+    if (claim !== undefined) return typeof claim === "string" ? worktrees.get(claim) : undefined;
     // While the native service resolves a newly opened directory, only reuse a
     // known enclosing working tree from the same grant. A nested repository
     // discovered by the native service takes precedence.
@@ -178,10 +198,17 @@ export function useBrowserGit({ settings, subscribeMutations }: Pick<BrowserWork
   };
   return {
     oppositePane: review && { source: review.source, close: closeReview, content: source =>
-      <FollowingGitReview key={review.id} initial={review.target} source={source} side={review.source} revision={revision} close={closeReview} {...wrapping} /> },
-    directory: (location, revision, side, reportError) => <GitDirectory {...{ location, revision, load, reportError }} worktree={findWorktree(location)}
-      reviewOpen={review?.source === side}
-      toggleReview={() => review?.source === side ? closeReview() : openReview(side, location, false)} />,
+      <FollowingGitReview key={review.id} initial={review.target} source={source} side={review.source} revision={revision + setupRevision} close={closeReview} {...wrapping} /> },
+    directory: (location, listingRevision, side, reportError) => {
+      const id = locationKey(location);
+      const claim = claims.get(id);
+      const reviewOpen = review?.source === side;
+      return <GitDirectory missing={!reviewOpen && claim === null}
+        failure={!reviewOpen && claim && typeof claim === "object" ? claim.error : undefined}
+        open={target => openReview(side, target, false)}
+        {...{ location, load, reportError, reviewOpen }} revision={`${listingRevision}:${setupRevision}`} worktree={findWorktree(location)}
+        toggleReview={() => reviewOpen ? closeReview() : openReview(side, location, false)} />;
+    },
     fileBadge: (location, item) => {
       if (item.link) return null;
       const change = findWorktree(location)?.snapshot.byNode.get(item.id);

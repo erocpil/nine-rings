@@ -5259,6 +5259,7 @@ test("Editor 单目录 Git 摘要跟随浏览位置并复用目录审阅标签",
   await scoped.getByRole("button", { name: ".. 返回上一级", exact: true }).dblclick();
   await expect.poll(() => discovery.includes("")).toBe(true);
   await expect(folder).toHaveCount(0);
+  await expect(tree.getByRole("button", { name: "Initialize Git Repository" })).toBeVisible();
   await tree.getByRole("button", { name: "后退目录", exact: true }).click();
   await expect(folder).toHaveAttribute("aria-description", /^main · 3 changed/);
   await tree.getByRole("button", { name: "返回完整文件树", exact: true }).click();
@@ -12914,7 +12915,7 @@ test("Cross Git 开关与双栏仓库隔离，Editor 保留正文并查看磁盘
   await expect(browserGit).toBeVisible();
   const browserStatusSize = await browserStatus.evaluate(element => getComputedStyle(element).fontSize);
   await expect(browserGit).toHaveCSS("font-size", browserStatusSize);
-  const editorGit = editor.getByRole("button", { name: "Git Review", exact: true });
+  const editorGit = editor.getByRole("button", { name: /^(Git Review|Initialize Git Repository)$/ });
   const checkStatusPlacement = async (label: string, withBlock = false) => {
     const editorStatus = editor.locator(".editor-status-bar:visible").filter({ has: editorGit });
     const gutter = editorStatus.getByRole("button", { name: label, exact: true });
@@ -12935,7 +12936,7 @@ test("Cross Git 开关与双栏仓库隔离，Editor 保留正文并查看磁盘
   await expect(right.locator(".git-browser-mark")).toHaveText(["M", "M"]);
   await expect(right.locator('.git-browser-mark[data-git-state="staged"]')).toHaveAttribute("aria-label", "Staged changes");
   await expect(right.locator('.git-browser-mark[data-git-state="working"]')).toHaveAttribute("aria-label", "Unstaged changes");
-  await expect(editor.getByRole("button", { name: "Git Review", exact: true })).toBeVisible();
+  await expect(editor.getByRole("button", { name: "Initialize Git Repository", exact: true })).toBeVisible();
   await displayWorkbenchPalette(editor, "calm");
   await checkStatusPlacement("行号/折叠");
   const openGitItem = async (item: Locator) => {
@@ -13760,4 +13761,129 @@ test("目录栏命令批量展开跳过不可读分支，停止后不接收迟�
   await expect(left.locator('[data-node-id="from/z/ok.txt"]')).toBeVisible();
   await expect(left.getByText(/1 个目录无法读取/)).toBeVisible();
   await expect(left.locator('[data-node-id="from/denied"]')).toHaveAttribute("aria-expanded", "false");
+});
+
+for (const editor of [true, false]) {
+  test(`Git 初始化仅确认后创建，空仓库保留 Changes · ${editor ? "Editor" : "Cross"}`, async ({ page, context }) => {
+    const source = editor ? "from/src/a.c" : "to";
+    const folder = editor ? "from/src" : "to";
+    const target = editor ? "from" : "to";
+    const option = (node: string) => ({ location: { rootId: "root", node }, path: `/fixture/${node}`, ignoreExists: node === "from/src" });
+    const writes: unknown[] = [];
+    let created = false;
+    await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+      const node = args.location?.node;
+      if (command === "workbench_git_repository") return created && (node === target || node.startsWith(target + "/"))
+        ? { key: option(target).path, name: target, repoNode: target, scopePath: node.slice(target.length + 1), directory: node === target } : null;
+      if (command === "workbench_git_init_options") {
+        expect(node).toBe(source);
+        return { targets: editor ? [option(folder), option(target)] : [option(folder)], existing: null };
+      }
+      if (command === "workbench_git_initialize") {
+        writes.push(args);
+        if (args.branch === "bad..ref") throw new Error("Enter a valid initial branch name.");
+        created = true;
+        return null;
+      }
+      if (args.query?.kind === "status") return { kind: "status", value: { branch: "test/start", head: null, ahead: 0, behind: 0, changes: [] } };
+      if (command === "workbench_git_write") writes.push(command);
+      return null;
+    });
+    await page.addInitScript(() => localStorage.setItem("cross:git-review-enabled", "true"));
+    if (editor) await setupIndependentEditor(page, { [source]: "original" }, source);
+    else await setupRoadmapFileBrowser(page, { "from/other": "unchanged" });
+    const owner = editor ? page : page.getByRole("region", { name: "右侧目录", exact: true });
+    const setup = owner.getByRole("button", { name: "Initialize Git Repository" });
+    await setup.click();
+    const dialog = page.getByRole("dialog", { name: "Initialize Git Repository" });
+    const branch = dialog.getByRole("textbox", { name: "Initial branch" });
+    await expect(branch).toHaveValue("main");
+    await expect(dialog.locator("code")).toContainText(option(folder).path);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    expect(writes).toEqual([]);
+    await setup.click();
+    if (editor) {
+      await expect(dialog.getByRole("checkbox")).toBeDisabled();
+      await dialog.getByRole("combobox").selectOption("1");
+    }
+    await dialog.getByRole("checkbox").check();
+    await branch.fill("bad..ref");
+    const initialize = dialog.getByRole("button", { name: "Initialize", exact: true });
+    await initialize.click();
+    await expect(dialog.getByRole("alert")).toContainText("Enter a valid initial branch name.");
+    await branch.fill("test/start");
+    await expect(dialog.locator("code")).toContainText("init --template= -b test/start");
+    await initialize.click();
+    const review = page.getByRole("region", { name: "Git Review", exact: true });
+    await expect(review).toContainText("No commits yet.");
+    await expect(review.getByRole("button", { name: "Changes", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(owner.getByRole("button", { name: "Git Review", exact: true })).toContainText("test/start");
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toEqual({ location: option(source).location, target: option(target).location, expectedPath: option(target).path, branch: "test/start", ignore: true });
+    await review.getByRole("button", { name: "Close Git Review" }).click();
+    await expect(owner.getByRole("button", { name: "Git Review", exact: true })).toContainText("test/start");
+  });
+}
+
+test("Git 初始化重新检查上级授权，已有仓库仅提供打开操作", async ({ page, context }) => {
+  let checks = 0, writes = 0;
+  const existing = { location: { rootId: "destination", node: "" }, path: "/outer", ignoreExists: true };
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (command === "workbench_git_repository") return args.location.rootId === "destination"
+      ? { key: "/outer", name: "outer", repoNode: "", scopePath: "", directory: true } : null;
+    if (command === "workbench_git_init_options") return ++checks === 1
+      ? { targets: [{ ...existing, path: "/outer/root", location: { rootId: "root", node: "" } }] }
+      : { targets: [], existing };
+    if (command === "workbench_git_initialize") writes++;
+    if (args.query?.kind === "status") return { kind: "status", value: { branch: "main", head: null, changes: [] } };
+    return null;
+  });
+  await page.addInitScript(() => localStorage.setItem("cross:git-review-enabled", "true"));
+  await setupIndependentEditor(page);
+  await page.getByRole("button", { name: "Initialize Git Repository" }).click();
+  await page.getByRole("button", { name: "Authorize Parent…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Git Repository" });
+  await expect(dialog).toContainText("already in a Git working tree");
+  await expect(dialog.getByRole("button", { name: "Initialize", exact: true })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Open Git Review", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Git Review", exact: true })).toContainText("outer");
+  expect(writes).toBe(0);
+});
+
+test("Git 检测错误和只读目录阻止初始化，跨窗口创建后重新查询", async ({ page, context }) => {
+  let created = false;
+  let attempts = 0;
+  const location = { rootId: "root", node: "from" };
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    const node = args.location?.node;
+    if (command === "workbench_git_repository") {
+      if (node === "to") throw new Error("Git is unavailable");
+      return created ? { key: "/from", name: "from", repoNode: "from", scopePath: node.slice(5), directory: node === "from" } : null;
+    }
+    if (command === "workbench_git_init_options") return { targets: [{ location, path: "/from", ignoreExists: false }] };
+    if (command === "workbench_git_initialize") { attempts++; created = true; return null; }
+    if (args.query?.kind === "status") return { kind: "status", value: { branch: "main", head: null, changes: [] } };
+    return null;
+  });
+  await context.addInitScript(() => localStorage.setItem("cross:git-review-enabled", "true"));
+  await setupRoadmapFileBrowser(page, { "from/a.c": "original" });
+  await page.getByRole("button", { name: "Git unavailable" }).click();
+  const dialog = page.getByRole("dialog", { name: "Initialize Git Repository" });
+  await expect(dialog.getByRole("alert")).toContainText("Git is unavailable");
+  await expect(dialog.getByRole("button", { name: "Initialize", exact: true })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  const editor = await context.newPage();
+  await setupIndependentEditor(editor, { "from/a.c": "original" }, "from/a.c");
+  await expect(editor.getByRole("button", { name: "Initialize Git Repository" })).toBeVisible();
+  const setup = page.getByRole("button", { name: "Initialize Git Repository" });
+  await page.evaluate(() => localStorage.setItem("nr:local-file-readonly-rules", JSON.stringify({ "root:from": true })));
+  await setup.click();
+  await expect(dialog.getByRole("alert")).toContainText("read-only");
+  await expect(dialog.getByRole("button", { name: "Initialize", exact: true })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.evaluate(() => localStorage.removeItem("nr:local-file-readonly-rules"));
+  await setup.click();
+  await dialog.getByRole("button", { name: "Initialize", exact: true }).click();
+  await expect(editor.getByRole("button", { name: "Git Review", exact: true })).toContainText("main", { timeout: 3000 });
+  expect(attempts).toBe(1);
 });

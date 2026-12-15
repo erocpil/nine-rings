@@ -6,6 +6,7 @@ import { useGitQuery } from "../../../features/git-review/useGitQuery";
 import { useGitRefresh } from "../../../features/git-review/useGitRefresh";
 import type { BrowserSettingsStore } from "../../../lib/local-files/browser-workspace-contract";
 import { lockLocalOperation } from "../../../lib/local-files/operation-lock";
+import { GitSetup, useGitSetupRevision } from "./GitSetup";
 import { GitDirectorySummary, GitStatusMarks, gitStatusLabels } from "./GitDirectorySummary";
 import { gitOpenRequest, gitReviewPort, gitWorkspacePort, listenGitOpen, readGitBlame, readGitLineMarks, remoteGitIndexPort, type GitOpenRequest } from "./port";
 import { useGitReviewEnabled, useGitReviewWrapping } from "./settings";
@@ -32,11 +33,16 @@ function useGitStatus(location?: GitLocation, refreshToken = 0, full = false) {
   return useGitQuery(rootId && node !== undefined ? load : null, `${refreshToken}:${revision}`, true);
 }
 
-function EditorDirectoryGit({ location, revision, open }: { location: GitLocation; revision: number; open: () => void }) {
-  const details = useGitStatus(location, revision, true)?.value;
-  if (!details?.repository.directory) return null;
+function EditorDirectoryGit({ location, revision, open, setup }: {
+  location: GitLocation; revision: number; open: () => void; setup: (location: GitLocation, path: string) => void;
+}) {
+  const result = useGitStatus(location, revision, true);
+  const details = result?.value;
+  if (!result || (isRemoteRoot(location.rootId) && !details)) return null;
   return <footer className="file-browser-pane-status workbench-tree-git-status">
-    <GitDirectorySummary {...details} scope={details.repository.scopePath} compact onClick={open} />
+    <GitSetup key={directoryReviewKey(location)} location={location} available={details === null} failure={result.error} open={setup}>
+      {details?.repository.directory && <GitDirectorySummary {...details} scope={details.repository.scopePath} compact onClick={open} />}
+    </GitSetup>
   </footer>;
 }
 
@@ -82,7 +88,8 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
   const request = requests.get(owner);
   const directoryReview = request?.directory ? request : undefined;
   const statusLocation = directoryReview?.location ?? activeFile;
-  const summary = useGitStatus(enabled && !suspended ? statusLocation : undefined);
+  const setupRevision = useGitSetupRevision(enabled);
+  const summary = useGitStatus(enabled && !suspended ? statusLocation : undefined, setupRevision);
   const openDirectory = (location: GitLocation, directoryPath?: string) => {
     if (!enabled || suspended) return;
     const key = directoryReviewKey(location);
@@ -249,24 +256,27 @@ export function useEditorGit({ settings, activeTab, documentSelection, tabs, sus
     closeDirectories,
     tabTooltip,
     directoryFooter: enabled && !reviewing ? (location: GitLocation, path: string | undefined, revision: number) =>
-      <EditorDirectoryGit location={location} revision={revision} open={() => openDirectory(location, path)} /> : undefined,
-    button: enabled && (request || activeFile) && <button ref={trigger} type="button" className="git-browser-summary git-editor-summary" lang="en" aria-label="Git Review"
+      <EditorDirectoryGit location={location} revision={revision + setupRevision} setup={openDirectory} open={() => openDirectory(location, path)} /> : undefined,
+    button: enabled && (request || summary) && statusLocation && <GitSetup key={owner} location={statusLocation} open={openDirectory}
+      available={!request && summary?.value === null} failure={!request ? summary?.error : undefined}>
+      <button ref={trigger} type="button" className="git-browser-summary git-editor-summary" lang="en" aria-label="Git Review"
       aria-description={details?.status && [gitBranch(details.status), ...(statusLabels.length ? statusLabels : ["Clean"])].join(" · ")}
       data-tooltip-label={details?.repository.name ?? "Git Review"} data-tooltip-detail={tooltip} data-tooltip-always="true" aria-expanded={reviewing}
       onClick={() => {
         if (request) close(owner, request);
         else if (activeFile) setRequests(current => new Map(current).set(owner, { sequence: 0, location: activeFile, view: "changes", directory: false }));
-      }}><ToolbarIcon name="history" /><span>Git</span>{details?.status && <>
+      }}><ToolbarIcon name="history" /><span>{details?.error ? "Git ⚠" : "Git"}</span>{details?.status && <>
         <span className="git-browser-branch">{gitBranch(details.status)}</span>
         <GitStatusMarks counts={counts} singleFile={!details.repository.directory} />
-      </>}</button>,
+      </>}</button>
+    </GitSetup>,
     notice: enabled && loadError && <div className="git-review-request-notice" lang="en">
       <span role="alert">Could not receive the Git Review request from Cross.</span>
       <button type="button" className="btn-icon" aria-label="Dismiss Git Review error" onClick={() => setLoadError(false)}><ToolbarIcon name="close" /></button>
     </div>,
     panel: enabled && [...requests].map(([key, review]) => <div key={key} hidden={!reviewing || key !== owner} className="git-review-editor-slot" lang="en">
       <Suspense fallback={<p role="status">Opening Git Review…</p>}>
-        <GitReviewPanel key={`${review.sequence}:${review.location.rootId}:${review.location.node}`} port={gitReviewPort} workspace={isRemoteRoot(review.location.rootId) ? remoteGitIndexPort : workspace} location={review.location} initialView={review.view} initialSelection={review.selection} attributedCommit={review.attributedCommit}
+        <GitReviewPanel sourceRevision={setupRevision} key={`${review.sequence}:${review.location.rootId}:${review.location.node}`} port={gitReviewPort} workspace={isRemoteRoot(review.location.rootId) ? remoteGitIndexPort : workspace} location={review.location} initialView={review.view} initialSelection={review.selection} attributedCommit={review.attributedCommit}
           {...wrapping} visible={reviewing && key === owner} hasUnsavedFile={key === owner && !review.directory && hasUnsavedFile}
           openFile={async location => { const destination = await openFile(location); close(key, review, destination); }}
           returnToBrowser={async () => { await returnToBrowser(); close(key, review); }} onClose={() => {

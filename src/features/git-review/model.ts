@@ -160,7 +160,11 @@ export function gitStatusDetails(repository: GitRepository, status: GitStatus, n
 }
 
 // Readable POSIX shell equivalents. These strings are displayed/copied only.
-export function gitCommand(repository: GitRepository, ...args: string[]) {
+export function gitDirectoryCommand(path: string, ...args: string[]) {
   const quote = (arg: string) => /^[\w@%+=:,./-]+$/.test(arg) ? arg : "'" + arg.replace(/'/g, "'\\''") + "'";
-  return ["git", "-C", repository.key, "--literal-pathspecs", ...args].map(quote).join(" ");
+  return ["git", "-C", path, ...args].map(quote).join(" ");
+}
+
+export function gitCommand(repository: GitRepository, ...args: string[]) {
+  return gitDirectoryCommand(repository.key, "--literal-pathspecs", ...args);
 }

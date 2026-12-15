@@ -318,6 +318,8 @@ fn main() {
             editor_window::workbench_show_browser,
             editor_window::workbench_show_editor,
             git_review::workbench_git_repository,
+            git_review::initialize::workbench_git_init_options,
+            git_review::initialize::workbench_git_initialize,
             git_review::workbench_git_read,
             git_review::workbench_git_prepare,
             git_review::workbench_git_stashes,

@@ -146,7 +146,7 @@ function GitDiffView({ port, location, repository, selection, revision, openFile
 
 function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onWorkspaceAction, stashConflicts, ...view }: ReviewLocation & ViewTransfer & {
   focusDiff: boolean;
-  onAvailability: (available: boolean | undefined) => void;
+  onAvailability: (available: boolean | undefined, unborn?: boolean) => void;
   onWorkspaceAction?: (action: GitWorkspaceAction) => void;
   stashConflicts?: string[];
 }) {
@@ -179,8 +179,8 @@ function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onW
   const hasChanges = inScope && (Boolean(merge) || inScope.length > 0);
   useEffect(() => {
     if (result?.error) onAvailability(undefined);
-    else if (hasChanges !== undefined && !result?.refreshing) onAvailability(hasChanges);
-  }, [hasChanges, onAvailability, result?.error, result?.refreshing]);
+    else if (hasChanges !== undefined && !result?.refreshing) onAvailability(hasChanges, result?.value?.head === null);
+  }, [hasChanges, onAvailability, result?.error, result?.refreshing, result?.value?.head]);
   const needle = filter.trim().toLowerCase();
   const visible = inScope?.filter(change => !needle || [change.path, change.oldPath].some(path => path?.toLowerCase().includes(needle)));
   const focused = focusDiff && !repository.directory && visible?.find(change => change.addressable &&
@@ -248,6 +248,10 @@ function GitChanges({ focusDiff, initialSelection, transfer, onAvailability, onW
         ...((singleFile || scoped) && repository.scopePath ? ["--", repository.scopePath] : []))} />
       <div className="git-review-list" aria-label="Changed Files">
         <QueryFeedback result={result} label="repository changes" quiet />
+        {result?.value?.head === null && <p className="git-review-message">{view.indexOnly
+          ? "No commits yet. Create the first commit on the SSH host."
+          : onWorkspaceAction ? "No commits yet. Stage files, then choose Commit Staged Changes."
+          : "No commits yet. Open Git Review in Editor to stage files and create the first commit."}</p>}
         {visible?.length === 0 && <p className="git-review-message">{needle ? "No files match the filter."
           : scoped ? "There are no changes for this path." : "The working tree is clean."}</p>}
         {entries.map(({ group, items }) => {
@@ -672,7 +676,7 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
   const enabledWorkspace = workspace && (!workspace.indexOnly || repository?.indexWrites) ? workspace : undefined;
   const localWorkspace = enabledWorkspace?.indexOnly ? undefined : enabledWorkspace;
   const clean = changesAvailability && changesAvailability.repository === repository && !changesAvailability.available;
-  const reportChanges = useCallback((available: boolean | undefined) => {
+  const reportChanges = useCallback((available: boolean | undefined, unborn?: boolean) => {
     if (!repository) return;
     if (available === undefined) {
       setChangesAvailability(undefined);
@@ -681,7 +685,7 @@ export function GitReviewPanel({ port, workspace, location, initialView, initial
     setChangesAvailability(current => current?.repository === repository && current.available === available ? current : { repository, available });
     if (!chooseInitialView.current) return;
     chooseInitialView.current = false;
-    if (available) return;
+    if (available || unborn) return;
     setVisited({ location, changes: true, history: true, compare: false });
     setActive("history");
   }, [location, repository]);

@@ -1,11 +1,13 @@
 //! Bounded, read-only Git queries. Window grants and presentation belong to the host.
 mod comparison;
 mod conflict;
+mod initialize;
 mod process;
 mod repository;
 mod upstream;
 mod workspace;
 
+pub use initialize::{initialization_available, initialize};
 pub use repository::{Repository, RepositoryInfo};
 use serde::{Deserialize, Serialize};
 use std::{

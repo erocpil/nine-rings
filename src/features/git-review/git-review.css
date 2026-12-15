@@ -640,3 +640,9 @@
   color: var(--text); font: .93em/1.45 var(--font-mono, monospace); user-select: text;
 }
 .git-resolution-preview { max-block-size: 44vh; }
+
+.git-setup { grid-template-columns: minmax(0, 1fr); }
+.git-setup :is(code, .git-workspace-path) { user-select: text; overflow-wrap: anywhere; }
+.git-setup code { padding: 8px; background: var(--hover-bg); color: var(--git-slate); white-space: pre-wrap; }
+.git-setup .git-review-actions { flex-wrap: wrap; justify-content: flex-end; }
+.git-setup [role="alert"] { color: var(--git-rose); }

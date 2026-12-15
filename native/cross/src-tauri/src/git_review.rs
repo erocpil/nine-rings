@@ -1,4 +1,5 @@
 //! Cross host adapter for Git queries and explicit workspace actions.
+pub mod initialize;
 use nine_rings_file_host::{
     local_files::{read_selected_file, LocalFiles},
     window_access::FileWindowAccess,
@@ -22,6 +23,7 @@ use workbench_git_reader::{
 #[derive(Default)]
 pub struct GitReview {
     reader: Reader,
+    initializing: Mutex<()>,
     open: Mutex<Option<(String, OpenRequest)>>,
     sequence: AtomicU64,
 }
@@ -124,12 +126,17 @@ fn caller(window: &WebviewWindow) -> Result<(), String> {
 }
 
 type Resolved = (PathBuf, PathBuf, Repository);
-fn resolve(file_host: &LocalFiles, location: &Location) -> Result<Option<Resolved>, String> {
-    let (grant, path) = file_host
+fn local_scope(file_host: &LocalFiles, location: &Location) -> Result<(PathBuf, PathBuf), String> {
+    file_host
         .authorized_scope(&location.root_id, &location.node)
         .map_err(|_| {
             "The file or directory is unavailable. Check the directory grant and try again."
-        })?;
+                .to_owned()
+        })
+}
+
+fn resolve(file_host: &LocalFiles, location: &Location) -> Result<Option<Resolved>, String> {
+    let (grant, path) = local_scope(file_host, location)?;
     let repo = Repository::discover(&grant, &path)?;
     Ok(repo.map(|repo| (grant, path, repo)))
 }
@@ -238,9 +245,18 @@ pub async fn workbench_git_repository(
         if location.root_id.starts_with(super::remote::PREFIX) {
             return remote_repository(&window, &location);
         }
-        resolve(&window.state::<LocalFiles>(), &location)?
-            .map(|(grant, path, repo)| repo.describe(&grant, &path))
-            .transpose()
+        let (grant, path) = local_scope(&window.state::<LocalFiles>(), &location)?;
+        if let Some(repo) = Repository::discover(&grant, &path)? {
+            return repo.describe(&grant, &path).map(Some);
+        }
+        // Distinguish a missing Git installation from a possible new project.
+        let directory = if path.is_dir() {
+            path.as_path()
+        } else {
+            path.parent().ok_or("Missing directory.")?
+        };
+        workbench_git_reader::initialization_available(directory)?;
+        Ok(None)
     })
     .await
     .map_err(|error| error.to_string())?
