@@ -444,9 +444,9 @@
 .file-browser-zip .file-browser-plan-items { max-height: 28dvh; }
 .file-browser-zip pre { max-height: 28dvh; overflow: auto; padding: 8px; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.file-browser-path[data-merged] { align-items: center; flex-wrap: wrap; }
+.file-browser-path[data-merged] { align-items: center; flex-wrap: nowrap; }
 .file-browser-path[data-merged] .file-browser-address { flex-basis: 74px; }
-.file-browser-path[data-merged] .file-browser-pane-badge { min-width: 0; }
+.file-browser-path[data-merged] .file-browser-pane-badge { flex: none; max-width: 27%; overflow: hidden; text-overflow: ellipsis; }
 
 .file-browser-filter-tool { display: flex; align-items: center; }
 .workspace-dialog.file-browser-filter-dialog { width: min(548px, 100%); overflow: hidden; }

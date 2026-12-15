@@ -642,7 +642,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
       {listingTools}
     </header>}
     {!compact && breadcrumbs}
-    <FileBrowserLocations compact={compact} leading={compact ? <>{badge}{paneTools}</> : undefined} directoryTools={compact ? directoryTools : undefined} breadcrumbs={compact ? breadcrumbs : undefined} filter={compact ? { value: query, settings: filterSettings, active: filterActive,
+    <FileBrowserLocations compact={compact} leading={compact ? badge : undefined} navigation={compact ? navigation : undefined} directoryTools={compact ? directoryTools : undefined} breadcrumbs={compact ? breadcrumbs : undefined} filter={compact ? { value: query, settings: filterSettings, active: filterActive,
       onChange: value => { setQuery(value); resetListPosition(); },
       onSettings: settings => { setFilterSettings(settings); resetListPosition(); },
       onClear: () => { clearFilter(); resetListPosition(); },

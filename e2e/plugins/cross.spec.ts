@@ -13498,3 +13498,27 @@ test("目录栏命令只刷新目标行，导航保持另一栏不变", async ({
   await expect(right.getByRole("option", { name: /^other/ })).toHaveAttribute("aria-selected", "true");
   expect(await page.evaluate(() => (window as any).__roadmapListings)).not.toContain("to");
 });
+
+test("目录栏命令随各自宽度收纳且不打断筛选", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/abc": null, "to/one": null });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  const back = (pane: typeof right) => pane.getByRole("button", { name: "后退目录", exact: true });
+  await expect(back(right)).toBeVisible();
+  await page.locator("[data-file-browser-splitter]").dblclick();
+  await expect(back(right)).toHaveCount(0);
+  await expect(back(left)).toBeVisible();
+  await right.getByRole("button", { name: "目录工具", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "后退目录" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await right.getByRole("button", { name: "过滤名称" }).click();
+  const filter = right.getByRole("searchbox", { name: "过滤文件名称" });
+  await filter.fill("one");
+  await page.setViewportSize({ width: 1420, height: 800 });
+  await expect(filter).toBeFocused();
+  await expect(filter).toHaveValue("one");
+  await filter.press("Escape");
+  await expect.poll(async () => right.locator(".file-browser-path").evaluate(row => row.scrollWidth - row.clientWidth)).toBeLessThanOrEqual(1);
+  await page.locator("[data-file-browser-splitter]").dblclick();
+  await expect(back(right)).toBeVisible();
+});

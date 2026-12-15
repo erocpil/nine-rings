@@ -2,6 +2,13 @@
 export const APP_CHANGELOG = [
   {
     date: "2026-12-15",
+    title: "Cross 目录工具栏",
+    changes: [
+      "目录栏按各自宽度自动收纳按钮，为路径和筛选留出空间。",
+    ],
+  },
+  {
+    date: "2026-12-15",
     title: "渲染编辑、Cross 改名与菜单栏",
     changes: [
       "Cross 和 Editor 支持给未保存的本地文件在原目录内改名，编辑内容随标签保留。",
