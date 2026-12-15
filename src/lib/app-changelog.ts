@@ -2,8 +2,11 @@
 export const APP_CHANGELOG = [
   {
     date: "2026-12-15",
-    title: "Cross 菜单栏",
-    changes: ["修复 macOS 菜单栏图标切换 Cross 与 Editor 窗口的问题。"],
+    title: "渲染选区与 Cross 菜单栏",
+    changes: [
+      "渲染模式下，末行下方的滚动留白不再参与正文选择。",
+      "修复 macOS 菜单栏图标切换 Cross 与 Editor 窗口的问题。",
+    ],
   },
   {
     date: "2026-12-14",

@@ -1,5 +1,6 @@
 import { RenderedGutterSettings } from "./RenderedGutterSettings";
 import { DocumentBlockJumpPanel } from "./DocumentToolPanels";
+import { DocumentScrollTail } from "./DocumentScrollTail";
 import { renderReadonlyBlock, decorateFlowBlock } from "./DocumentBlockContent";
 import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
 import { editorSessionMenuActions } from "../lib/editor-session-commands";
@@ -1627,15 +1628,9 @@ export function ReadonlyVirtualNote(
               </div>
             );
           })}
-          <div
-            aria-hidden="true"
-            style={{
-              height:
-                Math.max(0, layout.total - layout.offsets[end]) +
-                Math.max(100, viewport.height - 80),
-            }}
-          />
+          <div aria-hidden="true" style={{ height: Math.max(0, layout.total - layout.offsets[end]) }} />
         </div>
+        <DocumentScrollTail height={Math.max(100, viewport.height - 80)} />
       </div>
       {annotationContext && <div ref={annotationContextRef} className="reading-annotation-context" role="menu" aria-label={annotationContext.range ? "选区标注操作" : "链接操作"} style={{ left: annotationContext.x, top: annotationContext.y }}
         onMouseDown={event => { event.preventDefault(); event.stopPropagation(); }} onClick={event => event.stopPropagation()}>

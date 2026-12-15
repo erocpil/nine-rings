@@ -1,5 +1,6 @@
 import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import { DocumentEditorContent } from "./DocumentEditorContent";
+import { DocumentScrollTail } from "./DocumentScrollTail";
 
 /** One ordinary rendered-document layout for editable and read-only adapters.
  * The editor owns block DOM/NodeViews; the host owns chrome and persistence. */
@@ -12,6 +13,7 @@ export function DocumentRenderBody({ gutter, children, className = "", style, ..
   return <div className={`editor-content-shell ${className}`} style={style}>
     {gutter}
     <DocumentEditorContent {...content} className="editor-content" />
+    <DocumentScrollTail />
     {children}
   </div>;
 }

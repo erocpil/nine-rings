@@ -45,8 +45,28 @@
   --editor-gutter-width: 30px;
 }
 
-.editor-content-shell > .editor-content {
-  min-height: 100%;
+.note-editor .editor-content-shell > .editor-content {
+  /* Keep the last block's margin inside the measured body. Retaining the
+     percentage also lets WebKit reflow the rail when scrollbar width changes. */
+  display: flow-root;
+  min-height: calc(100% - var(--editor-tail-space, max(72px, 70vh)));
+}
+
+.document-scroll-tail {
+  height: var(--editor-tail-space, max(72px, 70vh));
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Gecko needs a selectable parent to extend vertical drags to the end
+   of the last line. The gutter and scroll tail stay outside the range. */
+@supports (-moz-appearance: none) {
+  .editor-content-shell { user-select: text; }
+  .editor-block-gutter { user-select: none; }
+}
+
+.editor-content-shell > .editor-content > .ProseMirror {
+  padding-bottom: 0;
 }
 
 .compact-block-gutter { --editor-gutter-number-offset: 0px; }

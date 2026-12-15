@@ -260,10 +260,11 @@ test("编辑器状态栏紧凑且可以关闭并持久化", async ({ page }) => 
   await expect(statusBar).toBeVisible();
   await expect.poll(() => statusBar.evaluate((element) => element.getBoundingClientRect().height)).toBeLessThanOrEqual(36);
 
-  const editor = page.locator(".ProseMirror");
+  const editor = page.locator(".editor-content-shell");
   await expect.poll(() => editor.evaluate((element) => {
     const viewportHeight = element.ownerDocument.defaultView?.innerHeight ?? 0;
-    return Number.parseFloat(getComputedStyle(element).paddingBottom) / viewportHeight;
+    const body = element.querySelector(".ProseMirror")!;
+    return (element.scrollHeight - (body.getBoundingClientRect().bottom - element.getBoundingClientRect().top)) / viewportHeight;
   })).toBeGreaterThan(0.5);
 
   await page.getByTitle("设置", { exact: true }).click();

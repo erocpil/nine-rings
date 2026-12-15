@@ -1,3 +1,4 @@
+import { expectRenderedTailSelection } from "../helpers/rendered-tail";
 import { expectOfflineEpubResources } from "../helpers/epub-resources";
 import { captureImageClipboard, viewDocumentImage } from "../helpers/document-image";
 import { captureBlockClipboard, copiedBlock, expectBlockMenuCopy, expectCompactTable, expectCopiedStructure, expectListBlockCopy, expectNoStandaloneCopyButtons, expectStripedTable, openStructureMenu, structuredCopyMarkdown } from "../helpers/structured-block-copy";
@@ -6409,6 +6410,17 @@ test("独立编辑器分别载入两个磁盘版本并保留后台标签的源�
   await expect.poll(async () => (await sourceInfo(area)).value.slice(0, 14)).toContain("beta EDIT 1");
   await expect.poll(() => sourceInfo(area)).toMatchObject({ selectionStart: 1500, selectionEnd: 1505 });
   await expect.poll(() => scroll.evaluate((element, previous) => Math.abs(element.scrollTop - previous), previousScroll)).toBeLessThanOrEqual(4);
+});
+
+test("磁盘 Markdown 只读和编辑时末行下方的留白不参与选择", async ({ page }) => {
+  await setupIndependentEditor(page, { "tail.md": "First line\n\nLast selectable line\n" }, "tail.md");
+  const body = page.locator(".note-editor:visible .tiptap.ProseMirror");
+  const last = body.locator("p").filter({ hasText: "Last selectable line" });
+  await expect(body).toHaveAttribute("contenteditable", "false");
+  await expectRenderedTailSelection(last);
+  await page.getByRole("button", { name: "点击设为可编辑" }).click();
+  await expect(body).toBeEditable();
+  await expectRenderedTailSelection(last);
 });
 
 test("独立编辑器只读 Markdown 跨单元格拖动后保留整格高亮", async ({ page }) => {
