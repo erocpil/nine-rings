@@ -617,7 +617,8 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   ];
   const listing: DirectoryTool[] = [
     { id: "refresh", label: "刷新目录", run: refreshDirectory, disabled: !root },
-    { id: "list-settings", label: "文件列表展示", run: showDisplaySettings, disabled: !root },
+    // Display preferences belong to the pane, even before a folder is opened.
+    { id: "list-settings", label: "文件列表展示", run: showDisplaySettings },
   ];
   const nativeTools = [...navigation, ...listing];
   if (compact) navigation.push({ id: "tree", label: "树形视图", checked: treeView,

@@ -7392,6 +7392,22 @@ test.describe("独立编辑器单标题与边缘滚动条", () => {
   });
 });
 
+test("空栏可从目录工具和 View 打开列表设置，刷新仍需目录", async ({ page }) => {
+  await page.goto("/cross.html");
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  await right.getByRole("button", { name: "目录工具", exact: true }).click();
+  const menu = page.getByRole("menu", { name: "目录工具", exact: true });
+  await expect(menu.getByRole("menuitem", { name: "刷新目录", exact: true })).toBeDisabled();
+  await menu.getByRole("menuitem", { name: "文件列表展示", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "文件列表展示", exact: true });
+  await settings.getByLabel("使用统一默认设置").uncheck();
+  await settings.getByLabel("列表字号").fill("17");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "View", exact: true }).click();
+  await page.getByRole("menuitem", { name: "File List Settings…", exact: true }).click();
+  await expect(settings.getByLabel("列表字号")).toHaveValue("17");
+});
+
 test("列表展示默认值与左右栏覆盖独立持久化，调整行高不重置排序和列宽", async ({ page }) => {
   await page.goto("/cross.html");
   await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
