@@ -60,10 +60,15 @@ test("手机工具栏菜单互斥、重复点击与外部关闭，标题分页�
   await expect(dropdowns).toHaveCount(0);
   await page.getByTitle("H1–2 H6", { exact: true }).click();
   await expect(page.getByRole("button", { name: "标题 1", exact: true })).toBeVisible();
-  await page.locator(".ProseMirror").click();
+  // The font menu covers the center of a one-line document. Click the
+  // start of the visible paragraph, outside both the menu and scroll tail.
+  const paragraph = page.locator(".ProseMirror p").filter({ hasText: "拆分验证甲正文" });
+  const clickText = () => paragraph.click({ position: { x: 10, y: 10 } });
+  await clickText();
   await expect(page.getByRole("button", { name: "标题 1", exact: true })).toBeVisible();
   await page.getByTitle("字号", { exact: true }).click();
-  await page.locator(".ProseMirror").click();
+  await expect(dropdowns).toBeVisible();
+  await clickText();
   await expect(dropdowns).toHaveCount(0);
 });
 
