@@ -36,7 +36,7 @@ import { useOpenCreatedBrowserFile } from "../hooks/useOpenCreatedBrowserFile";
 import type { BrowserWorkspaceHost } from "../lib/local-files/browser-workspace-contract";
 import { FileBrowserDragContext, FileBrowserHostContext } from "./FileBrowserHost";
 import "../styles/file-browser.css";
-import type { BrowserPreviewNavigation } from "../lib/local-files/browser-preview";
+import type { BrowserPaneHandle } from "./FileBrowserPane";
 import { BROWSER_DRAG_TYPE, planBrowserDrop, type BrowserDragSource } from "../lib/local-files/browser-drag";
 
 const FileBrowserArchive = lazy(() => import("./FileBrowserArchive").then(module => ({ default: module.FileBrowserArchive })));
@@ -47,7 +47,7 @@ export function FileBrowserWorkspace(props: Props) {
 }
 function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRootId, revealFile, openDirectory, onClose, toolbarExtras, commands = [], onToolContext, onShell, onOpenCreatedFile, applicationMenu = false }: Props) {
   const compact = workspace.presentation === "compact";
-  const { shortcuts, mac } = useBrowserShortcuts(workspace.settings);
+  const { shortcuts, mac } = useBrowserShortcuts(workspace.settings, compact);
   const [archive, setArchive] = useState<{ rootId: string; node: string }>();
   const [layoutsOpen, setLayoutsOpen] = useState(false);
   const [shelf, setShelf] = useState<BrowserShelfEntry[]>([]);
@@ -207,7 +207,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     });
   }, [active, openDirectory, closeOppositePane]);
   const activity = useRef<AbortController | null>(null);
-  const previewNavigation = useRef<[BrowserPreviewNavigation | null, BrowserPreviewNavigation | null]>([null, null]);
+  const previewNavigation = useRef<[BrowserPaneHandle | null, BrowserPaneHandle | null]>([null, null]);
   const drag = useRef<{ token: string; source: BrowserDragSource } | null>(null);
   const provider = workspace.provider;
   useEffect(() => { if (!active) { setOperation(null); setTool(null); setQueueOpen(false); setShortcutsOpen(false); setPaletteOpen(false); setShelfOpen(false); setLayoutsOpen(false); setArchive(undefined); setSizeScope(null); drag.current = null; } }, [active]);
@@ -387,6 +387,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
   const runListCommand = (action: ListCommand) => {
     switch (action) {
       case "home": setState(current => modifyBrowserTabs(current, current.active, current.groups[current.active].tabs[current.groups[current.active].active].tabId, "home")); break;
+      case "tree": if (compact) previewNavigation.current[state.active]?.toggleTree(); break;
       case "preview": setQuickPreview(value => !value); break;
       case "refresh": refreshWorkspace(); break;
       case "queue": setQueueOpen(true); break;
@@ -442,6 +443,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     const unavailable = (id: ListCommand) => {
       switch (id) {
         case "home": { const anchor = browserTabAnchor(activeTab); return !anchor || anchor.missing ? "当前标签没有可用的固定目录" : undefined; }
+        case "tree": return previewNavigation.current[side]?.canToggleTree ? undefined : "当前无法切换视图";
         case "mirror": case "search": return !currentLocation ? "请先选择目录" : undefined;
         case "compare": return !currentLocation || !targetLocation ? "两栏都需要一个目录" : undefined;
         case "refresh": case "preview": case "queue": case "exchange": return undefined;
@@ -449,7 +451,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
         default: return id satisfies never;
       }
     };
-    const list = browserShortcutCommands.flatMap(({ id, label }) => id === "address" || id === "filter" ? [] : [{
+    const list = browserShortcutCommands.flatMap(({ id, label }) => id === "address" || id === "filter" || (id === "tree" && !compact) ? [] : [{
       id, label, detail: paneName(side), shortcut: shortcuts[id].map(key => displayBrowserShortcut(key, mac)).join(" / "),
       unavailable: unavailable(id), run: () => runListCommand(id),
     }]);
@@ -636,7 +638,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
       onSubmit={submitTransferPlan} onClose={() => setShelfOpen(false)} />}
     {paletteOpen && active && <FileBrowserCommandPalette commands={paletteCommands()} onClose={() => setPaletteOpen(false)} />}
     {sizeScope && active && <FileBrowserToolDialog title="目录大小" onClose={() => setSizeScope(null)}><FileBrowserDirectorySize key={sizeInvalidation} {...sizeScope} provider={provider} cache={sizeCache} /></FileBrowserToolDialog>}
-    {shortcutsOpen && active && <FileBrowserShortcuts value={shortcuts} mac={mac} reservations={reservations} restoreFocusRef={shortcutsButton} onClose={() => setShortcutsOpen(false)} onSave={next => saveBrowserShortcuts(workspace.settings, next, mac, workspace.shortcutReservations?.())} />}
+    {shortcutsOpen && active && <FileBrowserShortcuts compact={compact} value={shortcuts} mac={mac} reservations={reservations} restoreFocusRef={shortcutsButton} onClose={() => setShortcutsOpen(false)} onSave={next => saveBrowserShortcuts(workspace.settings, next, mac, workspace.shortcutReservations?.())} />}
     {operation && active && <FileBrowserOperationDialog operation={operation} workspace={workspace} displayPath={compact ? workspace.displayPath : undefined} allowOpenAfterCreate={Boolean(onOpenCreatedFile)} onConfirm={(snapshot, name) => { queue.enqueue(snapshot, name); setOperation(null); setQueueOpen(true); }} onClose={() => setOperation(null)} />}
     {queueOpen && active && <FileBrowserQueueDialog queue={queue} showHistory={workspace.showQueueHistory} onClose={() => { setQueueOpen(false); setListingRevision(value => value + 1); }} />}
     {tool && active && <FileBrowserToolDialog title={tool.kind === "search" ? "目录搜索" : "目录比较"} onClose={() => setTool(null)}>{tool.kind === "search" ? <LocalFileSearch search={workspace.search} embedded roots={roots} showHidden={panes[state.active].showHidden} active={active} initialScope={tool.scope} onClose={() => setTool(null)} onOpen={hit => { setTool(null); void open(hit.rootId, roots.find(root => root.id === hit.rootId)?.name ?? hit.rootId, { id: hit.node, name: hit.node.split("/").pop()!, directory: false, size: 0 }, { from: hit.from, to: hit.to, revision: hit.revision }); }} /> : <FileBrowserComparison directories={tool.directories} names={tool.names} provider={provider}

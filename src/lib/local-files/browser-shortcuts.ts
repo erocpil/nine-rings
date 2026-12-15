@@ -6,6 +6,7 @@ export const browserShortcutCommands = [
   { id: "address", label: "编辑当前路径", group: "浏览与定位", defaults: ["Mod+L"], scope: "当前目录栏" },
   { id: "filter", label: "过滤文件名称", group: "浏览与定位", defaults: ["Mod+F"], scope: "当前目录栏" },
   { id: "home", label: "返回固定目录", group: "浏览与定位", defaults: ["Alt+Home"], scope: "文件列表" },
+  { id: "tree", label: "切换列表／树形", group: "浏览与定位", defaults: [], scope: "文件列表" },
   { id: "refresh", label: "刷新目录", group: "浏览与定位", defaults: [], scope: "文件列表" },
   { id: "exchange", label: "交换两栏", group: "浏览与定位", defaults: [], scope: "文件列表" },
   { id: "mirror", label: "两栏同路径", group: "浏览与定位", defaults: [], scope: "文件列表" },
@@ -24,7 +25,11 @@ export const browserShortcutCommands = [
 export type BrowserShortcutId = typeof browserShortcutCommands[number]["id"];
 export type BrowserShortcuts = Record<BrowserShortcutId, string[]>;
 export interface ShortcutReservation { shortcut: string; label: string }
-export const defaultBrowserShortcuts = (): BrowserShortcuts => Object.fromEntries(browserShortcutCommands.map(command => [command.id, [...command.defaults]])) as BrowserShortcuts;
+export function defaultBrowserShortcuts(compact = false, mac = false): BrowserShortcuts {
+  const defaults = Object.fromEntries(browserShortcutCommands.map(command => [command.id, [...command.defaults]])) as BrowserShortcuts;
+  if (compact && !mac) defaults.tree = ["Ctrl+F8"];
+  return defaults;
+}
 const modifierNames: Record<string, string> = { mod: "Mod", commandorcontrol: "Mod", ctrl: "Ctrl", control: "Ctrl", meta: "Meta", cmd: "Meta", command: "Meta", super: "Meta", alt: "Alt", option: "Alt", shift: "Shift" };
 const order = ["Mod", "Ctrl", "Meta", "Alt", "Shift"];
 export function normalizeBrowserShortcut(value: string): string | null {
@@ -72,8 +77,8 @@ export function validateBrowserShortcuts(config: BrowserShortcuts, mac: boolean,
   }
   return null;
 }
-export function readBrowserShortcuts(store: BrowserSettingsStore, mac = false): BrowserShortcuts {
-  const defaults = defaultBrowserShortcuts();
+export function readBrowserShortcuts(store: BrowserSettingsStore, mac = false, compact = false): BrowserShortcuts {
+  const defaults = defaultBrowserShortcuts(compact, mac);
   try {
     const value: unknown = JSON.parse(store.getItem(BROWSER_SHORTCUTS_KEY) ?? "null");
     if (!value || typeof value !== "object" || Array.isArray(value)) return defaults;
@@ -86,8 +91,10 @@ export function readBrowserShortcuts(store: BrowserSettingsStore, mac = false): 
       if (normalized.some(item => item === null)) return defaults;
       defaults[command.id] = normalized as string[];
     }
-    return validateBrowserShortcuts(defaults, mac) ? defaultBrowserShortcuts() : defaults;
-  } catch { return defaults; }
+    // Upgrading must not discard a user's existing assignment of Ctrl+F8.
+    if (!compact || (!("tree" in record) && validateBrowserShortcuts(defaults, mac))) defaults.tree = [];
+    return validateBrowserShortcuts(defaults, mac) ? defaultBrowserShortcuts(compact, mac) : defaults;
+  } catch { return defaultBrowserShortcuts(compact, mac); }
 }
 export function saveBrowserShortcuts(store: BrowserSettingsStore, config: BrowserShortcuts, mac: boolean, reservations: readonly ShortcutReservation[] = []) {
   const error = validateBrowserShortcuts(config, mac, reservations);

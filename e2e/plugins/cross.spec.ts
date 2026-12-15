@@ -13484,6 +13484,7 @@ test("目录栏命令只刷新目标行，导航保持另一栏不变", async ({
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
   const right = page.getByRole("region", { name: "右侧目录", exact: true });
   await right.getByRole("option", { name: /^other/ }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__roadmapListings.filter((id: string) => id === "to").length)).toBeGreaterThan(1);
   await left.getByRole("option", { name: /^sub/ }).dblclick();
   await expect(left.locator(".file-browser-address")).toContainText("sub");
   await left.getByRole("button", { name: "后退目录", exact: true }).click();
@@ -13521,4 +13522,49 @@ test("目录栏命令随各自宽度收纳且不打断筛选", async ({ page }) 
   await expect.poll(async () => right.locator(".file-browser-path").evaluate(row => row.scrollWidth - row.clientWidth)).toBeLessThanOrEqual(1);
   await page.locator("[data-file-browser-splitter]").dblclick();
   await expect(back(right)).toBeVisible();
+});
+
+test("目录栏命令在按钮、菜单和快捷键间同步树形状态并保持当前项", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, Object.fromEntries(Array.from({ length: 130 }, (_, i) =>
+    ["from/Selection-" + String(i).padStart(3, "0") + ".txt", "text"])), "Linux x86_64");
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const list = left.locator(".file-browser-list");
+  const tree = left.getByRole("button", { name: "树形视图", exact: true });
+  await expect(tree).toBeEnabled();
+  await list.evaluate(el => { el.scrollTop = 1000; });
+  const item = list.locator('[data-node-id="from/Selection-040.txt"]');
+  await item.click();
+  const top = await list.evaluate(el => el.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  // The normal startup sweep runs after the first listing, independently of view changes.
+  await expect.poll(() => page.evaluate(() => (window as any).__roadmapListings.filter((id: string) => id === "from").length)).toBeGreaterThan(1);
+  await page.evaluate(() => { (window as any).__roadmapListings.length = 0; });
+  await tree.click();
+  await expect(tree).toHaveAttribute("aria-pressed", "true");
+  await expect(item).toHaveAttribute("aria-selected", "true");
+  await expect(list).toHaveAttribute("role", "tree");
+  expect(await list.evaluate(el => el.scrollTop)).toBe(top);
+  await list.press("Control+F8");
+  await expect(tree).toHaveAttribute("aria-pressed", "false");
+  await page.getByRole("button", { name: "View", exact: true }).click();
+  const view = page.getByRole("menuitemcheckbox", { name: "Tree View", exact: true });
+  await expect(view).toHaveAttribute("aria-checked", "false");
+  await view.click();
+  await expect(tree).toHaveAttribute("aria-pressed", "true");
+  await expect(item).toHaveAttribute("aria-selected", "true");
+  expect(await list.evaluate(el => el.scrollTop)).toBe(top);
+  expect(await page.evaluate(() => (window as any).__roadmapListings)).not.toContain("from");
+});
+
+test("目录栏命令返回列表清除不可见子项且不选中父目录", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/nested": null, "from/nested/file.txt": "text" });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const tree = left.getByRole("button", { name: "树形视图", exact: true });
+  await tree.click();
+  await left.getByRole("button", { name: "展开 nested", exact: true }).click();
+  await left.locator('[data-node-id="from/nested/file.txt"]').click();
+  await tree.click();
+  await expect(left.getByRole("listbox")).toBeVisible();
+  await expect(left.locator('[data-node-id="from/nested"]')).toHaveAttribute("aria-selected", "false");
+  await expect(page.getByRole("button", { name: "复制到另一栏", exact: true })).toBeDisabled();
 });

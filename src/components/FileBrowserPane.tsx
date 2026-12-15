@@ -53,7 +53,7 @@ interface Props {
   prioritizeNames?: boolean;
   rowControl?: { count: number; change(count: number): void };
   tabBar?: ReactNode;
-  previewRef: Ref<BrowserPreviewNavigation>;
+  previewRef: Ref<BrowserPaneHandle>;
   side: 0 | 1;
   tabId: string;
   onCurrentChange: (side: 0 | 1, tabId: string, rootId: string, directory: string, item: FileBrowserCurrentItem | null, intent?: "select" | { previousSelection?: string }) => void;
@@ -82,6 +82,11 @@ interface Props {
   canDrop: (parent: string, moving: boolean) => boolean;
   onDrop: (event: DragEvent, parent: string) => void;
 }
+export interface BrowserPaneHandle extends BrowserPreviewNavigation {
+  canToggleTree: boolean;
+  toggleTree(): void;
+}
+
 export function FileBrowserPane({ extension, row = 0, rowControl, target, side, tabId, onCurrentChange, preservePreviewOnContext = false, prioritizeNames = false, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, directorySizes, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, onClipboardPasteQueued, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell, applicationMenu = false }: Props) {
   const workspace = useFileBrowserHost();
   const { display, inherited, change: changeDisplay } = useBrowserDisplay(workspace.settings, side);
@@ -436,7 +441,24 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     revealIndex(nodes.indexOf(item));
     return true;
   };
-  useImperativeHandle(previewRef, () => ({ hasLink, rename() {
+  const canToggleTree = Boolean(compact && visible && root && !loading && loadedKey.current === key && !rename.entry);
+  const changeTreeView = (tree: boolean) => {
+    if (!canToggleTree || tree === treeView) return;
+    const ids = new Set(rootNodes.map(item => item.id));
+    const top = scrollRef.current?.scrollTop ?? scroll;
+    const scrollTop = browserRefreshScroll(nodes, rootNodes, top, ROW, height);
+    if (anchor.current && !ids.has(anchor.current)) anchor.current = null;
+    if (cursor.current && !ids.has(cursor.current)) contextCursor.current = null;
+    // A nested selection must never become a file operation on an invisible item or on its parent.
+    refreshPosition.current = scrollTop;
+    onChange(current => {
+      const entry = browserLocation(current);
+      if (entry?.rootId !== rootId || entry.node !== node) return current;
+      return { ...updateBrowserLocation(current, { scrollTop, selected: entry.selected.filter(id => ids.has(id)) }), view: tree ? "tree" : undefined };
+    });
+  };
+  const toggleTree = () => changeTreeView(!treeView);
+  useImperativeHandle(previewRef, () => ({ hasLink, canToggleTree, toggleTree, rename() {
     const item = selected.length === 1 ? nodes.find(node => node.id === selected[0]) : undefined;
     if (item && !loading && loadedKey.current === key) beginRename(item);
   }, step(direction) {
@@ -580,11 +602,6 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const goUp = () => navigate(parent);
   const refreshDirectory = () => { onRefreshRoots(); setRefresh(value => value + 1); };
   const showDisplaySettings = () => setDisplaySettings(true);
-  const changeTreeView = (tree: boolean) => {
-    resetListPosition();
-    onChange(current => ({ ...current, view: tree ? "tree" : undefined }));
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  };
   const clipboardCommands = clipboard.actions(clipboardSource(selected), clipboardTarget(), "粘贴", scrollRef.current ?? undefined);
   const navigation: DirectoryTool[] = [
     { id: "back", label: "后退目录", icon: "chevronLeft", disabled: pane.index <= 0, run: () => stepHistory(-1) },
@@ -596,12 +613,15 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     { id: "list-settings", label: "文件列表展示", icon: "sliders", run: showDisplaySettings, disabled: !root },
   ];
   const nativeTools = [...navigation, ...listing];
+  if (compact) navigation.push({ id: "tree", label: "树形视图", icon: "folderTree", checked: treeView,
+    hint: treeView ? "切换到列表视图" : "切换到树形视图", disabled: !canToggleTree, run: toggleTree });
   if (compact && away) navigation.push({
     id: "home", label: "返回固定目录", icon: "pageTop", disabled: fixedDirectory.missing,
     hint: fixedDirectory.missing ? "固定目录已失效" : "返回固定目录（Alt+Home）",
     run: () => navigateChange(current => navigateBrowserPane(current, fixedDirectory.rootId, fixedDirectory.node)),
   });
   useNativeMenuActions({
+    ...(compact ? { "browser.tree-view": { run: toggleTree, checked: treeView, enabled: canToggleTree } } : {}),
     ...Object.fromEntries(nativeTools.map(tool => [`browser.${tool.id}`, { run: tool.run, enabled: !tool.disabled }])),
     ...Object.fromEntries(clipboardCommands.map((action, index) => [
       `browser.clipboard-${["copy", "cut", "paste"][index]}`, { run: action.run, enabled: !loading && loadedKey.current === key && !action.disabled },

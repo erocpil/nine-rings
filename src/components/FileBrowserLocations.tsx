@@ -22,7 +22,7 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
   onNavigate: (rootId: string, node: string) => void; onHistory: (index: number) => void; onError: (message: string) => void;
 }) {
   const workspace = useFileBrowserHost();
-  const { shortcuts, mac } = useBrowserShortcuts(workspace.settings);
+  const { shortcuts, mac } = useBrowserShortcuts(workspace.settings, compact);
   const location = browserLocation(pane), rootId = location?.rootId ?? "", node = location?.node ?? "";
   const [value, setValue] = useState(node), [busy, setBusy] = useState(false), [favorites, setFavorites] = useState(() => readBrowserFavorites(workspace.settings));
   const [menu, setMenu] = useState<{ kind: "history" | "favorites"; target: NotesMenuTarget } | null>(null);
@@ -36,6 +36,7 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
   const form = useRef<HTMLFormElement>(null);
   const { slots, more } = useDirectoryButtonSlots(form, compact);
   const buttons = fitDirectoryButtons(navigation ?? [], slots);
+  const renderTool = (tool: DirectoryTool) => <DirectoryButton key={tool.id} tool={tool} />;
   const hasBreadcrumbs = Boolean(breadcrumbs), hasFilter = Boolean(filter);
   const editPath = useCallback(() => { setMenu(null); setFilterOpen(false); setEditing(true); pathInput.current?.focus(); pathInput.current?.select(); }, []);
   const showFilter = useCallback(() => {
@@ -133,11 +134,12 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
   }, applicationMenu && visible && Boolean(rootId) && !filterSettingsOpen);
   return <form ref={form} className="file-browser-path" data-merged={compact || undefined} onSubmit={event => { event.preventDefault(); void submit(); }}>
     {leading}
-    {buttons.visible.map(tool => <DirectoryButton key={tool.id} tool={tool} />)}
+    {buttons.visible.filter(tool => tool.id !== "tree").map(renderTool)}
     <div ref={address} tabIndex={compact && !editing ? 0 : undefined} className={breadcrumbs ? "file-browser-address" : "file-browser-path-input"} onDoubleClick={event => { if (breadcrumbs && !editing && !(event.target as Element).closest("button")) setEditing(true); }}>
       {breadcrumbs && !editing ? <div className="file-browser-address-breadcrumbs" onClick={event => { if (!(event.target as Element).closest("button")) setEditing(true); }}>{breadcrumbs}</div> : <input ref={pathInput} aria-label="根内相对路径" value={value} disabled={!rootId} aria-busy={busy} onKeyDown={event => { if (event.nativeEvent.isComposing) return; if (compact && event.key === "Enter") { event.preventDefault(); if (!busy) void submit(); } if (breadcrumbs && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); controller.current?.abort(); setBusy(false); setValue(node); setEditing(false); (editButton.current ?? address.current)?.focus({ preventScroll: true }); } }} onChange={event => { controller.current?.abort(); setBusy(false); setValue(event.target.value); }} placeholder="相对路径；桌面版也可粘贴已授权目录的完整路径" />}
     </div>
     {!compact && <button ref={editButton} type={breadcrumbs && !editing ? "button" : "submit"} className="btn-icon" aria-label={breadcrumbs && !editing ? "编辑路径" : "前往路径"} title={breadcrumbs && !editing ? `编辑路径${shortcuts.address.length ? `（${shortcuts.address.map(key => displayBrowserShortcut(key, mac)).join(" / ")}）` : ""}` : "验证并前往路径"} disabled={!rootId || busy} onClick={event => { if (breadcrumbs && !editing) { event.preventDefault(); setMenu(null); setEditing(true); } }}><ToolbarIcon name={breadcrumbs && !editing ? "edit" : "check"} /></button>}
+    {buttons.visible.filter(tool => tool.id === "tree").map(renderTool)}
     {filter && <div ref={filterHost} className="file-browser-filter-tool">
       <button ref={filterButton} type="button" className="btn-icon" aria-label="过滤名称" title={`过滤名称${filter.value ? `：${filter.value}` : ""}${shortcuts.filter.length ? `（${shortcuts.filter.map(key => displayBrowserShortcut(key, mac)).join(" / ")}）` : ""}`} aria-expanded={filterOpen} aria-controls={filterId} aria-pressed={filter.active} disabled={!rootId} onClick={() => { setMenu(null); if (filterOpen) closeFilter(); else setFilterOpen(true); }}><ToolbarIcon name="filter" /></button>
       {filterOpen && <><button type="button" className="btn-icon" aria-label="筛选选项" title="筛选选项" aria-haspopup="dialog"

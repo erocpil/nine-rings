@@ -7,7 +7,7 @@ export function directoryButtonSlots(width: number, fixed: number, step: number)
 }
 
 export function fitDirectoryButtons<T extends { id: string }>(tools: readonly T[], slots: number) {
-  const order = ["home", "parent", "back", "forward"];
+  const order = ["home", "parent", "back", "tree", "forward"];
   const priority = (tool: T) => {
     const index = order.indexOf(tool.id);
     return index < 0 ? order.length : index;

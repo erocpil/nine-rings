@@ -135,6 +135,7 @@
     ]}
   ]},
   {"text": "View", "merge": "View", "items": [
+    {"id": "browser.tree-view", "text": "Tree View", "scope": "browser", "checkable": true},
     {"id": "browser.hidden-files", "text": "Show Hidden Files in Active Panel", "scope": "browser", "checkable": true},
     {"id": "browser.preview", "text": "Quick Preview", "scope": "browser", "checkable": true},
     {"id": "browser.list-settings", "text": "File List Settings…", "scope": "browser"},

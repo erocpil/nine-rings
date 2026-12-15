@@ -3,15 +3,15 @@ import { WorkspaceDialog } from "./WorkspaceDialog";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { browserShortcutCommands, browserShortcutFromEvent, defaultBrowserShortcuts, displayBrowserShortcut, validateBrowserShortcuts, type BrowserShortcutId, type BrowserShortcuts, type ShortcutReservation } from "../lib/local-files/browser-shortcuts";
 
-export function FileBrowserShortcuts({ value, mac, reservations, onSave, onClose, restoreFocusRef }: {
-  value: BrowserShortcuts; mac: boolean; reservations: readonly ShortcutReservation[];
+export function FileBrowserShortcuts({ value, mac, compact, reservations, onSave, onClose, restoreFocusRef }: {
+  compact?: boolean; value: BrowserShortcuts; mac: boolean; reservations: readonly ShortcutReservation[];
   onSave(value: BrowserShortcuts): void; onClose(): void; restoreFocusRef: RefObject<HTMLButtonElement>;
 }) {
   const [draft, setDraft] = useState(value);
   const [recording, setRecording] = useState<BrowserShortcutId | null>(null);
   const [message, setMessage] = useState("");
   const input = useRef<HTMLInputElement>(null);
-  const defaults = defaultBrowserShortcuts();
+  const defaults = defaultBrowserShortcuts(compact, mac);
   const validationError = validateBrowserShortcuts(draft, mac, reservations);
   const dirty = JSON.stringify(draft) !== JSON.stringify(value);
   const apply = (next: BrowserShortcuts) => {
@@ -25,7 +25,7 @@ export function FileBrowserShortcuts({ value, mac, reservations, onSave, onClose
       {(message || validationError) && <p role="alert">{message || validationError}</p>}
       <div className="file-browser-shortcut-groups">
         {[...new Set(browserShortcutCommands.map(command => command.group))].map(group => <fieldset key={group}><legend>{group}</legend>
-          {browserShortcutCommands.filter(command => command.group === group).map(command => <div key={command.id} className="file-browser-shortcut-row">
+          {browserShortcutCommands.filter(command => command.group === group && (compact || command.id !== "tree")).map(command => <div key={command.id} className="file-browser-shortcut-row">
             <span title={command.scope}>{command.label}</span>
             {recording === command.id ? <input ref={input} className="settings-input" autoFocus readOnly value="请按下组合键…" aria-label={`录制${command.label}快捷键`} onBlur={() => setRecording(null)} onKeyDown={event => {
               event.stopPropagation();

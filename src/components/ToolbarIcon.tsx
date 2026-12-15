@@ -90,6 +90,7 @@ const paths = {
   plus: <path d="M12 5v14M5 12h14" />,
   close: <path d="m6 6 12 12M6 18 18 6" />,
   select: <rect x="4" y="4" width="16" height="16" rx="2" />,
+  folderTree: <path d="M3 3h7v5H3ZM6 8v11h6M6 12h6m0-2h9v4h-9Zm0 7h9v4h-9Z" />,
   folderCollapse: <><path d="M3 7V4h6l3 3h9v13H3ZM8 13h8" /></>,
   folderKeep: <><path d="M3 7V4h6l3 3h9v13H3Zm6 9 3-3 3 3" /></>,
   panel: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16" /></>,
