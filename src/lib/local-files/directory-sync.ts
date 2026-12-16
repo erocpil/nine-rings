@@ -8,16 +8,28 @@ export type Pair<T> = [T, T];
 export type SyncEntry = { kind: "file"; revision: TransferRevision } | { kind: "directory"; identity: string } | { kind: "excluded" };
 export interface Inventory { identity: string; entries: Record<string, SyncEntry> }
 export interface SyncTree { identity: string; entries: Map<string, SyncEntry> }
+export interface ReviewedRemoval {
+  base: string;
+  identity: string;
+  relative: string;
+  parent: string;
+  expected: SyncEntry;
+}
 export interface DirectorySyncPort extends VerifiedTransferPort {
   scan(directory: BrowserDirectory): Promise<Inventory>;
+  retire(source: BrowserDirectory, target: BrowserDirectory, identity: string, request: ReviewedRemoval): Promise<string>;
   mkdir(source: BrowserDirectory, target: BrowserDirectory, identity: string, parent: string): Promise<string>;
 }
 export interface SyncTask {
   name: string;
   from: Side;
-  action: "create" | "update" | "mkdir";
+  action: "create" | "update" | "mkdir" | "remove" | "rmdir";
 }
+export type SyncMode = "update" | "mirror";
+export const removes = (task: SyncTask) => task.action === "remove" || task.action === "rmdir";
 export interface SyncPlan {
+  mode?: SyncMode;
+  confirmRemovals?: true;
   directories: Pair<BrowserDirectory>;
   fingerprint: string;
   tasks: SyncTask[];
@@ -70,12 +82,19 @@ export async function scanDirectories(port: DirectorySyncPort, directories: Pair
     }
   }
   // Only the fingerprint and chosen paths are kept in a queued operation.
-  const data = trees.map(tree => [tree.identity, [...tree.entries].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)]);
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([directories, data])));
-  return { trees, fingerprint: Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2,"0")).join("") };
+  return { trees, fingerprint: await treeFingerprint(directories, trees) };
 }
 
-export function planUpdate({ trees }: Comparison, from: Side) {
+export async function treeFingerprint(directories: Pair<BrowserDirectory>, trees: Pair<SyncTree>) {
+  const data = trees.map(tree => [tree.identity, [...tree.entries].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    .map(([key, entry]) => [key, entry.kind, ...(entry.kind === "directory" ? [entry.identity]
+      : entry.kind === "file" ? [entry.revision.digest, entry.revision.size, entry.revision.stamp] : [])])]);
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([directories, data])));
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2,"0")).join("");
+}
+
+export function planUpdate({ trees }: Comparison, from: Side, mode: SyncMode = "update") {
+  const extras: SyncTask[] = [];
   const tasks: SyncTask[] = [], issues: string[] = [];
   let same = 0, retained = 0;
   const source = trees[from], target = trees[opposite(from)];
@@ -86,17 +105,31 @@ export function planUpdate({ trees }: Comparison, from: Side) {
     if (blocked.has(relativeParent(name)) || a?.kind === "excluded" || b?.kind === "excluded" || (a && b && a.kind !== b.kind)) {
       blocked.add(name);
       issues.push(name);
-    } else if (!a) retained++;
+    } else if (!a) {
+      if (mode === "mirror") extras.push({ name, from, action: b?.kind === "directory" ? "rmdir" : "remove" });
+      else retained++;
+    }
     else if (!b) tasks.push({ name, from, action: a.kind === "directory" ? "mkdir" : "create" });
     else if (a.kind === "file" && b.kind === "file" && a.revision.digest !== b.revision.digest)
       tasks.push({ name, from, action: "update" });
     else same++;
+  }
+  // An excluded child prevents removal of all its parent directories.
+  const protectedParents = new Set<string>();
+  for (const path of issues) {
+    for (let key = relativeParent(path); key; key = relativeParent(key)) protectedParents.add(key);
+  }
+  for (const extra of extras.reverse()) {
+    if (protectedParents.has(extra.name)) retained++;
+    else tasks.push(extra);
   }
   return { tasks, issues, same, retained };
 }
 
 export function syncOperation(sync: SyncPlan, roots: Pair<string>): BrowserOperation {
   if (!sync.tasks.length || sync.tasks.length > 2000) throw new Error("每批请选择 1–2000 项。");
+  if (sync.tasks.some(removes) && (sync.mode !== "mirror" || !sync.confirmRemovals))
+    throw new Error("请单独确认待移除的项目。");
   const { from, directories } = sync, to = opposite(from);
   const selected = new Set(sync.tasks.map(task => task.name));
   return { kind: "copy", rootId: directories[from].rootId, rootName: roots[from], parent: directories[from].node,

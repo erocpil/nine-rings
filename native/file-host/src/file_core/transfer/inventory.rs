@@ -38,7 +38,7 @@ pub fn create(scope: &ScopedDirectory, node: &str, parent: &str) -> Result<Strin
     directory(scope, node).map_err(|e| format!("{UNKNOWN} 创建后未能核对目录。{e}"))
 }
 
-fn excluded(name: &str) -> bool {
+pub(super) fn excluded(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower == ".git" || lower.starts_with(".cross-part-") || lower.starts_with(".cross-recovery-")
 }
@@ -62,6 +62,15 @@ pub fn scan(scope: &ScopedDirectory, node: &str) -> Result<Inventory, String> {
                 .into_string()
                 .map_err(|_| "同步目录中有非 UTF-8 文件名")?;
             valid_name(&name)?;
+            // Generated recoveries are outside the logical sync set. Keep nested
+            // ones visible as exclusions so their parent cannot be removed.
+            if prefix.is_empty()
+                && name
+                    .strip_prefix(".cross-recovery-")
+                    .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+            {
+                continue;
+            }
             let relative = format!("{prefix}{name}");
             path_bytes += relative.len();
             if entries.len() >= 10_000

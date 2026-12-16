@@ -264,6 +264,53 @@ pub async fn workbench_transfer_mkdir(
     .await
     .map_err(|e| e.to_string())?
 }
+#[tauri::command]
+pub async fn workbench_transfer_retire(
+    window: WebviewWindow,
+    source: Location,
+    target: Location,
+    identity: String,
+    request: nine_rings_file_host::file_core::transfer::retire::Removal,
+) -> Result<String, String> {
+    super::main_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let expected_node = if request.base.is_empty() {
+            request.relative.clone()
+        } else {
+            format!("{}/{}", request.base, request.relative)
+        };
+        if target.node != expected_node || identity == request.identity {
+            return Err("镜像范围无效，请重新比较。".to_owned());
+        }
+        let mut to = Side::open(&window, &target, true)?;
+        let _lease = window.state::<FileWindowAccess>().begin_paths(
+            window.label(),
+            true,
+            vec![to.reserved.clone()],
+        )?;
+        if directory_query(
+            &window,
+            &source.root_id,
+            Operation::Missing {
+                base: source.node,
+                identity,
+                relative: request.relative.clone(),
+            },
+        )? != true
+        {
+            return Err("来源已变化，请重新比较。".to_owned());
+        }
+        let receipt = to.send(Operation::Retire { request })?;
+        receipt
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| "TRANSFER_UNKNOWN: 请检查目标目录中的恢复路径。".to_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

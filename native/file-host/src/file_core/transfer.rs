@@ -15,6 +15,7 @@ use std::{
 pub const CHUNK: usize = 512 * 1024;
 pub const UNKNOWN: &str = "TRANSFER_UNKNOWN:";
 pub mod inventory;
+pub mod retire;
 const CHANGED: &str = "目录或文件在预览后已变化，请重新比较。";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

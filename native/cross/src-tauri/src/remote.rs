@@ -154,7 +154,7 @@ impl RemoteRoots {
         let publishing = action == "transfer"
             && matches!(
                 request["operation"]["kind"].as_str(),
-                Some("publish" | "createDirectory")
+                Some("publish" | "createDirectory" | "retire")
             );
         let mut state = endpoint
             .ssh

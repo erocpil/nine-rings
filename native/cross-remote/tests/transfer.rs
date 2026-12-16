@@ -290,3 +290,131 @@ fn inventories_are_relative_exclude_git_and_create_only_under_verified_directori
         sub["entries"]["file"]
     );
 }
+
+#[test]
+fn retirement_needs_positive_absence_in_the_same_source_and_verified_target() {
+    use nine_rings_file_host::file_core::transfer::{inventory::Entry, retire::Removal};
+    let (mut a, mut b) = (Fixture::new(), Fixture::new());
+    let missing = |identity: &str, relative: &str| Operation::Missing {
+        base: "".into(),
+        identity: identity.into(),
+        relative: relative.into(),
+    };
+    let id = a
+        .send(Operation::Directory { node: "".into() })
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned();
+    a.read_only = true;
+    assert_eq!(a.send(missing(&id, "sub/file")).unwrap(), true);
+    assert!(a.send(missing("changed", "sub/file")).is_err());
+    for name in ["", "sub/../bad", ".git/index", ".cross-part-s", "sub//file"] {
+        assert!(a.send(missing(&id, name)).is_err(), "{name}");
+    }
+    fs::write(a.path(), b"appeared").unwrap();
+    assert!(a.send(missing(&id, "笔记.bin")).is_err());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("missing", a.scope.root().join("link")).unwrap();
+        assert!(a.send(missing(&id, "link")).is_err());
+        assert!(a.send(missing(&id, "link/child")).is_err());
+    }
+
+    fs::write(b.path(), b"previous").unwrap();
+    let old = b.inspect("笔记.bin").unwrap();
+    let mut request = Removal {
+        base: "".into(),
+        identity: old.parent.clone(),
+        relative: "笔记.bin".into(),
+        parent: old.parent,
+        expected: Entry::File {
+            revision: old.file.unwrap(),
+        },
+    };
+    let retire = |r: &Removal| Operation::Retire { request: r.clone() };
+    b.read_only = true;
+    assert!(b.send(retire(&request)).is_err());
+    b.read_only = false;
+    fs::write(b.path(), b"changed").unwrap();
+    assert!(b.send(retire(&request)).is_err());
+    assert_eq!(b.count(), 1);
+    request.expected = Entry::File {
+        revision: b.inspect("笔记.bin").unwrap().file.unwrap(),
+    };
+    let backup = b.send(retire(&request)).unwrap();
+    let path = backup.as_str().unwrap();
+    assert!(path.starts_with(".cross-recovery-"));
+    assert_eq!(fs::read(b.scope.root().join(path)).unwrap(), b"changed");
+    assert!(!b.path().exists());
+    assert!(b.send(retire(&request)).is_err());
+    assert_eq!(
+        b.send(Operation::Scan { node: "".into() }).unwrap()["entries"],
+        serde_json::json!({})
+    );
+}
+
+#[test]
+fn retirement_refuses_replaced_parents_new_children_and_nonempty_directories() {
+    use nine_rings_file_host::file_core::transfer::{inventory::Entry, retire::Removal};
+    let mut b = Fixture::new();
+    let dir = b.scope.root().join("sub");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("child"), b"new").unwrap();
+    let tree = b.send(Operation::Scan { node: "".into() }).unwrap();
+    let id = tree["identity"].as_str().unwrap();
+    let request = Removal {
+        base: "".into(),
+        identity: id.to_owned(),
+        relative: "sub".into(),
+        parent: id.to_owned(),
+        expected: Entry::Directory {
+            identity: tree["entries"]["sub"]["identity"].as_str().unwrap().into(),
+        },
+    };
+    let retire = || Operation::Retire {
+        request: request.clone(),
+    };
+    assert!(b.send(retire()).is_err());
+    assert_eq!(fs::read(dir.join("child")).unwrap(), b"new");
+    fs::remove_file(dir.join("child")).unwrap();
+    fs::rename(&dir, b.scope.root().join("saved")).unwrap();
+    fs::create_dir(&dir).unwrap();
+    assert!(b.send(retire()).is_err());
+    fs::remove_dir(&dir).unwrap();
+    fs::rename(b.scope.root().join("saved"), &dir).unwrap();
+    let backup = b.send(retire()).unwrap();
+    assert!(b.scope.root().join(backup.as_str().unwrap()).is_dir());
+    assert!(!dir.exists());
+}
+
+#[test]
+fn recovery_survives_receipt_loss_with_the_original_relative_path() {
+    use nine_rings_file_host::file_core::transfer::retire::Removal;
+    let mut b = Fixture::new();
+    fs::create_dir_all(b.scope.root().join("work/nested/files")).unwrap();
+    fs::write(b.scope.root().join("work/nested/files/a.txt"), b"old").unwrap();
+    let tree = b
+        .send(Operation::Scan {
+            node: "work".into(),
+        })
+        .unwrap();
+    let path = b
+        .send(Operation::Retire {
+            request: Removal {
+                base: "work".into(),
+                identity: tree["identity"].as_str().unwrap().into(),
+                relative: "nested/files/a.txt".into(),
+                parent: tree["entries"]["nested/files"]["identity"]
+                    .as_str()
+                    .unwrap()
+                    .into(),
+                expected: serde_json::from_value(tree["entries"]["nested/files/a.txt"].clone())
+                    .unwrap(),
+            },
+        })
+        .unwrap();
+    let path = path.as_str().unwrap();
+    assert!(path.starts_with("work/.cross-recovery-") && path.ends_with("/nested/files/a.txt"));
+    assert_eq!(fs::read(b.scope.root().join(path)).unwrap(), b"old");
+}

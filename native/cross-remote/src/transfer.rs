@@ -14,6 +14,14 @@ pub enum Operation {
     Scan {
         node: String,
     },
+    Missing {
+        base: String,
+        identity: String,
+        relative: String,
+    },
+    Retire {
+        request: transfer::retire::Removal,
+    },
     Directory {
         node: String,
     },
@@ -61,6 +69,14 @@ impl Receiver {
         match operation {
             Scan { node } => Ok(json!(transfer::inventory::scan(scope, &node)?)),
             Directory { node } => Ok(json!(transfer::inventory::directory(scope, &node)?)),
+            Missing {
+                base,
+                identity,
+                relative,
+            } => {
+                transfer::retire::missing(scope, &base, &identity, &relative)?;
+                Ok(json!(true))
+            }
             Inspect { node } => Ok(json!(transfer::inspect(scope, &node)?)),
             Read {
                 node,
@@ -70,6 +86,7 @@ impl Receiver {
                 STANDARD.encode(transfer::read_chunk(scope, &node, &expected, offset)?)
             )),
             _ if read_only => Err("远程目录为只读。".into()),
+            Retire { request } => Ok(json!(transfer::retire::retire(scope, &request)?)),
             CreateDirectory { node, parent } => {
                 Ok(json!(transfer::inventory::create(scope, &node, &parent)?))
             }

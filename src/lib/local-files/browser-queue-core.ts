@@ -152,7 +152,7 @@ export function browserQueueReport(jobs: readonly BrowserJob[]) {
     `#${job.id} ${browserOperationTitle(job.operation)} · ${browserJobLabels[job.status]}`,
     `来源：${[job.operation.rootName, job.operation.parent].filter(Boolean).join("/")}`,
     ...(["copy", "move"].includes(job.operation.kind) ? [`目标：${operationTarget(job.operation)}`] : []),
-    ...job.items.map(item => `${browserItemLabels[item.status]}\t${item.node || item.targetName} → ${item.targetName}${item.error ? `\t${item.error}` : ""}`),
+    ...job.items.map(item => `${browserItemLabels[item.status]}\t${item.node || item.targetName} → ${item.targetName}${item.backupPath ? `\t恢复路径：${item.backupPath}` : ""}${item.error ? `\t${item.error}` : ""}`),
     ...(job.progress.verification ? [job.progress.verification] : []),
     ...(job.error ? [job.error] : []),
   ].join("\n")).join("\n\n");

@@ -45,6 +45,14 @@ const sample = () => {
       structuredClone(d.rootId === "left" ? left : right),
     ),
     writable: () => true,
+    retire: vi.fn(async (s, t, identity, request) => {
+      expect(s).toEqual(directories[0]);
+      expect(identity).toBe("l");
+      expect(request.expected).toEqual(right.entries[request.relative]);
+      expect(isLocalOperationLocked(t.rootId, t.node)).toBe(true);
+      delete right.entries[request.relative];
+      return ".cross-recovery-test/" + request.relative;
+    }),
     review: vi.fn(),
     copy: vi.fn(async (s, t, plan) => {
       expect(isLocalOperationLocked(s.rootId, s.node)).toBe(true);
@@ -68,14 +76,16 @@ const sample = () => {
     notify: vi.fn(),
   };
   const runner = createSyncRunner(port, host);
-  const prepare = async () => {
+  const prepare = async (mode: "update" | "mirror" = "update") => {
     const comparison = await scan();
     return syncOperation(
       {
         directories,
         from: 0,
         fingerprint: comparison.fingerprint,
-        tasks: planUpdate(comparison, 0).tasks,
+        tasks: planUpdate(comparison, 0, mode).tasks,
+        mode,
+        ...(mode === "mirror" ? { confirmRemovals: true } : {}),
       },
       ["A", "B"],
     );
@@ -146,4 +156,43 @@ it("never starts another file after cancellation", async () => {
   const result = await execute(await prepare());
   expect(result).toMatchObject({ completed: 1, cancelled: true });
   expect(port.mkdir).not.toHaveBeenCalled();
+});
+it("requires separate approval and removes children first, protecting exclusions", async () => {
+  const { right, port, prepare, execute } = sample();
+  right.entries["a-dir"] = folder("other");
+  right.entries["a-dir/child"] = file("a");
+  right.entries["protected"] = folder("private");
+  right.entries["protected/link"] = excluded;
+  const op = await prepare("mirror");
+  expect(op.nodes.slice(-3)).toEqual(["extra", "a-dir/child", "a-dir"]);
+  delete op.sync!.confirmRemovals;
+  await expect(execute(op)).rejects.toThrow("确认");
+  expect(port.copy).not.toHaveBeenCalled();
+  op.sync!.confirmRemovals = true;
+  expect((await execute(op)).verification).toContain("待更新 0 项");
+  expect(port.retire).toHaveBeenCalledTimes(3);
+  expect(right.entries["protected"]).toEqual(folder("private"));
+  expect(right.entries["protected/link"]).toEqual(excluded);
+});
+it("rescans both sides after publications and before the first removal", async () => {
+  const { left, prepare, execute, host, port, right } = sample();
+  const op = await prepare("mirror");
+  host.notify.mockImplementationOnce(() => {
+    left.entries.extra = file("c");
+  });
+  await expect(execute(op)).rejects.toThrow("移除前目录发生变化");
+  expect(port.retire).not.toHaveBeenCalled();
+  expect(right.entries.extra).toEqual(file("d"));
+});
+it("halts before removal if a fresh scan fails or changed permissions block the operation", async () => {
+  const { prepare, execute, host, port, right } = sample();
+  const op = await prepare("mirror");
+  host.notify.mockImplementationOnce(() => {
+    vi.mocked(port.scan).mockRejectedValueOnce(new Error("offline"));
+  });
+  await expect(execute(op)).rejects.toThrow("offline");
+  expect(port.retire).not.toHaveBeenCalled();
+  vi.mocked(port.retire).mockRejectedValueOnce(new Error("read only"));
+  await expect(execute(await prepare("mirror"))).rejects.toThrow("read only");
+  expect(right.entries.extra).toEqual(file("d"));
 });

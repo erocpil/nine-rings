@@ -1858,6 +1858,65 @@ test("Cross 目录同步先核验再更新，复查保留目标独有文件并�
   expect(output.change).toEqual(file("NEW"));
 });
 
+test("Cross 目录同步镜像单独确认目标独有项，按子项顺序移走并显示恢复路径", async ({ page }) => {
+  const entries: Record<string, unknown> = {
+    archive: { kind: "directory", identity: "older" },
+    "archive/old": { kind: "file", revision: { size: 1, stamp: "old", digest: "e".repeat(64) } },
+    link: { kind: "excluded" },
+  };
+  const moved: string[] = [];
+  await page.exposeFunction("__workbenchRemoteFixture", (command, args) => {
+    if (command === "workbench_remote_roots") return [];
+    if (command === "workbench_transfer_scan") return {
+      identity: args.directory.node, entries: args.directory.node === "from" ? {} : entries,
+    };
+    expect(command).toBe("workbench_transfer_retire");
+    expect(args.identity).toBe("from");
+    const key = args.request.relative;
+    expect(args.request.expected).toEqual(entries[key]);
+    expect(args.request.parent).toBe(key === "archive" ? "to" : "older");
+    expect(args.source.node).toBe("from");
+    expect(args.target.node).toBe("to/" + key);
+    moved.push(key);
+    delete entries[key];
+    return "to/.cross-recovery-1b2066d1-6505-4e7c-9d6b-76845c22cfe4/" + key;
+  });
+  await setupRoadmapFileBrowser(page, { "to/archive": null, "to/archive/old": "x" });
+  await page.getByRole("button", { name: "比较目录", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "目录比较" });
+  await dialog.getByRole("button", { name: "目录同步…" }).click();
+  await dialog.getByRole("combobox", { name: "同步方式" }).selectOption("mirror");
+  await dialog.getByRole("button", { name: "扫描差异" }).click();
+  const files = dialog.getByRole("region", { name: "移除清单" });
+  const folder = files.getByRole("checkbox", { name: /^archive 移除/ });
+  const child = files.getByRole("checkbox", { name: /^archive\/old / });
+  const submit = dialog.getByRole("button", { name: "确认镜像并入队" });
+  await expect(folder).not.toBeChecked();
+  await expect(submit).toBeDisabled();
+  await folder.check();
+  await expect(child).toBeChecked();
+  const confirm = dialog.getByRole("checkbox", { name: "确认从右侧移除上述 2 项" });
+  await confirm.check();
+  await child.uncheck();
+  await expect(folder).not.toBeChecked();
+  await folder.check();
+  await expect(confirm).not.toBeChecked();
+  await expect(submit).toBeDisabled();
+  for (const [width, palette] of [[1200,"light"],[390,"calm"]] as const) {
+    await page.setViewportSize({ width, height: 690 });
+    await displayWorkbenchPalette(page, palette);
+    expect(await files.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  }
+  await confirm.check();
+  expect(moved).toEqual([]);
+  await submit.click();
+  const queue = page.getByRole("dialog", { name: "文件操作队列" });
+  await expect(queue).toContainText("复查完成 · 待更新 0 项");
+  await expect(queue).toContainText("to/.cross-recovery-");
+  expect(moved).toEqual(["archive/old", "archive"]);
+  expect(entries.link).toBeDefined();
+});
+
 test("Cross SSH 比较计划双向传输普通文件，跳过同名冲突，确认前不写入", async ({ page }) => {
   const profile = { id: `workbench-remote-${"b".repeat(64)}`, host: "fixture", directory: "/export", readOnly: false };
   const writes: string[] = [];

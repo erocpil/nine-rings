@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { DirectorySyncPort, Inventory } from "../../lib/local-files/directory-sync";
 import type { TransferPlan, TransferReview } from "../../lib/local-files/browser-verified-transfer";
-import { isLocalFileReadOnly } from "../../lib/local-files/access";
+import { isLocalFileReadOnly, isLocalFileTreeReadOnly } from "../../lib/local-files/access";
 import { isRemoteRoot, workbenchFiles } from "./remote-files";
 
 export function verifiedTransfers(assertActive: () => void): DirectorySyncPort {
@@ -15,6 +15,16 @@ export function verifiedTransfers(assertActive: () => void): DirectorySyncPort {
     async scan(directory) {
       assertActive();
       return invoke<Inventory>("workbench_transfer_scan", { directory });
+    },
+    async retire(source, target, identity, request) {
+      check(target.rootId, target.node);
+      if (isLocalFileTreeReadOnly(target.rootId, target.node)) throw new Error("READ_ONLY: 目录内存在只读项目。");
+      const receipt = await invoke<string>("workbench_transfer_retire", { source, target, identity, request });
+      const prefix = request.base ? request.base + "/" : "";
+      const [recovery, ...parts] = receipt.slice(prefix.length).split("/");
+      if (!receipt.startsWith(prefix) || !/^\.cross-recovery-[0-9a-f-]{36}$/.test(recovery)
+        || parts.join("/") !== request.relative) throw new Error("TRANSFER_UNKNOWN: 请核对目标目录中的恢复文件。");
+      return receipt;
     },
     async mkdir(source, target, identity, parent) {
       check(target.rootId, target.node);
