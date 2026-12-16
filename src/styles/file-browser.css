@@ -563,6 +563,8 @@
 .file-browser-reader-size select { min-width: 0; max-width: 7em; font: inherit; font-size: .82em; }
 .file-browser-reader-actions, .file-browser-reader-end { justify-content: end; }
 .file-browser-reader-bar .reader-preview-navigation, .file-browser-reader-bar .file-browser-preview-zoom { margin: 0; padding: 0; }
+.file-browser-reader-bar .reader-copy-position[data-result="copied"] { color: var(--success, #28845b); }
+.file-browser-reader-bar .reader-copy-position[data-result="failed"] { color: var(--danger); }
 .file-browser-reader-bar button[aria-expanded="true"] { background: var(--active-bg); color: var(--accent); }
 @container (max-width: 980px) {
   .file-browser-reader-bar-layout { grid-template-columns: minmax(0, 1fr) auto; }

@@ -9,6 +9,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { ReaderLocationCopy } from "./ReaderLocationCopy";
 import { useDialogFocus } from "../hooks/useDialogFocus";
 import { useMobileViewport } from "../hooks/useEdgeDrawer";
 import { useDocumentDockPlacement } from "../hooks/useDocumentDockPlacement";
@@ -67,6 +68,7 @@ export function usePreviewReaderPanels() {
 const labels = { outline: "目录", bookmark: "书签" };
 
 export interface PreviewReaderHeader {
+  filename?: string;
   title: ReactNode;
   context?: ReactNode;
   fileActions: ReactNode;
@@ -139,6 +141,7 @@ export function FileBrowserReaderChrome({
   navigation,
   sizing,
   history,
+  citation,
   outline,
   outlineActions,
   bookmarks,
@@ -156,6 +159,7 @@ export function FileBrowserReaderChrome({
   navigation: ReactNode;
   sizing: ReactNode;
   history: ReactNode;
+  citation?: string;
   outline?: (close: () => void, visible: boolean) => ReactNode;
   outlineActions?: ReactNode;
   bookmarks: (onNavigate: () => void) => ReactNode;
@@ -569,6 +573,7 @@ export function FileBrowserReaderChrome({
             {!hidden && (
               <div className="file-browser-reader-tools">
                 {history}
+                <ReaderLocationCopy text={citation} />
                 {panels.map(toggleButton)}
               </div>
             )}

@@ -8204,6 +8204,20 @@ async function openPreviewReaderPanel(preview: Locator, format: "PDF" | "EPUB", 
       await preview.locator("[data-hover-preview]").count()) await button.click();
 }
 
+async function copyReadingPosition(page: Page, preview: Locator) {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: async (value: string) => document.body.setAttribute("data-reader-citation", value),
+    } });
+  });
+  const button = preview.locator(".reader-copy-position");
+  const width = (await button.boundingBox())!.width;
+  await preview.getByRole("button", { name: "复制阅读位置", exact: true }).click();
+  await expect(button).toHaveAttribute("data-result", "copied");
+  expect((await button.boundingBox())!.width).toBe(width);
+  return page.locator("body").getAttribute("data-reader-citation");
+}
+
 async function selectPdfMode(preview: Locator, continuous: boolean) {
   const toggle = preview.getByRole("button", { name: "PDF 连续滚动", exact: true });
   await expect(toggle).toBeEnabled();
@@ -9004,6 +9018,7 @@ test("PDF 页码标签、25%–400% 缩放、宽度锁和全屏在两种布局�
     await input.fill("A-1"); await input.press("Enter");
     await expect(preview.locator(".textLayer")).toContainText("Narrow page");
     await expect(preview.getByLabel("PDF 实际页序")).toHaveText("#2 / 3");
+    expect(await copyReadingPosition(page, preview)).toBe("labeled.pdf · 第 2 页（A-1）");
     await input.fill("#1"); await input.press("Enter");
     await expect(preview.locator(".textLayer")).toContainText("Term term terminal");
     await openPreviewReaderPanel(preview, "PDF", "阅读设置");
@@ -9223,6 +9238,7 @@ for (const quick of [true, false]) test("EPUB 分页按实际栏宽翻页，跨�
     await expect(position).toContainText(/第1\/\d+页/);
     await next.click();
     await expect(position).toContainText("第2/");
+    expect(await copyReadingPosition(page, preview)).toMatch(/^book\.epub · 第 1 章 · .+ · 本章第 2 页$/);
     await expect.poll(() => frame.locator("body").evaluate(el => Math.abs(el.scrollLeft - innerWidth))).toBeLessThan(2);
     await frame.locator("body").click({ position: { x: 14, y: 85 } });
     await page.keyboard.press("PageUp");

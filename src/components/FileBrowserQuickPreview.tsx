@@ -160,6 +160,7 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
   const closeButton = <button type="button" className="btn-icon" aria-label={closeLabel} title="关闭预览，返回文件浏览" onClick={onClose}><ToolbarIcon name="close" /></button>;
   const follow = followSide !== undefined && <small className="file-browser-preview-follow">跟随{followSide === 0 ? "左栏" : "右栏"}</small>;
   const readerHeader = {
+    filename,
     context: follow,
     title: previewTitle,
     fileActions: <>{refreshButton}{!navigationAfterInfo && navigation}{propertiesButton}{navigationAfterInfo && navigation}{headerActions}</>,

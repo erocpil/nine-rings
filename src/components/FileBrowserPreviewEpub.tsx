@@ -19,6 +19,7 @@ import {
   EPUB_THEME_DEFAULT_BACKGROUNDS,
   EPUB_UNSAFE_ELEMENTS,
 } from "./EpubReader";
+import { readerCitation } from "../lib/local-files/reader-citation";
 import { browserSettings } from "../lib/local-files/browser-settings";
 import type { BrowserSettingsStore } from "../lib/local-files/browser-workspace-contract";
 import {
@@ -517,6 +518,9 @@ export function FileBrowserPreviewEpub({
       <FileBrowserReaderChrome
         format="EPUB"
         header={header}
+        citation={book && frameReady ? readerCitation(header.filename, {
+          format: "EPUB", chapter: chapter + 1, title: book.chapters[chapter].title, page: pagination?.page,
+        }) : undefined}
         hidden={toolsHidden}
         dockSettings={dockSettings}
         focusMode={focusMode}

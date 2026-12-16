@@ -50,6 +50,7 @@ import {
 } from "./FileBrowserReaderChrome";
 import { FileBrowserReaderOutline } from "./FileBrowserReaderOutline";
 import { FileBrowserReaderSearch } from "./FileBrowserReaderSearch";
+import { readerCitation } from "../lib/local-files/reader-citation";
 import { browserSettings } from "../lib/local-files/browser-settings";
 import type { BrowserSettingsStore } from "../lib/local-files/browser-workspace-contract";
 import {
@@ -873,6 +874,7 @@ export function FileBrowserPreviewPdf({
       <FileBrowserReaderChrome
         format="PDF"
         header={header}
+        citation={doc ? readerCitation(header.filename, { format: "PDF", page, label: pageLabels[page - 1] }) : undefined}
         hidden={toolsHidden}
         dockSettings={dockSettings}
         focusMode={focusMode}
