@@ -605,53 +605,6 @@ pub struct RenameResult {
     root: Root,
     node_id: String,
 }
-fn move_exclusive(source: &Path, target: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        let from = std::ffi::CString::new(source.as_os_str().as_bytes())
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
-        let to = std::ffi::CString::new(target.as_os_str().as_bytes())
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
-        #[cfg(target_os = "macos")]
-        let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
-        #[cfg(target_os = "linux")]
-        let result = unsafe {
-            libc::renameat2(
-                libc::AT_FDCWD,
-                from.as_ptr(),
-                libc::AT_FDCWD,
-                to.as_ptr(),
-                libc::RENAME_NOREPLACE,
-            )
-        };
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "当前平台不支持安全移动",
-        ));
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if result != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
-        let from: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
-        let to: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
-        unsafe {
-            MoveFileExW(
-                windows::core::PCWSTR(from.as_ptr()),
-                windows::core::PCWSTR(to.as_ptr()),
-                MOVEFILE_WRITE_THROUGH,
-            )
-        }
-        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xffff))?;
-    }
-    Ok(())
-}
 fn create_entry(root: &Path, parent: &str, name: &str, directory: bool) -> Result<String, String> {
     valid_name(name)?;
     let parent_path = checked_path(root, parent)?;

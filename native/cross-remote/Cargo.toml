@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+base64 = "0.22.1"
 nine-rings-file-host = { path = "../file-host", default-features = false }
 workbench-git-reader = { path = "../git-reader" }
 serde = { version = "1", features = ["derive"] }

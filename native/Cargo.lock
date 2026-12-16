@@ -5189,6 +5189,7 @@ dependencies = [
 name = "cross-remote"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "nine-rings-file-host",
  "serde",
  "serde_json",

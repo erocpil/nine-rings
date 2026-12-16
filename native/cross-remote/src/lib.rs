@@ -6,6 +6,7 @@ use std::{
     path::PathBuf,
 };
 pub mod client;
+pub mod transfer;
 use workbench_git_reader::{Query, Reader, Repository, WorkspaceAction};
 
 pub const VERSION: u32 = 1;
@@ -27,6 +28,9 @@ struct Request {
 )]
 enum Action {
     Hello,
+    Transfer {
+        operation: transfer::Operation,
+    },
     List {
         node: String,
         offset: usize,
@@ -152,6 +156,7 @@ pub fn serve(
         read_only: config.read_only,
     };
     let git = Reader::default();
+    let mut receiver = transfer::Receiver::default();
     while let Some(frame) = read_frame(&mut input)? {
         let result = serde_json::from_slice::<Request>(&frame)
             .map_err(|_| "Invalid Cross request.".to_owned())
@@ -159,7 +164,7 @@ pub fn serve(
                 if request.version != VERSION {
                     return Err("Unsupported Cross protocol version.".into());
                 }
-                handle(&scope, &hello, &git, request.action)
+                handle(&scope, &hello, &git, &mut receiver, request.action)
             });
         let reply = match result {
             Ok(value) => Reply::Ok { value },
@@ -174,6 +179,7 @@ fn handle(
     scope: &ScopedDirectory,
     hello: &Hello,
     git: &Reader,
+    receiver: &mut transfer::Receiver,
     action: Action,
 ) -> Result<Value, String> {
     fn json<T: Serialize>(value: T) -> Result<Value, String> {
@@ -181,6 +187,7 @@ fn handle(
     }
     match action {
         Action::Hello => json(hello),
+        Action::Transfer { operation } => receiver.apply(scope, hello.read_only, operation),
         Action::List {
             node,
             offset,

@@ -281,3 +281,37 @@ fn remote_link_resolution_is_scoped_and_never_used_for_implicit_reads() {
     assert_eq!(replies[0]["value"]["id"], "inner.txt");
     assert!(replies[1..].iter().all(|reply| reply["status"] == "error"));
 }
+
+#[test]
+fn transfer_is_scoped_and_read_only_peers_can_only_send() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("data"), [0, 255, 1]).unwrap();
+    let transfer = |operation: Value| json!({"action":"transfer","operation":operation});
+    let replies = session(
+        root.path(),
+        true,
+        vec![
+            transfer(json!({"kind":"inspect","node":"data"})),
+            transfer(json!({"kind":"inspect","node":"copy"})),
+            transfer(json!({"kind":"inspect","node":"../outside"})),
+        ],
+    );
+    assert_eq!(replies[2]["status"], "error");
+    let source = &replies[0]["value"];
+    let target = &replies[1]["value"];
+    let steps = vec![
+        transfer(json!({"kind":"read","node":"data","expected":source,"offset":0})),
+        transfer(
+            json!({"kind":"begin","node":"copy","expected":target,"source":source["file"],"id":"1"}),
+        ),
+        transfer(json!({"kind":"append","id":"1","offset":0,"bytes":"AP8B"})),
+        transfer(json!({"kind":"publish","id":"1"})),
+    ];
+    let denied = session(root.path(), true, steps.clone());
+    assert_eq!(denied[0]["value"], "AP8B");
+    assert!(denied[1..].iter().all(|reply| reply["status"] == "error"));
+    assert!(!root.path().join("copy").exists());
+    let ok = session(root.path(), false, steps);
+    assert_eq!(ok[3]["value"]["file"]["digest"], source["file"]["digest"]);
+    assert_eq!(fs::read(root.path().join("copy")).unwrap(), [0, 255, 1]);
+}
