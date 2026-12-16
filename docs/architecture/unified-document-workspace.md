@@ -1,13 +1,13 @@
 # 统一文档工作区
 
-更新：2026-12-15。
+更新：2026-12-17。
 
 ## 目标与当前结构
 
 数据库文档和磁盘文件在相同格式、权限、布局及配置下，使用同一套编辑／阅读工作区。以原数据库实现为基线，磁盘适配器直接接入；不通过逐项补齐另一套渲染器维持表面一致。
 
 - `RenderedDocumentWorkspace`（位于 `RenderedDocumentWorkspace.tsx`）是两类普通 Markdown 的公共渲染入口。它统一编号展示、schema、TipTap 会话、批量折叠、手势、目录／书签、块菜单、工具栏、选区弹层、右键菜单、状态栏及标题。
-- `NoteEditor.tsx` 保留数据库专属组合层；`LocalMarkdownWorkspace` 直接导入通用渲染器，数据库引用搜索通过 `DocumentReferenceSearchContext` 注入。独立 Cross 不装配数据库 API／存储适配器入口。
+- `NoteEditor.tsx` 保留数据库专属组合层；`LocalMarkdownWorkspace` 直接导入通用渲染器，数据库引用搜索通过 `DocumentReferenceSearchContext` 注入。Cross 不装配 Nine Rings 的数据库 API 或存储适配器。它的本地文档库使用独立的 SQLite 存储。
 - `DocumentSourceSurface` 是共同源码壳。两类来源注入原始文本、CodeMirror 会话及编辑回调，使用同一工具栏／状态栏和 `MarkdownSourceEditor`。
 - `DocumentNavigationWorkspace` 统一源码目录、符号、书签及同词导航；渲染目录使用同一个 `DocumentOutlineList`、导航标题工具、展示插件与布局控制器。两种文本模型分别投影位置，不要求原始行号等于渲染块号。
 - `useDocumentPreview`、`DocumentPreviewControls` 和 `MarkdownSplitPreview` 统一源码并排预览、同步滚动及设备偏好。磁盘 Markdown、Mermaid、Flow 不再另写预览逻辑。
@@ -39,6 +39,12 @@ Markdown 表格在完整渲染、局部只读、并排预览和快速预览中�
 源码行号支持 Shift＋点击选取整行范围。有打开的行菜单时，以菜单所在行为起点。也可直接从当前光标或选区起点开始。范围使用文档的实际行，包含选区内折叠隐藏的源码。普通点击仍打开行菜单。
 
 渲染标题的块号菜单、完整 Markdown 预览的标题菜单和源码标题行菜单提供「复制标题锚点」。复制结果是可用于同一份 Markdown 文档的片段地址，例如 `#章节名称-1`。解析沿用已有标题跳转规则，包括重复标题编号和自定义锚点优先级。被其它锚点占用的地址和预览截断时无法核实的地址不予复制。
+
+### Cross 本地文档库
+
+[文档库标签](../decisions/009-cross-document-library.md)通过文档 ID 区分同名文档和磁盘文件。来源适配器接入共享的 Markdown、源码、书签与关闭流程。文档库标题不决定格式，正文始终使用 Markdown。文档库不挂载磁盘监听、路径操作或 Git 入口。主动导出副本仍使用系统另存对话框。
+
+渲染或源码编辑停顿 600 毫秒后自动保存，持续输入最多等待 3 秒再尝试，组合输入完成后处理。保留的恢复草稿在用户继续编辑或明确保存后才写入正式正文。写入期间的新修改会基于最新回执暂存，关闭等待当前操作结束。恢复草稿不占磁盘文件的草稿名额。
 
 ### Cross Editor 磁盘变更状态入口
 

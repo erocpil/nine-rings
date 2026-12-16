@@ -7,13 +7,13 @@ import { copyToClipboard } from "../../lib/clipboard";
 import { containingDirectory } from "./file-path-state";
 import { documentTabLocations } from "../../lib/document-tab-locations";
 
-export type EditorTab = { id: string; name: string; path?: string; remoteHost?: string; draft?: boolean; directoryReview?: boolean; gitTooltip?: string; locationHint?: string };
+export type EditorTab = { id: string; name: string; path?: string; remoteHost?: string; draft?: boolean; library?: boolean; directoryReview?: boolean; gitTooltip?: string; locationHint?: string };
 
 export function distinguishEditorTabs(files: readonly EditorTab[]): EditorTab[] {
   const locations = documentTabLocations(files.map(file => {
     const directory = containingDirectory(file.path);
     const normalized = directory?.split(/[\\/]/).filter(Boolean).join("/");
-    return { id: file.id, name: file.name, directory, fallback: file.remoteHost ?? (normalized || (file.path ? "/" : "草稿")) };
+    return { id: file.id, name: file.name, directory, fallback: file.library ? "文档库" : file.remoteHost ?? (normalized || (file.path ? "/" : "草稿")) };
   }));
   return files.map(file => locations.has(file.id) ? { ...file, locationHint: locations.get(file.id) } : file);
 }
@@ -158,10 +158,10 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
       {files.map(file => {
         const hasDiskChange = changed.some(item => item.id === file.id);
         return <div className="workbench-editor-tab" key={file.id} data-editor-tab-id={file.id}
-          data-remote={file.remoteHost} data-directory-review={file.directoryReview || undefined} data-overflow={hidden.has(file.id) || undefined} aria-hidden={hidden.has(file.id) || undefined}
+          data-library={file.library || undefined} data-remote={file.remoteHost} data-directory-review={file.directoryReview || undefined} data-overflow={hidden.has(file.id) || undefined} aria-hidden={hidden.has(file.id) || undefined}
           data-disk-changed={hasDiskChange || undefined} data-active={file.id === current || undefined} data-close-processing={file.id === processing || undefined} data-drop-edge={drop?.anchor === file.id ? (drop.after ? "after" : "before") : undefined}>
           <button role="tab" type="button" aria-selected={file.id === current} tabIndex={file.id === tabStop ? 0 : -1} onFocus={() => setFocusedTab(file.id)}
-            aria-description={[file.remoteHost && `SSH · ${file.remoteHost}`, file.locationHint, hasDiskChange && "磁盘版本有变更", file.id === processing && "正在处理关闭"].filter(Boolean).join(" · ") || undefined}
+            aria-description={[file.library && !file.locationHint && "文档库", file.remoteHost && `SSH · ${file.remoteHost}`, file.locationHint, hasDiskChange && "磁盘版本有变更", file.id === processing && "正在处理关闭"].filter(Boolean).join(" · ") || undefined}
             aria-label={`${dirty[file.id] ? "未保存 " : ""}${file.name}`}
             data-tooltip-label={file.gitTooltip ? file.directoryReview ? file.name : `Git Review · ${file.name}` : undefined}
             data-tooltip-detail={file.gitTooltip} data-tooltip-align={file.gitTooltip ? "start" : undefined}
@@ -202,7 +202,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
               moveTo(file.id, address);
             }}
             onContextMenu={event => { onDismissProperties(); event.preventDefault(); setMenu({ id: file.id, x: event.clientX, y: event.clientY, title: file.name, trigger: event.currentTarget }); }}>
-            {file.remoteHost && <ToolbarIcon name="remoteConnection" />}{dirty[file.id] && <span aria-hidden="true">●</span>}{hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}
+            {file.library && <ToolbarIcon name="book" />}{file.remoteHost && <ToolbarIcon name="remoteConnection" />}{dirty[file.id] && <span aria-hidden="true">●</span>}{hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}
             <span className="workbench-editor-tab-label">
               <span className="workbench-editor-tab-name">{file.name}</span>
               {file.locationHint && <small className="workbench-editor-tab-location">{file.locationHint}</small>}
@@ -219,11 +219,13 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
     {menu && menuFile && <NotesContextMenu label="编辑文件标签菜单" target={menu} close={() => setMenu(null)} actions={[
       ...(!menuFile.directoryReview ? [
         { label: "文档属性", run: () => { if (menu.trigger) onOpenProperties(menuFile.id, menu.trigger); } },
-        { label: "在文件浏览中显示", disabled: !path, run: () => reveal(menuFile.id) },
-        { label: "复制文件名", run: () => copy(menuFile.name) },
-        { label: "复制路径", disabled: !directory, run: () => { if (directory) copy(directory); } },
-        { label: "复制完整路径", disabled: !path, run: () => { if (path) copy(path); } },
-        ...(favorite ? [favorite] : []),
+        ...(menuFile.library ? [{ label: "复制标题", run: () => copy(menuFile.name) }] : [
+          { label: "在文件浏览中显示", disabled: !path, run: () => reveal(menuFile.id) },
+          { label: "复制文件名", run: () => copy(menuFile.name) },
+          { label: "复制路径", disabled: !directory, run: () => { if (directory) copy(directory); } },
+          { label: "复制完整路径", disabled: !path, run: () => { if (path) copy(path); } },
+          ...(favorite ? [favorite] : []),
+        ]),
         { label: "向左移动标签", separator: true, disabled: documentIndex === 0, run: () => { moveTo(menuFile.id, "-"); } },
         { label: "向右移动标签", disabled: documentIndex === documentTabs.length - 1, run: () => { moveTo(menuFile.id, "+"); } },
         { label: "移动到最前", disabled: documentIndex === 0, run: () => { moveTo(menuFile.id, "0"); } },
@@ -231,7 +233,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
         { label: "移动到最近访问的标签之后", disabled: !recentOther(menuFile.id) || documentTabs[documentIndex - 1]?.id === recentOther(menuFile.id), run: () => { moveTo(menuFile.id, "#"); } },
         { label: "指定移动位置…", disabled: documentTabs.length < 2, run: () => { moveTrigger.current = menu.trigger; setMove({ id: menuFile.id, address: "" }); } },
       ] : path ? [{ label: "复制目录路径", run: () => copy(path) }] : []),
-      { label: menuFile.directoryReview ? "关闭此标签" : "关闭此文件", separator: true, run: () => close(menuFile.id) },
+      { label: menuFile.directoryReview || menuFile.library ? "关闭此标签" : "关闭此文件", separator: true, run: () => close(menuFile.id) },
       { label: "关闭其它标签", disabled: files.length <= 1, run: () => closeMany(files.filter(file => file.id !== menuFile.id).map(file => file.id)) },
       { label: "关闭右侧标签", disabled: menuIndex === files.length - 1, run: () => closeMany(files.slice(menuIndex + 1).map(file => file.id)) },
       ...(menuFile.draft ? [{ label: "删除本机编辑草稿…", separator: true, danger: true, run: () => discard(menuFile.id) }] : []),

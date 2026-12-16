@@ -102,6 +102,7 @@ export function LocalMarkdownWorkspace({
   panelSideToggle,
   resolveResource,
   saveStatus,
+  savedLabel = "已保存到磁盘；不参与数据库备份",
   onRename,
   onOpenProperties,
   titleProperties,
@@ -163,6 +164,7 @@ export function LocalMarkdownWorkspace({
   toolbarPreference?: RenderedWorkspaceHost["toolbarPreference"];
   panelSideToggle?: boolean;
   resolveResource?: import("./DocumentResourceContext").DocumentImageReader;
+  savedLabel?: string;
   saveStatus: "clean" | "dirty" | "saving" | "saved" | "error";
   onRename?: (title: string) => Promise<void>;
   onOpenProperties?: () => void;
@@ -424,7 +426,7 @@ export function LocalMarkdownWorkspace({
               titleProperties,
               info,
               embedImages: true,
-              savedLabel: "已保存到磁盘；不参与数据库备份",
+              savedLabel,
               titleActions,
               afterTitle: <>{afterTitle}{notice && <p role="status" className="local-files-message">
                 <button type="button" aria-label="关闭 Markdown 格式提示" onClick={dismissNotice}>×</button>{notice}

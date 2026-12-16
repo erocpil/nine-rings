@@ -124,6 +124,7 @@ def main():
     lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "cross", "buffer-documents.ts"))
     lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "cross", "useBatchDestination.ts"))
     lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "cross", "git", "port.ts"))
+    lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "cross", "library", "port.ts"))
     lifetime += extract_invoke_commands(os.path.join(PROJECT_ROOT, "src", "apps", "cross", "transfer.ts"))
     for command in sorted((file_commands | {command for command, _, _ in lifetime}) - workbench):
         print(f"❌ 独立工作台未注册共享文件命令: {command}")

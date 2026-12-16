@@ -4788,6 +4788,8 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
       transformCallback(callback: (event: unknown) => void) { const id = next++; callbacks.set(id, callback); return id; },
       unregisterCallback(id: number) { callbacks.delete(id); },
       async invoke(command: string, args: any) {
+        if (command.startsWith("workbench_library_")) return (window as any).__libraryInvoke(command, args);
+        if (args?.rootId === "cross-library" && (window as any).__library) (window as any).__library.diskCalls.push(command);
         if (command === "workbench_open_in_new_editor") { (window as any).__newEditorFile = args; return; }
         if (command === "workbench_git_park_tabs") {
           if (args.revision !== state.revision) throw new Error("The Editor tabs changed.");
@@ -5100,6 +5102,126 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
   }, { sources, initial, images, macMenu, treePageSize, nativeWatches });
   await page.goto("/cross.html");
 }
+
+async function setupLibraryEditor(page: Page, draft: string | null = null) {
+  await setupIndependentEditor(page, { "same.md": "# Disk\n\noriginal disk" }, "same.md");
+  await expect(page.getByRole("tab", { name: "same.md" })).toBeVisible();
+  await page.evaluate(draft => {
+    const item = (window as any).__editorFixture.state.files[0];
+    const doc = "a".repeat(32);
+    const library = { id: `cross-library:${doc}`, openRevision: 1, file: {
+      libraryDocumentId: doc, rootId: "cross-library", rootName: "文档库", node: { id: doc, name: "same.md", size: 23, directory: false },
+    } };
+    localStorage.setItem("fixture-editor-session", JSON.stringify({ files: [item, library], current: library.id }));
+    localStorage.setItem("fixture-library-document", JSON.stringify({ version: 1, revision: 1, modifiedMs: 1, source: "# Library\n\noriginal library", draft }));
+  }, draft);
+  await page.addInitScript(() => {
+    const record = JSON.parse(localStorage.getItem("fixture-library-document")!);
+    const data = { record, writes: [] as string[], fail: false, pause: false, resume: undefined as (() => void) | undefined, diskCalls: [] as string[] };
+    (window as any).__library = data;
+    (window as any).__libraryInvoke = async (command: string, args: any) => {
+      if (command === "workbench_library_read") return structuredClone(record);
+      if (command !== "workbench_library_write" || args.id !== "a".repeat(32)) throw new Error("unexpected library request");
+      if (args.expectedVersion !== record.version) throw new Error("unexpected version");
+      const change = args.change;
+      if (change.kind === "save") {
+        if (data.fail) throw new Error("文档库测试写入失败");
+        if (data.pause) await new Promise<void>(resolve => { data.resume = resolve; });
+        record.revision++; record.modifiedMs++; record.source = change.source;
+      }
+      data.writes.push(change.kind);
+      record.draft = change.kind === "checkpoint" && change.source !== record.source ? change.source : null;
+      record.version++;
+      localStorage.setItem("fixture-library-document", JSON.stringify(record));
+      return { version: record.version, revision: record.revision, modifiedMs: record.modifiedMs };
+    };
+  });
+  await page.reload();
+  await expect(page.locator(".workbench-editor-tab[data-library] [role=tab]")).toHaveAttribute("aria-selected", "true");
+}
+
+test("Editor 文档库与同名磁盘文件分开保存、切换、恢复并隔离文件菜单", async ({ page }) => {
+  await setupLibraryEditor(page);
+  const library = page.locator(".workbench-editor-tab[data-library] [role=tab]");
+  const disk = page.locator(".workbench-editor-tab:not([data-library]) [role=tab]");
+  const body = page.locator(".ProseMirror:visible");
+  await expect(body).toBeEditable();
+  await expect(body).toContainText("original library");
+  await expect(library).toContainText("文档库");
+  await expect(page.getByRole("button", { name: "文件编码", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "重新读取原文件", exact: true })).toHaveCount(0);
+  await library.click({button:"right"});
+  const menu = page.getByRole("menu", { name:"编辑文件标签菜单" });
+  await expect(menu).toContainText("复制标题");
+  await expect(menu).not.toContainText(/复制路径|在文件浏览中显示|收藏|复制完整路径|删除本机编辑草稿/);
+  await page.keyboard.press("Escape");
+  await body.getByText("original library", { exact:true }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" 追加");
+  await expect(body).toContainText("追加");
+  await disk.click();
+  await expect(body).toContainText("original disk");
+  await expect.poll(() => page.evaluate(() => (window as any).__library.record.source)).toContain("追加");
+  await page.getByRole("button", { name:"点击设为可编辑", exact:true }).click();
+  await body.getByText("original disk", { exact:true }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" 磁盘");
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.sources["same.md"])).toContain("磁盘");
+  await library.click();
+  await expect(body).not.toContainText("磁盘");
+  await page.getByRole("button", {name:"切换到 Markdown 源码"}).click();
+  const source=page.locator(".cm-content:visible");
+  await expect(source).toContainText("追加");
+  await source.click(); await page.keyboard.press("End"); await page.keyboard.insertText(" 源码");
+  await expect.poll(() => page.evaluate(() => (window as any).__library.record.source)).toContain("源码");
+  expect(await page.evaluate(() => (window as any).__library.diskCalls)).toEqual([]);
+  expect(await page.evaluate(() => (window as any).__library.record.draft)).toBeNull();
+  await page.reload();
+  await expect(source).toContainText("源码");
+  await expect(library).toHaveAttribute("aria-selected","true");
+  await expect(page.getByRole("tab",{name:"same.md",exact:true})).toHaveCount(2);
+});
+
+test("Editor 文档库保留草稿先恢复到编辑器，继续编辑后才自动保存，失败可重试", async ({ page }) => {
+  await setupLibraryEditor(page,"# Draft\n\nrecovered text");
+  const body=page.locator(".ProseMirror:visible");
+  await expect(body).toContainText("recovered text");
+  await expect(body).toBeEditable();
+  await expect(page.getByRole("button", { name: "保存到文档库",exact:true })).toBeEnabled();
+  await page.waitForTimeout(850);
+  expect(await page.evaluate(() => (window as any).__library.writes)).toEqual([]);
+  await page.evaluate(() => { (window as any).__library.fail=true; });
+  await body.getByText("recovered text",{exact:true}).click();
+  await page.keyboard.press("End"); await page.keyboard.insertText(" now");
+  const error=page.getByRole("dialog",{name:"文档库操作异常"});
+  await expect(error).toContainText("文档库测试写入失败");
+  expect(await page.evaluate(() => (window as any).__library.record.draft)).toContain("now");
+  expect(await page.evaluate(() => (window as any).__library.record.source)).toContain("original library");
+  await page.evaluate(() => { (window as any).__library.fail=false; });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", {name:"保存到文档库",exact:true}).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__library.record.source)).toContain("now");
+  expect(await page.evaluate(() => (window as any).__library.record.draft)).toBeNull();
+});
+
+test("Editor 文档库自动保存时继续输入和关闭只提交最新内容", async ({ page }) => {
+  await setupLibraryEditor(page);
+  await page.evaluate(() => { (window as any).__library.pause=true; });
+  const body=page.locator(".ProseMirror:visible");
+  await body.getByText("original library",{exact:true}).click();
+  await page.keyboard.press("End"); await page.keyboard.insertText(" first");
+  await expect.poll(() => page.evaluate(() => !!(window as any).__library.resume)).toBe(true);
+  await page.keyboard.insertText(" second");
+  await expect(body).toContainText("second");
+  await page.locator(".workbench-editor-tab[data-library]").hover();
+  await page.locator(".workbench-editor-tab[data-library] .btn-icon").click();
+  await page.evaluate(() => { const data=(window as any).__library; data.pause=false;data.resume(); });
+  await expect(page.locator(".workbench-editor-tab[data-library]")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__library.record.source)).toContain("second");
+  expect(await page.evaluate(() => (window as any).__library.record.draft)).toBeNull();
+  await expect(body).toContainText("original disk");
+});
 
 test("Editor SSH 保留 UTF-16LE 并在回执丢失后按原编码核验，不重复写入", async ({ page }) => {
   const profile = { id: `workbench-remote-${"c".repeat(64)}`, host: "office", directory: "/project", readOnly: false, textEncodings: true };

@@ -285,7 +285,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       const status = closeRefs.current.get(item.id)?.current?.batch?.inspect();
       if (!status) return [];
       const path = item.file.remotePath ?? (item.file.bufferId ? item.file.bufferPath : item.id);
-      return [{ id: item.id, name: item.file.node.name, bufferId: item.file.bufferId, directory: containingDirectory(path) ?? undefined, status }];
+      return [{ id: item.id, name: item.file.node.name, bufferId: item.file.bufferId, directory: item.file.libraryDocumentId ? "文档库" : containingDirectory(path) ?? undefined, status }];
     });
     closeProperties();
     setFileSwitcherOpen(false);
@@ -508,10 +508,10 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     }).catch(() => { if (live) setTreeBuffer(undefined); });
     return () => { live = false; };
   }, [savedBufferId, savedBufferPath, treeLayout.visible]);
-  const treeSelection = activeFile && !activeFile.file.bufferId
+  const treeSelection = activeFile && !activeFile.file.libraryDocumentId && !activeFile.file.bufferId
     ? { rootId: activeFile.file.rootId, node: activeFile.file.node.id }
     : treeBuffer && treeBuffer.id === savedBufferId && treeBuffer.path === savedBufferPath ? treeBuffer.location ?? undefined : undefined;
-  const treeDirectoryPath = containingDirectory(activeFile?.file.bufferId ? savedBufferPath : activeFile?.file.remotePath ?? activeFile?.id);
+  const treeDirectoryPath = activeFile?.file.libraryDocumentId ? undefined : containingDirectory(activeFile?.file.bufferId ? savedBufferPath : activeFile?.file.remotePath ?? activeFile?.id);
   const revealInTree = async () => {
     if (!activeFile) return;
     const request = ++treeRevealSerial.current;
@@ -603,7 +603,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     };
   };
   const openExternal = () => {
-    if (activeFile && !activeFile.file.bufferId && !isRemoteRoot(activeFile.file.rootId))
+    if (activeFile && !activeFile.file.libraryDocumentId && !activeFile.file.bufferId && !isRemoteRoot(activeFile.file.rootId))
       return host.workspace.externalOpen?.open(activeFile.file.rootId, activeFile.file.node.id, false).catch(report);
   };
   const openGitFile = useCallback(async (location: GitLocation) => {
@@ -620,7 +620,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       const snapshot = await port.read();
       if (snapshot.closing || snapshot.relocation) throw new Error("The Editor is handling another file operation.");
       const affected = snapshot.files.filter(({ id, file }) => {
-        const path = file.bufferId ? file.bufferPath : id;
+        const path = file.libraryDocumentId ? undefined : file.bufferId ? file.bufferPath : id;
         return path && !isRemoteRoot(file.rootId) && protectedPathsOverlap(path, repository.key);
       });
       if (!affected.length) return await run();
@@ -684,7 +684,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     holdDirectorySelection: Boolean(gitParking) || state.revision <= gitSelectionRevision,
     activeTab: activeFile ? editorSessionKey(activeFile) : undefined,
     documentSelection: state.revision < 0 ? undefined : JSON.stringify([state.current, state.files.find(file => file.id === state.current)?.openRevision]),
-    tabs: state.files.map(item => ({ id: item.id, key: editorSessionKey(item), file: item.file.bufferId ? undefined : { rootId: item.file.rootId, node: item.file.node.id } })),
+    tabs: state.files.map(item => ({ id: item.id, key: editorSessionKey(item), file: item.file.bufferId || item.file.libraryDocumentId ? undefined : { rootId: item.file.rootId, node: item.file.node.id } })),
     suspended: Boolean(state.closing || closingFileTabs),
     hasUnsavedFile: Boolean(current && dirty[current]),
     openFile: openGitFile,
@@ -703,9 +703,10 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     await openTreeFile(item.rootId, file);
     if (!signal.aborted) git.selectDirectory();
   };
-  const showBrowser = () => port.showBrowser(git.activeDirectory || activeFile?.file.bufferId ? undefined : activeFile?.id).catch(report);
+  const showBrowser = () => port.showBrowser(git.activeDirectory || activeFile?.file.bufferId || activeFile?.file.libraryDocumentId ? undefined : activeFile?.id).catch(report);
   const editorTabs = distinguishEditorTabs([...state.files.map(item => {
     const { id, file } = item;
+    if (file.libraryDocumentId) return { id, name: file.node.name, library: true };
     const path = file.bufferId ? file.bufferPath : file.remotePath ?? id;
     return { id, name: file.node.name, path, draft: Boolean(file.bufferId), remoteHost: file.remoteHost, gitTooltip: git.tabTooltip(editorSessionKey(item), path) };
   }), ...git.directoryTabs.map(tab => ({ ...tab, gitTooltip: git.tabTooltip(tab.id, tab.path) }))]);
@@ -753,7 +754,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     "workbench.reopen-closed-tab": { run: reopenClosedTab },
     "workbench.show-browser": { run: showBrowser },
     "workbench.switch-window": { run: () => port.showBrowser().catch(report) },
-    "workbench.external-open": { run: openExternal, enabled: Boolean(!git.activeDirectory && activeFile && !activeFile.file.bufferId && !isRemoteRoot(activeFile.file.rootId) && host.workspace.externalOpen) },
+    "workbench.external-open": { run: openExternal, enabled: Boolean(!git.activeDirectory && activeFile && !activeFile.file.libraryDocumentId && !activeFile.file.bufferId && !isRemoteRoot(activeFile.file.rootId) && host.workspace.externalOpen) },
     "workbench.file-tree": { run: toggleTree, checked: treeVisible, enabled: !reviewingGit },
     "workbench.tab-back": { run: () => navigateTabVisit(-1), enabled: Boolean(tabVisit(-1)) && !visitPending },
     "workbench.tab-forward": { run: () => navigateTabVisit(1), enabled: Boolean(tabVisit(1)) && !visitPending },
@@ -775,7 +776,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       <EditorFileTabs files={editorTabs} current={selectedTab} previous={state.files.find(file => editorSessionKey(file) === tabAccess.current.previous)?.id} dirty={dirty} changed={pendingDiskChanges} processing={processingTab} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report}
         favoriteAction={id => {
           const file = state.files.find(item => item.id === id)?.file;
-          if (file && !file.bufferId) return favoriteAction({ rootId: file.rootId, node: file.node.id, directory: false, rootLabel: file.remoteHost ?? file.rootName });
+          if (file && !file.bufferId && !file.libraryDocumentId) return favoriteAction({ rootId: file.rootId, node: file.node.id, directory: false, rootLabel: file.remoteHost ?? file.rootName });
         }}
         switcherOpen={fileSwitcherOpen} openSwitcher={openFileSwitcher} onHoverProperties={properties.hover} onLeaveProperties={properties.leave} onDismissProperties={properties.dismissHover} onOpenProperties={properties.toggle} />
       <div className="workbench-tab-history" role="group" aria-label="文件标签导航">
@@ -812,7 +813,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
             }}>
             <button type="button" className="document-panel-title" aria-label="收起文件树" title={mobile ? "收起文件树" : "点击收起，拖动或右键调整停靠位置"} onClick={closeTree}><strong>文件树</strong></button>
             <span className="workbench-tree-heading-actions" ref={setTreeHeadingActions} />
-            <button type="button" className="btn-icon" aria-label="在文件树中显示当前文件" title="在文件树中显示当前文件" disabled={!activeFile || activeFile.file.untitled} onClick={() => { void revealInTree().catch(report); }}><ToolbarIcon name="focus" /></button>
+            <button type="button" className="btn-icon" aria-label="在文件树中显示当前文件" title="在文件树中显示当前文件" disabled={!activeFile || Boolean(activeFile.file.libraryDocumentId) || activeFile.file.untitled} onClick={() => { void revealInTree().catch(report); }}><ToolbarIcon name="focus" /></button>
           </div>
           <EditorDirectoryTree workspace={host.workspace} headingActions={treeHeadingActions} directoryFooter={git.directoryFooter} active={treeLayout.visible} locating={!treeBehindTab} settings={settings} activeDocument={current} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} browse={treeBrowse} favoriteAction={favoriteAction} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
         </aside>, treeContent)}
@@ -841,11 +842,12 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     <DocumentDockFileTreeContext.Provider value={fileTreeDock}>{state.files.filter(item => !gitParking?.has(item.id)).map(item => {
       let closeRequest = closeRefs.current.get(item.id);
       if (!closeRequest) { closeRequest = { current: null }; closeRefs.current.set(item.id, closeRequest); }
+      const library = Boolean(item.file.libraryDocumentId);
       const View = item.file.bufferId ? BufferView : SourceView;
       const activeDocument = current === item.id && (!git.activeDirectory || closingFileTabs || Boolean(state.closing));
       return <ParkedDocument key={editorSessionKey(item)} active={activeDocument} host={container}>
-        <Suspense fallback={<p role="status">正在加载编辑工作区…</p>}><View closingReview={Boolean(closeBatch)} diskChanges={diskChanges} diskChangePending={pendingDiskChanges.some(change => change.id === item.id)} diskChangeId={item.id} bufferId={item.file.bufferId!} onCreateDocument={createDocument} beforeCloseActions={<><button type="button" className="btn-icon" aria-label="在文件浏览中显示" title="显示文件浏览窗口；保留当前编辑" onClick={showBrowser}><ToolbarIcon name="folder" /></button></>} secondaryActions={!item.file.bufferId && !isRemoteRoot(item.file.rootId) && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用系统默认应用打开磁盘原文件" onClick={openExternal}><ToolbarIcon name="externalOpen" /></button>} file={item.file}
-          documentPath={item.file.bufferId ? item.file.bufferPath : item.file.remotePath ?? item.id}
+        <Suspense fallback={<p role="status">正在加载编辑工作区…</p>}><View closingReview={Boolean(closeBatch)} diskChanges={diskChanges} diskChangePending={pendingDiskChanges.some(change => change.id === item.id)} diskChangeId={item.id} bufferId={item.file.bufferId!} onCreateDocument={createDocument} beforeCloseActions={!library && <><button type="button" className="btn-icon" aria-label="在文件浏览中显示" title="显示文件浏览窗口；保留当前编辑" onClick={showBrowser}><ToolbarIcon name="folder" /></button></>} secondaryActions={!library && !item.file.bufferId && !isRemoteRoot(item.file.rootId) && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用系统默认应用打开磁盘原文件" onClick={openExternal}><ToolbarIcon name="externalOpen" /></button>} file={item.file}
+          documentPath={library ? "文档库" : item.file.bufferId ? item.file.bufferPath : item.file.remotePath ?? item.id}
           titleProperties={{ open: propertyTarget?.id === item.id && propertyTarget.mode === "click" && propertyTarget.anchor.matches(".note-title"), toggle: anchor => properties.toggle(item.id, anchor) }}
           onInspectProperties={propertyTarget?.id === item.id ? properties.publish : undefined}
           onFollowFile={(target, position) => followLink(item, target, position)}
@@ -854,8 +856,8 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           onLinkHistory={(direction, position) => { void traverseLinks(direction, position).catch(report); }}
           relocation={state.relocation?.id === item.id ? state.relocation : undefined}
           relocationReply={port.relocationReply}
-          gitStatus={current === item.id && !reviewingGit ? git.button : undefined}
-          gitLineBlame={current === item.id && !reviewingGit ? git.lineBlame : undefined}
+          gitStatus={!library && current === item.id && !reviewingGit ? git.button : undefined}
+          gitLineBlame={!library && current === item.id && !reviewingGit ? git.lineBlame : undefined}
           restoreDraftOnOpen={state.restoredFiles?.includes(item.id)}
           navigationRequest={item.openRevision} active={activeDocument && !state.closing && !closingFileTabs} replacementPending={replacingTab === item.id} closeLabel="关闭当前文件" closeRequest={closeRequest} onClose={decision => { void port.remove(item.id, decision === "discard").catch(report); }} onCloseCancelled={() => { if (individualClose.current?.id === item.id) individualClose.current.cancel(); }} onDirtyChange={value => setDirty(previous => previous[item.id] === value ? previous : { ...previous, [item.id]: value })} host={host.source} provider={host.workspace.provider} settings={settings} preferences={preferences} /></Suspense>
       </ParkedDocument>;
@@ -890,7 +892,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
         setTreeBrowse({ rootId: item.rootId, node: item.node, request: ++treeBrowseSerial.current });
       }}
       commands={editorTabs.map(item => ({
-        id: item.id, label: item.name, detail: [item.remoteHost, item.locationHint ?? containingDirectory(item.path)].filter(Boolean).join(" · "),
+        id: item.id, label: item.name, detail: [item.remoteHost, item.locationHint ?? (item.library ? "文档库" : containingDirectory(item.path))].filter(Boolean).join(" · "),
         keywords: item.path,
         state: [dirty[item.id] && "未保存", pendingDiskChanges.some(change => change.id === item.id) && "磁盘版本有变更", processingTab === item.id && "正在处理关闭"].filter(Boolean).join(" · "),
         run: () => select(item.id),
