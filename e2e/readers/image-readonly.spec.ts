@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createBlankDocument } from "../helpers/document";
+import { pasteEditorText } from "../helpers/source-editor";
 
 test.use({ hasTouch: true });
 
@@ -7,11 +8,7 @@ async function insertImage(page: Page) {
   await createBlankDocument(page);
   const editor = page.locator(".ProseMirror");
   await editor.click();
-  await editor.evaluate((element) => {
-    const data = new DataTransfer();
-    data.setData("text/html", '<img width="180px" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'240\' height=\'120\'%3E%3Crect width=\'240\' height=\'120\' fill=\'blue\'/%3E%3C/svg%3E">');
-    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
-  });
+  await pasteEditorText(editor, "", '<img width="180px" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'240\' height=\'120\'%3E%3Crect width=\'240\' height=\'120\' fill=\'blue\'/%3E%3C/svg%3E">');
   const image = editor.locator(".resizable-image-wrapper img");
   await expect(image).toBeVisible();
   await expect(image).toHaveCSS("width", "180px");
