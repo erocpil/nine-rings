@@ -182,6 +182,8 @@ test("随记名称使用自定义菜单且不选中文本，菜单可关闭并�
   const panel = page.getByRole("region", { name: "随记列表", exact: true });
   const name = panel.locator(".notes-panel-open").filter({ hasText: "菜单随记" });
   await expect(name).toBeVisible();
+  // Give the one-note fixture real scroll range without changing its groups.
+  await page.addStyleTag({ content: ".notes-panel-scroll::after { content: ''; display: block; height: 100vh; flex: none; }" });
   expect(await name.evaluate(el => getComputedStyle(el).getPropertyValue("user-select") || getComputedStyle(el).getPropertyValue("-webkit-user-select"))).toBe("none");
   await name.click({ button: "right" });
   const menu = page.getByRole("menu", { name: "随记菜单" });
@@ -190,7 +192,12 @@ test("随记名称使用自定义菜单且不选中文本，菜单可关闭并�
   await page.locator(".note-editor-scroll:visible").evaluate(element => element.dispatchEvent(new Event("scroll")));
   await expect(menu).toBeVisible();
   expect(await page.evaluate(() => getSelection()?.toString())).toBe("");
-  await panel.locator(".notes-panel-scroll").evaluate(element => element.dispatchEvent(new Event("scroll")));
+  const scroll = panel.locator(".notes-panel-scroll");
+  const anchor = await name.boundingBox();
+  await scroll.evaluate(element => element.dispatchEvent(new Event("scroll")));
+  await expect(menu).toBeVisible();
+  await scroll.evaluate(element => { element.scrollTop += 12; });
+  await expect.poll(async () => (await name.boundingBox())!.y).toBeLessThan(anchor!.y);
   await expect(menu).toBeHidden();
   await name.click({ button: "right" });
   await expect(menu).toBeVisible();
