@@ -1,11 +1,8 @@
+import { isWellFormedUnicode } from "../unicode-text";
+
 /** Rust JSON strings and browser DOM text must agree on Unicode. */
 export function isCertifiedHTMLSource(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  for (const char of value) {
-    const code = char.charCodeAt(0);
-    if (char.length === 1 && code >= 0xd800 && code <= 0xdfff) return false;
-  }
-  return true;
+  return isWellFormedUnicode(value);
 }
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);

@@ -1,6 +1,7 @@
 /** Full Web AppConfig certification. No user storage access or default filling. */
 import { DEFAULT_CONFIG, type AppConfig } from "../storage/types";
 import { normalizePersistedConfig } from "../storage/db-config";
+import { isWellFormedUnicode } from "../unicode-text";
 import { canonicalJson } from "./canonical-codec";
 
 export const CERTIFIED_WEB_CONFIG_KEYS = [
@@ -223,16 +224,6 @@ const nativeFractionalFields = new Set([
   "editor_list_indent",
   "editor_list_marker_gap",
 ]);
-function nativeString(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const unit = value.charCodeAt(i);
-    if (unit >= 0xd800 && unit <= 0xdbff) {
-      const next = value.charCodeAt(++i);
-      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
-    } else if (unit >= 0xdc00 && unit <= 0xdfff) return false;
-  }
-  return true;
-}
 /** Serde's String cannot preserve lone UTF-16 surrogates; i32 fields cannot
  * accept fractional or out-of-range Web numbers. Refuse before native import. */
 export function isCertifiedTauriAppConfig(input: unknown): input is AppConfig {
@@ -243,10 +234,10 @@ export function isCertifiedTauriAppConfig(input: unknown): input is AppConfig {
         nativeFractionalFields.has(key) ||
         (Number.isInteger(value) && value >= -2147483648 && value <= 2147483647)
       );
-    if (typeof value === "string") return nativeString(value);
+    if (typeof value === "string") return isWellFormedUnicode(value);
     if (key === "hotkeys")
       return Object.entries(input.hotkeys).every(
-        ([name, binding]) => nativeString(name) && nativeString(binding),
+        ([name, binding]) => isWellFormedUnicode(name) && isWellFormedUnicode(binding),
       );
     return true;
   });

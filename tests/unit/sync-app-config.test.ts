@@ -1,7 +1,10 @@
+import { isCertifiedHTMLSource } from "../../src/lib/sync/html-body-policy";
+import { isWellFormedUnicode } from "../../src/lib/unicode-text";
 import sharedConfig from "../../schema/sync/fixtures/app-config-v1.json";
 import {
   CERTIFIED_WEB_CONFIG_KEYS,
   isCertifiedWebAppConfig,
+  isCertifiedTauriAppConfig,
 } from "../../src/lib/sync/app-config-policy";
 import "fake-indexeddb/auto";
 import { afterEach, expect, it, vi } from "vitest";
@@ -276,4 +279,36 @@ it("retires only removed local preferences while refusing the original remote co
   } as typeof legacy);
   expect(await getConfig()).toHaveProperty("future_user_setting", "preserve");
   expect(review(await getConfig()).eligible).toBe(false);
+});
+
+it("accepts paired Unicode scalars at both native boundaries but rejects malformed UTF-16", () => {
+  for (const value of ["", "𠀋", "𝕒", "资料😀", "x".repeat(32767) + "😀𝕒"]) {
+    expect(isWellFormedUnicode(value)).toBe(true);
+    expect(isCertifiedHTMLSource(value)).toBe(true);
+    expect(isCertifiedTauriAppConfig({ ...config(), user_name: value })).toBe(
+      true,
+    );
+    expect(
+      isCertifiedTauriAppConfig({ ...config(), hotkeys: { open: value } }),
+    ).toBe(true);
+  }
+  for (const invalid of [
+    null,
+    {},
+    123,
+    "\udc00",
+    "\udfff\ud800",
+    "\ud800",
+    "hi\ud800!",
+  ]) {
+    expect(isWellFormedUnicode(invalid)).toBe(false);
+    expect(isCertifiedHTMLSource(invalid)).toBe(false);
+    expect(
+      isCertifiedTauriAppConfig({ ...config(), hotkeys: { open: invalid } }),
+    ).toBe(false);
+    if (typeof invalid === "string")
+      expect(
+        isCertifiedTauriAppConfig({ ...config(), user_name: invalid }),
+      ).toBe(false);
+  }
 });
