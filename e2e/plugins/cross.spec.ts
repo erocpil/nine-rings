@@ -9290,6 +9290,94 @@ for (const quick of [true, false]) test("EPUB 分页按实际栏宽翻页，跨�
   } finally { await rm(folder, { recursive: true, force: true }); }
 });
 
+for (const paged of [false, true]) test("EPUB 本地朗读逐句高亮，暂停、换章和关闭会终止过期请求 paged=" + paged, async ({ page }) => {
+  const { createEpubFixture } = await import("../helpers/reader-fixtures");
+  const { unzipSync } = await import("fflate");
+  const files = unzipSync(createEpubFixture());
+  files["OEBPS/chapter-1.xhtml"] = strToU8(`<html xmlns="http://www.w3.org/1999/xhtml">
+    <head><title>声音</title></head><body><h1>第一章</h1><script>alert("unsafe")</script>
+    <p hidden="">隐藏。</p><p aria-hidden="true">跳过。</p><p>跨<em>内联</em>文字。第二句。</p></body></html>`);
+  const folder = await mkdtemp(join(tmpdir(), "cross-epub-voice-"));
+  try {
+    await page.addInitScript(() => {
+      const voices = [
+        { name: "Remote", voiceURI: "cloud", lang: "en", localService: false, default: true },
+        { name: "Local", voiceURI: "device", lang: "zh-CN", localService: true, default: false },
+      ];
+      const data = (window as any).__voice = { events: [] as string[], local: false, finish: () => {}, old: () => {} };
+      const synth = Object.assign(new EventTarget(), {
+        paused: false, speaking: false, pending: false,
+        getVoices: () => data.local ? voices : voices.slice(0, 1),
+        speak(item: SpeechSynthesisUtterance) {
+          this.speaking = true;
+          data.events.push([item.voice?.voiceURI, item.rate, item.text].join("/"));
+          const done = item.onend;
+          data.finish = () => { this.speaking = false; done?.call(item, {} as SpeechSynthesisEvent); };
+          data.old = () => done?.call(item, {} as SpeechSynthesisEvent);
+        },
+        pause() { this.paused = true; data.events.push("pause"); },
+        resume() { this.paused = false; data.events.push("resume"); },
+        cancel() { this.speaking = false; this.paused = false; data.events.push("cancel"); },
+      });
+      Object.defineProperty(window, "speechSynthesis", { value: synth, configurable: true });
+      Object.defineProperty(window, "SpeechSynthesisUtterance", { value: class { constructor(public text: string) {} }, configurable: true });
+    });
+    await writeFile(join(folder, "voice.epub"), zipSync(files));
+    await page.goto("/cross.html");
+    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
+    const file = page.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /^voice.epub/ });
+    if (paged) await file.dblclick();
+    else { await file.click(); await page.getByRole("button", { name: "快速预览", exact: true }).click(); }
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    const frame = preview.frameLocator('iframe[title="EPUB 内容"]');
+    const events = () => page.evaluate(() => (window as any).__voice.events as string[]);
+    const finish = () => page.evaluate(() => (window as any).__voice.finish());
+    const read = preview.getByRole("button", { name: "从当前位置朗读" });
+    const marked = () => frame.locator("body").evaluate(body => {
+      const highlights = CSS.highlights?.get("epub-spoken");
+      return highlights ? Array.from(highlights).map(r => r.toString()).join("") : body.querySelector("[data-epub-spoken]")?.textContent ?? "";
+    });
+    await expect(frame.getByRole("heading", { name: "第一章" })).toBeVisible();
+    await openPreviewReaderPanel(preview, "EPUB", "阅读设置");
+    await expect(preview.getByText(/没有可用的本地语音/)).toBeVisible();
+    await expect(read).toHaveCount(0);
+    await page.evaluate(() => {
+      (window as any).__voice.local = true;
+      speechSynthesis.dispatchEvent(new Event("voiceschanged"));
+    });
+    if (paged) await preview.getByLabel("EPUB 阅读方式").selectOption("paged");
+    await expect(preview.getByLabel("朗读声音").locator("option")).toHaveCount(1);
+    await preview.getByLabel("朗读语速").selectOption("1.25");
+    expect(await events()).toEqual([]);
+    await read.click();
+    await expect.poll(events).toEqual(["device/1.25/第一章"]);
+    await expect.poll(marked).toBe("第一章");
+    await preview.getByRole("button", { name: "暂停朗读" }).click();
+    await preview.getByRole("button", { name: "继续朗读" }).click();
+    await finish();
+    await expect.poll(events).toEqual(["device/1.25/第一章", "pause", "resume", "device/1.25/跨内联文字。"]);
+    await expect.poll(marked).toContain("跨内联文字。");
+    await finish();
+    await expect.poll(events).toContain("device/1.25/第二句。");
+    await finish();
+    await expect(preview.getByText("本章朗读结束。")).toBeVisible();
+    await expect.poll(marked).toBe("");
+    await openPreviewReaderPanel(preview, "EPUB", "阅读设置");
+    await read.click();
+    await expect(preview.getByRole("button", { name: "暂停朗读" })).toBeEnabled();
+    await preview.getByRole("button", { name: "EPUB 下一章" }).click();
+    await expect(frame.getByRole("heading", { name: "第二章" })).toBeVisible();
+    await page.evaluate(() => (window as any).__voice.old());
+    await expect(preview.getByRole("group", { name: "EPUB 朗读" })).toHaveCount(0);
+    await expect.poll(events).toContain("cancel");
+    await openPreviewReaderPanel(preview, "EPUB", "阅读设置");
+    await read.click();
+    await expect.poll(events).toContain("device/1.25/第二章");
+    await preview.getByRole("button", { name: paged ? "返回文件浏览" : "关闭快速预览", exact: true }).click();
+    await expect.poll(async () => (await events()).filter(v => v === "cancel")).toHaveLength(2);
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
 test("EPUB 全书查找、脚注弹层、排版和章节位置共用阅读导航", async ({ page }) => {
   const { createEpubFixture } = await import("../helpers/reader-fixtures");
   const { unzipSync, zipSync, strToU8, strFromU8 } = await import("fflate");

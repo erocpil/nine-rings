@@ -1,6 +1,7 @@
 import type { PreviewSearchOptions } from "./local-files/browser-preview";
 import type { EpubTextAnchor, LocalEpubHighlight, LocalEpubLineMerge } from "./epub-library";
 
+export const MAX_SPEECH_LENGTH = 220;
 export const epubFrameType = "nine-rings:isolated-epub";
 export type EpubFrameResource = Blob | string;
 export type EpubFrameChapter = { html: string; resources: EpubFrameResource[] };
@@ -23,10 +24,13 @@ export type EpubFrameCommand =
   | { type: "search"; search: EpubFrameSearch }
   | { type: "decorate"; decorations: EpubFrameDecorations }
   | { type: "clear-selection" }
+  | { type: "speech"; request: number; first: boolean }
+  | { type: "stop-speech" }
   | { type: "ping"; request: number };
 export type EpubFrameEvent =
   | { type: "ready"; top: number; progress: number; textOffset?: number; pagination?: EpubPagination }
   | { type: "scroll"; top: number; progress: number; textOffset?: number; pagination?: EpubPagination }
+  | { type: "sentence"; request: number; sentence: { text: string; percent: number } | null }
   | { type: "link"; href: string; note: boolean }
   | { type: "selection"; selection: EpubFrameSelection | null }
   | { type: "highlight"; id: string }

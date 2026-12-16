@@ -46,6 +46,8 @@ import {
   usePreviewReaderPanels,
 } from "./FileBrowserReaderChrome";
 import { FileBrowserReaderSearch } from "./FileBrowserReaderSearch";
+import { useEpubSpeech } from "../hooks/useEpubSpeech";
+import { EpubSpeechSettings, EpubSpeechControls } from "./EpubSpeechControls";
 import { useIsolatedEpubFrame } from "../hooks/useIsolatedEpubFrame";
 import type { EpubFrameEvent, EpubFramePosition, EpubPagination } from "../lib/epub-frame-protocol";
 
@@ -138,6 +140,7 @@ export function FileBrowserPreviewEpub({
   const footnoteRef = useRef(footnote);
   footnoteRef.current = footnote;
   const clearSearchResults = () => {
+    speech.stop();
     searchEpoch.current++;
     setSearching(false);
     setActiveHit(-1);
@@ -271,7 +274,10 @@ export function FileBrowserPreviewEpub({
       body{margin:0!important;width:100vw!important;max-width:none!important;height:100vh!important;min-height:0!important;max-height:100vh!important;box-sizing:border-box!important;padding-block:16px!important;overflow:hidden!important;column-count:1!important;column-width:${100 - 2 * reading.extras.margin}vw!important;column-fill:auto!important;column-gap:${2 * reading.extras.margin}vw!important}
       img,svg,video{max-height:calc(100vh - 32px)!important;object-fit:contain}
     ` : "";
-    const layout = `<style>${columns}body{line-height:${reading.extras.lineHeight}!important;padding-left:${reading.extras.margin}vw!important;padding-right:${reading.extras.margin}vw!important}</style>`;
+    const layout = `<style>${columns}
+    ::highlight(epub-spoken){background-color:#f5d377;color:#232025}
+    [data-epub-spoken]{background-color:#f5d377!important;color:#232025!important}
+    body{line-height:${reading.extras.lineHeight}!important;padding-left:${reading.extras.margin}vw!important;padding-right:${reading.extras.margin}vw!important}</style>`;
     return { html: source.replace("</head>", `${layout}</head>`), resources };
   }, [
     book, chapter, font, reading.extras.theme, reading.extras.lineHeight,
@@ -294,6 +300,7 @@ export function FileBrowserPreviewEpub({
     destinationAnchor?: EpubAnchor,
   ) => {
     if (!book || index < 0 || index >= book.chapters.length) return;
+    speech.stop();
     clearTimeout(scrollTimer.current);
     if (track) reading.record();
     persist();
@@ -333,6 +340,7 @@ export function FileBrowserPreviewEpub({
   };
   const turnPage = (direction: -1 | 1) => {
     if (!paged || !pagination || !restored.current) return;
+    speech.stop();
     const column = pagination.page + direction;
     if (column > 0 && column <= pagination.count) {
       bridge.send({ type: "seek", position: { column } });
@@ -340,7 +348,11 @@ export function FileBrowserPreviewEpub({
       go(chapter + direction, undefined, 0, true, { column: direction > 0 ? 1 : 1e6 });
     }
   };
-  const receiveFrameEvent = (event: EpubFrameEvent) => {
+  const receiveFrameEvent = (event: EpubFrameEvent): void => {
+    if (event.type === "sentence") {
+      speech.receive(event);
+      return;
+    }
     if ((event.type === "ready" && !pendingSeek.current) ||
       (event.type === "scroll" && restored.current)) {
       setPagination(event.pagination);
@@ -408,6 +420,7 @@ export function FileBrowserPreviewEpub({
   };
   const bridge = useIsolatedEpubFrame(Boolean(book), receiveFrameEvent);
   const { connected, send } = bridge;
+  const speech = useEpubSpeech(connected ? chapterContent : null, send, book?.language);
   const previousRender = useRef<{ book: ParsedEpub | null; chapter: number; paged: boolean }>();
   useLayoutEffect(() => {
     if (!chapterContent || !connected) return;
@@ -699,6 +712,7 @@ export function FileBrowserPreviewEpub({
                 恢复默认背景
               </button>
             )}
+            <EpubSpeechSettings speech={speech} ready={frameReady} close={() => panels.change(null)} />
           </div>
         }
         outline={
@@ -755,6 +769,7 @@ export function FileBrowserPreviewEpub({
           />
         }
       >
+        <EpubSpeechControls speech={speech} />
         {footnote && (
           <aside
             className="reader-footnote"

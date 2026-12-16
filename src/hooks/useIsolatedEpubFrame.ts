@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { epubFrameType, type EpubFrameCommand, type EpubFrameEvent } from "../lib/epub-frame-protocol";
+import { MAX_SPEECH_LENGTH, epubFrameType, type EpubFrameCommand, type EpubFrameEvent } from "../lib/epub-frame-protocol";
 
 function isSelection(value: unknown) {
   if (value === null) return true;
@@ -31,6 +31,15 @@ function isFrameEvent(value: unknown): value is EpubFrameEvent {
       !Number.isSafeInteger(value.textOffset) || value.textOffset < 0 || value.textOffset > 1e8)) return false;
     return "top" in value && typeof value.top === "number" && Number.isFinite(value.top) && value.top >= 0 &&
       "progress" in value && typeof value.progress === "number" && value.progress >= 0 && value.progress <= 1;
+  }
+  if (value.type === "sentence") {
+    if (!("request" in value && typeof value.request === "number" && Number.isSafeInteger(value.request) &&
+      value.request > 0 && "sentence" in value)) return false;
+    const sentence = value.sentence;
+    return sentence === null || Boolean(sentence && typeof sentence === "object" &&
+      "text" in sentence && typeof sentence.text === "string" && sentence.text.length > 0 &&
+      sentence.text.length <= MAX_SPEECH_LENGTH && "percent" in sentence && typeof sentence.percent === "number" &&
+      Number.isInteger(sentence.percent) && sentence.percent >= 0 && sentence.percent <= 100);
   }
   if (value.type === "selection") return "selection" in value && isSelection(value.selection);
   if (value.type === "highlight") return "id" in value && typeof value.id === "string" && value.id.length <= 128;

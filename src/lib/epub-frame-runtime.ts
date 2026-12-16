@@ -1,3 +1,4 @@
+import { readFrameSentence, stopFrameSpeech } from "./epub-frame-speech";
 import { pageState, revealInColumns, revealTextOffset, turnToPage, visibleTextOffset } from "./epub-frame-pagination";
 import { markFrameSearch } from "./epub-frame-search";
 import { captureViewportTextAnchor, markFrameHighlights, restoreViewportTextAnchor, selectionLineMergeBoundary } from "./epub-frame-selection";
@@ -116,6 +117,7 @@ async function registerResources(resources: EpubFrameResource[], epoch: number) 
 }
 
 async function render(command: Extract<EpubFrameCommand, { type: "render" }>, epoch: number) {
+  stopFrameSpeech();
   const preserve = command.preserveTextAnchor && ready;
   clearTimeout(settleTimer);
   const offset = preserve && command.paged !== undefined ? (paged ? lastTextOffset : visibleTextOffset()) : undefined;
@@ -210,7 +212,12 @@ function connect(event: MessageEvent) {
       revision = next;
       void render(command, next);
     } else if (next === revision) {
-      if (command.type === "decorate") {
+      if (command.type === "stop-speech") stopFrameSpeech();
+      else if (command.type === "speech" && ready && trackText) {
+        const sentence = readFrameSentence(command.first, paged);
+        if (sentence) reportPosition("scroll");
+        send({ type: "sentence", request: command.request, sentence });
+      } else if (command.type === "decorate") {
         decorations = command.decorations;
         if (ready && decorate(decorations)) reportPosition("scroll");
       } else if (ready && command.type === "seek") {
