@@ -1,7 +1,8 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useBatchDestination } from "./useBatchDestination";
+import { TextDiffView } from "../../components/TextDiffView";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
-import type { WorkbenchCloseAction, WorkbenchCloseDecision, WorkbenchCloseStatus } from "./native-lifecycle";
+import type { CloseComparison, WorkbenchCloseAction, WorkbenchCloseDecision, WorkbenchCloseStatus } from "./native-lifecycle";
 import {
   batchSteps, prepareCloseSteps, type BatchChoice, type CloseBatchDecision, type CloseBatchRow, type PrepareClose, type RowResult,
 } from "./close-batch";
@@ -15,10 +16,11 @@ const statusLabel: Record<WorkbenchCloseStatus, string> = {
 };
 const actionLabel = { save: "保存", draft: "保留草稿", discard: "核对放弃项" };
 
-export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, cancel }: {
+export function EditorCloseBatch({ rows, inspect, prepare, compare, review, proceed, cancel }: {
   rows: readonly CloseBatchRow[];
   inspect(id: string): WorkbenchCloseStatus | null | undefined;
   prepare: PrepareClose;
+  compare(id: string): Promise<CloseComparison>;
   review(id: string): Promise<WorkbenchCloseDecision | null>;
   proceed(decisions: ReadonlyMap<string, CloseBatchDecision>): void;
   cancel(): void;
@@ -27,6 +29,11 @@ export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, canc
   const running = useRef(false);
   const progress = useRef<HTMLParagraphElement>(null);
   const [action, setAction] = useState<{ id: string; label: string }>();
+  const list = useRef<HTMLUListElement>(null);
+  const returnRow = useRef<{ id: string; top: number }>();
+  const [comparison, setComparison] = useState<{ row: CloseBatchRow; view: CloseComparison }>();
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+  const [comparisonError, setComparisonError] = useState("");
   const [reviewing, setReviewing] = useState(false);
   const [results, setResults] = useState<Record<string, RowResult>>({});
   const [statuses, setStatuses] = useState<Record<string, WorkbenchCloseStatus>>({});
@@ -60,11 +67,13 @@ export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, canc
       if (next !== "save" && next !== "untitled" && choices[id] === "save") choose(id, "draft");
     }
   };
-  const run = async (mode: WorkbenchCloseAction | "custom") => {
+  const run = async (mode: WorkbenchCloseAction | "custom" | "conflicts") => {
     if (running.current || (mode === "custom" && (firstSave.invalid || (discards.length && !confirmed)))) return;
     running.current = true;
     progress.current?.focus({ preventScroll: true });
-    const steps = batchSteps(rows, done.current, statuses, choices, mode);
+    const steps = mode === "conflicts"
+      ? batchSteps(rows, done.current, statuses, choices, "draft").filter(({ row }) => status(row) === "conflict")
+      : batchSteps(rows, done.current, statuses, choices, mode);
     try {
       await prepareCloseSteps(steps, done.current, (id, step) =>
         prepare(id, step, step === "save" ? firstSave.target(id) : undefined), (index, row, choice) => {
@@ -80,10 +89,51 @@ export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, canc
       setAction(undefined);
     }
   };
+  useLayoutEffect(() => {
+    if (reviewing || comparison || !returnRow.current || !list.current) return;
+    const { id, top } = returnRow.current;
+    returnRow.current = undefined;
+    list.current.scrollTop = top;
+    const row = list.current.children[rows.findIndex(item => item.id === id)] as HTMLElement | undefined;
+    (row?.querySelector<HTMLButtonElement>("[data-compare]") ?? row)?.focus({ preventScroll: true });
+  }, [reviewing, comparison, rows]);
+  const compareRow = async (row: CloseBatchRow) => {
+    if (running.current) return;
+    running.current = true;
+    if (!comparison) returnRow.current = { id: row.id, top: list.current?.scrollTop ?? 0 };
+    setAction({ id: row.id, label: "正在读取磁盘版本…" });
+    setConfirmed(false); setConfirmOverwrite(false); setComparisonError("");
+    try { setComparison({ row, view: await compare(row.id) }); }
+    catch (cause) {
+      if (comparison) setComparisonError(String(cause));
+      else setResults(current => ({ ...current, [row.id]: { label: "无法比较", error: String(cause) } }));
+    } finally { running.current = false; setAction(undefined); }
+  };
+  const back = () => {
+    if (running.current || !comparison) return;
+    refreshStatus(comparison.row.id);
+    setComparison(undefined);
+    setComparisonError("");
+    setConfirmOverwrite(false);
+  };
+  const overwrite = async () => {
+    if (running.current || !comparison?.view.overwrite || !confirmOverwrite) return;
+    running.current = true;
+    const { id } = comparison.row;
+    setAction({ id, label: "正在核对并保存…" });
+    try {
+      const prepared = await comparison.view.overwrite();
+      done.current.set(id, { prepared });
+      setResults(current => ({ ...current, [id]: { label: "已保存" } }));
+      setComparison(undefined);
+    } catch (cause) { setComparisonError(String(cause)); }
+    finally { running.current = false; setConfirmOverwrite(false); setAction(undefined); }
+  };
   const reviewRow = async (id: string) => {
     if (running.current) return;
     running.current = true;
     setConfirmed(false);
+    returnRow.current = { id, top: list.current?.scrollTop ?? 0 };
     setReviewing(true);
     try {
       const decision = await review(id);
@@ -103,7 +153,20 @@ export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, canc
   const hasSave = pending.some(({ row }) => status(row) === "save");
   const busy = Boolean(action) || firstSave.choosing;
   if (reviewing) return null;
-  return <WorkspaceDialog title={`有 ${rows.length} 个文件尚未保存`} className="workbench-close-batch"
+  if (comparison) return <WorkspaceDialog key="comparison" title="磁盘版本比较" className="disk-change-dialog disk-change-comparison" dismissOnBackdrop={false} onClose={back}>
+    <p>{comparison.row.name} · {comparison.row.directory}</p>
+    <TextDiffView left={comparison.view.source} right={comparison.view.disk} leftLabel="当前内容" rightLabel="磁盘版本" />
+    {comparisonError && <p role="alert">{comparisonError}</p>}
+    {confirmOverwrite && <p role="alert">将以当前内容覆盖刚比较的磁盘文件 {comparison.row.name}，此操作立即写入。</p>}
+    <div className="disk-change-controls">
+      <button type="button" disabled={busy} onClick={back}>返回关闭清单</button>
+      {comparisonError ? <button type="button" disabled={busy} onClick={() => void compareRow(comparison.row)}>重新比较</button>
+        : comparison.view.overwrite && (confirmOverwrite
+          ? <button type="button" disabled={busy} onClick={() => void overwrite()}>确认覆盖磁盘</button>
+          : <button type="button" disabled={busy} onClick={() => setConfirmOverwrite(true)}>覆盖磁盘…</button>)}
+    </div>
+  </WorkspaceDialog>;
+  return <WorkspaceDialog key="summary" title={`有 ${rows.length} 个文件尚未保存`} className="workbench-close-batch"
     dismissOnBackdrop={false} onClose={cancelIfIdle}>
     {!!unsaved.length && <div className="workbench-batch-destination">
       <button type="button" disabled={busy} onClick={() => void chooseFolder()}>
@@ -112,13 +175,13 @@ export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, canc
       <span>{firstSave.destination?.path ?? "选择一次目录，逐项填写文件名，只新建文件。"}</span>
     </div>}
     {firstSave.error && <p role="alert">{firstSave.error}</p>}
-    <ul className="workbench-close-batch-list" aria-label="未保存文件">
+    <ul ref={list} className="workbench-close-batch-list" aria-label="未保存文件">
       {rows.map(row => {
         const result = results[row.id];
         const complete = done.current.has(row.id);
         const error = firstSave.issues.get(row.id);
         const display = complete && result?.label === "已保存" ? firstSave.names[row.id] ?? row.name : row.name;
-        return <li key={row.id} aria-busy={action?.id === row.id}>
+        return <li key={row.id} tabIndex={-1} aria-busy={action?.id === row.id}>
           <div className="workbench-close-batch-file">
             <strong>{display}</strong>
             {row.directory && <span>{row.directory}</span>}
@@ -134,6 +197,8 @@ export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, canc
                 {(status(row) === "save" || (status(row) === "untitled" && firstSave.destination)) && <option value="save">保存</option>}
                 {status(row) !== "waiting" && <option value="discard">放弃修改</option>}
               </select>
+              {status(row) === "conflict" && <button type="button" data-compare="" disabled={busy}
+                aria-label={`比较磁盘版本 ${row.name}`} onClick={() => void compareRow(row)}>比较…</button>}
               <button type="button" disabled={busy} aria-label={`处理 ${row.name}`} onClick={() => void reviewRow(row.id)}>处理…</button>
             </>}
           </div>
@@ -152,7 +217,8 @@ export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, canc
       确认关闭时放弃 {discards.length} 个文件的未保存修改并删除对应草稿
     </label>}
     <div className="workbench-leave-actions">
-      {custom ? <>
+      {pending.filter(({ row }) => status(row) === "conflict").length > 1 && <button type="button" disabled={busy} onClick={() => void run("conflicts")}>保留全部冲突草稿</button>}
+      {!pending.length ? <button type="button" disabled={busy} onClick={() => proceed(done.current)}>确认关闭</button> : custom ? <>
         <button type="button" className="workbench-close-batch-primary" disabled={busy || firstSave.invalid || (!!discards.length && !confirmed)} onClick={() => void run("custom")}>按所选方式继续</button>
         <button type="button" disabled={busy} onClick={() => { setChoices({}); setConfirmed(false); }}>重置选择</button>
       </> : <>

@@ -800,7 +800,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       const View = item.file.bufferId ? BufferView : SourceView;
       const activeDocument = current === item.id && (!git.activeDirectory || closingFileTabs || Boolean(state.closing));
       return <ParkedDocument key={editorSessionKey(item)} active={activeDocument} host={container}>
-        <Suspense fallback={<p role="status">正在加载编辑工作区…</p>}><View diskChanges={diskChanges} diskChangePending={pendingDiskChanges.some(change => change.id === item.id)} diskChangeId={item.id} bufferId={item.file.bufferId!} onCreateDocument={createDocument} beforeCloseActions={<><button type="button" className="btn-icon" aria-label="在文件浏览中显示" title="显示文件浏览窗口；保留当前编辑" onClick={showBrowser}><ToolbarIcon name="folder" /></button></>} secondaryActions={!item.file.bufferId && !isRemoteRoot(item.file.rootId) && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用系统默认应用打开磁盘原文件" onClick={openExternal}><ToolbarIcon name="externalOpen" /></button>} file={item.file}
+        <Suspense fallback={<p role="status">正在加载编辑工作区…</p>}><View closingReview={Boolean(closeBatch)} diskChanges={diskChanges} diskChangePending={pendingDiskChanges.some(change => change.id === item.id)} diskChangeId={item.id} bufferId={item.file.bufferId!} onCreateDocument={createDocument} beforeCloseActions={<><button type="button" className="btn-icon" aria-label="在文件浏览中显示" title="显示文件浏览窗口；保留当前编辑" onClick={showBrowser}><ToolbarIcon name="folder" /></button></>} secondaryActions={!item.file.bufferId && !isRemoteRoot(item.file.rootId) && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用系统默认应用打开磁盘原文件" onClick={openExternal}><ToolbarIcon name="externalOpen" /></button>} file={item.file}
           documentPath={item.file.bufferId ? item.file.bufferPath : item.file.remotePath ?? item.id}
           titleProperties={{ open: propertyTarget?.id === item.id && propertyTarget.mode === "click" && propertyTarget.anchor.matches(".note-title"), toggle: anchor => properties.toggle(item.id, anchor) }}
           onInspectProperties={propertyTarget?.id === item.id ? properties.publish : undefined}
@@ -822,6 +822,13 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
         const session = closeRefs.current.get(id)?.current?.batch;
         if (!session) throw new Error("文件会话已变化，请取消后重试。");
         return action === "discard" ? session.planDiscard() : { prepared: await session.prepare(action, target) };
+      })}
+      compare={id => withCloseProgress(id, async () => {
+        const session = closeRefs.current.get(id)?.current?.batch;
+        if (!session) throw new Error("文件会话已变化，请取消后重试。");
+        const result = await session.compare();
+        const overwrite = result.overwrite;
+        return { ...result, overwrite: overwrite && (() => withCloseProgress(id, overwrite)) };
       })}
       review={id => withCloseProgress(id, () => requestFileClose(id))}
       proceed={decisions => { setCloseBatch(undefined); closeBatch.proceed(decisions); }}

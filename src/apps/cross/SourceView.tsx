@@ -48,7 +48,7 @@ import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspa
 import { FileBrowserMarkdownMode } from "../../components/FileBrowserMarkdownMode";
 import { FileBrowserFileDetails } from "../../components/FileBrowserFileDetails";
 import type { BrowserDirectoryProvider } from "../../lib/local-files/browser-contract";
-import type { WorkbenchCloseAction, WorkbenchCloseDecision, WorkbenchCloseRequest, WorkbenchCloseStatus, WorkbenchDiscardPlan } from "./native-lifecycle";
+import type { CloseComparison, WorkbenchCloseAction, WorkbenchCloseDecision, WorkbenchCloseRequest, WorkbenchCloseStatus, WorkbenchDiscardPlan } from "./native-lifecycle";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo, useSyncExternalStore, type MutableRefObject, type ReactNode } from "react";
 import type { EditorState } from "@codemirror/state";
 import { selectAll as selectCodeMirrorDocument } from "@codemirror/commands";
@@ -78,7 +78,8 @@ function matchesDraftBase(draft: LocalFileDraft, identity: string, disk: LocalFi
     && draft.baseSource === disk.source && draft.bom === disk.bom && draft.lineEnding === disk.lineEnding;
 }
 
-export function WorkbenchSourceView({ file, host, provider, settings, preferences = settings, onClose, closeRequest, onNavigate, headerActions, previous = false, next = false, active = true, closeLabel = "返回文件浏览", onCloseCancelled, onDirtyChange, navigationRequest, beforeCloseActions, secondaryActions, onCreateDocument, untitled = false, initialReadonly = true, documentPath, persistDocument = false, onFollowFile, linkRequest, onLinkHistory, linkHistory, linkOrigin, relocation, relocationReply, diskChanges, diskChangeId, diskChangePending = false, replacementPending = false, restoreDraftOnOpen = false, initialDraftPosition, titleProperties, onInspectProperties, gitStatus, gitLineBlame }: {
+export function WorkbenchSourceView({ file, host, provider, settings, preferences = settings, onClose, closeRequest, onNavigate, headerActions, previous = false, next = false, active = true, closeLabel = "返回文件浏览", onCloseCancelled, onDirtyChange, navigationRequest, beforeCloseActions, secondaryActions, onCreateDocument, untitled = false, initialReadonly = true, documentPath, persistDocument = false, onFollowFile, linkRequest, onLinkHistory, linkHistory, linkOrigin, relocation, relocationReply, diskChanges, diskChangeId, diskChangePending = false, closingReview = false, replacementPending = false, restoreDraftOnOpen = false, initialDraftPosition, titleProperties, onInspectProperties, gitStatus, gitLineBlame }: {
+  closingReview?: boolean;
   diskChangePending?: boolean;
   replacementPending?: boolean;
   restoreDraftOnOpen?: boolean;
@@ -651,7 +652,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       onCloseCancelled?.();
     }).finally(() => { reading.current = false; });
   }, [candidate, checkpoint, current, draftAvailable, finishClose, onClose, loading, onCloseCancelled, untitled, relocation, leave, handle, host, file.rootId, file.node.id, file.node.name, documentPath, diskChangeId, changeStore, changeId]);
-  const save = useCallback(async (batchFailure?: (message: string) => void, target?: BufferTarget) => {
+  const save = useCallback(async (batchFailure?: (message: string) => void, target?: BufferTarget, reviewed?: LocalFileSnapshot) => {
     if (isLocalFileReadOnly(accessRoot, accessNode)) { setNotice("此目录被设置为只读。未保存编辑仍保留。"); return false; }
     const baseline = baseRef.current;
     if (relocation || busy.current || !baseline) return false;
@@ -678,7 +679,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       }
     };
     const pendingChange = diskChanges?.snapshot().find(item => item.id === changeId);
-    if (pendingChange) {
+    if (pendingChange && pendingChange.disk.revision !== reviewed?.revision) {
       if (submitted !== baseline.source) reportConflict(pendingChange.disk);
       else {
         changeStore.resume(changeId);
@@ -690,7 +691,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     if (!host.canSaveOriginal(file.rootId)) { setNotice("目录快照不能保存原文件，请导出副本。"); return false; }
     busy.current = true; setSaving(true); setError("");
     try {
-      const result = await saveLocalSource({ submitted, base: baseline, currentSource: current,
+      const result = await saveLocalSource({ submitted, base: reviewed ?? baseline, currentSource: current,
         write: (text, snapshot) => {
           if (!target) return host.write(file.rootId, file.node.id, text, snapshot);
           if (!untitled || !host.writeNew) throw new Error("此文档无法使用批量首次保存。");
@@ -771,12 +772,42 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
         catch { return false; }
       };
     };
+    const compare = async (): Promise<CloseComparison> => {
+      const baseline = baseRef.current;
+      if (!baseline || untitled || inspect() === "waiting") throw new Error("无法比较此文件，请稍后重试。");
+      const source = current();
+      const valid = () => mounted.current && baseRef.current === baseline && inspect() !== "waiting" && current() === source;
+      const readDisk = async () => {
+        const disk = await host.read(file.rootId, file.node.id);
+        if (!valid()) throw new Error("编辑内容已变化，请重新比较。");
+        if (disk.revision === baseline.revision) {
+          changeStore.clear(changeId);
+          changeStore.dismissSaveConflict(changeId);
+        } else {
+          changeStore.record({ id: changeId, name: file.node.name, path: documentPath ?? diskChangeId ?? file.node.id, disk, dirty: source !== baseline.source });
+        }
+        return disk;
+      };
+      const disk = await readDisk();
+      const comparison: CloseComparison = { source, disk: disk.source };
+      if (disk.revision !== baseline.revision && source !== baseline.source && disk.lineEnding !== "mixed" &&
+        !isLocalFileReadOnly(accessRoot, accessNode) && host.canSaveOriginal(file.rootId)) {
+        comparison.overwrite = async () => {
+          if ((await readDisk()).revision !== disk.revision) throw new Error("磁盘版本又发生了变化，请重新比较。");
+          let failure = "保存未完成，请重新检查磁盘版本。";
+          if (!await save(message => { failure = message; }, undefined, disk)) throw new Error(failure);
+          const saved = baseRef.current;
+          return () => mounted.current && !busy.current && baseRef.current === saved && current() === source;
+        };
+      }
+      return comparison;
+    };
     const close: WorkbenchCloseRequest = (...args) => requestClose(...args);
-    close.batch = { inspect, prepare, planDiscard };
+    close.batch = { inspect, prepare, planDiscard, compare };
     closeRequest.current = close;
     return () => { closeRequest.current = null; };
   }, [accessRoot, accessNode, candidate, changeId, changeStore, checkpoint, closeRequest, current,
-    draftAvailable, file.rootId, handle, host, leave, loading, planDiscard, relocation, requestClose, save, untitled]);
+    draftAvailable, file.rootId, file.node.id, file.node.name, documentPath, diskChangeId, handle, host, leave, loading, planDiscard, relocation, requestClose, save, untitled]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (!active || event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey || document.querySelector("dialog[open], [role=dialog]")) return;
@@ -1096,7 +1127,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     </DocumentTitleBar>}
     {!renderMarkdown && diskNoticeSlot}
     {loading && <p role="status">正在读取文件…</p>}
-    {active && <DiskChangeNotice store={changeStore} active={!diskChanges || !(leave || (error && !unsupported) || notice || settingsOpen || linkNotice || linkCheck !== null || relocation || comparingDraft)}
+    {active && !closingReview && <DiskChangeNotice store={changeStore} active={!diskChanges || !(leave || (error && !unsupported) || notice || settingsOpen || linkNotice || linkCheck !== null || relocation || comparingDraft)}
       activeId={changeId} target={diskNoticeTarget} statusTarget={diskStatusTarget} activeFileOnly={Boolean(diskChanges)} reopenRequest={diskResolutionRequest} />}
     {diskIssue && <div className="workbench-source-notice"><span role="status">{diskIssue}</span><button className="btn-icon workbench-compact-dismiss" type="button" aria-label="关闭磁盘读取提示" onClick={() => setDiskIssue("")}><ToolbarIcon name="close" /></button></div>}
     {error && !base && <>{unsupported && <p>此文件暂时无法内置预览，可使用其它应用打开。</p>}<FileBrowserFileDetails rootId={file.rootId} node={file.node.id} provider={provider} /></>}

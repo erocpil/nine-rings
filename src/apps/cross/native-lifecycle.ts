@@ -11,6 +11,11 @@ export type WorkbenchCloseDecision = "keep" | "discard" | WorkbenchDiscardEdits;
 export type WorkbenchCloseStatus = "save" | "untitled" | "conflict" | "readonly" | "waiting";
 export type WorkbenchCloseAction = "save" | "draft";
 export type WorkbenchCloseProof = () => boolean;
+export interface CloseComparison {
+  source: string;
+  disk: string;
+  overwrite?: () => Promise<WorkbenchCloseProof>;
+}
 export interface WorkbenchDiscardPlan {
   decision: "discard" | WorkbenchDiscardEdits;
   valid: WorkbenchCloseProof;
@@ -23,6 +28,7 @@ export type WorkbenchCloseRequest = ((
   batch?: {
     inspect(): WorkbenchCloseStatus | null;
     planDiscard(): WorkbenchDiscardPlan;
+    compare(): Promise<CloseComparison>;
     prepare(action: WorkbenchCloseAction, target?: import("./buffer-documents").BufferTarget): Promise<WorkbenchCloseProof>;
   };
 };

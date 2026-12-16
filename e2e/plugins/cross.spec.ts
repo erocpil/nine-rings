@@ -11440,6 +11440,52 @@ test("Editor 原生通知可核验首次保存的单独授权文件", async ({ p
   await expect(editor).toHaveText("outside edit");
 });
 
+test("Editor 批量关闭比较冲突文件，返回原行，磁盘再次变化阻止覆盖，其余冲突可一起保留", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c":"old alpha", "b.c":"old b", "c.c":"old c", "active.c":"active" }, "alpha.c", {}, false, 50, true);
+  const editor = page.locator(".cm-content:visible");
+  const tab = (name: string) => page.getByRole("tab", { name: new RegExp(name.replace(".", "\\.") + "$") });
+  for (const name of ["alpha.c","b.c","c.c"]) {
+    await tab(name).click();
+    await page.getByRole("button", { name:"允许编辑", exact:true }).click();
+    await replaceSource(editor, "editor " + name);
+  }
+  await tab("active.c").click();
+  await page.evaluate(() => {
+    const f = (window as any).__editorFixture;
+    for (const name of ["alpha.c","b.c","c.c"]) f.sources[name]="external " + name;
+    (window as any).__editorEmit("nr:local-files-changed", [...f.watches].map(([id]) => ({ id, reset:false })));
+  });
+  for (const name of ["alpha.c","b.c","c.c"]) await expect(tab(name)).toHaveAccessibleDescription("磁盘版本有变更");
+  await page.evaluate(() => (window as any).__editorClose());
+  const summary = page.getByRole("dialog", { name: "有 3 个文件尚未保存" });
+  const compare = summary.getByRole("button", { name: "比较磁盘版本 alpha.c" });
+  const diff = page.getByRole("dialog", { name: "磁盘版本比较", exact:true });
+  await compare.click();
+  await expect(diff).toContainText("editor alpha.c");
+  await expect(diff).toContainText("external alpha.c");
+  await expect(tab("active.c")).toHaveAttribute("aria-selected","true");
+  await page.keyboard.press("Escape");
+  await expect(compare).toBeFocused();
+  await compare.click();
+  await diff.getByRole("button",{name:"覆盖磁盘…"}).click();
+  await page.evaluate(() => { (window as any).__editorFixture.sources["alpha.c"]="changed after comparison"; });
+  await diff.getByRole("button",{name:"确认覆盖磁盘"}).click();
+  await expect(diff.getByRole("alert")).toContainText("又发生了变化");
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+  await diff.getByRole("button",{name:"重新比较"}).click();
+  await expect(diff).toContainText("changed after comparison");
+  await diff.getByRole("button",{name:"覆盖磁盘…"}).click();
+  await diff.getByRole("button",{name:"确认覆盖磁盘"}).click();
+  await expect(summary).toContainText("已保存");
+  await expect(summary).toContainText("还有 2 个文件待处理");
+  await summary.getByRole("button", { name:"保留全部冲突草稿" }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished[0]?.cancelled)).toBe(false);
+  expect(await page.evaluate(() => (window as any).__editorFixture.sources)).toEqual({
+    "alpha.c":"editor alpha.c", "b.c":"external b.c", "c.c":"external c.c", "active.c":"active",
+  });
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual(["alpha.c"]);
+});
+
 test("Editor 批量关闭集中保存未命名文件，一次选目录，核验重名和路径，竞争后只重试失败行", async ({ page }) => {
   await setupIndependentEditor(page, { "start.c": "test" }, "start.c");
   const editor = page.locator(".cm-content:visible");
