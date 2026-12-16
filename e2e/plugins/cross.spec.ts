@@ -10,7 +10,7 @@ import { documentRailScrollbar, expectCodeCopyBeforeLineNumbers, expectCompactCo
 import { readFileRecoveryDrafts } from "../helpers/local-files";
 import { expectFoldContextSubmenu } from "../helpers/context-submenu";
 import { settingsBackdropFilter } from "../helpers/settings";
-import { clickSourceLineNumber, expectSourceWhitespaceWrapping, replaceSource, sourceInfo, selectDocumentLanguage, selectSource, wrappedSourceSample } from "../helpers/source-editor";
+import { clickSourceLineNumber, expectSourceWhitespaceWrapping, pasteEditorText, replaceSource, sourceInfo, selectDocumentLanguage, selectSource, wrappedSourceSample } from "../helpers/source-editor";
 import { expect, test, type BrowserContext, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, open, writeFile, readFile, rm, utimes } from "node:fs/promises";
@@ -5215,7 +5215,7 @@ for (const codec of ["utf-16le", "utf-16be"]) test(`Editor 自动读取 ${codec}
   await expect(encoding).toHaveText(codec.toUpperCase());
 });
 
-test("文件剪贴板在浏览窗口和 Editor 文件树间共享，正文快捷键保持文本操作", async ({ browserName, context, page }) => {
+test("文件剪贴板在浏览窗口和 Editor 文件树间共享，正文快捷键保持文本操作", async ({ context, page }) => {
   const clipboard = await mockFileClipboard(context);
   const editorPage = await context.newPage();
   await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "from/b.txt": "b" }, "Linux x86_64");
@@ -5243,15 +5243,9 @@ test("文件剪贴板在浏览窗口和 Editor 文件树间共享，正文快捷
   await selectSource(text, 0, 7);
   await text.press("Meta+c");
   expect(clipboard.writes).toEqual(["copy"]);
-  if (browserName === "chromium") {
-    await text.evaluate(element => {
-      const data = new DataTransfer();
-      data.setData("text/plain", "pasted");
-      element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
-    });
-    await expect(text).toHaveText("pasted text");
-    expect((await editorFiles())["to/a.txt"]).toBe("a");
-  }
+  await pasteEditorText(text, "pasted");
+  await expect(text).toHaveText("pasted text");
+  expect((await editorFiles())["to/a.txt"]).toBe("a");
 
   const from = tree.getByRole("button", { name: "from", exact: true });
   if (await from.getAttribute("aria-expanded") !== "true") await from.click();
@@ -8121,21 +8115,14 @@ for (const independent of [false, true]) for (const styled of [false, true]) tes
   await expect(rendered).toHaveAttribute("contenteditable", "true");
   expect(await rendered.evaluate(element => getComputedStyle(element).caretColor)).not.toBe("transparent");
   await page.keyboard.press("ControlOrMeta+A");
-  await rendered.evaluate((element, { text, styled }) => {
-    const data = new DataTransfer(); data.setData("text/plain", text);
-    if (styled) data.setData("text/html", `<p><span style="font-size:16px; white-space:pre-wrap; color:rgb(40,40,40)">${text}</span></p>`);
-    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
-  }, { text, styled });
+  await pasteEditorText(rendered, text, styled ? '<p><span style="font-size:16px; white-space:pre-wrap; color:rgb(40,40,40)">' + text + '</span></p>' : undefined);
   await expect(rendered.locator("strong")).toHaveText("成本—收益（Cost–Benefit）");
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
   const source = page.locator(".cm-content:visible");
   await expect(source).toContainText("**成本—收益（Cost–Benefit）**");
   expect(await source.innerText()).not.toContain("\\*");
   await source.click(); await page.keyboard.press("ControlOrMeta+A");
-  await source.evaluate((element, text) => {
-    const data = new DataTransfer(); data.setData("text/plain", text); data.setData("text/html", `<p>${text}</p>`);
-    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
-  }, text);
+  await pasteEditorText(source, text, "<p>" + text + "</p>");
   await expect(source).toHaveText(text);
 });
 
@@ -9201,11 +9188,7 @@ for (const rendered of [false, true]) test(`Editor 只读正文输入与粘贴�
   await expect(workspace.getByText("文件处于只读状态", { exact: true })).toHaveCount(1);
   await expect(body).not.toContainText("q");
   await expect(workspace).not.toHaveAttribute("data-readonly-edit-attempt");
-  await body.evaluate(element => {
-    const data = new DataTransfer();
-    data.setData("text/plain", "injected");
-    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
-  });
+  await pasteEditorText(body, "injected");
   await expect(title).toHaveCSS("animation-name", "workbench-readonly-title-pulse");
   await expect(body).not.toContainText("injected");
   await page.getByRole("button", { name: rendered ? "点击设为可编辑" : "允许编辑", exact: true }).click();

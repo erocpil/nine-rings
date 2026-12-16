@@ -205,3 +205,15 @@ export async function scrollSourceTo(area: Locator, text: string) {
     );
   }, text);
 }
+
+export async function pasteEditorText(body: Locator, text: string, html?: string) {
+  await body.evaluate((element, content) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", content.text);
+    if (content.html !== undefined) data.setData("text/html", content.html);
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data });
+    // Firefox drops the supplied clipboard in a synthetic PasteEvent.
+    if (!event.clipboardData?.types.length) Object.defineProperty(event, "clipboardData", { value: data });
+    element.dispatchEvent(event);
+  }, { text, html });
+}
