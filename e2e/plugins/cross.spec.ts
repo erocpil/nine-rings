@@ -1,4 +1,5 @@
 import { expectThinScrollbars } from "../helpers/thin-scrollbars";
+import { stallFirstPdfWorker } from "../helpers/pdf-worker";
 import { verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
 import { expectWrappedCaret, wrappedItem } from "../helpers/rendered-caret";
 import { expectRenderedTailSelection } from "../helpers/rendered-tail";
@@ -8740,6 +8741,40 @@ async function simulateEarlierReaderBookmarkRevision(page: Page) {
     return bookmarks;
   });
 }
+
+for (const quick of [true, false]) test("PDF 加载中取消或关闭释放线程，再次打开仍能阅读 quick=" + quick, async ({ page }) => {
+  const workers = await stallFirstPdfWorker(page);
+  const { createPdfFixture } = await import("../helpers/reader-fixtures");
+  const folder = await mkdtemp(join(tmpdir(), "cross-pdf-cancel-"));
+  try {
+    await writeFile(join(folder, "resume.pdf"), createPdfFixture());
+    await page.goto("/cross.html");
+    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
+    const file = page.getByRole("option", { name: /^resume\.pdf/ }).first();
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    const close = preview.getByRole("button", { name: quick ? "关闭快速预览" : "返回文件浏览", exact: true });
+    const open = async () => {
+      if (quick) {
+        await file.click();
+        await page.getByRole("button", { name: "快速预览", exact: true }).click();
+      } else await file.dblclick();
+    };
+    await open();
+    await expect.poll(workers).toEqual({ active: 1, started: 1, stalled: true });
+    if (quick) {
+      await preview.getByRole("button", { name: "中断加载", exact: true }).click();
+      await expect(preview.getByText(/已中断加载/)).toBeVisible();
+      await expect.poll(async () => (await workers()).active).toBe(0);
+    }
+    await close.click();
+    await expect.poll(async () => (await workers()).active).toBe(0);
+    await open();
+    await expect(preview.locator(".textLayer").first()).toContainText("Nine Rings PDF MVP");
+    await expect.poll(workers).toEqual({ active: 1, started: 2, stalled: true });
+    await close.click();
+    await expect.poll(async () => (await workers()).active).toBe(0);
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
 
 for (const quick of [true, false]) test("PDF 连续双页按整组翻页，支持独立封面、不同纸宽和右页恢复 quick=" + quick, async ({ page }) => {
   const { PDFDocument } = await import("pdf-lib");

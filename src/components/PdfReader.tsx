@@ -8,17 +8,14 @@ import { capturePdfReadingPosition, pdfPageAtReadingLine, restorePdfReadingPosit
 import { trackPdfCleanup, waitForPdfCleanup } from "../lib/pdf-document-lifecycle";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  getDocument,
-  GlobalWorkerOptions,
   PasswordResponses,
   TextLayer,
   type PDFDocumentProxy,
-  type PDFDocumentLoadingTask,
   type PDFPageProxy,
   type RenderTask,
 } from "pdfjs-dist";
 import type { TextContent } from "pdfjs-dist/types/src/display/api";
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { openReaderPdf, type PdfLoadingTask } from "../lib/pdf-loading-task";
 import {
   addLocalPdfAnnotation,
   addLocalPdfBookmark,
@@ -38,8 +35,6 @@ import {
 import { isTauriRuntime } from "../lib/runtime";
 import { useTransientMessage } from "../hooks/useTransientMessage";
 import type { PdfHighlightGeometry } from "../lib/pdf-annotation-export";
-
-GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface Props {
   documentId: string;
@@ -573,7 +568,7 @@ export function PdfReader({ documentId, resizing = false, onClose, onFullscreenC
   useEffect(() => {
     let cancelled = false;
     let loadedDocument: PDFDocumentProxy | null = null;
-    let loadingTask: PDFDocumentLoadingTask | null = null;
+    let loadingTask: PdfLoadingTask | null = null;
     let releaseFile: (() => Promise<void>) | undefined;
     recordReaderDiagnostic("open");
     const renderTasks = renderTaskRefs.current;
@@ -631,13 +626,7 @@ export function PdfReader({ documentId, resizing = false, onClose, onFullscreenC
       setFitHeight(Boolean(stored.entry.fitHeight));
       setViewMode(stored.entry.viewMode === "vertical" ? "vertical" : "horizontal");
 
-      loadingTask = getDocument({
-        data: stored.data,
-        cMapUrl: new URL(`${import.meta.env.BASE_URL}pdfjs-cmaps/`, window.location.href).href,
-        cMapPacked: true,
-        isEvalSupported: false,
-      });
-      loadingTask.onPassword = (updatePassword: (password: string) => void, reason: number) => {
+      loadingTask = openReaderPdf({ data: stored.data }, (updatePassword, reason) => {
         const promptText = reason === PasswordResponses.INCORRECT_PASSWORD
           ? "密码不正确，请重新输入 PDF 密码"
           : "此 PDF 受密码保护，请输入密码";
@@ -647,7 +636,7 @@ export function PdfReader({ documentId, resizing = false, onClose, onFullscreenC
           return;
         }
         updatePassword(password);
-      };
+      });
       // Worker startup/parsing and local annotations are independent. Publish
       // them together so editing cannot race late-arriving saved annotations.
       const [document, storedHighlights, storedBookmarks] = await Promise.all([
@@ -657,7 +646,7 @@ export function PdfReader({ documentId, resizing = false, onClose, onFullscreenC
       ]);
       loadedDocument = document;
       if (cancelled || documentRenderGenerationRef.current !== documentGeneration) {
-        await loadedDocument.destroy();
+        await loadingTask.destroy();
         return;
       }
       setHighlights(storedHighlights);

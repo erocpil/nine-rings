@@ -34,6 +34,7 @@
 - 关闭选择在 `src/apps/cross/close-batch.ts`，跨窗口退出在 `editor_window/shutdown.rs`。隔离 macOS 测试包覆盖第二个窗口取消后两份草稿仍在，以及确认退出后仅恢复保留的草稿。未保存文件跨卷移动仍需先保存并关闭。
 - 编码转换在 `native/file-host/src/file_core/text_encoding.rs`。回环验证 UTF-16LE、UTF-16BE 和 GB18030 往返及过期版本拒绝。Markdown 写回见 `src/lib/local-files/markdown-rendered-edit.ts` 和[原文差异与性能记录](../features/large-document-performance.md)。
 - 阅读器进度和偏好按文件核对。EPUB 朗读使用本机语音，浏览器测试使用可控的语音接口，macOS WKWebView 静音探针验证控制能力。实际声音、各系统可用语音及辅助功能仍需实机验收。
+- 共享 PDF 加载见 `src/lib/pdf-loading-task.ts`。三浏览器验证握手中取消和重新打开。macOS 14.8.2 隔离 Cross 包实测取消、重开两页 PDF、开始渲染及关闭后线程归零。后台 WebView 暂停动画帧，另用测试专用定时器驱动帧回调核对两页文字，未作前台视觉验收。
 
 ## Cross 多窗口与文档库（2026-12-17）
 

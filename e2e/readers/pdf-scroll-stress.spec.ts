@@ -1,3 +1,4 @@
+import { stallFirstPdfWorker } from "../helpers/pdf-worker";
 import { expect, test } from "@playwright/test";
 import { PDFDocument } from "pdf-lib";
 import { openMobileReadingLibrary } from "../helpers/mobile-reading";
@@ -199,33 +200,7 @@ test("PDF 快速往返滚动后只提交当前页，离屏画布释放", async (
 });
 
 test("PDF 解析尚未完成时返回会终止加载 Worker", async ({ page }) => {
-  await page.addInitScript(() => {
-    const NativeWorker = window.Worker;
-    const state = { active: 0 };
-    Object.assign(window, { __pdfWorkerTest: state });
-    window.Worker = class extends NativeWorker {
-      private blocked: boolean;
-      private stopped = false;
-      constructor(url: string | URL, options?: WorkerOptions) {
-        super(url, options);
-        this.blocked = String(url).includes("pdf");
-        if (this.blocked) state.active++;
-      }
-      // Keep the PDF handshake pending, modeling a slow startup/parse.
-      postMessage(
-        message: unknown,
-        options?: Transferable[] | StructuredSerializeOptions,
-      ) {
-        if (!this.blocked)
-          super.postMessage(message, options as StructuredSerializeOptions);
-      }
-      terminate() {
-        if (this.blocked && !this.stopped) state.active--;
-        this.stopped = true;
-        super.terminate();
-      }
-    };
-  });
+  const workers = await stallFirstPdfWorker(page);
   const pdf = await PDFDocument.create();
   pdf.addPage().drawText("Pending parse");
   await page.goto("/");
@@ -237,17 +212,11 @@ test("PDF 解析尚未完成时返回会终止加载 Worker", async ({ page }) =
       mimeType: "application/pdf",
       buffer: Buffer.from(await pdf.save()),
     });
-  const count = () =>
-    page.evaluate(
-      () =>
-        (window as unknown as { __pdfWorkerTest: { active: number } })
-          .__pdfWorkerTest.active,
-    );
-  await expect.poll(count).toBe(1);
+  await expect.poll(workers).toEqual({ active: 1, started: 1, stalled: true });
   await expect(page.getByText("正在打开 PDF…", { exact: true })).toBeVisible();
   await page
     .getByRole("button", { name: "关闭 PDF 阅读器", exact: true })
     .tap();
-  await expect.poll(count).toBe(0);
+  await expect.poll(async () => (await workers()).active).toBe(0);
   await expect(page.getByLabel("PDF 阅读器", { exact: true })).toHaveCount(0);
 });

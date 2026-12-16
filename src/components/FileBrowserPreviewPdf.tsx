@@ -10,14 +10,11 @@ import {
   type ReactNode,
 } from "react";
 import {
-  getDocument,
-  GlobalWorkerOptions,
   TextLayer,
-  type PDFDocumentLoadingTask,
   type PDFDocumentProxy,
   type PageViewport,
 } from "pdfjs-dist";
-import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { openReaderPdf, type PdfLoadingTask } from "../lib/pdf-loading-task";
 import { ToolbarIcon } from "./ToolbarIcon";
 import "pdfjs-dist/web/pdf_viewer.css";
 import {
@@ -58,7 +55,6 @@ import {
   readReaderPreviewState,
   saveReaderPreviewState,
 } from "../lib/local-files/reader-preview-state";
-GlobalWorkerOptions.workerSrc = worker;
 
 function destinationOffset(view: PageViewport, destination: unknown[]) {
   const kind = (destination[1] as { name?: string } | undefined)?.name;
@@ -405,7 +401,7 @@ export function FileBrowserPreviewPdf({
       timer = saveTimer,
       destinations = destinationRequest,
       pending = pendingDestination;
-    let task: PDFDocumentLoadingTask | undefined;
+    let task: PdfLoadingTask | undefined;
     stopLoading.current = () => {
       active = false;
       abort.abort();
@@ -433,34 +429,23 @@ export function FileBrowserPreviewPdf({
           ).join("")
         : await fingerprintReadingFile(blob, abort.signal);
       if (!active) return;
-      task = getDocument({
-        ...(data
-          ? { data }
-          : {
-              range: new PdfBlobRange(blob, (cause) => {
-                if (!active) return;
-                setError(String(cause));
-                setBusy(false);
-                void task?.destroy().catch(() => {});
-              }),
-              rangeChunkSize: 256 * 1024,
-              disableStream: true,
-              disableAutoFetch: true,
-            }),
-        cMapUrl: new URL(
-          `${import.meta.env.BASE_URL}pdfjs-cmaps/`,
-          location.href,
-        ).href,
-        cMapPacked: true,
-        isEvalSupported: false,
-      });
-      task.onPassword = () => {
+      task = openReaderPdf(data ? { data } : {
+        range: new PdfBlobRange(blob, (cause) => {
+          if (!active) return;
+          setError(String(cause));
+          setBusy(false);
+          void task?.destroy().catch(() => {});
+        }),
+        rangeChunkSize: 256 * 1024,
+        disableStream: true,
+        disableAutoFetch: true,
+      }, () => {
         if (active) {
           setError("此 PDF 需要密码，请使用系统应用打开。");
           setBusy(false);
         }
         void task?.destroy().catch(() => {});
-      };
+      });
       const value = await task.promise;
       if (active) {
         fingerprint.current = contentFingerprint;
