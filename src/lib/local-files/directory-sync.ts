@@ -1,3 +1,4 @@
+import type { BaselineStore, SyncBaseline } from "./directory-baseline";
 import { fileSegments } from "./file-model";
 import type { BrowserDirectory } from "./browser-compare";
 import type { TransferRevision, VerifiedTransferPort } from "./browser-verified-transfer";
@@ -16,6 +17,7 @@ export interface ReviewedRemoval {
   expected: SyncEntry;
 }
 export interface DirectorySyncPort extends VerifiedTransferPort {
+  baselines?: BaselineStore;
   scan(directory: BrowserDirectory): Promise<Inventory>;
   retire(source: BrowserDirectory, target: BrowserDirectory, identity: string, request: ReviewedRemoval): Promise<string>;
   mkdir(source: BrowserDirectory, target: BrowserDirectory, identity: string, parent: string): Promise<string>;
@@ -25,10 +27,12 @@ export interface SyncTask {
   from: Side;
   action: "create" | "update" | "mkdir" | "remove" | "rmdir";
 }
-export type SyncMode = "update" | "mirror";
+export type SyncMode = "update" | "mirror" | "both";
 export const removes = (task: SyncTask) => task.action === "remove" || task.action === "rmdir";
 export interface SyncPlan {
   mode?: SyncMode;
+  baselineRevision?: string;
+  choices?: Array<[string, Side]>;
   confirmRemovals?: true;
   directories: Pair<BrowserDirectory>;
   fingerprint: string;
@@ -36,6 +40,7 @@ export interface SyncPlan {
   from: Side;
 }
 export interface Comparison {
+  baseline?: SyncBaseline;
   trees: Pair<SyncTree>;
   fingerprint: string;
 }
@@ -56,13 +61,13 @@ export async function scanDirectories(port: DirectorySyncPort, directories: Pair
     signal.throwIfAborted();
     const tree = await port.scan(directory);
     signal.throwIfAborted();
-    if (!tree.identity || !tree.entries) throw new Error("无法核验同步目录。");
+    if (typeof tree.identity !== "string" || !tree.identity || !tree.entries || typeof tree.entries !== "object" || Array.isArray(tree.entries)) throw new Error("无法核验同步目录。");
     const entries = new Map(Object.entries(tree.entries));
     if (entries.size > 10000) throw new Error("每侧同步最多 10000 项。");
     for (const [name, entry] of entries) {
       if (!fileSegments(name).length || name.length > 7800 || !entry || !["directory", "file", "excluded"].includes(entry.kind)
-        || (entry.kind === "directory" && !entry.identity)
-        || (entry.kind === "file" && (!entry.revision?.stamp || !/^[0-9a-f]{64}$/.test(entry.revision.digest)
+        || (entry.kind === "directory" && (typeof entry.identity !== "string" || !entry.identity))
+        || (entry.kind === "file" && (typeof entry.revision?.stamp !== "string" || !entry.revision.stamp || typeof entry.revision.digest !== "string" || !/^[0-9a-f]{64}$/.test(entry.revision.digest)
           || !Number.isSafeInteger(entry.revision.size) || entry.revision.size < 0))) throw new Error("同步目录清单无效。");
       parentIdentity({ entries, identity: tree.identity }, name);
     }
@@ -93,7 +98,7 @@ export async function treeFingerprint(directories: Pair<BrowserDirectory>, trees
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2,"0")).join("");
 }
 
-export function planUpdate({ trees }: Comparison, from: Side, mode: SyncMode = "update") {
+export function planUpdate({ trees }: Comparison, from: Side, mode: Exclude<SyncMode, "both"> = "update") {
   const extras: SyncTask[] = [];
   const tasks: SyncTask[] = [], issues: string[] = [];
   let same = 0, retained = 0;
@@ -128,7 +133,7 @@ export function planUpdate({ trees }: Comparison, from: Side, mode: SyncMode = "
 
 export function syncOperation(sync: SyncPlan, roots: Pair<string>): BrowserOperation {
   if (!sync.tasks.length || sync.tasks.length > 2000) throw new Error("每批请选择 1–2000 项。");
-  if (sync.tasks.some(removes) && (sync.mode !== "mirror" || !sync.confirmRemovals))
+  if (sync.tasks.some(removes) && ((sync.mode !== "mirror" && sync.mode !== "both") || !sync.confirmRemovals))
     throw new Error("请单独确认待移除的项目。");
   const { from, directories } = sync, to = opposite(from);
   const selected = new Set(sync.tasks.map(task => task.name));

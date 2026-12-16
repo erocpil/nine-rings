@@ -1917,6 +1917,67 @@ test("Cross 目录同步镜像单独确认目标独有项，按子项顺序移�
   expect(entries.link).toBeDefined();
 });
 
+test("Cross 目录同步跨重启使用共同基线，按路径选择冲突版本并复查双向结果", async ({ page }) => {
+  const file = (stamp: string) => ({ kind: "file", revision: { stamp, size: 1, digest: stamp.repeat(64) } });
+  const tree: Record<string, Record<string, ReturnType<typeof file>>> = {
+    from: { base: file("a"), gone: file("b"), edit: file("a") },
+    to: { base: file("a"), gone: file("b"), edit: file("a") },
+  };
+  const writes: string[] = [];
+  await page.exposeFunction("__workbenchRemoteFixture", (command, args) => {
+    if (command === "workbench_remote_roots") return [];
+    if (command === "workbench_transfer_scan") return { identity: args.directory.node, entries: tree[args.directory.node] };
+    if (command === "workbench_transfer_copy") {
+      const [from,key] = args.source.node.split("/");
+      const [to] = args.target.node.split("/");
+      expect(args.plan.source.file).toEqual(tree[from][key].revision);
+      expect(args.plan.target.file).toEqual(tree[to][key]?.revision ?? null);
+      tree[to][key] = tree[from][key];
+      writes.push(to + "/" + key);
+      return { parent: to, file: tree[to][key].revision };
+    }
+    throw new Error("Unexpected IPC " + command);
+  });
+  await setupRoadmapFileBrowser(page, { "from/base": "a", "to/base": "a" });
+  const dialog = page.getByRole("dialog", { name: "目录比较" });
+  const review = async () => {
+    await page.getByRole("button", { name: "比较目录", exact: true }).click();
+    await dialog.getByRole("button", { name: "目录同步…" }).click();
+    await dialog.getByRole("combobox", { name: "同步方式" }).selectOption("both");
+    await dialog.getByRole("button", { name: "扫描差异" }).click();
+  };
+  await review();
+  await expect(dialog).toContainText("首次配对");
+  await dialog.getByRole("button", { name: "只记录一致项" }).click();
+  await expect(dialog).toContainText("已记录两侧一致的路径");
+  tree.from.base = file("f");
+  tree.from.edit = file("b");
+  tree.to.edit = file("c");
+  delete tree.from.gone;
+  tree.to.gone = file("d");
+  await page.reload();
+  await review();
+  await expect(dialog).toContainText("已记录 3 条共同路径");
+  await expect(dialog).toContainText("一侧删除，另一侧有修改");
+  const edit = dialog.getByRole("combobox", { name: "处理冲突 edit" });
+  await expect(edit).toHaveValue("");
+  await edit.selectOption("1");
+  await dialog.getByRole("combobox", { name: "处理冲突 gone" }).selectOption("0");
+  await expect(dialog.getByRole("checkbox", { name: /^gone 移除/ })).not.toBeChecked();
+  await dialog.getByRole("combobox", { name: "处理冲突 gone" }).selectOption("1");
+  await expect(dialog.getByRole("region", { name: "移除清单" })).toHaveCount(0);
+  await expect(dialog).toContainText("已选 3 项");
+  expect(writes).toEqual([]);
+  await dialog.getByRole("button", { name: "确认双向同步并入队" }).click();
+  const queue = page.getByRole("dialog", { name: "文件操作队列" });
+  await expect(queue).toContainText("复查完成 · 待更新 0 项");
+  await expect(queue).toContainText("右 → 左");
+  await expect(queue).toContainText("左 → 右");
+  expect(writes).toEqual(["to/base","from/edit","from/gone"]);
+  expect(tree.from).toEqual(tree.to);
+  expect(tree.to.edit).toEqual(file("c"));
+});
+
 test("Cross SSH 比较计划双向传输普通文件，跳过同名冲突，确认前不写入", async ({ page }) => {
   const profile = { id: `workbench-remote-${"b".repeat(64)}`, host: "fixture", directory: "/export", readOnly: false };
   const writes: string[] = [];

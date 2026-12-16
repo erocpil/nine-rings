@@ -10,10 +10,10 @@ export function browserHistoryReport(jobs: readonly BrowserJob[]) {
     const count = (status: string) => job.items.filter(item => item.status === status).length;
     const lines = [
       `#${job.id} ${browserOperationTitle(job.operation)} · ${browserJobLabels[job.status]} · ${new Date(job.queuedAt).toISOString()}`,
-      `来源：${job.operation.rootName.slice(0, 512)}/${job.operation.parent.slice(0, 1024)}`,
-      `目标：${job.operation.targetRootName.slice(0, 512)}/${job.operation.targetParent.slice(0, 1024)}`,
+      `${job.operation.sync?.mode === "both" ? "左侧" : "来源"}：${job.operation.rootName.slice(0, 512)}/${job.operation.parent.slice(0, 1024)}`,
+      `${job.operation.sync?.mode === "both" ? "右侧" : "目标"}：${job.operation.targetRootName.slice(0, 512)}/${job.operation.targetParent.slice(0, 1024)}`,
       `共 ${job.items.length} 项；成功 ${count("completed")}，跳过 ${count("skipped")}，需核对 ${count("uncertain")}，未确认 ${job.items.filter(item => ["pending", "running", "checking"].includes(item.status)).length}`,
-      ...job.items.slice(0, 100).map(item => `${browserItemLabels[item.status]}\t${item.node.slice(0, 512)} → ${item.targetName.slice(0, 255)}${item.backupPath ? ` · 恢复路径：${item.backupPath.slice(0, 1024)}` : ""}${item.error ? ` · ${item.error.slice(0, 512)}` : ""}`),
+      ...job.items.slice(0, 100).map(item => `${browserItemLabels[item.status]}\t${item.syncLabel ? item.syncLabel + " " : ""}${item.node.slice(0, 512)} → ${item.targetName.slice(0, 255)}${item.backupPath ? ` · 恢复路径：${item.backupPath.slice(0, 1024)}` : ""}${item.error ? ` · ${item.error.slice(0, 512)}` : ""}`),
       ...(job.items.length > 100 ? ["仅保存前 100 项明细，其余见上方汇总。"] : []),
       ...(job.error ? [job.error.slice(0, 2048)] : []),
     ];

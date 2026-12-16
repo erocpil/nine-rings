@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { DirectorySyncPort, Inventory } from "../../lib/local-files/directory-sync";
 import type { TransferPlan, TransferReview } from "../../lib/local-files/browser-verified-transfer";
 import { isLocalFileReadOnly, isLocalFileTreeReadOnly } from "../../lib/local-files/access";
+import { syncBaselines } from "./sync-baselines";
 import { isRemoteRoot, workbenchFiles } from "./remote-files";
 
 export function verifiedTransfers(assertActive: () => void): DirectorySyncPort {
@@ -12,6 +13,7 @@ export function verifiedTransfers(assertActive: () => void): DirectorySyncPort {
   };
   return {
     writable,
+    baselines: syncBaselines(),
     async scan(directory) {
       assertActive();
       return invoke<Inventory>("workbench_transfer_scan", { directory });

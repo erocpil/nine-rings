@@ -26,6 +26,7 @@ export interface BrowserItemResult {
   status: "pending" | "checking" | "running" | "completed" | "skipped" | "failed" | "uncertain";
   error?: string;
   backupPath?: string;
+  syncLabel?: string;
 }
 export interface BrowserConflictPaths { source?: { rootId: string; node: string }; target: { rootId: string; node: string } }
 export interface ReplacementPaths { rootId: string; node: string; targetRootId: string; targetNode: string }

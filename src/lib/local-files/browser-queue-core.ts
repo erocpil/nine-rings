@@ -15,7 +15,7 @@ export interface BrowserQueuePersistence {
 
 export const browserOperationTitles = { copy: "复制到另一栏", move: "移动到另一栏", rename: "重命名", "batch-rename": "批量重命名", file: "新建文件", directory: "新建文件夹", trash: "移入系统回收站" } as const;
 export const browserOperationTitle = (operation: BrowserOperation) =>
-  operation.sync ? "目录同步" : operation.pickedDirectory && operation.kind === "copy" ? "复制到目录"
+  operation.sync ? operation.sync.mode === "both" ? "双向同步" : "目录同步" : operation.pickedDirectory && operation.kind === "copy" ? "复制到目录"
     : operation.pickedDirectory && operation.kind === "move" ? "移动到目录" : browserOperationTitles[operation.kind];
 export interface BrowserJob {
   readonly id: number; readonly operation: BrowserOperation; readonly name: string;
@@ -150,9 +150,9 @@ export class BrowserOperationQueueCore {
 export function browserQueueReport(jobs: readonly BrowserJob[]) {
   return jobs.map(job => [
     `#${job.id} ${browserOperationTitle(job.operation)} · ${browserJobLabels[job.status]}`,
-    `来源：${[job.operation.rootName, job.operation.parent].filter(Boolean).join("/")}`,
-    ...(["copy", "move"].includes(job.operation.kind) ? [`目标：${operationTarget(job.operation)}`] : []),
-    ...job.items.map(item => `${browserItemLabels[item.status]}\t${item.node || item.targetName} → ${item.targetName}${item.backupPath ? `\t恢复路径：${item.backupPath}` : ""}${item.error ? `\t${item.error}` : ""}`),
+    `${job.operation.sync?.mode === "both" ? "左侧" : "来源"}：${[job.operation.rootName, job.operation.parent].filter(Boolean).join("/")}`,
+    ...(["copy", "move"].includes(job.operation.kind) ? [`${job.operation.sync?.mode === "both" ? "右侧" : "目标"}：${operationTarget(job.operation)}`] : []),
+    ...job.items.map(item => `${browserItemLabels[item.status]}\t${item.syncLabel ? item.syncLabel + " " : ""}${item.node || item.targetName} → ${item.targetName}${item.backupPath ? `\t恢复路径：${item.backupPath}` : ""}${item.error ? `\t${item.error}` : ""}`),
     ...(job.progress.verification ? [job.progress.verification] : []),
     ...(job.error ? [job.error] : []),
   ].join("\n")).join("\n\n");

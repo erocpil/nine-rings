@@ -690,3 +690,6 @@
 .file-browser-sync-items label:hover { background: var(--hover-bg); }
 .file-browser-sync-items span { overflow-wrap: anywhere; }
 .file-browser-sync-items small { color: var(--text-secondary); }
+
+.file-browser-sync-items .file-browser-sync-choice { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+.file-browser-sync-choice select { width: 100%; min-width: 0; max-width: 100%; font: inherit; }
