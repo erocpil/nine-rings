@@ -478,8 +478,16 @@ pub async fn workbench_editor_open_tree_file(
         editor(&window)?;
         let app = window.app_handle().clone();
         if replace.is_some() && remote {
-            app.state::<super::remote::RemoteRoots>()
-                .request(&root_id, json!({ "action": "read", "node": node }))?;
+            let roots = app.state::<super::remote::RemoteRoots>();
+            let request = if roots.profile(&root_id)?.scope.text_encodings {
+                json!({"action":"readEncoded","node":node,"encoding":encoding.unwrap_or(local_files::TextEncoding::Auto)})
+            } else {
+                if !matches!(encoding, None | Some(local_files::TextEncoding::Auto | local_files::TextEncoding::Utf8)) {
+                    return Err("远程服务仅支持 UTF-8。请更新 cross-files-server 并重新连接。".into());
+                }
+                json!({"action":"read","node":node})
+            };
+            roots.request(&root_id, request)?;
         }
         let label = window.label().to_owned();
         let file = disk_editor_file(window, &app, root_id, node, None)?;

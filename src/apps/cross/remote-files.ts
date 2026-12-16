@@ -1,14 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "../../lib/runtime";
-import { fileSegments, sameLocalFileFingerprint, type FileRoot, type LocalFileSnapshot } from "../../lib/local-files/file-model";
+import { fileSegments, sameLocalFileFingerprint, type FileDecodeMode, type FileRoot, type LocalFileSnapshot } from "../../lib/local-files/file-model";
 import { localFileService } from "../../lib/local-files/service";
 import { localSourceCopy } from "../../lib/local-files/source-download";
 import { checkReaderPreviewSize } from "../../lib/local-files/reader-preview-limits";
 import type { LocalFileListOptions } from "../../lib/local-files/tree";
 
-interface Profile { id: string; host: string; directory: string; readOnly: boolean }
+interface Profile { id: string; host: string; directory: string; readOnly: boolean; textEncodings?: boolean }
 const profiles = new Map<string, Profile>();
 export const isRemoteRoot = (id: string) => id.startsWith("workbench-remote-");
+// The editor may mount before the first list of connections arrives.
+export const supportsRemoteEncoding = (id: string) => !profiles.has(id) || profiles.get(id)?.textEncodings === true;
 
 function remember(profile: Profile): FileRoot {
   profiles.set(profile.id, profile);
@@ -44,12 +46,23 @@ async function profile(rootId: string) {
   return found;
 }
 
-async function readRemote(rootId: string, node: string) {
-  await profile(rootId);
+const unsupportedEncoding = "TEXT_ENCODING: 远程服务仅支持 UTF-8。请更新 cross-files-server 并重新连接。";
+
+async function readRemote(rootId: string, node: string, encoding?: FileDecodeMode) {
+  const scope = await profile(rootId);
+  if (scope.textEncodings && encoding) {
+    const result = await request<LocalFileSnapshot>(rootId, node, "readEncoded", { encoding });
+    if (encoding !== "auto" && encoding !== (result.encoding ?? "utf-8")) throw new Error("TEXT_ENCODING: 远程文件编码与所选编码不符。");
+    return result;
+  }
+  if (encoding && encoding !== "auto" && encoding !== "utf-8") throw new Error(unsupportedEncoding);
   return request<LocalFileSnapshot>(rootId, node, "read");
 }
 
 async function targetDigest(source: string, base: LocalFileSnapshot) {
+  if (base.encoding && base.encoding !== "utf-8") {
+    return invoke<string>("workbench_encoded_text_digest", { source, encoding: base.encoding, bom: base.bom, lineEnding: base.lineEnding });
+  }
   const bytes = new TextEncoder().encode(localSourceCopy(source, base));
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -57,24 +70,28 @@ async function targetDigest(source: string, base: LocalFileSnapshot) {
 
 const uncertain = new Map<string, { base: string; written: string }>();
 async function saveRemote(rootId: string, node: string, source: string, base: LocalFileSnapshot) {
-  if ((await profile(rootId)).readOnly) throw new Error("远程目录是只读的。");
+  const scope = await profile(rootId);
+  if (scope.readOnly) throw new Error("远程目录是只读的。");
+  const encoded = base.encoding && base.encoding !== "utf-8";
+  if (encoded && !scope.textEncodings) throw new Error(unsupportedEncoding);
   const key = `${rootId}:${node}`;
   const pending = uncertain.get(key);
   if (pending) {
-    const disk = await readRemote(rootId, node);
+    const disk = await readRemote(rootId, node, base.encoding);
     uncertain.delete(key);
-    if (disk.revision === pending.written && disk.revision === await targetDigest(source, base)) return disk;
+    if (pending.written && disk.revision === pending.written && disk.revision === await targetDigest(source, base)) return disk;
     if (disk.revision !== pending.base || disk.revision !== base.revision) throw new Error("STALE_REVISION: 远程文件版本已变化。");
   }
   try {
-    return await request<LocalFileSnapshot>(rootId, node, "write", {
+    return await request<LocalFileSnapshot>(rootId, node, encoded ? "writeEncoded" : "write", {
+      ...(encoded ? { encoding: base.encoding } : {}),
       source, revision: base.revision, bom: base.bom, lineEnding: base.lineEnding,
     });
   } catch (cause) {
     if (!String(cause).includes("REMOTE_WRITE_UNKNOWN:")) throw cause;
     const written = await targetDigest(source, base).catch(() => "");
     uncertain.set(key, { base: base.revision, written });
-    const disk = await readRemote(rootId, node).catch(() => null);
+    const disk = await readRemote(rootId, node, base.encoding).catch(() => null);
     if (written && disk?.revision === written) { uncertain.delete(key); return disk; }
     if (disk && disk.revision !== base.revision) {
       uncertain.delete(key);
@@ -125,7 +142,7 @@ export const workbenchFiles: typeof localFileService = {
     : localFileService.list(rootId, node, offset, options, signal),
   stat: (rootId, node) => isRemoteRoot(rootId) ? request(rootId, node, "stat") : localFileService.stat(rootId, node),
   digest: (rootId, node) => isRemoteRoot(rootId) ? request(rootId, node, "digest") : localFileService.digest(rootId, node),
-  readSnapshot: (rootId, node, encoding) => isRemoteRoot(rootId) ? readRemote(rootId, node) : localFileService.readSnapshot(rootId, node, encoding),
+  readSnapshot: (rootId, node, encoding) => isRemoteRoot(rootId) ? readRemote(rootId, node, encoding) : localFileService.readSnapshot(rootId, node, encoding),
   write: (rootId, node, source, base) => isRemoteRoot(rootId) ? saveRemote(rootId, node, source, base) : localFileService.write(rootId, node, source, base),
   resolveLink: (rootId, node) => isRemoteRoot(rootId) ? request(rootId, node, "resolveLink") : localFileService.resolveLink(rootId, node),
   async displayPath(rootId, node) {

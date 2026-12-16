@@ -6,7 +6,7 @@ import { isTauriRuntime } from "../../lib/runtime";
 import { pluginRuntime } from "../../lib/plugin-system/runtime";
 import { workspacePanels } from "../../lib/plugin-system/panel-registry";
 import { localFileService } from "../../lib/local-files/service";
-import { isRemoteRoot, removeRemote, workbenchFiles } from "./remote-files";
+import { isRemoteRoot, removeRemote, supportsRemoteEncoding, workbenchFiles } from "./remote-files";
 import { createBrowserDirectoryProvider } from "../../lib/local-files/browser-provider-core";
 import { createWorkbenchOperations } from "./operations";
 import { browserSettings } from "../../lib/local-files/browser-settings";
@@ -74,7 +74,7 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
   });
   const source: LocalSourceHost = {
     assertActive,
-    canChooseEncoding: rootId => isTauriRuntime() && !isRemoteRoot(rootId),
+    canChooseEncoding: rootId => isTauriRuntime() && (!isRemoteRoot(rootId) || supportsRemoteEncoding(rootId)),
     async read(rootId, node, encoding) { operations.assertIdle(); const result = await workbenchFiles.readSnapshot(rootId, node, encoding); assertActive(); return result; },
     watch: (rootId, node, signal, notify) => workbenchFiles.watch(rootId, node, true, signal, notify),
     async stat(rootId, node) {

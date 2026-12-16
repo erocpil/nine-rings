@@ -1,4 +1,4 @@
-use nine_rings_file_host::file_core::{ListOptions, ScopedDirectory};
+use nine_rings_file_host::file_core::{ListOptions, ScopedDirectory, TextEncoding};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -50,6 +50,20 @@ enum Action {
     },
     Read {
         node: String,
+    },
+    // Distinct actions keep legacy servers from silently ignoring an encoding
+    // option and overwriting a non-UTF-8 file with UTF-8 bytes.
+    ReadEncoded {
+        node: String,
+        encoding: TextEncoding,
+    },
+    WriteEncoded {
+        node: String,
+        source: String,
+        revision: String,
+        bom: bool,
+        line_ending: String,
+        encoding: TextEncoding,
     },
     GitRepository {
         node: String,
@@ -116,6 +130,8 @@ impl From<IndexFile> for WorkspaceAction {
 #[derive(Deserialize, Serialize, PartialEq, Eq, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Hello {
+    #[serde(default)]
+    pub text_encodings: bool,
     pub directory: String,
     pub read_only: bool,
 }
@@ -152,6 +168,7 @@ pub fn serve(
         .ok_or_else(|| io::Error::other("The authorized directory must have a UTF-8 path."))?
         .to_owned();
     let hello = Hello {
+        text_encodings: true,
         directory,
         read_only: config.read_only,
     };
@@ -198,6 +215,20 @@ fn handle(
         Action::Stat { node } => json(scope.stat(&node)?),
         Action::Digest { node } => json(scope.digest(&node)?),
         Action::Read { node } => json(scope.read(&node)?),
+        Action::ReadEncoded { node, encoding } => json(scope.read_encoded(&node, encoding)?),
+        Action::WriteEncoded {
+            node,
+            source,
+            revision,
+            bom,
+            line_ending,
+            encoding,
+        } => {
+            if hello.read_only {
+                return Err("This remote directory is read-only.".into());
+            }
+            json(scope.write_encoded(&node, &source, &revision, bom, &line_ending, encoding)?)
+        }
         Action::GitRepository { node } => {
             let path = scope.existing_path(&node)?;
             let mut repository = Repository::discover(scope.root(), &path)?

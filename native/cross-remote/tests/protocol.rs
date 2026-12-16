@@ -315,3 +315,51 @@ fn transfer_is_scoped_and_read_only_peers_can_only_send() {
     assert_eq!(ok[3]["value"]["file"]["digest"], source["file"]["digest"]);
     assert_eq!(fs::read(root.path().join("copy")).unwrap(), [0, 255, 1]);
 }
+
+#[test]
+fn negotiated_text_encodings_validate_remote_content_before_publication() {
+    use nine_rings_file_host::file_core::{encoded_text_digest, TextEncoding};
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("text");
+    let fixture = [0xd6, 0xd0, 0x0d, 0x0a];
+    fs::write(&file, fixture).unwrap();
+    let responses = session(
+        root.path(),
+        false,
+        vec![
+            json!({"action":"hello"}),
+            json!({"action":"read", "node":"text"}),
+            json!({"action":"readEncoded","node":"text","encoding":"gb18030"}),
+            json!({"action":"readEncoded","node":"../other","encoding":"gb18030"}),
+        ],
+    );
+    assert_eq!(responses[0]["value"]["textEncodings"], true);
+    assert_eq!(responses[1]["status"], "error");
+    assert_eq!(responses[2]["value"]["source"], "中\n");
+    assert_eq!(responses[3]["status"], "error");
+    let revision = &responses[2]["value"]["revision"];
+    let request = json!({"action":"writeEncoded","node":"text","encoding":"gb18030",
+                 "revision":revision,"source":"文\n","bom":false,"lineEnding":"crlf"});
+    assert_eq!(
+        session(root.path(), true, vec![request.clone()])[0]["status"],
+        "error"
+    );
+    let mut invalid = request.clone();
+    invalid["source"] = json!("\u{e5e5}");
+    assert_eq!(
+        session(root.path(), false, vec![invalid])[0]["status"],
+        "error"
+    );
+    assert_eq!(fs::read(&file).unwrap(), fixture);
+    let saved = session(root.path(), false, vec![request.clone(), request]);
+    assert_eq!(saved[0]["value"]["encoding"], "gb18030");
+    assert_eq!(
+        saved[0]["value"]["revision"],
+        encoded_text_digest("文\n", TextEncoding::Gb18030, false, "crlf").unwrap()
+    );
+    assert_eq!(fs::read(&file).unwrap(), [0xce, 0xc4, 0x0d, 0x0a]);
+    assert_eq!(saved[1]["status"], "error");
+    let legacy: cross_remote::Hello =
+        serde_json::from_value(json!({"directory":"/fixture","readOnly":false})).unwrap();
+    assert!(!legacy.text_encodings);
+}

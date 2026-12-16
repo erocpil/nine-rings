@@ -162,7 +162,9 @@ impl RemoteRoots {
             .map_err(|_| "The remote connection is unavailable.")?;
         if state.is_none() {
             let (connection, scope) = handshake(&endpoint.profile.host)?;
-            if scope != endpoint.profile.scope {
+            if scope.directory != endpoint.profile.scope.directory
+                || scope.read_only != endpoint.profile.scope.read_only
+            {
                 return Err(
                     "The remote directory or access mode changed. Connect again to confirm it."
                         .into(),
@@ -181,7 +183,7 @@ impl RemoteRoots {
                 *state = None;
                 match action.as_str() {
                     "transfer" if publishing => Err(format!("TRANSFER_UNKNOWN: 远程文件回执缺失。{error}")),
-                    "write" => Err(format!("REMOTE_WRITE_UNKNOWN: The connection closed before confirming the save. {error}")),
+                    "write" | "writeEncoded" => Err(format!("REMOTE_WRITE_UNKNOWN: The connection closed before confirming the save. {error}")),
                     "gitWriteIndex" => Err(format!("SSH_INDEX_WRITE_UNKNOWN: The SSH connection closed before confirming the index update. Reconnect and review the current index before applying another operation. {error}")),
                     _ => Err(error),
                 }
@@ -282,12 +284,31 @@ fn caller(window: &tauri::WebviewWindow) -> Result<(), String> {
 
 fn file_request_requires_editor(request: &Value) -> Result<bool, String> {
     match request["action"].as_str() {
-        Some("write") => Ok(true),
-        Some("list" | "details" | "resolveLink" | "stat" | "digest" | "read" | "preview") => {
-            Ok(false)
-        }
+        Some("write" | "writeEncoded") => Ok(true),
+        Some(
+            "list" | "details" | "resolveLink" | "stat" | "digest" | "read" | "readEncoded"
+            | "preview",
+        ) => Ok(false),
         _ => Err("Unsupported remote file request.".into()),
     }
+}
+
+/// Compute the expected digest locally. A dropped connection must not require
+/// the remote server to be reachable in order to retain a proof of this save.
+#[tauri::command]
+pub async fn workbench_encoded_text_digest(
+    window: tauri::WebviewWindow,
+    source: String,
+    encoding: nine_rings_file_host::file_core::TextEncoding,
+    bom: bool,
+    line_ending: String,
+) -> Result<String, String> {
+    super::editor_window::editor(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        nine_rings_file_host::file_core::encoded_text_digest(&source, encoding, bom, &line_ending)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -340,6 +361,8 @@ mod tests {
     #[test]
     fn remote_file_ipc_does_not_bypass_the_git_command_boundary() {
         assert!(file_request_requires_editor(&json!({"action": "write"})).unwrap());
+        assert!(file_request_requires_editor(&json!({"action": "writeEncoded"})).unwrap());
+        assert!(!file_request_requires_editor(&json!({"action": "readEncoded"})).unwrap());
         assert!(!file_request_requires_editor(&json!({"action": "read"})).unwrap());
         for action in ["gitRead", "gitPrepareIndex", "gitWriteIndex", "transfer"] {
             assert!(file_request_requires_editor(&json!({"action": action})).is_err());

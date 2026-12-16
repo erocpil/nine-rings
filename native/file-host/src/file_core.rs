@@ -1101,6 +1101,22 @@ pub(crate) fn publish_save(
     Ok(())
 }
 
+/// Hash exactly the disk representation when an SSH save receipt is lost.
+pub fn encoded_text_digest(
+    source: &str,
+    encoding: TextEncoding,
+    bom: bool,
+    line_ending: &str,
+) -> Result<String, String> {
+    let bytes = TextFormat {
+        encoding,
+        bom,
+        line_ending,
+    }
+    .encode(source, false)?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
 pub(crate) fn write(
     root: &Path,
     node: &str,
@@ -1334,6 +1350,33 @@ impl ScopedDirectory {
 
     pub fn read(&self, node: &str) -> Result<Snapshot, String> {
         read(&self.root, node)
+    }
+
+    pub fn read_encoded(&self, node: &str, encoding: TextEncoding) -> Result<Snapshot, String> {
+        read_encoded(&self.root, node, encoding)
+    }
+
+    pub fn write_encoded(
+        &self,
+        node: &str,
+        source: &str,
+        revision: &str,
+        bom: bool,
+        line_ending: &str,
+        encoding: TextEncoding,
+    ) -> Result<Snapshot, String> {
+        write_encoded(
+            &self.root,
+            node,
+            source,
+            revision,
+            TextFormat {
+                encoding,
+                bom,
+                line_ending,
+            },
+            (self.grants.clone(), "root".to_owned()),
+        )
     }
 
     pub fn preview_range(&self, node: &str, offset: u64, length: usize) -> Result<Vec<u8>, String> {

@@ -4792,7 +4792,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           closeFiles(args.ids); persistSession(); state.revision++; emit("workbench:editor-changed"); return;
         }
         if (command.startsWith("workbench_git_") && (window as any).__workbenchGitFixture) return (window as any).__workbenchGitFixture(command, args);
-        if (command.startsWith("workbench_remote_") && (window as any).__workbenchRemoteFixture) return (window as any).__workbenchRemoteFixture(command, args);
+        if ((command.startsWith("workbench_remote_") || command === "workbench_encoded_text_digest") && (window as any).__workbenchRemoteFixture) return (window as any).__workbenchRemoteFixture(command, args);
         if (command === "open_pdf_print_preview") {
           (window as any).__editorFixture.printedHtml = args.html;
           return;
@@ -5089,6 +5089,58 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
   }, { sources, initial, images, macMenu, treePageSize, nativeWatches });
   await page.goto("/cross.html");
 }
+
+test("Editor SSH 保留 UTF-16LE 并在回执丢失后按原编码核验，不重复写入", async ({ page }) => {
+  const profile = { id: `workbench-remote-${"c".repeat(64)}`, host: "office", directory: "/project", readOnly: false, textEncodings: true };
+  const bytes = (text: string) => Buffer.from("\ufeff" + text.replaceAll("\n", "\r\n"), "utf16le");
+  const revision = (text: string) => createHash("sha256").update(bytes(text)).digest("hex");
+  let contents = "文档\n中文";
+  const node = { id: "doc.txt", name: "doc.txt", directory: false, size: bytes(contents).length };
+  const reads: string[] = [], writes: string[] = [], digests: string[] = [];
+  await page.exposeFunction("__workbenchRemoteFixture", (command, args) => {
+    if (command === "workbench_remote_roots") return [profile];
+    if (command === "workbench_encoded_text_digest") {
+      expect(args).toMatchObject({ encoding: "utf-16le", bom: true, lineEnding: "crlf" });
+      digests.push(args.source);
+      return revision(args.source);
+    }
+    expect(args.rootId).toBe(profile.id);
+    const { action, encoding, source } = args.request;
+    if (action === "list") return { nodes: [node], next: null };
+    if (action === "details") return { ...node, path: `${profile.directory}/${node.id}`, readonly: false };
+    if (action === "writeEncoded") {
+      expect(args.request).toMatchObject({ node: node.id, encoding: "utf-16le", bom: true, lineEnding: "crlf", revision: revision(contents) });
+      writes.push(source);
+      contents = source;
+      throw new Error("REMOTE_WRITE_UNKNOWN: Lost receipt");
+    }
+    if (action === "readEncoded") reads.push(encoding);
+    else if (action !== "stat") throw new Error(`Unexpected remote action ${action}`);
+    return { source: contents, revision: revision(contents), size: bytes(contents).length, modifiedMs: 3, bom: true, lineEnding: "crlf", encoding: "utf-16le" };
+  });
+  await setupIndependentEditor(page, { "local.txt": "local" }, "local.txt");
+  await page.evaluate(({ profile, node }) => {
+    const { state } = (window as any).__editorFixture;
+    state.current = `${profile.id}:${node.id}`;
+    state.files.push({ id: state.current, file: { rootId: profile.id, rootName: profile.host, node, remoteHost: profile.host,
+      remotePath: `${profile.host}:${profile.directory}/${node.id}` } });
+    state.revision++;
+    (window as any).__editorEmit("workbench:editor-changed");
+  }, { profile, node });
+  const editor = page.locator(".cm-content:visible");
+  await expect(editor).toContainText("文档");
+  await expect(page.getByRole("button", { name: "文件编码", exact: true })).toHaveText("UTF-16LE");
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  const changed = "文档\n更新后";
+  await replaceSource(editor, changed);
+  const save = page.getByRole("button", { name: "保存文件", exact: true });
+  await save.click();
+  await expect.poll(() => digests).toEqual([changed]);
+  await expect(save).toBeDisabled();
+  expect(reads).toEqual(expect.arrayContaining(["auto", "utf-16le"]));
+  expect(writes).toEqual([changed]);
+  await expect(page.getByRole("tab", { name: "doc.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+});
 
 test("Editor 在解码失败后显式重读 GB18030，阻止有损写入并保留原文和恢复草稿", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("fixture-text-encoding", "gb18030"));
