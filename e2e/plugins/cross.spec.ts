@@ -1,3 +1,4 @@
+import { verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
 import { expectWrappedCaret, wrappedItem } from "../helpers/rendered-caret";
 import { expectRenderedTailSelection } from "../helpers/rendered-tail";
 import { expectOfflineEpubResources } from "../helpers/epub-resources";
@@ -6693,6 +6694,15 @@ test("已打开 Markdown 迁移后保留只读渲染实例并迁移书签", asyn
   }));
   expect(migrated.old).toBeNull();
   expect(migrated.current).toMatchObject([{ id: "move-test", label: "保存的标题" }]);
+});
+
+test("独立编辑器 Markdown 多块写回保留交错定义、链接和首尾空白，撤销可还原原文", async ({ page }) => {
+  await setupIndependentEditor(page, { "multi.md": writebackSource }, "multi.md");
+  const workspace = page.locator(".workbench-rendered-session");
+  await expect(workspace.locator(".ProseMirror:visible").first()).toHaveAttribute("contenteditable", "false");
+  await displayWorkbenchPalette(page, "calm");
+  await workspace.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await verifyMarkdownWriteback(workspace, () => page.evaluate(() => (window as any).__editorFixture.sources["multi.md"] as string));
 });
 
 test("独立编辑器 Markdown 局部表格编辑保留周围原文和链接定义", async ({ page }) => {

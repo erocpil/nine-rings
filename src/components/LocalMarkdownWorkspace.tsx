@@ -230,6 +230,7 @@ export function LocalMarkdownWorkspace({
         deltaToMarkdown(source === initial.source ? initial.content : writeDocumentSource(source, "markdown"), localMarkdownSerialization);
       const roundTrip = localMarkdownRoundTrip(source, comparison);
       if (roundTrip === "exact") return "";
+      if (roundTrip === "html") return "渲染编辑可能改写 HTML 标签或省略属性。建议切换到源码编辑以保留原文。";
       if (roundTrip === "source-structure") return "渲染编辑可能改写链接引用或省略重复的脚注定义。建议切换到源码编辑以保留原文。";
     } catch { return "无法核对渲染编辑是否保留 Markdown 原文。需要保留原有写法时，可切换到源码编辑。"; }
     return markdownFormatNotice;

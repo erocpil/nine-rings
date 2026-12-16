@@ -12,6 +12,10 @@
 - [Cross 的 SSH 远程工作区](decisions/007-workbench-ssh-workspace.md)
 - [磁盘 Markdown 跨文件内容嵌入（设计稿）](planning/markdown-transclusion.md)
 
+## 2026-12-16 磁盘 Markdown 多块写回
+
+单块写回遇到多处编辑会重排无关段落。两宿主共用[保存协议](decisions/006-disk-text-save.md)按行或不重叠的源码区间生成候选，整篇重解析确认后再接受。脚注按原始标识匹配，编辑模型中的脚注顺序不决定原文位置。未采用不核对全文的字符串替换。原有限额和规范序列化回退保持不变。[改行与耗时对照](features/large-document-performance.md#2026-12-16-磁盘-markdown-多块写回)
+
 ## 2026-12-16 Cross 文本编码与原样写回
 
 文件内容可以同时符合多种编码。决定只自动识别明确的 BOM，无标记文件优先尝试 UTF-8，提供按文件记忆的读取选项。原生读写和另存复用同一编解码实现，避免前后端编码差异。[SSH 服务](decisions/007-workbench-ssh-workspace.md)显式声明编码能力，回执丢失时本地按原格式计算预期字节摘要。测试覆盖中文、藏文、补充平面字符、无效字节、多种换行、暂存前拒绝及磁盘修订竞争。[保存协议](decisions/006-disk-text-save.md)
