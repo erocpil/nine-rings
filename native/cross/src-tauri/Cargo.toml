@@ -16,6 +16,7 @@ tauri-plugin-dialog = "~2.7"
 tauri-plugin-single-instance = "2"
 nine-rings-file-host = { path = "../../file-host" }
 workbench-git-reader = { path = "../../git-reader" }
+cross-library = { path = "../../cross-library" }
 cross-remote = { path = "../../cross-remote" }
 sha2 = "0.10"
 tempfile = "3"

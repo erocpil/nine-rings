@@ -617,6 +617,7 @@ name = "cross-files"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "cross-library",
  "cross-remote",
  "libc",
  "nine-rings-file-host",

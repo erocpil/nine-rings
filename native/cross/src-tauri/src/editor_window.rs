@@ -34,6 +34,9 @@ pub struct EditorFile {
     pub open_revision: u64,
 }
 impl EditorFile {
+    fn library_id(&self) -> Option<&str> {
+        self.file["libraryDocumentId"].as_str()
+    }
     fn directory_entry(&self) -> Option<(&Path, &str)> {
         let path = Path::new(if self.file["bufferId"].is_string() {
             self.file["bufferPath"].as_str()?
@@ -597,6 +600,9 @@ fn editor_link_origin(
     app: &tauri::AppHandle,
     source: &EditorFile,
 ) -> Result<Option<(String, String)>, String> {
+    if source.library_id().is_some() {
+        return Ok(None);
+    }
     if !source.file["bufferId"].is_null() {
         return match source.file["bufferPath"].as_str() {
             Some(path) => app
@@ -784,6 +790,9 @@ fn resolve_closed_tab(
     entry: &ClosedTab,
 ) -> Result<Option<(EditorFile, bool)>, String> {
     match &entry.document {
+        ClosedDocument::Library(id) => {
+            Ok(super::document_library::resolve(app, id)?.map(|file| (file, false)))
+        }
         ClosedDocument::Remote { root_id, node } => {
             let main = app.get_webview_window("main").ok_or("文件浏览窗口不可用")?;
             disk_editor_file(main, app, root_id.clone(), node.clone(), None)
@@ -870,6 +879,7 @@ fn reopen_closed_tab(app: &tauri::AppHandle, caller: &str) -> Result<Vec<String>
         let label = match entry.document {
             ClosedDocument::Disk(path) => path.display().to_string(),
             ClosedDocument::Buffer(id) => id,
+            ClosedDocument::Library(id) => format!("文档库 · {id}"),
             ClosedDocument::Remote { node, .. } => node,
         };
         skipped.push(format!("{label}（文件或草稿不存在，或访问授权已失效）"));
@@ -1082,6 +1092,17 @@ fn publish_restored_file(
         id: opened_id,
         redirected,
     })
+}
+
+pub(crate) fn require_library(window: &tauri::WebviewWindow, id: &str) -> Result<(), String> {
+    editor(window)?;
+    let owner = window.state::<EditorWindows>();
+    let sessions = owner.registry()?;
+    let state = sessions.get(window.label())?;
+    if !state.files.iter().any(|item| item.library_id() == Some(id)) {
+        return Err("此窗口没有打开该文档库文档。".into());
+    }
+    Ok(())
 }
 
 pub(crate) fn require_buffer(window: &tauri::WebviewWindow, id: &str) -> Result<(), String> {
@@ -1346,22 +1367,28 @@ fn publish_session_removal(
     if removal == BufferRemoval::DiscardUntitled && (buffer.is_none() || path.is_some()) {
         return Err("只有尚未保存的未命名文档可以丢弃".into());
     }
-    let protected = window
-        .state::<super::remote::RemoteRoots>()
-        .reservation(path.unwrap_or(id));
-    let document = match buffer {
-        Some(id) => ClosedDocument::Buffer(id.to_owned()),
-        None if id.starts_with(super::remote::PREFIX) => ClosedDocument::Remote {
-            root_id: file.file["rootId"]
-                .as_str()
-                .ok_or("无效的远程目录")?
-                .to_owned(),
-            node: file.file["node"]["id"]
-                .as_str()
-                .ok_or("无效的远程文件")?
-                .to_owned(),
-        },
-        None => ClosedDocument::Disk(Path::new(id).to_owned()),
+    let protected = file.library_id().is_none().then(|| {
+        window
+            .state::<super::remote::RemoteRoots>()
+            .reservation(path.unwrap_or(id))
+    });
+    let document = if let Some(id) = file.library_id() {
+        ClosedDocument::Library(id.to_owned())
+    } else {
+        match buffer {
+            Some(id) => ClosedDocument::Buffer(id.to_owned()),
+            None if id.starts_with(super::remote::PREFIX) => ClosedDocument::Remote {
+                root_id: file.file["rootId"]
+                    .as_str()
+                    .ok_or("无效的远程目录")?
+                    .to_owned(),
+                node: file.file["node"]["id"]
+                    .as_str()
+                    .ok_or("无效的远程文件")?
+                    .to_owned(),
+            },
+            None => ClosedDocument::Disk(Path::new(id).to_owned()),
+        }
     };
     let store = window.state::<EditorSessionStore>();
     let previous = store.read()?.ok_or("编辑器会话尚未保存")?;
@@ -1402,9 +1429,11 @@ fn publish_session_removal(
             let _ = documents.close(&id);
         }
     }
-    window
-        .state::<FileWindowAccess>()
-        .release_editor_path(window.label(), &protected);
+    if let Some(protected) = protected {
+        window
+            .state::<FileWindowAccess>()
+            .release_editor_path(window.label(), &protected);
+    }
     Ok(())
 }
 
@@ -1423,6 +1452,9 @@ pub fn workbench_show_browser(
             .iter()
             .find(|file| file.id == id)
             .ok_or("文件会话已关闭")?;
+        if file.library_id().is_some() {
+            return Err("文档库文档没有磁盘位置。".into());
+        }
         let location = if file.file["bufferId"].is_string() {
             let path = file.file["bufferPath"]
                 .as_str()
@@ -1466,7 +1498,11 @@ pub fn workbench_editor_saved(
         .get(window.label())?
         .files
         .iter()
-        .any(|file| file.file["rootId"] == root_id && file.file["node"]["id"] == node)
+        .any(|file| {
+            file.library_id().is_none()
+                && file.file["rootId"] == root_id
+                && file.file["node"]["id"] == node
+        })
     {
         return Err("文件会话不存在".into());
     }
@@ -1586,7 +1622,8 @@ fn restore_locked(app: &tauri::AppHandle) -> Result<(), String> {
                 };
                 file = record.session();
             }
-            let protect = file.file["bufferId"].is_null() || file.file["bufferPath"].is_string();
+            let protect = file.library_id().is_none()
+                && (file.file["bufferId"].is_null() || file.file["bufferPath"].is_string());
             publish_restored_file(app, file, protect, EditorOpenOrigin::Restore)?;
         }
         let owner = app.state::<EditorWindows>();

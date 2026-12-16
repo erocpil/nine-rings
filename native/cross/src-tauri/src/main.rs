@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod buffers;
 mod close_policy;
+mod document_library;
 mod editor_session;
 mod editor_window;
 mod external_open;
@@ -230,6 +231,7 @@ fn main() {
             if let Err(error) = sessions.recover_relocation(&library, &mut notices) {
                 notices.push(format!("移动记录暂不可用（{error}）。"));
             }
+            app.manage(document_library::DocumentLibrary::new(&directory));
             app.manage(library);
             app.manage(sessions);
             view_menu::refresh_reopen(app.handle());
@@ -302,6 +304,12 @@ fn main() {
             transfer::workbench_transfer_copy,
             transfer::workbench_transfer_cancel,
             file_clipboard::workbench_file_clipboard,
+            document_library::workbench_library_list,
+            document_library::workbench_library_search,
+            document_library::workbench_library_create,
+            document_library::workbench_library_open,
+            document_library::workbench_library_read,
+            document_library::workbench_library_write,
             buffers::workbench_new_document,
             buffers::workbench_buffer_read,
             buffers::workbench_buffer_checkpoint,

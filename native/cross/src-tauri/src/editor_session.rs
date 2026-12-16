@@ -26,6 +26,7 @@ pub struct Snapshot {
 pub enum ClosedDocument {
     Disk(PathBuf),
     Buffer(String),
+    Library(String),
     Remote { root_id: String, node: String },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,8 +152,18 @@ impl EditorSessionStore {
             return Err("编辑器标签记录无效".into());
         }
         for file in &value.files {
-            if !ids.insert(&file.id)
-                || file.id.len() > 8192
+            if !ids.insert(&file.id) {
+                return Err("编辑器标签重复".into());
+            }
+            if file.file["rootId"] == super::document_library::ROOT
+                || !file.file["libraryDocumentId"].is_null()
+            {
+                if !super::document_library::valid_session(file) {
+                    return Err("文档库标签身份无效".into());
+                }
+                continue;
+            }
+            if file.id.len() > 8192
                 || (!Path::new(&file.id).is_absolute()
                     && !file.id.starts_with("workbench-buffer:buffer-")
                     && super::remote::file_id(
@@ -172,6 +183,7 @@ impl EditorSessionStore {
             || value.recently_closed.iter().any(|entry| {
                 entry.position >= 32
                     || match &entry.document {
+                        ClosedDocument::Library(id) => !cross_library::valid_id(id),
                         ClosedDocument::Disk(path) => {
                             !path.is_absolute() || path.as_os_str().len() > 8192
                         }
@@ -446,6 +458,72 @@ mod tests {
             file: serde_json::json!({ "rootId":"root", "node":{"id":name,"name":name}, "location":{"from":10,"to":12,"revision":"old-search"} }),
             open_revision: 1,
         }
+    }
+    #[test]
+    fn library_and_disk_tabs_survive_restart_with_independent_identities() {
+        let fixture = Fixture::new();
+        let mut db =
+            cross_library::Library::open(&fixture.0.canonicalize().unwrap().join("test.db"))
+                .unwrap();
+        let entry = db.create(None, "same.md").unwrap();
+        db.write(
+            &entry.id,
+            1,
+            cross_library::Change::Save {
+                source: "Only in SQLite".into(),
+            },
+        )
+        .unwrap();
+        let note = crate::document_library::session(&entry);
+        let disk = file("same.md");
+        let store = fixture.store();
+        store
+            .save(&[disk.clone(), note.clone()], Some(&note.id))
+            .unwrap();
+        let restored = fixture.store().read().unwrap().unwrap();
+        assert_eq!(restored.files[0].id, disk.id);
+        assert_eq!(restored.files[1].id, note.id);
+        assert_eq!(restored.current.as_ref(), Some(&note.id));
+        assert!(!fs::read_to_string(fixture.0.join("session.json"))
+            .unwrap()
+            .contains("Only in SQLite"));
+        let closed = ClosedTab {
+            document: ClosedDocument::Library(entry.id),
+            position: 1,
+        };
+        store
+            .save_history(
+                std::slice::from_ref(&disk),
+                Some(&disk.id),
+                vec![closed.clone()],
+            )
+            .unwrap();
+        assert_eq!(fixture.store().closed_tabs().unwrap(), vec![closed]);
+        for key in [
+            "bufferId",
+            "bufferPath",
+            "remotePath",
+            "remoteHost",
+            "sessionKey",
+            "libraryDocumentId",
+            "rootId",
+        ] {
+            let mut forged = note.clone();
+            forged.file[key] = serde_json::json!("unrelated");
+            assert!(store.save(&[forged], None).is_err());
+        }
+        let mut forged = note.clone();
+        forged.id = disk.id.clone();
+        assert!(store.save(&[forged], None).is_err());
+        let mut forged = note.clone();
+        forged.file["node"]["id"] = serde_json::json!("other");
+        assert!(store.save(&[forged], None).is_err());
+        let invalid = ClosedTab {
+            document: ClosedDocument::Library(disk.id.clone()),
+            position: 1,
+        };
+        assert!(store.save_history(&[disk], None, vec![invalid]).is_err());
+        assert_eq!(fixture.store().read().unwrap().unwrap().files.len(), 1);
     }
     #[test]
     fn initial_empty_manifest_is_committed_during_bootstrap() {
