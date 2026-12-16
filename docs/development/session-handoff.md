@@ -27,6 +27,7 @@
 - 窗口注册、同一文件的归属和分阶段退出见[多窗口决策](../decisions/008-cross-editor-windows.md)。文档库的身份、版本和草稿见[文档库决策](../decisions/009-cross-document-library.md)。浏览器只在 Cross 桌面主窗口装配文档库目录标签。目录状态的反序列化须明确启用此能力，不接受库标签上的文件路径或固定目录锚点。
 - 标签和目录历史在 `src/lib/local-files/browser-tabs.ts`。文档树及来源适配器在 `src/apps/cross/library/`。桌面命令在 `native/cross/src-tauri/src/document_library.rs`，SQLite 事务在 `native/cross-library/`。Editor 凭已登记文档 ID 访问正文，不获得整库枚举权限。
 - 本机三浏览器回归覆盖同名来源、保存失败和恢复、目录历史、跨栏移动、搜索与虚拟树。Cross 浏览器测试使用模拟桥接。隔离 macOS Tauri 包实测从主窗口创建父子文档、打开同名磁盘文件、两种 Markdown 模式自动保存、退出重启和定位已有标签。没有覆盖 Windows、Linux 的安装版交互或用户的实际数据库。
+- 导入入口在 `LibraryImportDialog.tsx`，格式处理在 `backup-preview.ts`，勾选与父级索引重建在 `import-plan.ts`。macOS 14.8.2 隔离包向文件控件注入合成 JSON，经真实 WebView 工作线程、Tauri 和 SQLite 写入。24,987,570 字节样本的 2,500 篇正文和 26 个上级节点已逐一核对，并检查外键、无配置写入、非法父级回滚及 Editor 导入权限拒绝。不涉及用户备份或系统文件选择器。
 
 ## Cross macOS 菜单栏（2026-12-16）
 

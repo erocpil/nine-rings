@@ -290,3 +290,30 @@ fn failed_metadata_publish_rolls_back_the_body_and_keeps_the_recovery_draft() {
     assert_eq!(doc.draft.as_deref(), Some("recoverable"));
     assert!(reopened.entry(id).unwrap().unwrap().has_draft);
 }
+
+#[test]
+fn batch_limits_include_group_titles_and_do_not_change_existing_documents() {
+    let (_root, path) = fixture();
+    let mut db = Library::open(&path).unwrap();
+    let existing = db.create(None, "existing").unwrap();
+    let oversized_tree: Vec<_> = (0..=cross_library::MAX_IMPORT_ENTRIES)
+        .map(|_| doc("a", "", None))
+        .collect();
+    assert!(matches!(
+        db.insert_batch(None, &oversized_tree),
+        Err(Error::Invalid(_))
+    ));
+    drop(oversized_tree);
+    let oversized_sources: Vec<_> = (0..cross_library::MAX_IMPORT_BYTES / MAX_SOURCE_BYTES)
+        .map(|_| NewDocument {
+            title: "a".into(),
+            parent_index: None,
+            source: "x".repeat(MAX_SOURCE_BYTES),
+        })
+        .collect();
+    assert!(matches!(
+        db.insert_batch(Some(&existing.id), &oversized_sources),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(db.list().unwrap(), [existing]);
+}

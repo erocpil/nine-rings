@@ -13,6 +13,9 @@ const APPLICATION: i32 = i32::from_be_bytes(*b"CRLB");
 const SCHEMA: i32 = 1;
 pub const MAX_SOURCE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_TITLE_CHARS: usize = 256;
+// Limit one reviewed import, not the number of documents in the library.
+pub const MAX_IMPORT_ENTRIES: usize = 50_000;
+pub const MAX_IMPORT_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum Error {
@@ -214,6 +217,16 @@ impl Library {
     ) -> Result<Vec<String>> {
         if documents.is_empty() {
             return Err(Error::Invalid("没有可导入的文档。"));
+        }
+        if documents.len() > MAX_IMPORT_ENTRIES {
+            return Err(Error::Invalid("一次最多导入 50,000 个文档和目录节点。"));
+        }
+        let mut remaining = MAX_IMPORT_BYTES;
+        for doc in documents {
+            remaining = remaining
+                .checked_sub(doc.title.len())
+                .and_then(|bytes| bytes.checked_sub(doc.source.len()))
+                .ok_or(Error::Invalid("一次导入的标题和正文不能超过 64 MiB。"))?;
         }
         let tx = self
             .0

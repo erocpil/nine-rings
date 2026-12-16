@@ -17,6 +17,7 @@ export interface LibraryStamp {
   modifiedMs: number;
 }
 export interface LibraryDocument extends LibraryStamp { source: string; draft: string | null }
+export interface NewLibraryDocument { parentIndex: number | null; title: string; source: string }
 export type LibraryChange = { kind: "save" | "checkpoint"; source: string } | { kind: "discardDraft" };
 export interface LibraryDocumentPort {
   read(id: string): Promise<LibraryDocument>;
@@ -30,6 +31,7 @@ export const libraryBrowserPort = {
   list: () => invoke<LibraryEntry[]>("workbench_library_list"),
   search: (query: string) => invoke<string[]>("workbench_library_search", { query }),
   create: (title: string, parentId: string | null) => invoke<LibraryEntry>("workbench_library_create", { title, parentId }),
+  importDocuments: (parentId: string | null, documents: NewLibraryDocument[]) => invoke<string[]>("workbench_library_import", { parentId, documents }),
   open: (id: string) => invoke<void>("workbench_library_open", { id }),
   listen: (refresh: () => void) => listen("workbench:library-changed", refresh),
 };

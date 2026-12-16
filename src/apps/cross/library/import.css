@@ -1,0 +1,31 @@
+.workspace-dialog.cross-import {
+  --workbench-library: var(--accent);
+  width: min(930px, 100%);
+  box-sizing: border-box;
+  overflow: hidden;
+  font-size: var(--workbench-ui-font-size, 14px);
+}
+.cross-import > .workspace-dialog-heading, .cross-import > footer { flex: none; }
+.cross-import-content { display: flex; flex-direction: column; gap: 12px; overflow: auto; padding: 8px 16px 14px; }
+.cross-import p { margin: 0; line-height: 1.55; color: var(--text-secondary); overflow-wrap: anywhere; }
+.cross-import .cross-import-warning { color: var(--text); border-left: 3px solid var(--accent); padding-inline-start: 8px; }
+.cross-import-source, .cross-import > footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.cross-import-source > span, .cross-import-body header > span { flex: none; color: var(--text-secondary); font-size: .92em; }
+.cross-import-source .cross-import-filename { min-width: 0; flex: 1 1 135px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cross-import-source label { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.cross-import-source select { max-width: 240px; min-width: 0; font: inherit; padding: 4px; text-overflow: ellipsis; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
+.cross-import-columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); min-height: 175px; height: min(48vh, 460px); gap: 12px; }
+.cross-import-columns > div { border: 1px solid var(--border); border-radius: 7px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.cross-import-columns header { display: flex; gap: 8px; align-items: center; min-height: 36px; flex: none; justify-content: space-between; padding: 0 10px; background: var(--bg-secondary); border-bottom: 1px solid var(--border); }
+.cross-import-columns header strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cross-import-choices header button { padding: 2px 6px; }
+.cross-import-choices input { margin: 0 3px 0 0; flex: none; accent-color: var(--accent); }
+.cross-import-body pre { flex: 1; overflow: auto; margin: 0; padding: 10px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.cross-import-body nav { display: flex; justify-content: center; align-items: center; gap: 8px; padding: 4px; border-top: 1px solid var(--border); }
+.cross-import-body nav button { padding: 2px 5px; }
+.cross-import > footer { justify-content: flex-end; padding: 10px 16px; border-top: 1px solid var(--border); }
+.cross-import > footer span { margin-inline-end: auto; }
+.cross-import > footer button:last-child:enabled { color: var(--accent); border-color: var(--accent); }
+@media (max-width: 680px) {
+  .cross-import-columns { grid-template-columns: 1fr; grid-template-rows: minmax(150px, 2fr) minmax(180px, 3fr); min-height: 350px; }
+}

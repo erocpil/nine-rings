@@ -4,7 +4,7 @@ use super::{
     editor_window::{self, EditorFile},
     main_window,
 };
-use cross_library::{Change, Document, Entry, Library, Stamp};
+use cross_library::{Change, Document, Entry, Library, NewDocument, Stamp};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -123,6 +123,24 @@ pub async fn workbench_library_create(
             .map_err(|e| e.to_string())?;
         changed(&window);
         Ok(entry)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn workbench_library_import(
+    window: WebviewWindow,
+    parent_id: Option<String>,
+    documents: Vec<NewDocument>,
+) -> Result<Vec<String>, String> {
+    main_window(&window)?;
+    background(move || {
+        let ids = window
+            .state::<DocumentLibrary>()
+            .open()?
+            .insert_batch(parent_id.as_deref(), &documents)
+            .map_err(|e| e.to_string())?;
+        changed(&window);
+        Ok(ids)
     })
     .await
 }

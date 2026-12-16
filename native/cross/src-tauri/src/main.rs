@@ -307,6 +307,7 @@ fn main() {
             document_library::workbench_library_list,
             document_library::workbench_library_search,
             document_library::workbench_library_create,
+            document_library::workbench_library_import,
             document_library::workbench_library_open,
             document_library::workbench_library_read,
             document_library::workbench_library_write,

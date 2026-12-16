@@ -1751,10 +1751,22 @@ async function setupLibraryBrowser(page: Page, options: { empty?: boolean; count
     const base = empty ? [] : [entry("工程", "p"), entry("会议记录", "a", "p"), entry("日程", "b", "p"), entry("笔记", "c")];
     const rows: typeof base = JSON.parse(sessionStorage.getItem("library") || "null") ??
       base.concat(Array.from({ length: count ?? 0 }, (_, i) => entry("文档 " + i, "n" + i)));
-    const state = { rows, commands: [] as string[], opens: [] as string[], queries: [] as string[], rejectOpen: false, empty, oldReturned: false };
+    const state = { rows, commands: [] as string[], opens: [] as string[], queries: [] as string[], rejectOpen: false, empty, oldReturned: false, imports: [] as unknown[], rejectImport: false };
     Object.assign(window, { __libraryBrowser: state, __libraryCall: async (name: string, args: any) => {
       state.commands.push(name);
       if (name === "workbench_library_list") return structuredClone(rows);
+      if (name === "workbench_library_import") {
+        if (state.rejectImport) throw new Error("卷空间不足");
+        const ids: string[] = [];
+        for (const item of args.documents) {
+          const parent = item.parentIndex === null ? args.parentId : ids[item.parentIndex];
+          const value = entry(item.title, String(rows.length), parent);
+          ids.push(value.id);
+          rows.push(value);
+        }
+        state.imports.push(args);
+        return ids;
+      }
       if (name === "workbench_library_search") {
         state.queries.push(args.query);
         if (args.query === "旧") { await new Promise(resolve => setTimeout(resolve, 700)); state.oldReturned = true; return ["c"]; }
@@ -1905,6 +1917,133 @@ test("Cross 文档库无磁盘授权也能建档和创建子文档，打开失�
   expect(await page.evaluate(() => (window as any).__libraryBrowser.opens)).toEqual(["0", "1", "1"]);
   expect(await page.evaluate(() => (window as any).__libraryBrowser.rows)).toHaveLength(2);
   expect(await page.evaluate(() => (window as any).__roadmapListings)).toEqual([]);
+});
+
+const libraryImportBackup = {
+  version: 1, config: { secret: "not copied" }, notes: [
+    { id: "old-A", title: "原稿", storagePath: "中文/参考", content: { ops: [], metadata: { markdownSource: "# 标题\n\n*  原样保留\n\n![图](https://example.invalid/preview.jpg)\n" } } },
+    { id: "old-B", title: "富文本", storage_path: "中文/参考", content: JSON.stringify({ ops: [{ insert: "粗体", attributes: { bold: true } }, { insert: "\n" }] }) },
+    { id: "old-C", title: "不要导入", storagePath: "其它", content: { ops: [{ insert: "跳过这一篇" }] } },
+    { id: "old-D", title: "已删", deleted_at: "2026-01-01", content: { ops: [{ insert: "已删" }] } },
+  ],
+};
+function backupFile(json = JSON.stringify(libraryImportBackup)) {
+  return { name: "nine-rings-backup.json", mimeType: "application/json", buffer: Buffer.from(json) };
+}
+
+test("Cross 文档库导入前核对正文和目录，仅写勾选项及上级，支持同名副本", async ({ page }, testInfo) => {
+  let resources = 0;
+  page.on("request", request => { if (request.url().includes("example.invalid")) resources++; });
+  await setupLibraryBrowser(page, { theme: "calm" });
+  const left = page.locator('[data-browser-side="0"]');
+  await left.getByRole("button", { name: "打开文档库" }).click();
+  await left.getByRole("treeitem", { name: "日程" }).click();
+  const open = left.getByRole("button", { name: "导入 Nine Rings 文档" });
+  const dialog = page.getByRole("dialog", { name: "导入 Nine Rings 文档" });
+  const preview = dialog.locator("pre");
+  const write = dialog.getByRole("button", { name: "导入所选文档" });
+  const input = dialog.getByLabel("选择 Nine Rings JSON 备份");
+  const imported = () => page.evaluate(() => (window as any).__libraryBrowser.imports);
+  await open.click();
+  await input.setInputFiles(backupFile());
+  const parent = dialog.getByRole("checkbox", { name: "选择 中文", exact: true });
+  await expect(parent).toBeVisible();
+  await expect(write).toBeDisabled();
+  await expect(dialog).toContainText("回收站 1 篇");
+  await expect(dialog.getByText("已删")).toHaveCount(0);
+  expect(await preview.textContent()).toEqual("# 标题\n\n*  原样保留\n\n![图](https://example.invalid/preview.jpg)\n");
+  expect(await imported()).toEqual([]);
+  await parent.check();
+  await expect(dialog).toContainText("已选 2 / 3 篇，另建 2 个上级文档");
+  await dialog.getByRole("treeitem", { name: "富文本", exact: true }).click();
+  await expect(preview).toHaveText("**粗体**");
+  await dialog.getByRole("tree").press("Space");
+  expect(await parent.evaluate(el => (el as HTMLInputElement).indeterminate)).toBe(true);
+  await dialog.getByRole("tree").press("Space");
+  await dialog.getByRole("combobox", { name: "导入位置" }).selectOption("child");
+  await page.screenshot({ path: testInfo.outputPath("library-import.png") });
+  await write.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(left.getByRole("treeitem", { name: "原稿" })).toHaveAttribute("aria-level", "5");
+  await expect(left.getByRole("treeitem", { name: "原稿" })).toHaveAttribute("aria-selected", "true");
+  expect(await imported()).toEqual([{ parentId: "b", documents: [
+    { title: "中文", parentIndex: null, source: "" }, { title: "参考", parentIndex: 0, source: "" },
+    { title: "原稿", parentIndex: 1, source: "# 标题\n\n*  原样保留\n\n![图](https://example.invalid/preview.jpg)\n" },
+    { title: "富文本", parentIndex: 1, source: "**粗体**" },
+  ] }]);
+  expect(await page.evaluate(() => (window as any).__libraryBrowser.opens)).toEqual([]);
+  await open.click();
+  await input.setInputFiles(backupFile());
+  await dialog.getByRole("checkbox", { name: "选择 原稿" }).check();
+  await write.click();
+  await expect(left.getByRole("treeitem", { name: "原稿" })).toHaveCount(2);
+  expect(resources).toBe(0);
+});
+
+test("Cross 文档库拒绝残缺备份、可取消导入，写入失败时保留选择并重试", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 650, height: 620 });
+  await setupLibraryBrowser(page, { theme: "dark", empty: true });
+  const left = page.locator('[data-browser-side="0"]');
+  await left.getByRole("button", { name: "打开文档库" }).click();
+  const open = left.getByRole("button", { name: "导入 Nine Rings 文档" });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "导入 Nine Rings 文档" });
+  const input = dialog.getByLabel("选择 Nine Rings JSON 备份");
+  const write = dialog.getByRole("button", { name: "导入所选文档" });
+  await input.setInputFiles(backupFile("{private"));
+  await expect(dialog.getByRole("alert")).toContainText("无法解析 JSON");
+  await expect(dialog).not.toContainText("private");
+  await expect(write).toBeDisabled();
+  await input.setInputFiles(backupFile());
+  await dialog.getByRole("button", { name: "全选", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__libraryBrowser.imports)).toEqual([]);
+  await open.click();
+  await input.setInputFiles(backupFile());
+  await dialog.getByRole("button", { name: "全选", exact: true }).click();
+  await page.evaluate(() => { (window as any).__libraryBrowser.rejectImport = true; });
+  await write.click();
+  await expect(dialog.getByRole("alert")).toContainText("卷空间不足");
+  await expect(dialog).toContainText("已选 3 / 3 篇");
+  expect(await page.evaluate(() => (window as any).__libraryBrowser.rows)).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath("library-import-retry.png") });
+  expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.evaluate(() => { (window as any).__libraryBrowser.rejectImport = false; });
+  await write.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(left.getByRole("treeitem")).toHaveCount(6);
+  expect(await page.evaluate(() => (window as any).__libraryBrowser.imports)).toHaveLength(1);
+});
+
+test("Cross 文档库长正文分段核对，工作线程不可用时也能写入完整源码", async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = window.Worker;
+    window.Worker = class extends original {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        if (String(url).includes("backup-preview")) throw new Error("No worker");
+        super(url, options);
+      }
+    };
+  });
+  await setupLibraryBrowser(page, { empty: true });
+  const left = page.locator('[data-browser-side="0"]');
+  await left.getByRole("button", { name: "打开文档库" }).click();
+  await left.getByRole("button", { name: "导入 Nine Rings 文档" }).click();
+  const dialog = page.getByRole("dialog", { name: "导入 Nine Rings 文档" });
+  const source = "x".repeat(32767) + "😀结尾";
+  const backup = { notes: [{ title: "长文", id: "long", content: { ops: [], metadata: { markdownSource: source } } }] };
+  const [picker] = await Promise.all([page.waitForEvent("filechooser"), dialog.getByRole("button", { name: "选择备份" }).click()]);
+  await picker.setFiles(backupFile(JSON.stringify(backup)));
+  await dialog.getByRole("checkbox", { name: "选择 长文" }).check();
+  const pre = dialog.locator("pre");
+  expect(await pre.textContent()).toBe("x".repeat(32767));
+  await dialog.getByRole("button", { name: "下一段" }).click();
+  await expect(pre).toHaveText("😀结尾");
+  await dialog.getByRole("button", { name: "上一段" }).click();
+  await dialog.getByRole("button", { name: "导入所选文档" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__libraryBrowser.imports[0].documents[0].source)).toBe(source);
 });
 
 test("Cross 窄栏保留常用工具、当前路径与文件名，复制确认显示实际目标", async ({ page }) => {

@@ -10,9 +10,14 @@ interface TreeProps {
   onToggle: (id: string) => void;
   onOpen?: (id: string) => void;
   loading?: boolean;
+  selection?: {
+    checked: ReadonlyMap<string, boolean | "mixed">;
+    change(id: string): void;
+    disabled: boolean;
+  };
 }
 
-export function LibraryTree({ label, rows, selected, onSelect, onToggle, onOpen, loading }: TreeProps) {
+export function LibraryTree({ label, rows, selected, onSelect, onToggle, onOpen, loading, selection }: TreeProps) {
   const tree = useRef<HTMLDivElement>(null);
   const id = useId();
   const index = rows.findIndex(row => row.item.id === selected);
@@ -39,7 +44,7 @@ export function LibraryTree({ label, rows, selected, onSelect, onToggle, onOpen,
     else if (top + height > el.scrollTop + el.clientHeight) el.scrollTop = top + height - el.clientHeight;
     setViewport(prev => prev.top === el.scrollTop ? prev : { ...prev, top: el.scrollTop });
   }, [index, selected, height]);
-  return <div className="cross-library-tree" data-browser-panel-focus="" ref={tree} role="tree" tabIndex={0}
+  return <div className="cross-library-tree" data-browser-panel-focus={selection ? undefined : ""} ref={tree} role="tree" tabIndex={0}
     aria-label={label} aria-busy={loading} aria-activedescendant={index >= start && index < end ? id + index : undefined}
     onScroll={event => {
       const top = event.currentTarget.scrollTop;
@@ -47,6 +52,11 @@ export function LibraryTree({ label, rows, selected, onSelect, onToggle, onOpen,
     }}
     onKeyDown={event => {
       if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+      if (event.key === " " && selection && selected) {
+        event.preventDefault();
+        if (!selection.disabled && !event.repeat) selection.change(selected);
+        return;
+      }
       const action = libraryTreeAction(rows, index, event.key, Math.max(1, Math.floor(viewport.height / height) - 1));
       if (!action) return;
       event.preventDefault();
@@ -66,7 +76,11 @@ export function LibraryTree({ label, rows, selected, onSelect, onToggle, onOpen,
             aria-label={`${expanded ? "折叠" : "展开"} ${item.title}`} onDoubleClick={event => event.stopPropagation()}
             onClick={() => onToggle(item.id)}><ToolbarIcon name={expanded ? "chevronDown" : "chevronRight"} /></button>
             : <span className="cross-library-indent" />}
-          <ToolbarIcon name="document" /><span className="cross-library-title">{item.title}</span>
+          {selection && <input type="checkbox" tabIndex={-1} aria-label={`选择 ${item.title}`}
+            ref={element => { if (element) element.indeterminate = selection.checked.get(item.id) === "mixed"; }}
+            checked={selection.checked.get(item.id) === true} disabled={selection.disabled}
+            onChange={() => selection.change(item.id)} />}
+          <ToolbarIcon name={selection && expanded !== undefined ? "folder" : "document"} /><span className="cross-library-title">{item.title}</span>
           {item.hasDraft && <span className="cross-library-draft">草稿</span>}
         </div>)}
     </div>
