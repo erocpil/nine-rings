@@ -5,6 +5,7 @@ import type { BrowserOperationHost, BrowserOperationLease, BrowserOperationRunne
  * implementation of conflict handling, cancellation or result classification. */
 export function createBrowserOperationRunner<Lease extends BrowserOperationLease>(host: BrowserOperationHost<Lease>): BrowserOperationRunner {
   return async (operation, name, signal, onProgress, onConflict, onItem) => {
+    if (operation.sync) throw new Error("当前宿主不支持目录同步。");
     const emit = (result: BrowserItemResult) => { try { onItem?.(result); } catch { /* A result observer must never change filesystem execution. */ } };
     const progress: BrowserProgress = { completed: 0, skipped: 0, total: operation.nodes.length || 1, current: "" };
     const check = () => { signal.throwIfAborted(); host.assertActive(); };

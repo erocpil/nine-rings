@@ -46,7 +46,7 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
     if (isLocalFileReadOnly(paths.targetRootId, paths.targetNode)) throw new Error("REPLACEMENT_NOT_WRITTEN: 目标文件或目录为只读");
   };
   const transfers = isTauriRuntime() ? verifiedTransfers(() => pluginRuntime.assert(owner, "filesystem.files.write")) : undefined;
-  const operations = createWorkbenchOperations({ assertActive: () => { pluginRuntime.assert(owner, "filesystem.files.write"); if (!isTauriRuntime()) throw new Error("目录操作仅适用于桌面版授权目录。"); }, files: {
+  const operations = createWorkbenchOperations({ transfers, assertActive: () => { pluginRuntime.assert(owner, "filesystem.files.write"); if (!isTauriRuntime()) throw new Error("目录操作仅适用于桌面版授权目录。"); }, files: {
     ...localFileService,
     transferReviewed: transfers?.copy,
     replace: replacementsSupported ? (paths, expected) => {

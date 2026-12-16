@@ -30,11 +30,12 @@ const QueueJob = memo(function QueueJob({ job, queue, onError }: { job: BrowserJ
     <header><button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? "▾" : "▸"} #{job.id} {browserOperationTitle(job.operation)}</button><span>{browserJobLabels[job.status]}</span></header>
     <p className="local-operation-path">来源：{[job.operation.rootName, job.operation.parent].filter(Boolean).join("/")}{["copy", "move"].includes(job.operation.kind) ? ` → ${operationTarget(job.operation)}` : ""}</p>
     <div role="status"><progress max={job.progress.total} value={job.progress.completed + job.progress.skipped} /><p>{browserJobLabels[job.status]}：成功 {job.progress.completed} 项，跳过 {job.progress.skipped} 项{failures ? `，预检失败 ${failures} 项` : ""}{uncertain ? `，需核对 ${uncertain} 项` : ""} · {job.progress.completed + job.progress.skipped} / {job.progress.total} 项{job.startedAt ? ` · 已用时 ${elapsed.toFixed(1)}s` : ""}</p>{!browserJobSettled(job) && <p>{job.progress.current || "等待前面的任务完成"}</p>}</div>
+    {job.progress.verification && <p>{job.progress.verification}</p>}
     {job.progress.transfer && <div className="file-browser-transfer-progress" aria-label="传输进度">
       <p title={job.progress.transfer.current}>当前路径：{job.progress.transfer.current}</p>
       {(job.progress.transfer.processedFiles > 0 || job.progress.transfer.phase === "copying") && <p>本项复制统计：{job.progress.transfer.processedFiles} 个文件 · {(job.progress.transfer.processedBytes / 1024 / 1024).toFixed(2)} MiB
         {job.progress.transfer.processedBytes > 0 && job.progress.transfer.elapsedMs > 0 && ` · 平均 ${(job.progress.transfer.processedBytes / 1024 / 1024 / (job.progress.transfer.elapsedMs / 1000)).toFixed(2)} MiB/s`}</p>}
-      {!settled && <p>{job.progress.transfer.phase === "copying" ? job.operation.reviewed ? "已传输的字节仍需核验，确认后才写入目标。" : "完成文件复制及校验后计入字节；最终写入结果仍待确认。" : "正在确认写入结果…"}</p>}
+      {!settled && <p>{job.progress.transfer.phase === "copying" ? job.operation.reviewed || job.operation.sync ? "已传输的字节仍需核验，确认后才写入目标。" : "完成文件复制及校验后计入字节；最终写入结果仍待确认。" : "正在确认写入结果…"}</p>}
     </div>}
     {job.stopRequested && !settled && <p className="file-browser-job-warning" role="status">已请求停止，正在等待当前项目确认结果；后续项目不会执行。</p>}
     {job.error && <p className="file-browser-job-error">{job.error}</p>}
@@ -42,7 +43,7 @@ const QueueJob = memo(function QueueJob({ job, queue, onError }: { job: BrowserJ
     {job.conflict !== undefined && <FileBrowserConflict key={`${job.progress.current}:${job.conflict}`} job={job} queue={queue} />}
     {expanded && <>{canFilter && <button type="button" aria-pressed={attentionOnly} onClick={() => { setAttentionOnly(value => !value); setLimit(100); }}>只看需处理项（{attention.length}）</button>}
       <ol className="file-browser-job-items">{shown.slice(0, limit).map((item, index) => <li key={item.node || index} data-state={item.status}><span>{browserItemLabels[item.status]}</span><span title={item.node || item.targetName}>{item.node || item.targetName}{item.node && item.node.split("/").pop() !== item.targetName ? ` → ${item.targetName}` : ""}{item.error && <small>{item.error}</small>}{item.backupPath && <small className="local-operation-path">原目标备份：{item.backupPath}</small>}</span></li>)}</ol>{shown.length > limit && <button type="button" onClick={() => setLimit(value => value + 100)}>再显示 100 项（共 {shown.length} 项）</button>}</>}
-    {!browserJobSettled(job) ? <button type="button" disabled={job.stopRequested} onClick={() => queue.stop(job.id)}>{job.stopRequested ? "等待当前项结束…" : job.operation.reviewed ? "停止传输" : "停止后续项"}</button> : job.retryId !== undefined ? <p>未完成项已加入任务 #{job.retryId}</p> : retry.length > 0 && <button type="button" onClick={() => { try { queue.retry(job.id); } catch (error) { onError(String(error)); } }}>重试未完成项（{retry.length}）</button>}
+    {!browserJobSettled(job) ? <button type="button" disabled={job.stopRequested} onClick={() => queue.stop(job.id)}>{job.stopRequested ? "等待当前项结束…" : job.operation.reviewed || job.operation.sync ? "停止传输" : "停止后续项"}</button> : job.retryId !== undefined ? <p>未完成项已加入任务 #{job.retryId}</p> : retry.length > 0 && <button type="button" onClick={() => { try { queue.retry(job.id); } catch (error) { onError(String(error)); } }}>重试未完成项（{retry.length}）</button>}
   </article>;
 });
 export function FileBrowserQueueDialog({ queue, onClose, showHistory = true }: { queue: BrowserOperationQueueCore; onClose: () => void; showHistory?: boolean }) {

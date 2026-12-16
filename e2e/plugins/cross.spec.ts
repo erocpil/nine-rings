@@ -1809,6 +1809,55 @@ test("Cross 底栏按选中内容精简计数，悬停保留完整统计", async
   await expect(pane.getByRole("button", { name: "清除名称过滤", exact: true })).toBeVisible();
 });
 
+test("Cross 目录同步先核验再更新，复查保留目标独有文件并跳过同内容", async ({ page }) => {
+  const revision = (text: string) => ({ size: text.length, stamp: text, digest: createHash("sha256").update(text).digest("hex") });
+  const file = (text: string) => ({ kind: "file", revision: revision(text) });
+  const input = { common: file("same"), change: file("NEW"), sub: { kind: "directory", identity: "child" }, "sub/new": file("new") };
+  const output: Record<string, any> = { common: file("same"), change: file("OLD"), extra: file("extra") };
+  const writes: string[] = [];
+  await page.exposeFunction("__workbenchRemoteFixture", (command, args) => {
+    if (command === "workbench_remote_roots") return [];
+    if (command === "workbench_transfer_scan") return {
+      identity: args.directory.node, entries: args.directory.node === "from" ? input : output,
+    };
+    expect(args.target.node).toMatch(/^to\//);
+    const key = args.target.node.slice(3);
+    if (command === "workbench_transfer_mkdir") {
+      expect(args.parent).toBe("to");
+      output[key] = { kind: "directory", identity: "created" };
+      writes.push(key);
+      return "created";
+    }
+    if (command === "workbench_transfer_copy") {
+      const entry = input[key as "change" | "sub/new"];
+      expect(args.plan.target.file).toEqual(output[key]?.revision ?? null);
+      expect(args.plan.target.parent).toBe(key === "change" ? "to" : "created");
+      writes.push(key);
+      output[key] = entry;
+      return { parent: args.plan.target.parent, file: entry.revision };
+    }
+    throw new Error("Unexpected transfer IPC " + command);
+  });
+  await setupRoadmapFileBrowser(page, { "from/change": "NEW", "to/change": "OLD" });
+  await page.getByRole("button", { name: "比较目录", exact: true }).click();
+  const compare = page.getByRole("dialog", { name: "目录比较" });
+  await compare.getByRole("button", { name: "目录同步…" }).click();
+  const scan = compare.getByRole("button", { name: "扫描差异" });
+  await scan.click();
+  await expect(compare.getByRole("status")).toContainText("待更新 3 项 · 相同 1 项 · 保留 1 项");
+  await compare.getByRole("checkbox", { name: /^sub 新建目录/ }).uncheck();
+  await expect(compare.getByRole("checkbox", { name: /^sub\/new/ })).not.toBeChecked();
+  await compare.getByRole("checkbox", { name: /^sub\/new/ }).check();
+  await expect(compare.getByRole("checkbox", { name: /^sub 新建目录/ })).toBeChecked();
+  expect(writes).toEqual([]);
+  await compare.getByRole("button", { name: "确认更新并入队" }).click();
+  const queue = page.getByRole("dialog", { name: "文件操作队列" });
+  await expect(queue).toContainText("复查完成 · 待更新 0 项");
+  expect(writes).toEqual(["change", "sub", "sub/new"]);
+  expect(output.extra).toEqual(file("extra"));
+  expect(output.change).toEqual(file("NEW"));
+});
+
 test("Cross SSH 比较计划双向传输普通文件，跳过同名冲突，确认前不写入", async ({ page }) => {
   const profile = { id: `workbench-remote-${"b".repeat(64)}`, host: "fixture", directory: "/export", readOnly: false };
   const writes: string[] = [];

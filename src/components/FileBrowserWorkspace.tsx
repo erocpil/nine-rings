@@ -301,7 +301,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     setShelf([...entries.values()]);
   };
   const submitTransferPlan = (operations: readonly BrowserOperation[]) => {
-    if (!workspace.canTransfer() || operations.some(operation => operation.reviewed
+    if (!workspace.canTransfer() || operations.some(operation => operation.reviewed || operation.sync
       ? !workspace.verifiedTransfers?.writable(operation.targetRootId)
       : !workspace.canWrite(operation.rootId) || !workspace.canWrite(operation.targetRootId))) throw new Error("目录权限已变化或传输不可用");
     queue.enqueueBatch(operations.map(operation => ({ operation, name: "" })));
@@ -648,7 +648,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     {queueOpen && active && <FileBrowserQueueDialog queue={queue} showHistory={workspace.showQueueHistory} onClose={() => { setQueueOpen(false); setListingRevision(value => value + 1); }} />}
     {tool && active && <FileBrowserToolDialog title={tool.kind === "search" ? "目录搜索" : "目录比较"} onClose={() => setTool(null)}>{tool.kind === "search" ? <LocalFileSearch search={workspace.search} embedded roots={roots} showHidden={panes[state.active].showHidden} active={active} initialScope={tool.scope} onClose={() => setTool(null)} onOpen={hit => { setTool(null); void open(hit.rootId, roots.find(root => root.id === hit.rootId)?.name ?? hit.rootId, { id: hit.node, name: hit.node.split("/").pop()!, directory: false, size: 0 }, { from: hit.from, to: hit.to, revision: hit.revision }); }} /> : <FileBrowserComparison directories={tool.directories} names={tool.names} provider={provider}
       copyPlan={workspace.canTransfer() && (transferPort || tool.directories.every(directory => workspace.canWrite(directory.rootId))) ? {
-        port: transferPort,
+        port: transferPort, sync: workspace.verifiedTransfers,
         roots: tool.directories.map(directory => roots.find(root => root.id === directory.rootId)?.name ?? directory.rootId) as [string, string],
         submit: submitTransferPlan,
       } : undefined} onOpen={(side, node, location) => { const directory = tool.directories[side]; setTool(null); setQuickPreview(false); setState(current => ({ ...current, active: side })); if (node.directory) changePane(side, current => navigateBrowserPane(current, directory.rootId, node.id)); else void open(directory.rootId, roots.find(root => root.id === directory.rootId)?.name ?? directory.rootId, node, location); }} />}</FileBrowserToolDialog>}

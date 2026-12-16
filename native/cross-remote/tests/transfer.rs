@@ -223,3 +223,70 @@ fn rejected_nodes_and_replaced_parent() {
         assert!(b.inspect("sub/ref/笔记.bin").is_err());
     }
 }
+
+#[test]
+fn one_way_update_preserves_target_only_files_and_rechecks_both_versions() {
+    let (mut a, mut b) = (Fixture::new(), Fixture::new());
+    fs::write(a.path(), b"new").unwrap();
+    fs::write(b.path(), b"old").unwrap();
+    fs::write(b.scope.root().join("extra"), b"unrelated").unwrap();
+    let plan = cross_remote::transfer::Plan {
+        source: a.inspect("笔记.bin").unwrap(),
+        target: b.inspect("笔记.bin").unwrap(),
+    };
+    let target = b.path();
+    let result = copy(&plan).run(&mut a, &mut b, |n| {
+        if n == 3 {
+            fs::write(&target, b"external").unwrap();
+        }
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"external");
+    let fresh = cross_remote::transfer::Plan {
+        target: b.inspect("笔记.bin").unwrap(),
+        ..plan
+    };
+    copy(&fresh).run(&mut a, &mut b, |_| Ok(())).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+    assert_eq!(
+        fs::read(b.scope.root().join("extra")).unwrap(),
+        b"unrelated"
+    );
+    assert_eq!(b.count(), 2);
+    assert!(copy(&fresh).run(&mut a, &mut b, |_| Ok(())).is_err());
+}
+
+#[test]
+fn inventories_are_relative_exclude_git_and_create_only_under_verified_directories() {
+    let mut b = Fixture::new();
+    fs::create_dir(b.scope.root().join(".git")).unwrap();
+    fs::write(b.scope.root().join(".git/index"), b"index").unwrap();
+    fs::write(b.path(), b"binary").unwrap();
+    let scan = || Operation::Scan {
+        node: String::new(),
+    };
+    let tree = b.send(scan()).unwrap();
+    assert_eq!(tree["entries"][".git"]["kind"], "excluded");
+    assert_eq!(tree["entries"].as_object().unwrap().len(), 2);
+    let parent = tree["identity"].as_str().unwrap().to_owned();
+    let create = |parent: String| Operation::CreateDirectory {
+        node: "sub".into(),
+        parent,
+    };
+    assert!(b.send(create("unrelated".into())).is_err());
+    b.read_only = true;
+    assert!(b.send(create(parent.clone())).is_err());
+    b.read_only = false;
+    let id = b.send(create(parent.clone())).unwrap();
+    assert!(b.send(create(parent)).is_err());
+    assert_eq!(b.send(scan()).unwrap()["entries"]["sub"]["identity"], id);
+    fs::write(b.scope.root().join("sub/file"), b"inner").unwrap();
+    let sub = b.send(Operation::Scan { node: "sub".into() }).unwrap();
+    assert_eq!(sub["identity"], id);
+    assert_eq!(sub["entries"]["file"]["revision"]["size"], 5);
+    assert_eq!(
+        b.send(scan()).unwrap()["entries"]["sub/file"],
+        sub["entries"]["file"]
+    );
+}

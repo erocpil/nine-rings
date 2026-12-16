@@ -3,12 +3,14 @@ import { compareBrowserDirectories, type BrowserDirectory, type ComparedBrowserE
 import { reviewComparedTransfers, type VerifiedTransferPort } from "../lib/local-files/browser-verified-transfer";
 import { planComparedCopies } from "../lib/local-files/browser-compare-plan";
 import type { BrowserOperation } from "../lib/local-files/browser-operation-contract";
+import { FileBrowserDirectorySync } from "./FileBrowserDirectorySync";
 import { FileBrowserTextComparison } from "./FileBrowserTextComparison";
 import type { BrowserDirectoryProvider, BrowserTextLocation } from "../lib/local-files/browser-contract";
 import type { FileNode } from "../lib/local-files/service";
 const labels = { left: "仅左侧", right: "仅右侧", type: "类型不同", different: "元信息不同", metadata: "元信息一致", directory: "目录 · 见内部条目/深度限制", unknown: "未核验 · 未知", content: "正文相同（SHA-256）", "content-different": "正文不同（SHA-256）" };
-export function FileBrowserComparison({ directories, names, provider, onOpen, copyPlan }: { directories: [BrowserDirectory, BrowserDirectory]; names: [string, string]; provider: BrowserDirectoryProvider; onOpen: (side: 0 | 1, node: FileNode, location?: BrowserTextLocation) => void; copyPlan?: { port?: VerifiedTransferPort; roots: [string, string]; submit: (operations: readonly BrowserOperation[]) => void } }) {
+export function FileBrowserComparison({ directories, names, provider, onOpen, copyPlan }: { directories: [BrowserDirectory, BrowserDirectory]; names: [string, string]; provider: BrowserDirectoryProvider; onOpen: (side: 0 | 1, node: FileNode, location?: BrowserTextLocation) => void; copyPlan?: { sync?: import("../lib/local-files/directory-sync").DirectorySyncPort; port?: VerifiedTransferPort; roots: [string, string]; submit: (operations: readonly BrowserOperation[]) => void } }) {
   const [rows, setRows] = useState<ComparedBrowserEntry[]>([]), [progress, setProgress] = useState("正在枚举目录…"), [error, setError] = useState(""), [busy, setBusy] = useState(true);
+  const [sync, setSync] = useState(false);
   const [query, setQuery] = useState(""), [page, setPage] = useState(0);
   const [depth, setDepth] = useState(0), [content, setContent] = useState(false);
   const [binary, setBinary] = useState(false);
@@ -44,6 +46,8 @@ export function FileBrowserComparison({ directories, names, provider, onOpen, co
   }, [directories, provider, run]);
   const filtered = rows.filter(row => row.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   const lastPage = Math.max(0, Math.ceil(filtered.length / 200) - 1), currentPage = Math.min(page, lastPage);
+  if (sync && copyPlan?.sync) return <FileBrowserDirectorySync directories={directories} names={names} roots={copyPlan.roots}
+    port={copyPlan.sync} submit={copyPlan.submit} back={() => setSync(false)} />;
   if (preparing) return <section aria-label="核验传输"><p role="status">{preparing}</p><button type="button" onClick={() => {
     preparation.current?.abort(); preparation.current = null; setPreparing("");
   }}>取消核验</button></section>;
@@ -66,6 +70,7 @@ export function FileBrowserComparison({ directories, names, provider, onOpen, co
     <div className="file-browser-comparison-controls"><input aria-label="过滤比较结果" placeholder="过滤名称" value={query} onChange={event => { setQuery(event.target.value); setPage(0); }} />{busy && <button type="button" onClick={() => { controller.current?.abort(); setBusy(false); setProgress("比较已取消，尚无完整比较结果。"); }}>取消比较</button>}</div>
     <p>本次范围：{run.depth === 0 ? "当前层" : `向下 ${run.depth} 层`} · {run.content ? run.binary ? "原始字节摘要（含二进制）" : "UTF-8 原始字节摘要" : "仅元信息"}。更改选项后需点击重新比较。</p>
     {copyPlan && <div className="file-browser-comparison-controls">
+      {copyPlan.sync && <button type="button" disabled={busy} onClick={() => setSync(true)}>目录同步…</button>}
       <label>复制方向 <select aria-label="复制方向" value={from} onChange={event => setFrom(event.target.value === "1" ? 1 : 0)}><option value="0">左侧 → 右侧</option><option value="1">右侧 → 左侧</option></select></label>
       {copyPlan.port && <span>SSH · 普通文件 ≤ 256 MiB</span>}
       <button type="button" disabled={busy || !selected.size} onClick={() => void previewPlan()}>预览复制计划</button><span>已选 {selected.size} 项</span>

@@ -151,7 +151,11 @@ impl RemoteRoots {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        let publishing = action == "transfer" && request["operation"]["kind"] == "publish";
+        let publishing = action == "transfer"
+            && matches!(
+                request["operation"]["kind"].as_str(),
+                Some("publish" | "createDirectory")
+            );
         let mut state = endpoint
             .ssh
             .lock()

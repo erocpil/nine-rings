@@ -192,6 +192,78 @@ pub async fn workbench_transfer_copy(
     result
 }
 
+fn directory_query(
+    window: &WebviewWindow,
+    root: &str,
+    operation: Operation,
+) -> Result<Value, String> {
+    if root.starts_with(remote::PREFIX) {
+        window
+            .state::<RemoteRoots>()
+            .request(root, json!({"action":"transfer","operation":operation}))
+    } else {
+        let (path, _) = window.state::<LocalFiles>().authorized_scope(root, "")?;
+        let scope = ScopedDirectory::new(&path)?;
+        Receiver::default().apply(&scope, true, operation)
+    }
+}
+
+#[tauri::command]
+pub async fn workbench_transfer_scan(
+    window: WebviewWindow,
+    directory: Location,
+) -> Result<nine_rings_file_host::file_core::transfer::inventory::Inventory, String> {
+    super::main_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let value = directory_query(
+            &window,
+            &directory.root_id,
+            Operation::Scan {
+                node: directory.node,
+            },
+        )?;
+        serde_json::from_value(value).map_err(|_| "无效的同步目录清单。".to_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn workbench_transfer_mkdir(
+    window: WebviewWindow,
+    source: Location,
+    target: Location,
+    identity: String,
+    parent: String,
+) -> Result<String, String> {
+    super::main_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut to = Side::open(&window, &target, true)?;
+        let _lease = window.state::<FileWindowAccess>().begin_paths(
+            window.label(),
+            true,
+            vec![to.reserved.clone()],
+        )?;
+        if directory_query(
+            &window,
+            &source.root_id,
+            Operation::Directory { node: source.node },
+        )? != identity
+        {
+            return Err("来源目录已变化，请重新比较。".to_owned());
+        }
+        let id = to.send(Operation::CreateDirectory {
+            node: target.node.clone(),
+            parent,
+        })?;
+        id.as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| "TRANSFER_UNKNOWN: 未收到新目录身份。".to_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 #[cfg(test)]
 mod tests {
     use super::*;

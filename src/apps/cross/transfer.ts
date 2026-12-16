@@ -1,9 +1,10 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { TransferPlan, TransferReview, VerifiedTransferPort } from "../../lib/local-files/browser-verified-transfer";
+import type { DirectorySyncPort, Inventory } from "../../lib/local-files/directory-sync";
+import type { TransferPlan, TransferReview } from "../../lib/local-files/browser-verified-transfer";
 import { isLocalFileReadOnly } from "../../lib/local-files/access";
 import { isRemoteRoot, workbenchFiles } from "./remote-files";
 
-export function verifiedTransfers(assertActive: () => void): VerifiedTransferPort {
+export function verifiedTransfers(assertActive: () => void): DirectorySyncPort {
   const writable = (id: string) => isRemoteRoot(id) ? workbenchFiles.canSaveOriginal(id) : workbenchFiles.canRename(id);
   const check = (rootId: string, node: string) => {
     assertActive();
@@ -11,6 +12,14 @@ export function verifiedTransfers(assertActive: () => void): VerifiedTransferPor
   };
   return {
     writable,
+    async scan(directory) {
+      assertActive();
+      return invoke<Inventory>("workbench_transfer_scan", { directory });
+    },
+    async mkdir(source, target, identity, parent) {
+      check(target.rootId, target.node);
+      return invoke<string>("workbench_transfer_mkdir", { source, target, identity, parent });
+    },
     async review(source, target) {
       check(target.rootId, target.node);
       return invoke<TransferPlan>("workbench_transfer_review", { source, target });

@@ -14,6 +14,7 @@ use std::{
 
 pub const CHUNK: usize = 512 * 1024;
 pub const UNKNOWN: &str = "TRANSFER_UNKNOWN:";
+pub mod inventory;
 const CHANGED: &str = "目录或文件在预览后已变化，请重新比较。";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +142,7 @@ pub struct Incoming {
     file: Option<File>,
     offset: u64,
     cleanup: bool,
+    replacing: Option<super::SaveMetadata>,
 }
 
 impl Drop for Incoming {
@@ -166,13 +168,26 @@ impl Incoming {
         {
             return Err("无效的传输大小或摘要。".into());
         }
-        if review.file.is_some() || inspect(scope, &node)? != review {
+        if inspect(scope, &node)? != review {
             return Err("同名目标已存在或父目录已变化，请重新比较。".into());
         }
         let (path, parent) = target(scope, &node)?;
         if parent != review.parent {
             return Err(CHANGED.into());
         }
+        let replacing = if let Some(previous) = &review.file {
+            if previous.digest == source.digest {
+                return Err("目标内容已相同，请重新比较。".into());
+            }
+            super::require_single_save_link(&path)?;
+            let meta = super::SaveMetadata::read(&path)?;
+            if meta.permissions.readonly() {
+                return Err("目标为只读文件。".into());
+            }
+            Some(meta)
+        } else {
+            None
+        };
         let part = path.with_file_name(format!(".cross-part-{}", uuid::Uuid::new_v4()));
         let file = save_io::open_staged(&part, true).map_err(io)?;
         let part_id = match file
@@ -196,6 +211,7 @@ impl Incoming {
             file: Some(file),
             offset: 0,
             cleanup: true,
+            replacing,
         })
     }
 
@@ -220,10 +236,17 @@ impl Incoming {
         if self.offset != self.source.size {
             return Err("尚未收到完整文件。".into());
         }
-        let file = self.file.take().ok_or(CHANGED)?;
-        file.sync_all().map_err(io)?;
-        drop(file);
         let (path, parent) = target(scope, &self.node)?;
+        if parent != self.review.parent || identity(&self.part)? != self.part_id {
+            return Err(CHANGED.into());
+        }
+        let mut file = self.file.take().ok_or(CHANGED)?;
+        save_io::write_staged(
+            &mut file,
+            &[],
+            self.replacing.as_ref().map(|meta| (path.as_path(), meta)),
+        )?;
+        drop(file);
         let directory = path.parent().ok_or(CHANGED)?;
         if parent != self.review.parent
             || self.part.parent() != Some(directory)
@@ -233,7 +256,30 @@ impl Incoming {
         {
             return Err(CHANGED.into());
         }
-        move_exclusive(&self.part, &path).map_err(io)?;
+        if let (Some(previous), Some(metadata)) = (&self.review.file, &self.replacing) {
+            if super::SaveMetadata::read(&path)? != *metadata {
+                return Err(CHANGED.into());
+            }
+            let result = super::publish_save(
+                &self.part,
+                &path,
+                &previous.digest,
+                metadata,
+                &self.source.digest,
+                MAX_DIGEST_BYTES,
+                || {},
+            );
+            // After exchange the staging name can own the displaced original.
+            if result
+                .as_ref()
+                .is_err_and(|e| e.starts_with("SAVE_PUBLISHED:"))
+            {
+                self.cleanup = false;
+            }
+            result?;
+        } else {
+            move_exclusive(&self.part, &path).map_err(io)?;
+        }
         self.cleanup = false;
         let verify = || -> Result<Review, String> {
             save_io::sync_publication(directory)?;

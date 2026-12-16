@@ -15,7 +15,7 @@ export interface BrowserQueuePersistence {
 
 export const browserOperationTitles = { copy: "复制到另一栏", move: "移动到另一栏", rename: "重命名", "batch-rename": "批量重命名", file: "新建文件", directory: "新建文件夹", trash: "移入系统回收站" } as const;
 export const browserOperationTitle = (operation: BrowserOperation) =>
-  operation.pickedDirectory && operation.kind === "copy" ? "复制到目录"
+  operation.sync ? "目录同步" : operation.pickedDirectory && operation.kind === "copy" ? "复制到目录"
     : operation.pickedDirectory && operation.kind === "move" ? "移动到目录" : browserOperationTitles[operation.kind];
 export interface BrowserJob {
   readonly id: number; readonly operation: BrowserOperation; readonly name: string;
@@ -35,6 +35,7 @@ export function browserItemsNeedingAttention(job: BrowserJob) {
 }
 
 export function retryBrowserItems(job: BrowserJob) {
+  if (job.operation.sync) return []; // A fresh scan and a new decision are required.
   return job.items.filter(item => ["pending", "checking", "failed"].includes(item.status));
 }
 /** Session-only queue. Never replays disk writes on reload or plugin activation. */
@@ -76,7 +77,7 @@ export class BrowserOperationQueueCore {
     }
     const queued = requests.map(({ operation, name }, index): BrowserJob => {
       const nodes = [...operation.nodes]; Object.freeze(nodes);
-      const snapshot: BrowserOperation = Object.freeze({ ...operation, nodes, ...(operation.reviewed ? { reviewed: structuredClone(operation.reviewed) } : {}), ...(operation.names ? { names: Object.freeze({ ...operation.names }) } : {}) });
+      const snapshot: BrowserOperation = Object.freeze({ ...operation, nodes, ...(operation.sync ? { sync: structuredClone(operation.sync) } : {}), ...(operation.reviewed ? { reviewed: structuredClone(operation.reviewed) } : {}), ...(operation.names ? { names: Object.freeze({ ...operation.names }) } : {}) });
       const items = (snapshot.nodes.length ? snapshot.nodes : [""]).map(node => Object.freeze({ node, targetName: snapshot.names?.[node] ?? (["file", "directory", "rename"].includes(snapshot.kind) ? name.trim() : node.split("/").pop()!), status: "pending" as const }));
       return Object.freeze({ id: ++this.sequence, operation: snapshot, name, status: "queued", progress: { completed: 0, skipped: 0, total: counts[index], current: "" }, items: Object.freeze(items), queuedAt: Date.now() });
     });
@@ -152,6 +153,7 @@ export function browserQueueReport(jobs: readonly BrowserJob[]) {
     `来源：${[job.operation.rootName, job.operation.parent].filter(Boolean).join("/")}`,
     ...(["copy", "move"].includes(job.operation.kind) ? [`目标：${operationTarget(job.operation)}`] : []),
     ...job.items.map(item => `${browserItemLabels[item.status]}\t${item.node || item.targetName} → ${item.targetName}${item.error ? `\t${item.error}` : ""}`),
+    ...(job.progress.verification ? [job.progress.verification] : []),
     ...(job.error ? [job.error] : []),
   ].join("\n")).join("\n\n");
 }

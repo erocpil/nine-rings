@@ -1,6 +1,7 @@
 export interface BrowserMutation { kind: "refresh" | "move" | "trash"; rootId: string; node: string; targetRootId?: string; targetNode?: string }
 export interface BrowserOperation {
   kind: "copy" | "move" | "rename" | "batch-rename" | "file" | "directory" | "trash";
+  sync?: import("./directory-sync").SyncPlan;
   reviewed?: Readonly<Record<string, import("./browser-verified-transfer").TransferPlan>>;
   names?: Readonly<Record<string, string>>;
   pickedDirectory?: true;
@@ -18,7 +19,7 @@ export interface TransferProgress {
   current: string; processedBytes: number; processedFiles: number; elapsedMs: number;
   phase: "copying" | "confirming" | "failed";
 }
-export interface BrowserProgress { completed: number; skipped: number; total: number; current: string; transfer?: TransferProgress }
+export interface BrowserProgress { completed: number; skipped: number; total: number; current: string; verification?: string; transfer?: TransferProgress }
 export interface BrowserItemResult {
   node: string; targetName: string;
   createdNode?: string;

@@ -11,6 +11,16 @@ use serde_json::{json, Value};
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Operation {
+    Scan {
+        node: String,
+    },
+    Directory {
+        node: String,
+    },
+    CreateDirectory {
+        node: String,
+        parent: String,
+    },
     Inspect {
         node: String,
     },
@@ -49,6 +59,8 @@ impl Receiver {
     ) -> Result<Value, String> {
         use Operation::*;
         match operation {
+            Scan { node } => Ok(json!(transfer::inventory::scan(scope, &node)?)),
+            Directory { node } => Ok(json!(transfer::inventory::directory(scope, &node)?)),
             Inspect { node } => Ok(json!(transfer::inspect(scope, &node)?)),
             Read {
                 node,
@@ -58,6 +70,9 @@ impl Receiver {
                 STANDARD.encode(transfer::read_chunk(scope, &node, &expected, offset)?)
             )),
             _ if read_only => Err("远程目录为只读。".into()),
+            CreateDirectory { node, parent } => {
+                Ok(json!(transfer::inventory::create(scope, &node, &parent)?))
+            }
             Begin {
                 id,
                 node,

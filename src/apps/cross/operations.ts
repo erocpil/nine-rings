@@ -1,3 +1,5 @@
+import { createSyncRunner } from "./directory-sync";
+import type { DirectorySyncPort } from "../../lib/local-files/directory-sync";
 import { parseDraftPath, protectedPathsOverlap } from "../../lib/local-files/workbench-path-protection";
 import { createBrowserOperationRunner } from "../../lib/local-files/browser-operation-core";
 import { BrowserOperationQueueCore, browserJobSettled } from "../../lib/local-files/browser-queue-core";
@@ -13,7 +15,7 @@ export interface WorkbenchDraftBlock {
 
 /** Open editor paths are protected natively. Recovery drafts are checked by
  * canonical path here and never silently moved or discarded. */
-export function createWorkbenchOperations(host: Pick<BrowserOperationHost<BrowserOperationLease>, "assertActive" | "files" | "notify"> & Partial<Pick<BrowserOperationHost<BrowserOperationLease>, "reconcileMove">> & { resolvePath?: (rootId: string, node: string) => Promise<string> }, drafts: LocalDraftStore) {
+export function createWorkbenchOperations(host: Pick<BrowserOperationHost<BrowserOperationLease>, "assertActive" | "files" | "notify"> & Partial<Pick<BrowserOperationHost<BrowserOperationLease>, "reconcileMove">> & { transfers?: DirectorySyncPort; resolvePath?: (rootId: string, node: string) => Promise<string> }, drafts: LocalDraftStore) {
   let disposed = false;
   const draftBlockListeners = new Set<(block: WorkbenchDraftBlock) => void>();
   const blockDraft = (block: WorkbenchDraftBlock, message: string): never => {
@@ -97,7 +99,9 @@ export function createWorkbenchOperations(host: Pick<BrowserOperationHost<Browse
     reconcileMove: host.reconcileMove ?? (async () => {}),
     reconcileTrash: () => {}, notify: host.notify,
   });
-  const queue = new BrowserOperationQueueCore({ assertActive, execute: runner });
+  const sync = host.transfers && createSyncRunner(host.transfers, { clean, notify: host.notify, assertActive });
+  const queue = new BrowserOperationQueueCore({ assertActive, execute: (...args) =>
+    args[0].sync && sync ? sync(...args) : runner(...args) });
   const busy = () => queue.getSnapshot().some(job => !browserJobSettled(job));
   const assertIdle = () => { if (disposed) throw new Error("工作台已关闭"); if (busy()) throw new Error("目录操作尚未结束，请在操作队列中等待完成或停止，再打开文件或退出。"); };
   return {

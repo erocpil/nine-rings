@@ -288,6 +288,8 @@ fn main() {
             remote::workbench_remote_remove,
             remote::workbench_remote_request,
             transfer::workbench_transfer_review,
+            transfer::workbench_transfer_scan,
+            transfer::workbench_transfer_mkdir,
             transfer::workbench_transfer_copy,
             transfer::workbench_transfer_cancel,
             file_clipboard::workbench_file_clipboard,

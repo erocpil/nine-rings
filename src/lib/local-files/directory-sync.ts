@@ -1,0 +1,105 @@
+import { fileSegments } from "./file-model";
+import type { BrowserDirectory } from "./browser-compare";
+import type { TransferRevision, VerifiedTransferPort } from "./browser-verified-transfer";
+import type { BrowserOperation } from "./browser-operation-contract";
+
+export type Side = 0 | 1;
+export type Pair<T> = [T, T];
+export type SyncEntry = { kind: "file"; revision: TransferRevision } | { kind: "directory"; identity: string } | { kind: "excluded" };
+export interface Inventory { identity: string; entries: Record<string, SyncEntry> }
+export interface SyncTree { identity: string; entries: Map<string, SyncEntry> }
+export interface DirectorySyncPort extends VerifiedTransferPort {
+  scan(directory: BrowserDirectory): Promise<Inventory>;
+  mkdir(source: BrowserDirectory, target: BrowserDirectory, identity: string, parent: string): Promise<string>;
+}
+export interface SyncTask {
+  name: string;
+  from: Side;
+  action: "create" | "update" | "mkdir";
+}
+export interface SyncPlan {
+  directories: Pair<BrowserDirectory>;
+  fingerprint: string;
+  tasks: SyncTask[];
+  from: Side;
+}
+export interface Comparison {
+  trees: Pair<SyncTree>;
+  fingerprint: string;
+}
+export const opposite = (from: Side) => from === 0 ? 1 : 0;
+export const relativeParent = (name: string) => name.split("/").slice(0, -1).join("/");
+export const fullNode = (directory: BrowserDirectory, name: string) =>
+  ({ rootId: directory.rootId, node: [directory.node, name].filter(Boolean).join("/") });
+export function parentIdentity(tree: SyncTree, name: string) {
+  const parent = relativeParent(name);
+  if (!parent) return tree.identity;
+  const entry = tree.entries.get(parent);
+  if (entry?.kind !== "directory") throw new Error(`缺少已核验的父目录：${parent}`);
+  return entry.identity;
+}
+
+export async function scanDirectories(port: DirectorySyncPort, directories: Pair<BrowserDirectory>, signal: AbortSignal): Promise<Comparison> {
+  const load = async (directory: BrowserDirectory): Promise<SyncTree> => {
+    signal.throwIfAborted();
+    const tree = await port.scan(directory);
+    signal.throwIfAborted();
+    if (!tree.identity || !tree.entries) throw new Error("无法核验同步目录。");
+    const entries = new Map(Object.entries(tree.entries));
+    if (entries.size > 10000) throw new Error("每侧同步最多 10000 项。");
+    for (const [name, entry] of entries) {
+      if (!fileSegments(name).length || name.length > 7800 || !entry || !["directory", "file", "excluded"].includes(entry.kind)
+        || (entry.kind === "directory" && !entry.identity)
+        || (entry.kind === "file" && (!entry.revision?.stamp || !/^[0-9a-f]{64}$/.test(entry.revision.digest)
+          || !Number.isSafeInteger(entry.revision.size) || entry.revision.size < 0))) throw new Error("同步目录清单无效。");
+      parentIdentity({ entries, identity: tree.identity }, name);
+    }
+    return { entries, identity: tree.identity };
+  };
+  const trees: Pair<SyncTree> = [await load(directories[0]), await load(directories[1])];
+  const aliases = new Map<string,string>();
+  for (const side of [0,1] as const) {
+    const other = trees[opposite(side)].identity;
+    if (trees[side].identity === other) throw new Error("不能同步同一个目录。");
+    for (const [name, entry] of trees[side].entries) {
+      if (entry.kind === "directory" && entry.identity === other) throw new Error("不能同步相互包含的目录。");
+      const key = name.normalize("NFC").toLowerCase().normalize("NFC");
+      const previous = aliases.get(key);
+      if (previous && previous !== name) throw new Error(`文件名可能指向同一个位置，请先核对：${previous}、${name}`);
+      aliases.set(key, name);
+    }
+  }
+  // Only the fingerprint and chosen paths are kept in a queued operation.
+  const data = trees.map(tree => [tree.identity, [...tree.entries].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)]);
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([directories, data])));
+  return { trees, fingerprint: Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2,"0")).join("") };
+}
+
+export function planUpdate({ trees }: Comparison, from: Side) {
+  const tasks: SyncTask[] = [], issues: string[] = [];
+  let same = 0, retained = 0;
+  const source = trees[from], target = trees[opposite(from)];
+  const blocked = new Set<string>();
+  const paths = [...new Set([...source.entries.keys(), ...target.entries.keys()])].sort();
+  for (const name of paths) {
+    const a = source.entries.get(name), b = target.entries.get(name);
+    if (blocked.has(relativeParent(name)) || a?.kind === "excluded" || b?.kind === "excluded" || (a && b && a.kind !== b.kind)) {
+      blocked.add(name);
+      issues.push(name);
+    } else if (!a) retained++;
+    else if (!b) tasks.push({ name, from, action: a.kind === "directory" ? "mkdir" : "create" });
+    else if (a.kind === "file" && b.kind === "file" && a.revision.digest !== b.revision.digest)
+      tasks.push({ name, from, action: "update" });
+    else same++;
+  }
+  return { tasks, issues, same, retained };
+}
+
+export function syncOperation(sync: SyncPlan, roots: Pair<string>): BrowserOperation {
+  if (!sync.tasks.length || sync.tasks.length > 2000) throw new Error("每批请选择 1–2000 项。");
+  const { from, directories } = sync, to = opposite(from);
+  const selected = new Set(sync.tasks.map(task => task.name));
+  return { kind: "copy", rootId: directories[from].rootId, rootName: roots[from], parent: directories[from].node,
+    targetRootId: directories[to].rootId, targetRootName: roots[to], targetParent: directories[to].node,
+    nodes: [...selected], sync };
+}

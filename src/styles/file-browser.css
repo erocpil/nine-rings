@@ -684,3 +684,9 @@
   .directory-tool-settings-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 3fr 2fr; height: 55vh; }
 }
 .file-browser-notice button { pointer-events: auto; margin-left: 8px; color: var(--accent); font: inherit; }
+
+.file-browser-sync-items { list-style: none; margin: 0; padding: 0; max-height: 39dvh; overflow: auto; }
+.file-browser-sync-items label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; cursor: pointer; padding: 5px; border-bottom: 1px solid var(--border); }
+.file-browser-sync-items label:hover { background: var(--bg-hover); }
+.file-browser-sync-items span { overflow-wrap: anywhere; }
+.file-browser-sync-items small { color: var(--text-secondary); }
