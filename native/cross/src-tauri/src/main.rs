@@ -10,6 +10,7 @@ mod git_review;
 mod macos_zoom;
 mod remote;
 mod tools;
+mod transfer;
 mod tray;
 mod view_menu;
 mod window_activation;
@@ -202,6 +203,7 @@ fn main() {
         .manage(git_review::GitReview::default())
         .manage(nine_rings_file_host::window_access::FileWindowAccess::default())
         .manage(tools::ToolJobs::default())
+        .manage(transfer::Transfers::default())
         .setup(move |app| {
             view_menu::install(app)?;
             #[cfg(target_os = "macos")]
@@ -285,6 +287,9 @@ fn main() {
             remote::workbench_remote_roots,
             remote::workbench_remote_remove,
             remote::workbench_remote_request,
+            transfer::workbench_transfer_review,
+            transfer::workbench_transfer_copy,
+            transfer::workbench_transfer_cancel,
             file_clipboard::workbench_file_clipboard,
             buffers::workbench_new_document,
             buffers::workbench_buffer_read,

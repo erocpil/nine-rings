@@ -128,6 +128,16 @@ impl RemoteRoots {
             .ok_or_else(|| "This remote workspace is unavailable. Connect to it from Cross.".into())
     }
 
+    /// Lease namespace only. Never used as a local file authority.
+    pub fn reservation(&self, id: &str) -> PathBuf {
+        if let Some((root, node)) = id.split_once(':') {
+            if file_id(root, node).as_deref() == Some(id) {
+                return self.path.with_file_name("ssh-leases").join(root).join(node);
+            }
+        }
+        PathBuf::from(id)
+    }
+
     pub fn profile(&self, id: &str) -> Result<Profile, String> {
         Ok(self.get(id)?.profile.clone())
     }
@@ -141,6 +151,7 @@ impl RemoteRoots {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        let publishing = action == "transfer" && request["operation"]["kind"] == "publish";
         let mut state = endpoint
             .ssh
             .lock()
@@ -165,6 +176,7 @@ impl RemoteRoots {
             Err(error) => {
                 *state = None;
                 match action.as_str() {
+                    "transfer" if publishing => Err(format!("TRANSFER_UNKNOWN: 远程文件回执缺失。{error}")),
                     "write" => Err(format!("REMOTE_WRITE_UNKNOWN: The connection closed before confirming the save. {error}")),
                     "gitWriteIndex" => Err(format!("SSH_INDEX_WRITE_UNKNOWN: The SSH connection closed before confirming the index update. Reconnect and review the current index before applying another operation. {error}")),
                     _ => Err(error),
@@ -298,10 +310,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn remote_reservations_distinguish_hosts_and_protect_open_descendants() {
+        let fixtures = tempfile::tempdir().unwrap();
+        let roots = RemoteRoots::load(&fixtures.path().join("profiles.json"));
+        let editor = "workbench-editor-1";
+        let a = identity("a", "/root");
+        let b = identity("b", "/root");
+        let file = roots.reservation(&file_id(&a, "docs/note").unwrap());
+        let other = roots.reservation(&file_id(&b, "docs/note").unwrap());
+        let access = nine_rings_file_host::window_access::FileWindowAccess::default();
+        access.grant_editor(editor).unwrap();
+        access.protect_editor_path(editor, &file).unwrap();
+        assert!(access
+            .begin_paths("main", true, vec![file.parent().unwrap().to_owned()])
+            .is_err());
+        assert!(access.begin_paths("main", true, vec![other]).is_ok());
+        access.release_editor_path(editor, &file);
+        let _lease = access
+            .begin_paths("main", true, vec![file.clone()])
+            .unwrap();
+        assert!(access.protect_editor_path(editor, &file).is_err());
+        assert_eq!(roots.reservation("/root/doc"), PathBuf::from("/root/doc"));
+    }
+
+    #[test]
     fn remote_file_ipc_does_not_bypass_the_git_command_boundary() {
         assert!(file_request_requires_editor(&json!({"action": "write"})).unwrap());
         assert!(!file_request_requires_editor(&json!({"action": "read"})).unwrap());
-        for action in ["gitRead", "gitPrepareIndex", "gitWriteIndex"] {
+        for action in ["gitRead", "gitPrepareIndex", "gitWriteIndex", "transfer"] {
             assert!(file_request_requires_editor(&json!({"action": action})).is_err());
         }
     }

@@ -71,6 +71,8 @@ export function createWorkbenchOperations(host: Pick<BrowserOperationHost<Browse
     lock: lockLocalOperation,
     files: {
       transfer: (rootId, node, targetRootId, parent, name, moving, onProgress) => destination(targetRootId, path(parent, name), () => host.files.transfer(rootId, node, targetRootId, parent, name, moving, onProgress)),
+      transferReviewed: host.files.transferReviewed && ((source, target, plan, signal, progress) =>
+        destination(target.rootId, target.node, () => host.files.transferReviewed!(source, target, plan, signal, progress))),
       replace: replace && (async (paths, expected, signal) => {
         let dispatched = false;
         try {

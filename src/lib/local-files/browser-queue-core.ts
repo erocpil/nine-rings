@@ -76,7 +76,7 @@ export class BrowserOperationQueueCore {
     }
     const queued = requests.map(({ operation, name }, index): BrowserJob => {
       const nodes = [...operation.nodes]; Object.freeze(nodes);
-      const snapshot: BrowserOperation = Object.freeze({ ...operation, nodes, ...(operation.names ? { names: Object.freeze({ ...operation.names }) } : {}) });
+      const snapshot: BrowserOperation = Object.freeze({ ...operation, nodes, ...(operation.reviewed ? { reviewed: structuredClone(operation.reviewed) } : {}), ...(operation.names ? { names: Object.freeze({ ...operation.names }) } : {}) });
       const items = (snapshot.nodes.length ? snapshot.nodes : [""]).map(node => Object.freeze({ node, targetName: snapshot.names?.[node] ?? (["file", "directory", "rename"].includes(snapshot.kind) ? name.trim() : node.split("/").pop()!), status: "pending" as const }));
       return Object.freeze({ id: ++this.sequence, operation: snapshot, name, status: "queued", progress: { completed: 0, skipped: 0, total: counts[index], current: "" }, items: Object.freeze(items), queuedAt: Date.now() });
     });

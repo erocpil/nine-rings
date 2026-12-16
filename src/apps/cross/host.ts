@@ -1,3 +1,4 @@
+import { verifiedTransfers } from "./transfer";
 import { canonicalChildPath } from "../../lib/local-files/workbench-path-protection";
 import { createBrowserViewMenu } from "../../lib/local-files/browser-view-menu";
 import { BrowserFileClipboard } from "../../lib/local-files/browser-file-clipboard";
@@ -44,8 +45,10 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
     pluginRuntime.assert(owner, "filesystem.files.write");
     if (isLocalFileReadOnly(paths.targetRootId, paths.targetNode)) throw new Error("REPLACEMENT_NOT_WRITTEN: 目标文件或目录为只读");
   };
+  const transfers = isTauriRuntime() ? verifiedTransfers(() => pluginRuntime.assert(owner, "filesystem.files.write")) : undefined;
   const operations = createWorkbenchOperations({ assertActive: () => { pluginRuntime.assert(owner, "filesystem.files.write"); if (!isTauriRuntime()) throw new Error("目录操作仅适用于桌面版授权目录。"); }, files: {
     ...localFileService,
+    transferReviewed: transfers?.copy,
     replace: replacementsSupported ? (paths, expected) => {
       assertReplacementTarget(paths);
       return invoke<{ backupPath: string }>("workbench_replace_file", { paths, expected });
@@ -57,12 +60,12 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
       if (isLocalFileReadOnly(rootId, [parent, name].filter(Boolean).join("/"))) throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 目标为只读");
       return invoke<string>("workbench_move_open_file", { rootId, node, parent, name, inlineRename });
     } : undefined,
-  }, notify, resolvePath: async (rootId, node) => canonicalChildPath(await localFileService.displayPath(rootId, ""), node),
+  }, notify, resolvePath: async (rootId, node) => isRemoteRoot(rootId) ? `ssh:${rootId}/${node}` : canonicalChildPath(await localFileService.displayPath(rootId, ""), node),
   async reconcileMove(rootId, node, targetRootId, targetNode) {
     moveWorkbenchFavorites(rootId, node, targetRootId, targetNode);
     moveWorkbenchFilePreferences(`${rootId}:${node}`, `${targetRootId}:${targetNode}`);
     moveWorkbenchReaderPreferences(rootId, node, targetRootId, targetNode);
-  } }, { ...drafts, list: async () => (await drafts.list()).filter(draft => !isRemoteRoot(draft.identity)) });
+  } }, drafts);
   const { queue } = operations;
   const provider = createBrowserDirectoryProvider({
     assertActive, files: workbenchFiles,
@@ -91,6 +94,7 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
   const workspace: BrowserWorkspaceHost = {
     viewMenu,
     fileClipboard,
+    verifiedTransfers: transfers,
     shortcutReservations: () => [
       { shortcut: "Mod+Shift+P", label: "命令面板" },
       { shortcut: "Mod+,", label: "工作台设置" },

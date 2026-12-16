@@ -21,10 +21,14 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
     if ((operation.kind === "rename" && operation.nodes.length !== 1) || (!["file", "directory"].includes(operation.kind) && !operation.nodes.length)) throw new Error("请选择要操作的路径");
     // Reject forged/cross-parent selections, roots and duplicate destructive work.
     if (new Set(nodes).size !== nodes.length || nodes.length > 2000) throw new Error("无效的选中路径");
+    const base = operation.parent ? operation.parent + "/" : "";
+    if (operation.reviewed && (operation.kind !== "copy" || !host.files.transferReviewed)) throw new Error("此操作不支持核验传输");
     for (const node of nodes) {
       check();
       if (operation.kind === "file" || operation.kind === "directory") continue;
-      if (!fileSegments(node).length || node.split("/").slice(0, -1).join("/") !== operation.parent) throw new Error("选中项不属于当前目录");
+      if (!fileSegments(node).length || (operation.reviewed
+        ? !node.startsWith(base) || !Object.prototype.hasOwnProperty.call(operation.reviewed, node) || !operation.reviewed[node].source.file
+        : node.split("/").slice(0, -1).join("/") !== operation.parent)) throw new Error("选中项不属于当前目录");
       onProgress({ ...progress, current: `${node}（检查未保存编辑）` });
       emit({ node, targetName: operation.names?.[node] ?? (operation.kind === "rename" ? name.trim() : node.split("/").pop()!), status: "checking" });
       try { await checkSource(node); emit({ node, targetName: operation.names?.[node] ?? (operation.kind === "rename" ? name.trim() : node.split("/").pop()!), status: "pending" }); }
@@ -98,11 +102,17 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
             };
             if (operation.kind === "copy" || operation.kind === "move") {
               let acceptingProgress = true;
-              const transfer = host.files.transfer(operation.rootId, node, operation.targetRootId, operation.targetParent, targetName, operation.kind === "move", transfer => {
+              const report = (value: NonNullable<BrowserProgress["transfer"]>) => {
                 if (!acceptingProgress) return;
-                progress.transfer = transfer;
+                progress.transfer = value;
                 try { onProgress({ ...progress }); } catch { /* Isolate progress UI from disk writes. */ }
-              }).finally(() => { acceptingProgress = false; });
+              };
+              const destination = [operation.targetParent, node.slice(base.length)].filter(Boolean).join("/");
+              const transfer = (operation.reviewed
+                ? host.files.transferReviewed!({ rootId: operation.rootId, node }, { rootId: operation.targetRootId, node: destination },
+                    operation.reviewed[node], signal, report).then(() => destination)
+                : host.files.transfer(operation.rootId, node, operation.targetRootId, operation.targetParent, targetName, operation.kind === "move", report)
+              ).finally(() => { acceptingProgress = false; });
               const next = operation.kind === "move" ? await moveOpenFallback(transfer, operation.targetRootId, operation.targetParent) : await transfer;
               confirmed = true;
               try { if (operation.kind === "move" && !movedByEditor) await host.reconcileMove(operation.rootId, node, operation.targetRootId, next, operation.targetRootName); }
@@ -128,6 +138,15 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
           } catch (error) {
             if (confirmed || /MOVE_(?:COPY|RELOCATION)_PUBLISHED/.test(String(error))) throw error;
             if (/^(?:Error: )?(?:PATH_(?:IN_USE|BUSY)|MOVE_RELOCATION_NOT_WRITTEN|READ_ONLY):/.test(String(error))) { attempted = false; throw error; }
+            if (operation.reviewed) {
+              if (/TRANSFER_UNKNOWN:/.test(String(error))) {
+                host.notify({ kind: "refresh", rootId: operation.targetRootId, node: operation.targetParent });
+              } else if (signal.aborted) {
+                emit({ node, targetName, status: "pending" });
+                return { ...progress, cancelled: true };
+              }
+              throw error;
+            }
             if (!/TARGET_EXISTS|目标名称已存在/.test(String(error))) throw error;
             attempted = false; // Explicit no-overwrite conflict: nothing was written.
             if (signal.aborted) { emit({ node, targetName, status: "pending" }); return { ...progress, cancelled: true }; }

@@ -1,6 +1,7 @@
 export interface BrowserMutation { kind: "refresh" | "move" | "trash"; rootId: string; node: string; targetRootId?: string; targetNode?: string }
 export interface BrowserOperation {
   kind: "copy" | "move" | "rename" | "batch-rename" | "file" | "directory" | "trash";
+  reviewed?: Readonly<Record<string, import("./browser-verified-transfer").TransferPlan>>;
   names?: Readonly<Record<string, string>>;
   pickedDirectory?: true;
   openAfterCreate?: true;
@@ -41,6 +42,7 @@ export interface BrowserOperationHost<Lease extends BrowserOperationLease> {
   checkRenameSource?(rootId: string, node: string): Promise<"clean" | "editor">;
   lock(rootId: string, node: string): Lease;
   files: {
+    transferReviewed?: import("./browser-verified-transfer").VerifiedTransferPort["copy"];
     transfer(rootId: string, node: string, targetRootId: string, parent: string, name: string, moving: boolean, onProgress?: (progress: TransferProgress) => void): Promise<string>;
     replace?(paths: ReplacementPaths, expected: ReplacementReview, signal: AbortSignal): Promise<{ backupPath: string }>;
     relocateOpen?(rootId: string, node: string, parent: string, name: string, signal: AbortSignal, inlineRename?: true): Promise<string>;

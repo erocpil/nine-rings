@@ -670,7 +670,7 @@ fn resolve_closed_tab(
         ClosedDocument::Remote { root_id, node } => {
             let main = app.get_webview_window("main").ok_or("文件浏览窗口不可用")?;
             disk_editor_file(main, app, root_id.clone(), node.clone(), None)
-                .map(|file| Some((file, false)))
+                .map(|file| Some((file, true)))
         }
         ClosedDocument::Disk(path) => {
             let library = app.state::<local_files::LocalFiles>();
@@ -886,11 +886,10 @@ fn publish_restored_file(
         drop(value);
         *state.2.lock().map_err(|_| "编辑器窗口状态不可用")? = Some(label.clone());
     }
-    let protected_path =
-        std::path::Path::new(file.file["bufferPath"].as_str().unwrap_or(&file.id)).to_owned();
-    let new_path = protect
-        && !file.id.starts_with(super::remote::PREFIX)
-        && access.protect_editor_path(&label, &protected_path)?;
+    let protected_path = app
+        .state::<super::remote::RemoteRoots>()
+        .reservation(file.file["bufferPath"].as_str().unwrap_or(&file.id));
+    let new_path = protect && access.protect_editor_path(&label, &protected_path)?;
     let opened_id = file.id.clone();
     let store = app.state::<EditorSessionStore>();
     let mut previous_snapshot = None;
@@ -1230,7 +1229,9 @@ fn publish_session_removal(
     if removal == BufferRemoval::DiscardUntitled && (buffer.is_none() || path.is_some()) {
         return Err("只有尚未保存的未命名文档可以丢弃".into());
     }
-    let protected = path.unwrap_or(id).to_owned();
+    let protected = window
+        .state::<super::remote::RemoteRoots>()
+        .reservation(path.unwrap_or(id));
     let document = match buffer {
         Some(id) => ClosedDocument::Buffer(id.to_owned()),
         None if id.starts_with(super::remote::PREFIX) => ClosedDocument::Remote {
@@ -1282,7 +1283,7 @@ fn publish_session_removal(
     }
     window
         .state::<FileWindowAccess>()
-        .release_editor_path(window.label(), std::path::Path::new(&protected));
+        .release_editor_path(window.label(), &protected);
     Ok(())
 }
 

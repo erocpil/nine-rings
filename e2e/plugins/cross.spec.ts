@@ -1703,7 +1703,7 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
     (window as any).__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
       transformCallback(callback: (event: unknown) => void) { callbacks.set(sequence, callback); return sequence++; }, unregisterCallback() {}, async invoke(command: string, args: any = {}) {
       if (command.startsWith("workbench_git_") && (window as any).__workbenchGitFixture) return (window as any).__workbenchGitFixture(command, args);
-      if (command.startsWith("workbench_remote_") && (window as any).__workbenchRemoteFixture) return (window as any).__workbenchRemoteFixture(command, args);
+      if ((command.startsWith("workbench_remote_") || command.startsWith("workbench_transfer_")) && (window as any).__workbenchRemoteFixture) return (window as any).__workbenchRemoteFixture(command, args);
       if (command === "local_files_unwatch") return (window as any).__workbenchGitFixture?.(command, args);
       if (command === "plugin:event|listen") { handlers.set(args.event, args.handler); return sequence++; }
       if (["plugin:event|unlisten", "workbench_ready", "workbench_set_view_menu"].includes(command)) return;
@@ -1807,6 +1807,55 @@ test("Cross 底栏按选中内容精简计数，悬停保留完整统计", async
   await pane.getByRole("searchbox", { name: "过滤文件名称" }).fill("size");
   await expect(pane.getByText("过滤：size", { exact: true })).toBeVisible();
   await expect(pane.getByRole("button", { name: "清除名称过滤", exact: true })).toBeVisible();
+});
+
+test("Cross SSH 比较计划双向传输普通文件，跳过同名冲突，确认前不写入", async ({ page }) => {
+  const profile = { id: `workbench-remote-${"b".repeat(64)}`, host: "fixture", directory: "/export", readOnly: false };
+  const writes: string[] = [];
+  let connected = false;
+  const remote = new Set(["both", "remote.bin"]);
+  await page.exposeFunction("__workbenchRemoteFixture", (command, args) => {
+    if (command === "workbench_remote_roots") return connected ? [profile] : [];
+    if (command === "workbench_remote_connect") { connected = true; return profile; }
+    if (command === "workbench_remote_request") {
+      if (args.request.action === "list") return { nodes: [...remote].map(name => ({ id: name, name, size: 3, directory: false })), next: null };
+      if (args.request.action === "stat") return { size: 3, modifiedMs: 1 };
+    }
+    const file = { digest: "a".repeat(64), stamp: "1", size: 3 };
+    if (command === "workbench_transfer_review") return { source: { parent: "s", file }, target: { parent: "t", file: null } };
+    if (command === "workbench_transfer_copy") {
+      expect(args.plan.target.file).toBeNull();
+      expect(args.plan.source.file).toEqual(file);
+      writes.push(`${args.source.node} → ${args.target.node}`);
+      if (args.target.rootId === profile.id) remote.add(args.target.node);
+      return { parent: "t", file };
+    }
+    throw new Error("Unexpected transfer IPC " + command);
+  });
+  await setupRoadmapFileBrowser(page, { "from/local.bin": "abc", "from/both": "abc" });
+  await page.getByRole("button", { name: "远程连接", exact: true }).click();
+  const connect = page.getByRole("dialog", { name: "远程连接" });
+  await connect.getByRole("textbox", { name: "SSH 主机名" }).fill(profile.host);
+  await connect.getByRole("button", { name: "连接", exact: true }).click();
+  await expect(connect).toHaveCount(0);
+  for (const [side, file] of ["local.bin", "remote.bin"].entries()) {
+    if (side) await displayWorkbenchPalette(page, "yugen");
+    await page.getByRole("button", { name: "比较目录", exact: true }).click();
+    const compare = page.getByRole("dialog", { name: "目录比较" });
+    await expect(compare.getByRole("status")).toContainText("完成");
+    await compare.getByLabel("复制方向").selectOption(String(side));
+    for (const name of [file, "both"]) await compare.getByRole("checkbox", { name: "选中差异 " + name }).check();
+    await compare.getByRole("button", { name: "预览复制计划" }).click();
+    await expect(compare.getByRole("status")).toContainText("计划复制 1 项");
+    await expect(compare.getByText(/冲突 · 目标已有同名项/)).toBeVisible();
+    expect(writes).toHaveLength(side);
+    await compare.getByRole("button", { name: "确认加入队列" }).click();
+    const queue = page.getByRole("dialog", { name: "文件操作队列" });
+    await expect(queue.getByRole("article").last()).toContainText("成功 1 项");
+    await queue.getByRole("button", { name: "收起操作队列" }).click();
+  }
+  expect(writes).toEqual(["from/local.bin → local.bin", "remote.bin → from/remote.bin"]);
+  expect(await page.evaluate(() => (window as any).__roadmapTransfers)).toEqual([]);
 });
 
 test("Cross SSH 目录和同名本地文件共存，Editor 同窗显示并保存远程文件", async ({ page, context }) => {

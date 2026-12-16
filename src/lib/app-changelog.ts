@@ -2,8 +2,9 @@
 export const APP_CHANGELOG = [
   {
     date: "2026-12-16",
-    title: "Cross 原地改名和窗口召回",
+    title: "Cross SSH 文件传输、原地改名和窗口召回",
     changes: [
+      "在目录比较中选择普通文件，可通过 SSH 上传或下载，支持核验、停止和断线后复查。",
       "在文件列表或 Editor 文件树中，点击改名框外部会取消尚未确认的改名。",
       "macOS 按 ⌘H 隐藏 Cross 后，点击菜单栏图标会先恢复上次使用的窗口。",
     ],

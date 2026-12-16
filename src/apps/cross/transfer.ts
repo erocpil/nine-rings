@@ -1,0 +1,45 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { TransferPlan, TransferReview, VerifiedTransferPort } from "../../lib/local-files/browser-verified-transfer";
+import { isLocalFileReadOnly } from "../../lib/local-files/access";
+import { isRemoteRoot, workbenchFiles } from "./remote-files";
+
+export function verifiedTransfers(assertActive: () => void): VerifiedTransferPort {
+  const writable = (id: string) => isRemoteRoot(id) ? workbenchFiles.canSaveOriginal(id) : workbenchFiles.canRename(id);
+  const check = (rootId: string, node: string) => {
+    assertActive();
+    if (!writable(rootId) || isLocalFileReadOnly(rootId, node)) throw new Error("READ_ONLY: 目标文件或目录为只读");
+  };
+  return {
+    writable,
+    async review(source, target) {
+      check(target.rootId, target.node);
+      return invoke<TransferPlan>("workbench_transfer_review", { source, target });
+    },
+    async copy(source, target, plan, signal, progress) {
+      check(target.rootId, target.node);
+      signal.throwIfAborted();
+      const id = crypto.randomUUID();
+      const onProgress = new Channel<number>();
+      const start = Date.now(), size = plan.source.file!.size;
+      let seen = -1;
+      onProgress.onmessage = bytes => {
+        if (!Number.isSafeInteger(bytes) || bytes <= seen || bytes > size) return;
+        seen = bytes;
+        progress({ current: source.node, processedBytes: bytes, processedFiles: 0,
+          elapsedMs: Date.now() - start, phase: bytes === size ? "confirming" : "copying" });
+      };
+      const stop = () => { void invoke("workbench_transfer_cancel", { id }).catch(() => {}); };
+      signal.addEventListener("abort", stop, { once: true });
+      try {
+        const result = await invoke<TransferReview>("workbench_transfer_copy", { id, source, target, plan, onProgress });
+        if (!result?.file || result.file.digest !== plan.source.file!.digest || result.file.size !== size || result.parent !== plan.target.parent)
+          throw new Error("TRANSFER_UNKNOWN: 请重新比较并核对目标文件。");
+        progress({ current: source.node, processedBytes: size, processedFiles: 1, elapsedMs: Date.now() - start, phase: "confirming" });
+        return result;
+      } finally {
+        signal.removeEventListener("abort", stop);
+        onProgress.onmessage = () => {};
+      }
+    },
+  };
+}
