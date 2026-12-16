@@ -11428,6 +11428,60 @@ test("Editor 原生通知可核验首次保存的单独授权文件", async ({ p
   await expect(editor).toHaveText("outside edit");
 });
 
+test("Editor 批量关闭混合处理，保存失败时只重试待处理文件，确认后才放弃所选修改", async ({ page }) => {
+  await setupIndependentEditor(page, { "a.c":"A", "b.c":"B", "c.c":"C" });
+  const tab = (name: string) => page.getByRole("tab", { name: new RegExp(name.replace(".", "\\.") + "$") });
+  const editor = page.locator(".cm-content:visible");
+  for (const name of ["a.c","b.c","c.c"]) {
+    await tab(name).click();
+    await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+    await replaceSource(editor, name + " changed");
+  }
+  await page.getByRole("button", { name: "新建文件", exact: true }).click();
+  await replaceSource(editor, "scratch");
+  await page.evaluate(() => (window as any).__editorClose());
+  const summary = page.getByRole("dialog", { name: "有 4 个文件尚未保存" });
+  const choose = (name:string) => summary.getByRole("combobox", { name: "处理方式 " + name, exact:true });
+  await choose("a.c").selectOption("save");
+  await choose("b.c").selectOption("discard");
+  const confirm = summary.getByRole("checkbox", { name: /确认关闭时放弃/ });
+  const submit = summary.getByRole("button", { name:"按所选方式继续" });
+  await expect(submit).toBeDisabled();
+  await confirm.check();
+  await choose("未命名").selectOption("discard");
+  await expect(confirm).not.toBeChecked();
+  await choose("c.c").selectOption("save");
+  await page.evaluate(() => {
+    const fixture = (window as any).__editorFixture;
+    fixture.staleWrite = "c.c";
+    fixture.sources["c.c"] = "disk changed";
+  });
+  for (const [width, palette] of [[1200,"light"],[390,"calm"]] as const) {
+    await page.setViewportSize({ width, height: 700 });
+    await displayWorkbenchPalette(page, palette);
+    expect(await summary.evaluate(d => d.scrollWidth <= d.clientWidth + 1 && d.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  }
+  await confirm.check();
+  await submit.click();
+  await expect(summary.getByRole("alert")).toContainText("磁盘版本已变化");
+  await expect(summary).toContainText("还有 3 个文件待处理");
+  await expect(confirm).not.toBeChecked();
+  // At phone width inactive tabs are in the overflow list.
+  await page.setViewportSize({ width: 1200, height: 700 });
+  await expect(tab("b.c")).toHaveAccessibleName("未保存 b.c");
+  await expect(editor).toHaveText("scratch");
+  expect(await page.evaluate(() => (window as any).__editorFixture.finished)).toEqual([]);
+  await expect(choose("c.c")).toHaveValue("draft");
+  await confirm.check();
+  await submit.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished[0])).toMatchObject({
+    cancelled:false, discardUntitled:["workbench-buffer:buffer-1"]
+  });
+  expect(await page.evaluate(() => Object.keys((window as any).__editorFixture.records))).toEqual([]);
+  expect(await page.evaluate(() => (window as any).__editorFixture.sources)).toEqual({ "a.c":"a.c changed", "b.c":"B", "c.c":"disk changed" });
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes.filter((value:string) => value === "a.c"))).toEqual(["a.c"]);
+});
+
 test("批量关闭窗口只保存可直接保存的文件，并在取消后保留冲突和未命名正文", async ({ page }) => {
   await setupIndependentEditor(page, {
     "alpha.c": "int alpha;",

@@ -11,6 +11,10 @@ export type WorkbenchCloseDecision = "keep" | "discard" | WorkbenchDiscardEdits;
 export type WorkbenchCloseStatus = "save" | "untitled" | "conflict" | "readonly" | "waiting";
 export type WorkbenchCloseAction = "save" | "draft";
 export type WorkbenchCloseProof = () => boolean;
+export interface WorkbenchDiscardPlan {
+  decision: "discard" | WorkbenchDiscardEdits;
+  valid: WorkbenchCloseProof;
+}
 export type WorkbenchCloseRequest = ((
   afterLeave?: (decision: WorkbenchCloseDecision) => void,
   allowDiscard?: boolean,
@@ -18,6 +22,7 @@ export type WorkbenchCloseRequest = ((
 ) => void) & {
   batch?: {
     inspect(): WorkbenchCloseStatus | null;
+    planDiscard(): WorkbenchDiscardPlan;
     prepare(action: WorkbenchCloseAction): Promise<WorkbenchCloseProof>;
   };
 };

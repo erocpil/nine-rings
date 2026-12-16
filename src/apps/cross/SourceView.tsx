@@ -48,7 +48,7 @@ import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspa
 import { FileBrowserMarkdownMode } from "../../components/FileBrowserMarkdownMode";
 import { FileBrowserFileDetails } from "../../components/FileBrowserFileDetails";
 import type { BrowserDirectoryProvider } from "../../lib/local-files/browser-contract";
-import type { WorkbenchCloseAction, WorkbenchCloseDecision, WorkbenchCloseRequest, WorkbenchCloseStatus } from "./native-lifecycle";
+import type { WorkbenchCloseAction, WorkbenchCloseDecision, WorkbenchCloseRequest, WorkbenchCloseStatus, WorkbenchDiscardPlan } from "./native-lifecycle";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo, useSyncExternalStore, type MutableRefObject, type ReactNode } from "react";
 import type { EditorState } from "@codemirror/state";
 import { selectAll as selectCodeMirrorDocument } from "@codemirror/commands";
@@ -707,6 +707,29 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       return false;
     } finally { busy.current = false; setSaving(false); }
   }, [accessRoot, accessNode, capturePosition, current, host, file.rootId, file.node.id, identity, candidate, untitled, relocation, changeStore, diskChanges, changeId, file.node.name, documentPath, diskChangeId, leave, onCloseCancelled]);
+  const planDiscard = useCallback((): WorkbenchDiscardPlan => {
+    const baseline = baseRef.current;
+    if (!baseline || candidate || loading || relocation) throw new Error("请先处理恢复草稿或等待文件就绪。");
+    const text = current();
+    const stillCurrent = () => mounted.current && baseRef.current === baseline && current() === text;
+    const valid = () => !busy.current && !reading.current && !handle.current?.view.composing
+      && !renderedEditor.current?.view.composing && stillCurrent();
+    if (!valid()) throw new Error("文件尚未就绪，请稍后重试。");
+    if (untitled) return { decision: "discard", valid };
+    return { valid, decision: async () => {
+      if (!valid()) throw new Error("编辑内容已变化，请重新确认后再放弃修改。");
+      busy.current = true;
+      setSaving(true);
+      try {
+        await host.drafts.remove(identity);
+        if (!stillCurrent()) throw new Error("编辑内容已变化，请重新确认后再放弃修改。");
+        resetSource(baseline);
+      } finally {
+        busy.current = false;
+        setSaving(false);
+      }
+    } };
+  }, [candidate, current, handle, host, identity, loading, relocation, resetSource, untitled]);
   useEffect(() => {
     const inspect = (): WorkbenchCloseStatus | null => {
       if (!baseRef.current) return null;
@@ -744,11 +767,11 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       };
     };
     const close: WorkbenchCloseRequest = (...args) => requestClose(...args);
-    close.batch = { inspect, prepare };
+    close.batch = { inspect, prepare, planDiscard };
     closeRequest.current = close;
     return () => { closeRequest.current = null; };
   }, [accessRoot, accessNode, candidate, changeId, changeStore, checkpoint, closeRequest, current,
-    draftAvailable, file.rootId, handle, host, leave, loading, relocation, requestClose, save, untitled]);
+    draftAvailable, file.rootId, handle, host, leave, loading, planDiscard, relocation, requestClose, save, untitled]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (!active || event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey || document.querySelector("dialog[open], [role=dialog]")) return;
@@ -789,25 +812,11 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       finally { setDiscarding(false); }
       return;
     }
-    const baseline = baseRef.current;
-    if (!baseline || !pendingClose.current) return;
+    if (!pendingClose.current) return;
     try {
-      const text = current();
+      const { decision } = planDiscard();
       setLeave(null);
-      finishClose(async () => {
-        const stillCurrent = () => mounted.current && baseRef.current === baseline && current() === text;
-        if (busy.current || reading.current || !stillCurrent()) throw new Error("编辑内容已变化，请重新确认后再放弃修改。");
-        busy.current = true;
-        setSaving(true);
-        try {
-          await host.drafts.remove(identity);
-          if (!stillCurrent()) throw new Error("编辑内容已变化，请重新确认后再放弃修改。");
-          resetSource(baseline);
-        } finally {
-          busy.current = false;
-          setSaving(false);
-        }
-      });
+      finishClose(decision);
     } catch (cause) { setError(String(cause)); }
   };
   const searchLocation = useRef(file.location), appliedSearch = useRef(false);

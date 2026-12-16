@@ -263,7 +263,15 @@ html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialo
 }
 .workbench-leave-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .workbench-leave-file { overflow-wrap: anywhere; }
-.workspace-dialog.workbench-close-batch { width: min(640px, calc(100vw - 24px)); }
+.workspace-dialog.workbench-close-batch { width: min(700px, calc(100vw - 24px)); }
+.workbench-close-batch [role="status"] { overflow-wrap: anywhere; }
+.workbench-batch-confirm { display: flex; gap: 6px; align-items: center; color: var(--danger, #b33b36); }
+.workbench-close-batch-list > li[aria-busy="true"] { background: color-mix(in srgb, var(--accent) 11%, var(--surface)); }
+.workbench-close-batch-row-actions select { max-width: 100%; font: inherit; }
+@media (max-width: 620px) {
+  .workbench-close-batch .workbench-close-batch-list > li { grid-template-columns: minmax(0, 1fr); }
+  .workbench-close-batch .workbench-close-batch-row-actions { flex-wrap: wrap; justify-content: flex-start; }
+}
 .workbench-close-batch-list {
   display: grid;
   gap: 1px;

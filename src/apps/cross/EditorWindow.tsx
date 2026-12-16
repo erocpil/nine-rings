@@ -8,7 +8,8 @@ import { DiskChanges } from "../../lib/local-files/disk-changes";
 import { LinkHistory, type LinkDestination, type LinkRequest, type LinkViewPosition } from "./link-navigation";
 import type { LocalMarkdownLink } from "../../lib/local-files/markdown-links";
 import { distinguishEditorTabs, EditorFileTabs } from "./EditorFileTabs";
-import { EditorCloseBatch, type CloseBatchDecision, type CloseBatchRow } from "./EditorCloseBatch";
+import { EditorCloseBatch } from "./EditorCloseBatch";
+import { validateDiscardPlans, type CloseBatchDecision, type CloseBatchRow } from "./close-batch";
 import { bufferDocumentPort } from "./buffer-documents";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { useEdgeScrollbars } from "../../hooks/useEdgeScrollbars";
@@ -328,6 +329,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           });
           if (!confirmed) { if (closing.current === request) cancelClosing(); return; }
         }
+        validateDiscardPlans(reviewed);
         for (const discard of discardEdits) await discard();
         if (closing.current !== request) return;
         await port.finish(request.token, false, discardUntitled);
@@ -437,6 +439,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           if (!decision) return;
           decisions.set(id, decision);
         }
+        validateDiscardPlans(reviewed);
         for (const [id, decision] of decisions) {
           await withCloseProgress(id, async () => {
             if (typeof decision === "function") await decision();
@@ -818,7 +821,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       prepare={(id, action) => withCloseProgress(id, async () => {
         const session = closeRefs.current.get(id)?.current?.batch;
         if (!session) throw new Error("文件会话已变化，请取消后重试。");
-        return session.prepare(action);
+        return action === "discard" ? session.planDiscard() : { prepared: await session.prepare(action) };
       })}
       review={id => withCloseProgress(id, () => requestFileClose(id))}
       proceed={decisions => { setCloseBatch(undefined); closeBatch.proceed(decisions); }}

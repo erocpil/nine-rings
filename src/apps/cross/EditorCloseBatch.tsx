@@ -1,16 +1,10 @@
 import { useRef, useState } from "react";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
-import type { WorkbenchCloseAction, WorkbenchCloseDecision, WorkbenchCloseProof, WorkbenchCloseStatus } from "./native-lifecycle";
+import type { WorkbenchCloseAction, WorkbenchCloseDecision, WorkbenchCloseStatus } from "./native-lifecycle";
+import {
+  batchSteps, prepareCloseSteps, type BatchChoice, type CloseBatchDecision, type CloseBatchRow, type PrepareClose, type RowResult,
+} from "./close-batch";
 
-export type CloseBatchRow = {
-  id: string;
-  name: string;
-  directory?: string;
-  status: WorkbenchCloseStatus;
-};
-
-type RowResult = { label: string; error?: string };
-export type CloseBatchDecision = { prepared: WorkbenchCloseProof } | { decision: WorkbenchCloseDecision };
 const statusLabel: Record<WorkbenchCloseStatus, string> = {
   save: "可直接保存",
   untitled: "首次保存需选位置",
@@ -18,11 +12,12 @@ const statusLabel: Record<WorkbenchCloseStatus, string> = {
   readonly: "原文件只读或不可写",
   waiting: "需要逐项检查",
 };
+const actionLabel = { save: "保存", draft: "保留草稿", discard: "核对放弃项" };
 
 export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, cancel }: {
   rows: readonly CloseBatchRow[];
   inspect(id: string): WorkbenchCloseStatus | null | undefined;
-  prepare(id: string, action: WorkbenchCloseAction): Promise<WorkbenchCloseProof>;
+  prepare: PrepareClose;
   review(id: string): Promise<WorkbenchCloseDecision | null>;
   proceed(decisions: ReadonlyMap<string, CloseBatchDecision>): void;
   cancel(): void;
@@ -30,40 +25,50 @@ export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, canc
   const done = useRef(new Map<string, CloseBatchDecision>());
   const running = useRef(false);
   const progress = useRef<HTMLParagraphElement>(null);
-  const [action, setAction] = useState<WorkbenchCloseAction>();
+  const [action, setAction] = useState<{ id: string; label: string }>();
   const [reviewing, setReviewing] = useState(false);
   const [results, setResults] = useState<Record<string, RowResult>>({});
   const [statuses, setStatuses] = useState<Record<string, WorkbenchCloseStatus>>({});
-  const run = async (next: WorkbenchCloseAction) => {
-    if (running.current) return;
+  const [choices, setChoices] = useState<Record<string, BatchChoice>>({});
+  const [confirmed, setConfirmed] = useState(false);
+  const pending = batchSteps(rows, done.current, statuses, choices, "custom");
+  const discards = pending.filter(item => item.action === "discard");
+  const custom = pending.some(item => item.action !== "draft");
+  const status = (row: CloseBatchRow) => statuses[row.id] ?? row.status;
+  const choose = (id: string, choice: BatchChoice) => {
+    setChoices(current => ({ ...current, [id]: choice }));
+    setConfirmed(false);
+  };
+  const refreshStatus = (id: string) => {
+    const next = inspect(id);
+    if (next) {
+      setStatuses(current => ({ ...current, [id]: next }));
+      if (next !== "save" && choices[id] === "save") choose(id, "draft");
+    }
+  };
+  const run = async (mode: WorkbenchCloseAction | "custom") => {
+    if (running.current || (mode === "custom" && discards.length && !confirmed)) return;
     running.current = true;
     progress.current?.focus({ preventScroll: true });
-    setAction(next);
+    const steps = batchSteps(rows, done.current, statuses, choices, mode);
     try {
-      for (const row of rows) {
-        if (done.current.has(row.id) || (next === "save" && (statuses[row.id] ?? row.status) !== "save")) continue;
-        try {
-          const proof = await prepare(row.id, next);
-          done.current.set(row.id, { prepared: proof });
-          setResults(previous => ({ ...previous, [row.id]: { label: next === "save" ? "已保存" : "已保留草稿" } }));
-        } catch (cause) {
-          const updated = inspect(row.id);
-          if (updated) setStatuses(previous => ({ ...previous, [row.id]: updated }));
-          setResults(previous => ({ ...previous, [row.id]: {
-            label: next === "save" ? "保存未完成" : "草稿未保留",
-            error: cause instanceof Error ? cause.message : String(cause),
-          } }));
-        }
-      }
+      await prepareCloseSteps(steps, done.current, prepare, (index, row, choice) => {
+        setAction({ id: row.id, label: `${index + 1} / ${steps.length} · ${actionLabel[choice]} · ${row.name}` });
+      }, (id, result) => {
+        if (result.error) refreshStatus(id);
+        setResults(previous => ({ ...previous, [id]: result }));
+      });
       if (done.current.size === rows.length) proceed(done.current);
     } finally {
       running.current = false;
+      setConfirmed(false);
       setAction(undefined);
     }
   };
   const reviewRow = async (id: string) => {
     if (running.current) return;
     running.current = true;
+    setConfirmed(false);
     setReviewing(true);
     try {
       const decision = await review(id);
@@ -71,7 +76,7 @@ export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, canc
         done.current.set(id, { decision });
         setResults(previous => ({ ...previous, [id]: { label: decision === "keep" ? "已处理" : "关闭时丢弃" } }));
         if (done.current.size === rows.length) proceed(done.current);
-      }
+      } else refreshStatus(id);
     } catch (cause) {
       setResults(previous => ({ ...previous, [id]: { label: "处理未完成", error: cause instanceof Error ? cause.message : String(cause) } }));
     } finally {
@@ -80,35 +85,51 @@ export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, canc
     }
   };
   const cancelIfIdle = () => { if (!running.current) cancel(); };
-  const remaining = rows.length - done.current.size;
-  const hasSave = rows.some(row => !done.current.has(row.id) && (statuses[row.id] ?? row.status) === "save");
+  const hasSave = pending.some(({ row }) => status(row) === "save");
   if (reviewing) return null;
   return <WorkspaceDialog title={`有 ${rows.length} 个文件尚未保存`} className="workbench-close-batch"
     dismissOnBackdrop={false} onClose={cancelIfIdle}>
     <ul className="workbench-close-batch-list" aria-label="未保存文件">
       {rows.map(row => {
         const result = results[row.id];
-        return <li key={row.id}>
+        const complete = done.current.has(row.id);
+        return <li key={row.id} aria-busy={action?.id === row.id}>
           <div className="workbench-close-batch-file">
             <strong>{row.name}</strong>
             {row.directory && <span>{row.directory}</span>}
           </div>
           <div className="workbench-close-batch-row-actions">
-            <span className="workbench-close-batch-result" data-complete={done.current.has(row.id) || undefined}>
-              {result?.label ?? statusLabel[statuses[row.id] ?? row.status]}
+            <span className="workbench-close-batch-result" data-complete={complete || undefined}>
+              {result?.label ?? statusLabel[status(row)]}
             </span>
-            {!done.current.has(row.id) && <button type="button" disabled={Boolean(action)} aria-label={`处理 ${row.name}`} onClick={() => void reviewRow(row.id)}>处理…</button>}
+            {!complete && <>
+              <select aria-label={`处理方式 ${row.name}`} value={choices[row.id] ?? "draft"} disabled={Boolean(action)}
+                onChange={event => choose(row.id, event.target.value as BatchChoice)}>
+                <option value="draft">保留草稿</option>
+                {status(row) === "save" && <option value="save">保存</option>}
+                {status(row) !== "waiting" && <option value="discard">放弃修改</option>}
+              </select>
+              <button type="button" disabled={Boolean(action)} aria-label={`处理 ${row.name}`} onClick={() => void reviewRow(row.id)}>处理…</button>
+            </>}
           </div>
           {result?.error && <p role="alert">{result.error}</p>}
         </li>;
       })}
     </ul>
-    <p ref={progress} role="status" tabIndex={-1}>{action ? (action === "save" ? "正在保存文件…" : "正在保留草稿…")
-      : `还有 ${remaining} 个文件待处理`}</p>
+    <p ref={progress} role="status" tabIndex={-1}>{action?.label ?? `还有 ${pending.length} 个文件待处理`}</p>
+    {!!discards.length && <label className="workbench-batch-confirm">
+      <input type="checkbox" disabled={Boolean(action)} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+      确认关闭时放弃 {discards.length} 个文件的未保存修改并删除对应草稿
+    </label>}
     <div className="workbench-leave-actions">
-      <button type="button" className="workbench-close-batch-primary" disabled={Boolean(action)} onClick={() => void run("draft")}>全部保留草稿并继续</button>
-      <button type="button" disabled={Boolean(action) || !hasSave} onClick={() => void run("save")}>保存可直接保存的文件</button>
-      <button type="button" disabled={Boolean(action)} onClick={() => proceed(done.current)}>逐项处理</button>
+      {custom ? <>
+        <button type="button" className="workbench-close-batch-primary" disabled={Boolean(action) || (!!discards.length && !confirmed)} onClick={() => void run("custom")}>按所选方式继续</button>
+        <button type="button" disabled={Boolean(action)} onClick={() => { setChoices({}); setConfirmed(false); }}>重置选择</button>
+      </> : <>
+        <button type="button" className="workbench-close-batch-primary" disabled={Boolean(action)} onClick={() => void run("draft")}>全部保留草稿并继续</button>
+        <button type="button" disabled={Boolean(action) || !hasSave} onClick={() => void run("save")}>保存可直接保存的文件</button>
+        <button type="button" disabled={Boolean(action)} onClick={() => proceed(done.current)}>逐项处理</button>
+      </>}
       <button type="button" disabled={Boolean(action)} onClick={cancelIfIdle}>取消</button>
     </div>
   </WorkspaceDialog>;
