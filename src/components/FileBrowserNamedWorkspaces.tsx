@@ -4,12 +4,12 @@ import { readNamedBrowserWorkspaces, saveNamedBrowserWorkspaces, type NamedBrows
 import type { BrowserWorkspaceState } from "../lib/local-files/browser-tabs";
 import type { BrowserSettingsStore } from "../lib/local-files/browser-workspace-contract";
 
-export function FileBrowserNamedWorkspaces({ current, store, onLoad, onClose }: {
-  current: BrowserWorkspaceState; store: BrowserSettingsStore;
+export function FileBrowserNamedWorkspaces({ current, store, allowLibrary, onLoad, onClose }: {
+  current: BrowserWorkspaceState; store: BrowserSettingsStore; allowLibrary?: boolean;
   onLoad: (layout: BrowserWorkspaceState, signal: AbortSignal) => Promise<void>; onClose: () => void;
 }) {
   const [read] = useState(() => {
-    try { return { layouts: readNamedBrowserWorkspaces(store), error: "" }; }
+    try { return { layouts: readNamedBrowserWorkspaces(store, allowLibrary), error: "" }; }
     catch (cause) { return { layouts: [], error: String(cause) }; }
   });
   const [layouts, setLayouts] = useState(read.layouts);

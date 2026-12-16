@@ -507,6 +507,14 @@ html[data-workbench-palette] :is(.workspace-dialog, dialog[open], .doc-context-m
 :is(.file-browser-tab,.workbench-editor-tab)[data-library] > [role=tab] > .toolbar-icon {
   flex: none; width: .95em; height: .95em; color: var(--workbench-library); vertical-align: text-bottom;
 }
+.file-browser-tabs .file-browser-library-open {
+  color: var(--workbench-library);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+.file-browser-library-open .toolbar-icon { width: var(--document-tool-icon-size, 16px); height: var(--document-tool-icon-size, 16px); }
 .file-browser-tab[data-library] > [role=tab] > .toolbar-icon { margin-inline-end: 4px; }
 :root { --workbench-remote: #2b6861; }
 :root.theme-dark { --workbench-remote: #82c9bb; }

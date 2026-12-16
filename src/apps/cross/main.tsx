@@ -51,6 +51,7 @@ import { TYPOGRAPHY_KEY } from "./typography";
 import "../../styles.css";
 import "./workbench.css";
 
+const LibraryPanel = lazy(() => import("./library/LibraryPanel").then(module => ({ default: module.LibraryPanel })));
 const SourceView = lazy(() => import("./SourceView").then(module => ({ default: module.WorkbenchSourceView })));
 // A single host lifetime survives React renders; no builtin app bootstrap runs.
 let nativeClose: ((confirm: () => void) => void) | null = null;
@@ -275,7 +276,7 @@ function Cross() {
     {remoteDialog && <RemoteConnectionDialog onClose={() => setRemoteDialog(false)} onConnect={(root, side) => {
       setRemoteDirectory({ root, side }); setRemoteDialog(false);
     }} />}
-    <div className="cross-content"><FileBrowserWorkspace paneExtension={git} applicationMenu onOpenCreatedFile={nativeRole === "browser" ? openWorkbenchEditor : undefined} onShell={isTauriRuntime() ? shell.show : undefined} workspace={host.workspace} active={!file} revealFile={reveal} openDirectory={remoteDirectory} toolbarExtras={tools} commands={[{ id: "workbench-manual", label: "用户手册", detail: "帮助", run: showManual }, ...customTools.filter(tool => tool.kind !== "separator").map(tool => ({
+    <div className="cross-content"><FileBrowserWorkspace libraryPanel={nativeRole === "browser" ? LibraryPanel : undefined} paneExtension={git} applicationMenu onOpenCreatedFile={nativeRole === "browser" ? openWorkbenchEditor : undefined} onShell={isTauriRuntime() ? shell.show : undefined} workspace={host.workspace} active={!file} revealFile={reveal} openDirectory={remoteDirectory} toolbarExtras={tools} commands={[{ id: "workbench-manual", label: "用户手册", detail: "帮助", run: showManual }, ...customTools.filter(tool => tool.kind !== "separator").map(tool => ({
       id: `tool-${tool.id}`, label: tool.name, detail: `自定义工具${tool.hint ? ` · ${tool.hint}` : ""}`,
       unavailable: !isTauriRuntime() ? "命令仅桌面版可执行" : toolContext?.rootId && isRemoteRoot(toolContext.rootId) ? "此工具仅适用于本地目录" : undefined,
       run: () => void execution.request(tool, toolContext),

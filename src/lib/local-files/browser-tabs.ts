@@ -1,8 +1,8 @@
 import { fileSegments } from "./file-model";
-import { browserLocation, updateBrowserLocation, emptyBrowserState, navigateBrowserPane, parseBrowserState, reconcileBrowserPaneMutation, type BrowserPaneState } from "./browser-state";
+import { browserLocation, updateBrowserLocation, emptyBrowserPane, emptyBrowserState, navigateBrowserPane, parseBrowserState, reconcileBrowserPaneMutation, type BrowserPaneState } from "./browser-state";
 import type { BrowserMutation } from "./browser-operation-contract";
 
-export interface BrowserWorkspaceTab extends BrowserPaneState { tabId: string; pinned?: boolean; anchor?: BrowserTabAnchor; restrictToAnchor?: boolean; returnToAnchor?: boolean }
+export interface BrowserWorkspaceTab extends BrowserPaneState { tabId: string; panel?: "library"; pinned?: boolean; anchor?: BrowserTabAnchor; restrictToAnchor?: boolean; returnToAnchor?: boolean }
 export interface BrowserTabAnchor { rootId: string; node: string; label: string; missing?: boolean }
 export type BrowserTabAction = "pin" | "others" | "right" | "restore" | "left" | "next" | "home" | "limit" | "auto-home";
 export function browserTabAnchor(tab: BrowserWorkspaceTab): BrowserTabAnchor | undefined {
@@ -10,6 +10,7 @@ export function browserTabAnchor(tab: BrowserWorkspaceTab): BrowserTabAnchor | u
   return tab.anchor ?? (tab.pinned && at ? { rootId: at.rootId, node: at.node, label: at.node.split("/").pop() ?? "" } : undefined);
 }
 export function browserTabAllows(tab: BrowserWorkspaceTab, location: { rootId: string; node: string } | undefined) {
+  if (tab.panel) return !location;
   const anchor = browserTabAnchor(tab);
   return !tab.pinned || !tab.restrictToAnchor || !anchor || anchor.missing || !location || (location.rootId === anchor.rootId && (!anchor.node || location.node === anchor.node || location.node.startsWith(anchor.node + "/")));
 }
@@ -24,7 +25,9 @@ const tabId = () => crypto.randomUUID();
 export interface BrowserWorkspaceState { version: 2; groups: [BrowserTabGroup, BrowserTabGroup]; active: 0 | 1; ratio: number; extraGroups?: [BrowserTabGroup[], BrowserTabGroup[]]; activeRows?: [number, number]; visibleRows?: [number, number] }
 export const MAX_BROWSER_TABS = 16;
 export const activeBrowserPanes = (state: BrowserWorkspaceState): [BrowserPaneState, BrowserPaneState] => [state.groups[0].tabs[state.groups[0].active], state.groups[1].tabs[state.groups[1].active]];
-export function parseBrowserWorkspace(raw: string | null): BrowserWorkspaceState {
+const libraryTab = (id: string = tabId(), pinned = false): BrowserWorkspaceTab => ({ ...emptyBrowserPane(), tabId: id, panel: "library", pinned });
+const restorable = (tab: BrowserWorkspaceTab) => Boolean(tab.panel || browserLocation(tab));
+export function parseBrowserWorkspace(raw: string | null, allowLibrary = false): BrowserWorkspaceState {
   const old = parseBrowserState(raw);
   const fallback: BrowserWorkspaceState = { version: 2, groups: old.panes.map(pane => ({ tabs: [{ ...pane, tabId: tabId() }], active: 0 })) as BrowserWorkspaceState["groups"], active: old.active, ratio: old.ratio };
   try {
@@ -36,14 +39,20 @@ export function parseBrowserWorkspace(raw: string | null): BrowserWorkspaceState
       // Reuse the established bounded path/history parser for each tab. No tab
       // can inject permissions or turn a saved path into an authorization.
       const seen = new Set<string>();
-      const tabs = group.tabs.map(tab => {
+      const parseTab = (tab: BrowserWorkspaceTab, closed: boolean): BrowserWorkspaceTab => {
         const id = typeof tab.tabId === "string" && tab.tabId.length <= 80 && tab.tabId && !seen.has(tab.tabId) ? tab.tabId : tabId(); seen.add(id);
-        return parseAnchor({ ...parseBrowserState(JSON.stringify({ panes: [tab] })).panes[0], tabId: id }, tab);
-      });
-      const closed = (Array.isArray(group.closed) ? group.closed.slice(-16) : []).map(tab => ({ ...parseBrowserState(JSON.stringify({ panes: [tab] })).panes[0], tabId: tabId() })).filter(tab => browserLocation(tab));
+        // Non-filesystem tabs never inherit paths, selections or pin anchors,
+        // even from a malformed saved workspace or its closed-tab stack.
+        if (tab.panel) return allowLibrary && tab.panel === "library"
+          ? libraryTab(id, !closed && tab.pinned === true) : { ...emptyBrowserPane(), tabId: id };
+        const directory = { ...parseBrowserState(JSON.stringify({ panes: [tab] })).panes[0], tabId: id };
+        return closed ? directory : parseAnchor(directory, tab);
+      };
+      const tabs = group.tabs.map(tab => parseTab(tab, false));
+      const closed = (Array.isArray(group.closed) ? group.closed.slice(-16) : []).map(tab => parseTab(tab, true)).filter(restorable);
       return { tabs, closed, active: Number.isInteger(group.active) ? Math.max(0, Math.min(tabs.length - 1, group.active)) : 0 };
     }) as BrowserWorkspaceState["groups"];
-    const extras = Array.isArray(value.extraGroups) && value.extraGroups.length === 2 ? value.extraGroups.map((items: BrowserTabGroup[]) => (Array.isArray(items) ? items.slice(0, 3) : []).map(group => parseBrowserWorkspace(JSON.stringify({ version: 2, groups: [group, group] })).groups[0])) as [BrowserTabGroup[], BrowserTabGroup[]] : undefined;
+    const extras = Array.isArray(value.extraGroups) && value.extraGroups.length === 2 ? value.extraGroups.map((items: BrowserTabGroup[]) => (Array.isArray(items) ? items.slice(0, 3) : []).map(group => parseBrowserWorkspace(JSON.stringify({ version: 2, groups: [group, group] }), allowLibrary).groups[0])) as [BrowserTabGroup[], BrowserTabGroup[]] : undefined;
     if (extras) for (const side of [0, 1] as const) {
       const seen = new Set(groups[side].tabs.map(tab => tab.tabId));
       extras[side] = extras[side].map(group => ({ ...group, tabs: group.tabs.map(tab => { const id = seen.has(tab.tabId) ? tabId() : tab.tabId; seen.add(id); return { ...tab, tabId: id }; }) }));
@@ -56,15 +65,26 @@ export function parseBrowserWorkspace(raw: string | null): BrowserWorkspaceState
 export function updateBrowserTab(state: BrowserWorkspaceState, side: 0 | 1, update: (pane: BrowserPaneState) => BrowserPaneState): BrowserWorkspaceState {
   const groups = [...state.groups] as BrowserWorkspaceState["groups"];
   const group = groups[side];
+  if (group.tabs[group.active].panel) return state;
   groups[side] = { ...group, tabs: group.tabs.map((tab, index) => index === group.active ? (() => { const next = update(tab); return browserTabAllows(tab, browserLocation(next)) ? { ...tab, ...next, tabId: tab.tabId, pinned: tab.pinned, anchor: tab.anchor, restrictToAnchor: tab.restrictToAnchor, returnToAnchor: tab.returnToAnchor } : tab; })() : tab) };
   return { ...state, groups };
 }
-export function addBrowserTab(state: BrowserWorkspaceState, side: 0 | 1): BrowserWorkspaceState {
+export function openBrowserLibraryTab(state: BrowserWorkspaceState, side: 0 | 1): BrowserWorkspaceState {
+  const group = state.groups[side];
+  const existing = group.tabs.findIndex(tab => tab.panel === "library");
+  if (existing >= 0) return selectBrowserTab(state, side, existing);
+  if (group.tabs.length >= MAX_BROWSER_TABS) return state;
+  const groups = [...state.groups] as BrowserWorkspaceState["groups"];
+  groups[side] = { ...group, tabs: [...group.tabs, libraryTab()], active: group.tabs.length };
+  return { ...state, active: side, groups };
+}
+export function addBrowserTab(state: BrowserWorkspaceState, side: 0 | 1, fallbackRootId?: string): BrowserWorkspaceState {
   const group = state.groups[side];
   if (group.tabs.length >= MAX_BROWSER_TABS) return state;
   const current = group.tabs[group.active], location = browserLocation(current);
   let tab = emptyBrowserState().panes[0];
   if (location) tab = { ...navigateBrowserPane(tab, location.rootId, location.node), sort: current.sort, showHidden: current.showHidden };
+  else if (current.panel && fallbackRootId) tab = navigateBrowserPane(tab, fallbackRootId, "");
   const groups = [...state.groups] as BrowserWorkspaceState["groups"];
   groups[side] = { ...group, tabs: [...group.tabs, { ...tab, tabId: tabId() }], active: group.tabs.length };
   return { ...state, active: side, groups };
@@ -86,11 +106,12 @@ export function selectBrowserTab(state: BrowserWorkspaceState, side: 0 | 1, inde
 export function reconcileBrowserTabs(state: BrowserWorkspaceState, change: BrowserMutation): BrowserWorkspaceState {
   if (change.kind === "refresh") return state;
   const reconcile = (tab: BrowserWorkspaceTab): BrowserWorkspaceTab => {
+    if (tab.panel) return tab;
     const anchor = browserTabAnchor(tab);
     const mapped = anchor && !anchor.missing ? reconcileBrowserPaneMutation({ ...emptyBrowserState().panes[0], history: [{ ...anchor, selected: [], scrollTop: 0 }], index: 0 }, change).history[0] : null;
     return { ...tab, ...reconcileBrowserPaneMutation(tab, change), ...(anchor ? { anchor: mapped ? { ...anchor, rootId: mapped.rootId, node: mapped.node } : { ...anchor, missing: true } } : {}) };
   };
-  const apply = (group: BrowserTabGroup) => ({ ...group, tabs: group.tabs.map(reconcile), closed: group.closed?.map(reconcile).filter(tab => browserLocation(tab)) });
+  const apply = (group: BrowserTabGroup) => ({ ...group, tabs: group.tabs.map(reconcile), closed: group.closed?.map(reconcile).filter(restorable) });
   return { ...state, groups: state.groups.map(apply) as BrowserWorkspaceState["groups"], ...(state.extraGroups ? { extraGroups: state.extraGroups.map(groups => groups.map(apply)) as [BrowserTabGroup[], BrowserTabGroup[]] } : {}) };
 }
 
@@ -212,12 +233,13 @@ export function setBrowserRowCount(state: BrowserWorkspaceState, side: 0 | 1, co
 /** Root identity, not path prefixes: independent parent/child grants remain usable. */
 export function revokeBrowserRoot(state: BrowserWorkspaceState, rootId: string, fallbackRootId?: string): BrowserWorkspaceState {
   const clean = (tab: BrowserWorkspaceTab): BrowserWorkspaceTab => {
+    if (tab.panel) return tab;
     const history = tab.history.filter(entry => entry.rootId !== rootId);
     const before = tab.history.slice(0, tab.index).filter(entry => entry.rootId === rootId).length;
     const next = { ...tab, ...(tab.anchor?.rootId === rootId ? { anchor: { ...tab.anchor, missing: true } } : {}), history, index: Math.min(tab.index - before, history.length - 1) };
     return history.length || !fallbackRootId ? next : { ...navigateBrowserPane(next, fallbackRootId, ""), tabId: tab.tabId, pinned: tab.pinned };
   };
-  const apply = (group: BrowserTabGroup) => ({ ...group, tabs: group.tabs.map(clean), closed: group.closed?.filter(tab => tab.history.some(entry => entry.rootId !== rootId)).map(clean) });
+  const apply = (group: BrowserTabGroup) => ({ ...group, tabs: group.tabs.map(clean), closed: group.closed?.filter(tab => tab.panel || tab.history.some(entry => entry.rootId !== rootId)).map(clean) });
   return { ...state, groups: state.groups.map(apply) as BrowserWorkspaceState["groups"], ...(state.extraGroups ? { extraGroups: state.extraGroups.map(groups => groups.map(apply)) as [BrowserTabGroup[], BrowserTabGroup[]] } : {}) };
 }
 

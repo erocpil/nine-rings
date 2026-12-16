@@ -1704,6 +1704,7 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
     Object.assign(window, { __roadmapEmit: (event: string, payload: unknown) => callbacks.get(handlers.get(event) ?? 0)?.({ event, payload }) });
     (window as any).__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
       transformCallback(callback: (event: unknown) => void) { callbacks.set(sequence, callback); return sequence++; }, unregisterCallback() {}, async invoke(command: string, args: any = {}) {
+      if (command.startsWith("workbench_library_") && (window as any).__libraryCall) return (window as any).__libraryCall(command, args);
       if (command.startsWith("workbench_git_") && (window as any).__workbenchGitFixture) return (window as any).__workbenchGitFixture(command, args);
       if ((command.startsWith("workbench_remote_") || command.startsWith("workbench_transfer_")) && (window as any).__workbenchRemoteFixture) return (window as any).__workbenchRemoteFixture(command, args);
       if (command === "local_files_unwatch") return (window as any).__workbenchGitFixture?.(command, args);
@@ -1713,7 +1714,7 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
       if (command === "workbench_editor_presence") return { present: false, revision: 0 };
       if (command === "workbench_file_clipboard") return (window as any).__workbenchTestFileClipboard?.(args.request) ?? { revision: 0, contents: null, busy: false };
       if (command === "workbench_open_editor") { (window as any).__roadmapEditor = args; return; }
-      if (command === "local_files_roots") return [{ id: "root", name: "Root" }];
+      if (command === "local_files_roots") return (window as any).__libraryBrowser?.empty ? [] : [{ id: "root", name: "Root" }];
       if (command === "local_files_display_path") return ["/fixture", args.node].filter(Boolean).join("/");
       if (command === "local_files_list") {
         listings.push(args.node);
@@ -1739,6 +1740,172 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
   }, { entries, platform });
   await page.goto("/cross.html");
 }
+
+async function setupLibraryBrowser(page: Page, options: { empty?: boolean; count?: number; theme?: string } = {}) {
+  await page.addInitScript(({ empty, count, theme }) => {
+    if (theme) localStorage.setItem("cross:palette", theme);
+    if (empty) localStorage.setItem("cross:nr:local-file-browser", "{}");
+    const entry = (title: string, id: string, parentId: string | null = null) => ({
+      title, id, parentId, size: 128, createdMs: 1, modifiedMs: 2, hasDraft: false,
+    });
+    const base = empty ? [] : [entry("工程", "p"), entry("会议记录", "a", "p"), entry("日程", "b", "p"), entry("笔记", "c")];
+    const rows: typeof base = JSON.parse(sessionStorage.getItem("library") || "null") ??
+      base.concat(Array.from({ length: count ?? 0 }, (_, i) => entry("文档 " + i, "n" + i)));
+    const state = { rows, commands: [] as string[], opens: [] as string[], queries: [] as string[], rejectOpen: false, empty, oldReturned: false };
+    Object.assign(window, { __libraryBrowser: state, __libraryCall: async (name: string, args: any) => {
+      state.commands.push(name);
+      if (name === "workbench_library_list") return structuredClone(rows);
+      if (name === "workbench_library_search") {
+        state.queries.push(args.query);
+        if (args.query === "旧") { await new Promise(resolve => setTimeout(resolve, 700)); state.oldReturned = true; return ["c"]; }
+        if (args.query === "正文匹配") return ["a"];
+        return rows.filter(entry => entry.title.includes(args.query)).map(entry => entry.id);
+      }
+      if (name === "workbench_library_create") {
+        const value = entry(args.title, String(rows.length), args.parentId);
+        rows.push(value);
+        sessionStorage.setItem("library", JSON.stringify(rows));
+        return value;
+      }
+      if (name === "workbench_library_open") {
+        state.opens.push(args.id);
+        if (state.rejectOpen) throw new Error("编辑器标签已满");
+        return;
+      }
+      throw new Error("Unexpected library operation " + name);
+    } });
+  }, options);
+  await setupRoadmapFileBrowser(page, { "from/sub": null, "from/sub/text.md": "# disk", "to/keep.txt": "kept" });
+}
+
+test("Cross 文档库标签隔离目录命令、保留原历史并恢复固定和跨栏布局", async ({ page }, testInfo) => {
+  await setupLibraryBrowser(page);
+  const left = page.locator('[data-browser-side="0"]'), right = page.locator('[data-browser-side="1"]');
+  await left.locator('[data-node-id="from/sub"]').dblclick();
+  await left.locator('[data-node-id="from/sub/text.md"]').click();
+  const show = left.getByRole("button", { name: "打开文档库" });
+  expect(await page.evaluate(() => (window as any).__libraryBrowser.commands)).toEqual([]);
+  await show.click();
+  const tab = left.getByRole("tab", { name: "文档库" });
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await expect(left.getByRole("treeitem")).toHaveCount(4);
+  await expect(left.locator(".file-browser-list")).toHaveCount(0);
+  await expect(right.locator('[data-node-id="to/keep.txt"]')).toBeVisible();
+  await expect(page.getByRole("button", { name: "复制到另一栏", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "快速预览", exact: true })).toBeDisabled();
+  await show.click();
+  await expect(tab).toHaveCount(1);
+  await tab.click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "粘贴到此目录" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "固定标签", exact: true }).click();
+  await expect(tab).toHaveAccessibleDescription("固定标签");
+  const geometry = async () => Promise.all([left, right].map(pane => pane.evaluate(element => [
+    element.querySelector(".file-browser-tabs")!.getBoundingClientRect().top,
+    element.querySelector(".file-browser-pane-status")!.getBoundingClientRect().top,
+  ])));
+  await expect.poll(async () => {
+    const [a, b] = await geometry();
+    return Math.max(...a.map((item, index) => Math.abs(item - b[index])));
+  }).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: testInfo.outputPath("library.png") });
+  await left.getByRole("tab", { name: "sub" }).click();
+  await expect(left.locator('[data-node-id="from/sub/text.md"]')).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => page.evaluate(() => {
+    const group = JSON.parse(localStorage.getItem("cross:nr:local-file-browser")!).groups[0];
+    return group.tabs[1]?.pinned && group.tabs[0].history.map((value: any) => value.node);
+  })).toEqual(["from", "from/sub"]);
+  await tab.click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("cross:nr:local-file-browser")!).groups[0].active)).toBe(1);
+  await page.reload();
+  await expect(tab).toHaveAccessibleDescription("固定标签");
+  await expect(left.getByRole("treeitem")).toHaveCount(4);
+  await tab.click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: /固定目录/ })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "移动到另一侧" }).click();
+  await expect(right.getByRole("tab", { name: "文档库" })).toHaveAttribute("aria-selected", "true");
+  await expect(left.locator('[data-node-id="from/sub/text.md"]')).toBeVisible();
+  await expect(right.getByRole("treeitem")).toHaveCount(4);
+  await right.getByRole("tab", { name: "文档库" }).dblclick();
+  await page.getByRole("button", { name: "确认关闭" }).click();
+  await expect(right.locator('[data-node-id="to/keep.txt"]')).toBeVisible();
+  await right.getByRole("button", { name: "恢复关闭的目录标签" }).click();
+  await expect(right.getByRole("treeitem")).toHaveCount(4);
+  await expect.poll(() => page.evaluate(() => (window as any).__libraryBrowser.commands)).toEqual(expect.arrayContaining(["workbench_library_list"]));
+});
+
+test("Cross 文档库搜索保留父级、丢弃迟到结果、键盘定位长树且更新草稿状态", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 860, height: 670 });
+  await setupLibraryBrowser(page, { count: 1500, theme: "calm" });
+  const left = page.locator('[data-browser-side="0"]');
+  await left.getByRole("button", { name: "打开文档库" }).click();
+  const tree = left.getByRole("tree", { name: "文档树" });
+  const query = left.getByRole("searchbox", { name: "搜索文档库" });
+  await tree.getByRole("button", { name: "折叠 工程" }).click();
+  await expect(tree.getByRole("treeitem", { name: "会议记录" })).toHaveCount(0);
+  await tree.press("End");
+  await expect(tree.getByRole("treeitem", { name: "文档 1499" })).toBeInViewport();
+  expect(await tree.getByRole("treeitem").count()).toBeLessThan(60);
+  await tree.press("Enter");
+  await expect.poll(() => page.evaluate(() => (window as any).__libraryBrowser.opens)).toEqual(["n1499"]);
+  await query.fill("旧");
+  await expect.poll(() => page.evaluate(() => (window as any).__libraryBrowser.queries)).toContain("旧");
+  await query.fill("正文匹配");
+  await expect(tree.getByRole("treeitem")).toHaveCount(2);
+  await expect(tree.getByRole("treeitem", { name: "工程" })).toHaveAttribute("aria-expanded", "true");
+  const child = tree.getByRole("treeitem", { name: "会议记录" });
+  await expect(child).toHaveAttribute("aria-level", "2");
+  await expect.poll(() => page.evaluate(() => (window as any).__libraryBrowser.oldReturned)).toBe(true);
+  await expect(child).toHaveAttribute("aria-selected", "true");
+  await child.dblclick();
+  await expect.poll(() => page.evaluate(() => (window as any).__libraryBrowser.opens)).toEqual(["n1499","a"]);
+  await page.evaluate(() => {
+    (window as any).__libraryBrowser.rows[1].hasDraft = true;
+    (window as any).__roadmapEmit("workbench:library-changed", null);
+  });
+  await expect(child).toHaveAccessibleDescription("有恢复草稿");
+  await page.screenshot({ path: testInfo.outputPath("library-calm.png") });
+  await query.clear();
+  await tree.press("Home");
+  await expect(tree.getByRole("button", { name: "展开 工程" })).toBeVisible();
+  await expect(tree.getByRole("treeitem", { name: "会议记录" })).toHaveCount(0);
+  await tree.press("ArrowRight");
+  await tree.press("ArrowRight");
+  await expect(child).toHaveAttribute("aria-selected", "true");
+  await tree.press("Tab");
+  await expect(page.locator('[data-browser-side="1"] .file-browser-list')).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(tree).toBeFocused();
+  await expect(left.locator(".cross-library-tools")).toBeVisible();
+  expect(await left.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test("Cross 文档库无磁盘授权也能建档和创建子文档，打开失败不重复创建", async ({ page }, testInfo) => {
+  await setupLibraryBrowser(page, { empty: true, theme: "dark" });
+  const left = page.locator('[data-browser-side="0"]');
+  await left.getByRole("button", { name: "打开文档库" }).click();
+  await left.getByRole("button", { name: "创建第一篇文档" }).click();
+  const title = page.getByRole("textbox", { name: "标题", exact: true });
+  await expect(title).toBeFocused();
+  await title.fill("  读书笔记  ");
+  await title.press("Enter");
+  const parent = left.getByRole("treeitem", { name: "读书笔记" });
+  await expect(parent).toHaveAttribute("aria-selected", "true");
+  await page.evaluate(() => { (window as any).__libraryBrowser.rejectOpen = true; });
+  await left.getByRole("button", { name: "新建子文档" }).click();
+  await title.fill("第一章");
+  await page.screenshot({ path: testInfo.outputPath("library-create-dark.png") });
+  await page.getByRole("button", { name: "创建并打开" }).click();
+  await expect(left.getByRole("alert")).toContainText("编辑器标签已满");
+  const child = left.getByRole("treeitem", { name: "第一章" });
+  await expect(child).toHaveAttribute("aria-level", "2");
+  await expect(child).toHaveAttribute("aria-selected", "true");
+  await page.evaluate(() => { (window as any).__libraryBrowser.rejectOpen = false; });
+  await child.dblclick();
+  await expect(left.getByRole("alert")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__libraryBrowser.opens)).toEqual(["0", "1", "1"]);
+  expect(await page.evaluate(() => (window as any).__libraryBrowser.rows)).toHaveLength(2);
+  expect(await page.evaluate(() => (window as any).__roadmapListings)).toEqual([]);
+});
 
 test("Cross 窄栏保留常用工具、当前路径与文件名，复制确认显示实际目标", async ({ page }) => {
   await page.setViewportSize({ width: 860, height: 690 });

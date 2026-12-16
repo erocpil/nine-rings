@@ -6,7 +6,7 @@ const MAX_LAYOUTS = 12;
 const MAX_CHARS = 2 * 1024 * 1024;
 export interface NamedBrowserWorkspace { id: string; name: string; layout: BrowserWorkspaceState }
 
-export function readNamedBrowserWorkspaces(store: BrowserSettingsStore): NamedBrowserWorkspace[] {
+export function readNamedBrowserWorkspaces(store: BrowserSettingsStore, allowLibrary = false): NamedBrowserWorkspace[] {
   const raw = store.getItem(KEY);
   if (!raw) return [];
   if (raw.length > MAX_CHARS) throw new Error("工作区记录超出容量");
@@ -20,7 +20,7 @@ export function readNamedBrowserWorkspaces(store: BrowserSettingsStore): NamedBr
       throw new Error("无法读取已保存的工作区");
     }
     ids.add(entry.id);
-    return { id: entry.id, name: entry.name, layout: parseBrowserWorkspace(JSON.stringify(entry.layout)) };
+    return { id: entry.id, name: entry.name, layout: parseBrowserWorkspace(JSON.stringify(entry.layout), allowLibrary) };
   });
 }
 

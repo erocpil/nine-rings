@@ -6,7 +6,6 @@ import { FileBrowserShortcuts } from "./FileBrowserShortcuts";
 import { useBrowserShortcuts } from "../hooks/useBrowserShortcuts";
 import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
 import { browserShortcutAction, browserShortcutCommands, displayBrowserShortcut, saveBrowserShortcuts } from "../lib/local-files/browser-shortcuts";
-import { FileBrowserNamedWorkspaces } from "./FileBrowserNamedWorkspaces";
 import { restoreNamedBrowserWorkspace } from "../lib/local-files/browser-named-workspaces";
 import { FileBrowserShelf } from "./FileBrowserShelf";
 import { browserShelfId, type BrowserShelfEntry, type BrowserShelfTarget } from "../lib/local-files/browser-shelf";
@@ -14,10 +13,10 @@ import { FileBrowserCommandPalette, type FileBrowserCommand } from "./FileBrowse
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { FileBrowserRootManager } from "./FileBrowserRootManager";
 import type { BrowserToolContext } from "../lib/local-files/browser-tool-context";
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type SetStateAction, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type SetStateAction, type ComponentType, type ReactNode } from "react";
 import type { FileNode, FileRoot } from "../lib/local-files/file-model";
 import { FILE_BROWSER_STATE_KEY, browserLocation, browserSelectionParent, navigateBrowserPane, toggleBrowserHidden, type BrowserPaneState } from "../lib/local-files/browser-state";
-import { MAX_BROWSER_TABS, browserTabAllows, browserTabAnchor, transferBrowserTab, revokeBrowserRoot, activeBrowserPanes, activateBrowserRow, browserSideRows, setBrowserRowCount, updateBrowserRow, addBrowserTab, revealBrowserFile, exchangeBrowserPanes, mirrorBrowserPath, modifyBrowserTabs, reorderBrowserTab, parseBrowserWorkspace, reconcileBrowserTabs, selectBrowserTab, updateBrowserTab } from "../lib/local-files/browser-tabs";
+import { MAX_BROWSER_TABS, openBrowserLibraryTab, browserTabAllows, browserTabAnchor, transferBrowserTab, revokeBrowserRoot, activeBrowserPanes, activateBrowserRow, browserSideRows, setBrowserRowCount, updateBrowserRow, addBrowserTab, revealBrowserFile, exchangeBrowserPanes, mirrorBrowserPath, modifyBrowserTabs, reorderBrowserTab, parseBrowserWorkspace, reconcileBrowserTabs, selectBrowserTab, updateBrowserTab } from "../lib/local-files/browser-tabs";
 import type { BrowserOperation } from "../lib/local-files/browser-operation-contract";
 import { browserJobSettled } from "../lib/local-files/browser-queue-core";
 import { FileBrowserQueueDialog } from "./FileBrowserQueueDialog";
@@ -40,13 +39,18 @@ import "../styles/file-browser.css";
 import type { BrowserPaneHandle } from "./FileBrowserPane";
 import { BROWSER_DRAG_TYPE, planBrowserDrop, type BrowserDragSource } from "../lib/local-files/browser-drag";
 
+const FileBrowserNamedWorkspaces = lazy(() => import("./FileBrowserNamedWorkspaces").then(module => ({ default: module.FileBrowserNamedWorkspaces })));
 const FileBrowserArchive = lazy(() => import("./FileBrowserArchive").then(module => ({ default: module.FileBrowserArchive })));
 
-interface Props { paneExtension?: FileBrowserPaneExtension; onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string; directory?: boolean }; openDirectory?: { root: FileRoot; side: 0 | 1 }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void; onOpenCreatedFile?: (file: BrowserFileOpen) => Promise<void>; applicationMenu?: boolean }
+export interface BrowserLibraryPanelProps {
+  side: 0 | 1; tabBar: ReactNode; visible: boolean; revision: number;
+}
+
+interface Props { libraryPanel?: ComponentType<BrowserLibraryPanelProps>; paneExtension?: FileBrowserPaneExtension; onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string; directory?: boolean }; openDirectory?: { root: FileRoot; side: 0 | 1 }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void; onOpenCreatedFile?: (file: BrowserFileOpen) => Promise<void>; applicationMenu?: boolean }
 export function FileBrowserWorkspace(props: Props) {
   return <FileBrowserHostContext.Provider value={props.workspace}><DirectoryLayoutProvider><FileBrowserWorkspaceBody {...props} /></DirectoryLayoutProvider></FileBrowserHostContext.Provider>;
 }
-function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRootId, revealFile, openDirectory, onClose, toolbarExtras, commands = [], onToolContext, onShell, onOpenCreatedFile, applicationMenu = false }: Props) {
+function FileBrowserWorkspaceBody({ workspace, libraryPanel: LibraryPanel, paneExtension, active, initialRootId, revealFile, openDirectory, onClose, toolbarExtras, commands = [], onToolContext, onShell, onOpenCreatedFile, applicationMenu = false }: Props) {
   const compact = workspace.presentation === "compact";
   const { shortcuts, mac } = useBrowserShortcuts(workspace.settings, compact);
   const [archive, setArchive] = useState<{ rootId: string; node: string }>();
@@ -59,7 +63,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
   const reservations = workspace.shortcutReservations?.() ?? [];
   const [state, setState] = useState(() => {
     try {
-      const restored = parseBrowserWorkspace(workspace.settings.getItem(FILE_BROWSER_STATE_KEY));
+      const restored = parseBrowserWorkspace(workspace.settings.getItem(FILE_BROWSER_STATE_KEY), Boolean(LibraryPanel));
       return compact ? repairLegacyRevealDuplicate(workspace.settings, restored) : restored;
     }
     catch { return parseBrowserWorkspace(null); }
@@ -101,9 +105,19 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
   }), cause => setError(`文件已创建，无法在 Editor 中打开：${String(cause)}`));
   const [operation, setOperation] = useState<BrowserOperation | null>(null);
   const [listingRevision, setListingRevision] = useState(0);
+  const panelAt = (side: 0 | 1) => state.groups[side].tabs[state.groups[side].active].panel;
+  const activePanel = panelAt(state.active);
+  const targetPanel = panelAt(state.active === 0 ? 1 : 0);
   const oppositePane = paneExtension?.oppositePane;
   const [previewOpen, setPreviewOpen] = useState(false);
-  const quickPreview = previewOpen && !oppositePane;
+  const quickPreview = previewOpen && !oppositePane && !activePanel;
+  const closeOppositePane = oppositePane?.close;
+  useEffect(() => {
+    if (activePanel) {
+      setPreviewOpen(false);
+      closeOppositePane?.();
+    }
+  }, [activePanel, closeOppositePane]);
   const setQuickPreview = (next: SetStateAction<boolean>) => {
     if (next !== false) oppositePane?.close();
     setPreviewOpen(next);
@@ -160,7 +174,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
   const pickSide = useRef<0 | 1>(0), pickRow = useRef(0);
   const latestState = useRef(state); latestState.current = state;
   const handledDirectory = useRef<typeof openDirectory>();
-  const closeOppositePane = oppositePane?.close;
+
   useEffect(() => {
     if (!active || !revealFile?.directory || handledReveal.current === revealFile) return;
     handledReveal.current = revealFile;
@@ -190,7 +204,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     handledDirectory.current = openDirectory;
     const { root, side } = openDirectory;
     setRoots(current => [...current.filter(item => item.id !== root.id), root]);
-    const group = latestState.current.groups[side];
+    const group = browserSideRows(latestState.current, side)[0];
     const existing = group.tabs.findIndex(tab => browserLocation(tab)?.rootId === root.id);
     if (existing < 0 && group.tabs.length >= MAX_BROWSER_TABS) {
       setError("目录标签已满，请关闭一个标签，再从已授权目录打开远程目录。");
@@ -289,7 +303,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
       host.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
     });
   };
-  const focusList = (side: 0 | 1) => restoreBrowserFocus(`[data-browser-side="${side}"][data-browser-row="${latestState.current.activeRows?.[side] ?? 0}"] .file-browser-list`);
+  const focusList = (side: 0 | 1) => restoreBrowserFocus(`[data-browser-side="${side}"][data-browser-row="${latestState.current.activeRows?.[side] ?? 0}"] :is(.file-browser-list,[data-browser-panel-focus])`);
   const focusTab = (side: 0 | 1) => restoreBrowserFocus(`[data-browser-side="${side}"][data-browser-row="${latestState.current.activeRows?.[side] ?? 0}"] [role="tab"][aria-selected="true"]`);
   const closePreview = () => { setHidePreviewList(false); setQuickPreview(false); focusList(state.active); };
   const addToShelf = (rootId: string, rootName: string, parent: string, nodes: readonly string[]) => {
@@ -342,7 +356,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
       workspace.assertActive();
       setRoots(value);
       const first = value.find(root => root.id === initialRootId) ?? value[0];
-      if (first) setState(current => ({ ...current, groups: current.groups.map(group => ({ ...group, tabs: group.tabs.map(tab => browserLocation(tab) ? tab : { ...navigateBrowserPane(tab, first.id, ""), tabId: tab.tabId }) })) as typeof current.groups }));
+      if (first) setState(current => ({ ...current, groups: current.groups.map(group => ({ ...group, tabs: group.tabs.map(tab => tab.panel || browserLocation(tab) ? tab : { ...navigateBrowserPane(tab, first.id, ""), tabId: tab.tabId }) })) as typeof current.groups }));
     }).catch(reason => { if (alive) setError(String(reason)); });
     return () => { alive = false; };
   }, [active, workspace, initialRootId, rootsRevision]);
@@ -361,11 +375,26 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
   useEffect(() => () => {
     try { const raw = JSON.stringify(latestState.current); if (raw.length <= 512 * 1024) workspace.settings.setItem(FILE_BROWSER_STATE_KEY, raw); } catch { /* Last successful UI snapshot remains available. */ }
   }, [workspace]);
+  const navigateDirectory = (side: 0 | 1, row: number, rootId: string, node: string) => {
+    const group = browserSideRows(latestState.current, side)[row];
+    if (!group) return;
+    if (group.tabs[group.active].panel && group.tabs.length >= MAX_BROWSER_TABS) {
+      setError("目录标签已满，请先关闭一个标签。");
+      return;
+    }
+    setState(current => {
+      const target = browserSideRows(current, side)[row];
+      if (!target) return current;
+      if (!target.tabs[target.active].panel) return updateBrowserRow(current, side, row, pane => navigateBrowserPane(pane, rootId, node));
+      const next = addBrowserTab(activateBrowserRow(current, side, row), side);
+      return updateBrowserTab(next, side, pane => navigateBrowserPane(pane, rootId, node));
+    });
+  };
   const addRoot = (root: FileRoot | null, side: 0 | 1, row = state.activeRows?.[side] ?? 0) => {
     if (!root) return;
     workspace.assertActive();
     setRoots(current => [...current.filter(item => item.id !== root.id), root]);
-    setState(current => updateBrowserRow(current, side, row, pane => navigateBrowserPane(pane, root.id, "")));
+    navigateDirectory(side, row, root.id, "");
   };
   const choose = async (side: 0 | 1, row = state.activeRows?.[side] ?? 0) => {
     if (!workspace.supportsDirectoryPicker()) { pickSide.current = side; pickRow.current = row; input.current?.click(); return; }
@@ -393,13 +422,13 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     switch (action) {
       case "home": setState(current => modifyBrowserTabs(current, current.active, current.groups[current.active].tabs[current.groups[current.active].active].tabId, "home")); break;
       case "tree": if (compact) previewNavigation.current[state.active]?.toggleTree(); break;
-      case "preview": setQuickPreview(value => !value); break;
+      case "preview": if (!activePanel) setQuickPreview(value => !value); break;
       case "refresh": refreshWorkspace(); break;
       case "queue": setQueueOpen(true); break;
       case "compare": openComparison(); break;
       case "search": if (currentLocation) setTool({ kind: "search", scope: { rootId: currentLocation.rootId, node: currentLocation.node } }); break;
       case "exchange": setQuickPreview(false); setState(exchangeBrowserPanes); focusList(state.active === 0 ? 1 : 0); break;
-      case "mirror": if (currentLocation) { setQuickPreview(false); setState(mirrorBrowserPath); focusList(state.active); } break;
+      case "mirror": if (currentLocation && !targetPanel) { setQuickPreview(false); setState(mirrorBrowserPath); focusList(state.active); } break;
       case "copy": case "move": case "rename": case "batch-rename": case "file": case "directory": case "trash": startOperation(action); break;
       default: action satisfies never;
     }
@@ -425,12 +454,12 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
       checked: panes[state.active].showHidden,
       run: () => changePane(state.active, toggleBrowserHidden),
     },
-    "browser.preview": { run: () => runListCommand("preview"), checked: quickPreview },
+    "browser.preview": { enabled: !activePanel, run: () => runListCommand("preview"), checked: quickPreview },
     "browser.home": { enabled: Boolean(activeAnchor && !activeAnchor.missing), run: () => runListCommand("home") },
     "browser.search": { enabled: Boolean(currentLocation), run: () => runListCommand("search") },
     "browser.compare": { enabled: Boolean(currentLocation && targetLocation), run: () => runListCommand("compare") },
     "browser.exchange": { run: () => runListCommand("exchange") },
-    "browser.mirror": { enabled: Boolean(currentLocation), run: () => runListCommand("mirror") },
+    "browser.mirror": { enabled: Boolean(currentLocation && !targetPanel), run: () => runListCommand("mirror") },
     "browser.size": { enabled: Boolean(currentLocation) && !queueBusy, run: showDirectorySize },
     "browser.shell": { enabled: Boolean(onShell && shellAuthorized && !quickPreview), run: () => { if (shellRootId && shellNode !== undefined) onShell?.(shellRootId, shellNode); } },
     "browser.queue": { run: () => runListCommand("queue") },
@@ -439,6 +468,11 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     "browser.shelf": { run: showShelf },
     "browser.palette": { run: showPalette },
   }, applicationMenu && active && !commandsBusy);
+  const showLibrary = (side: 0 | 1, row: number) => {
+    tabCause.current = "library";
+    setState(current => openBrowserLibraryTab(activateBrowserRow(current, side, row), side));
+    focusTab(side);
+  };
   const paletteCommands = (): FileBrowserCommand[] => {
     const side = state.active;
     const activeTab = state.groups[side].tabs[state.groups[side].active];
@@ -449,9 +483,11 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
       switch (id) {
         case "home": { const anchor = browserTabAnchor(activeTab); return !anchor || anchor.missing ? "当前标签没有可用的固定目录" : undefined; }
         case "tree": return previewNavigation.current[side]?.canToggleTree ? undefined : "当前无法切换视图";
-        case "mirror": case "search": return !currentLocation ? "请先选择目录" : undefined;
+        case "mirror": return targetPanel ? "对侧正在显示文档库" : !currentLocation ? "请先选择目录" : undefined;
+        case "search": return !currentLocation ? "请先选择目录" : undefined;
         case "compare": return !currentLocation || !targetLocation ? "两栏都需要一个目录" : undefined;
-        case "refresh": case "preview": case "queue": case "exchange": return undefined;
+        case "preview": return activePanel ? "请切换到目录标签" : undefined;
+        case "refresh": case "queue": case "exchange": return undefined;
         case "copy": case "move": case "rename": case "batch-rename": case "file": case "directory": case "trash": return operationUnavailable(id);
         default: return id satisfies never;
       }
@@ -477,14 +513,20 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
             seen.add(id);
             recent.push({
               id: `recent-${id}`, label: `最近目录 · ${locationLabel(entry.rootId, entry.node)}`,
-              detail: `在${paneName(side)}打开`, unavailable: browserTabAllows(activeTab, entry) ? undefined : "当前固定标签限制了可访问的子目录",
-              run: () => { setQuickPreview(false); changePane(side, pane => navigateBrowserPane(pane, entry.rootId, entry.node)); },
+              detail: `在${paneName(side)}打开`, unavailable: activeTab.panel
+                ? activeGroup.tabs.length >= MAX_BROWSER_TABS ? "目录标签已满" : undefined
+                : browserTabAllows(activeTab, entry) ? undefined : "当前固定标签限制了可访问的子目录",
+              run: () => { setQuickPreview(false); navigateDirectory(side, state.activeRows?.[side] ?? 0, entry.rootId, entry.node); },
             });
           }
         }
       });
     }
-    return [...list, { id: "layouts", label: "命名工作区", detail: "浏览窗口", run: () => setLayoutsOpen(true) }, ...commands, ...fixed, ...recent];
+    return [...list, ...(LibraryPanel ? [{
+      id: "library", label: "打开文档库", detail: paneName(side),
+      unavailable: activeGroup.tabs.length >= MAX_BROWSER_TABS && !activeGroup.tabs.some(tab => tab.panel) ? "目录标签已满" : undefined,
+      run: () => showLibrary(side, state.activeRows?.[side] ?? 0),
+    }] : []), { id: "layouts", label: "命名工作区", detail: "浏览窗口", run: () => setLayoutsOpen(true) }, ...commands, ...fixed, ...recent];
   };
 
   const operationButton = (kind: BrowserOperation["kind"]) => {
@@ -499,12 +541,12 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
   const waitingJobs = jobs.some(job => job.status === "waiting");
   const rootsButton = workspace.revokeRoot && <button type="button" className="btn-icon" aria-label="管理授权目录" title="管理授权目录" disabled={!manageRoots} onClick={showRoots}><ToolbarIcon name="shield" /></button>;
   const queueButton = <button className="file-browser-queue-tool" type="button" aria-label="操作队列" title={waitingJobs ? "操作队列有待处理事项" : "查看操作队列与逐项结果"} aria-description={pendingCount ? `${pendingCount} 项待完成${waitingJobs ? "，有事项等待决定" : ""}` : undefined} onClick={() => setQueueOpen(true)}><ToolbarIcon name="operationQueue" />{compact && pendingCount > 0 && <span className="file-browser-queue-count" aria-hidden="true" data-waiting={waitingJobs || undefined}>{pendingCount}</span>}{!compact && <span>队列{jobs.length ? ` ${jobs.filter(job => !browserJobSettled(job)).length}/${jobs.length}` : ""}{jobs.some(job => job.status === "waiting") ? " · 等待决定" : ""}</span>}</button>;
-  const previewButton = <button type="button" aria-label="快速预览" title={`快速预览${shortcuts.preview.length ? `（${shortcuts.preview.map(key => displayBrowserShortcut(key, mac)).join(" / ")}，列表焦点内）` : ""}`} aria-pressed={quickPreview} onClick={() => setQuickPreview(value => !value)}><ToolbarIcon name="eye" />{!compact && <span>预览</span>}</button>;
+  const previewButton = <button type="button" aria-label="快速预览" disabled={Boolean(activePanel)} title={`快速预览${shortcuts.preview.length ? `（${shortcuts.preview.map(key => displayBrowserShortcut(key, mac)).join(" / ")}，列表焦点内）` : ""}`} aria-pressed={quickPreview} onClick={() => setQuickPreview(value => !value)}><ToolbarIcon name="eye" />{!compact && <span>预览</span>}</button>;
   const searchButton = <button type="button" aria-label="搜索正文" title="搜索活动目录的正文" disabled={!currentLocation} onClick={() => runListCommand("search")}><ToolbarIcon name="search" />{!compact && <span>搜索</span>}</button>;
   const directoryButtons = <>
     <button type="button" aria-label="比较目录" title="比较两栏当前目录" disabled={!currentLocation || !targetLocation} onClick={() => runListCommand("compare")}><ToolbarIcon name="compare" />{!compact && <span>比较</span>}</button>
     <button type="button" aria-label="交换两栏" title="交换两栏及其目录标签" onClick={() => runListCommand("exchange")}><ToolbarIcon name="switchViews" /></button>
-    <button type="button" aria-label="两栏同路径" title="将另一栏切换到活动栏的目录" disabled={!currentLocation} onClick={() => runListCommand("mirror")}><ToolbarIcon name="samePath" /></button>
+    <button type="button" aria-label="两栏同路径" title="将另一栏切换到活动栏的目录" disabled={!currentLocation || Boolean(targetPanel)} onClick={() => runListCommand("mirror")}><ToolbarIcon name="samePath" /></button>
   </>;
   const sizeButton = <button type="button" aria-label="统计当前目录大小" title="统计当前目录大小（手动递归，包含隐藏项）" disabled={!currentLocation || queueBusy} onClick={showDirectorySize}><ToolbarIcon name="folderSize" /></button>;
   const shortcutsTool = <button ref={shortcutsButton} type="button" aria-label="文件浏览快捷键" title="文件浏览快捷键" onClick={showShortcuts}><ToolbarIcon name="keyboard" /></button>;
@@ -529,10 +571,10 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     runListCommand(action);
   }} onKeyDown={event => {
     if (quickPreview && !event.defaultPrevented && event.key === "Escape" && event.target instanceof HTMLElement && event.target.closest(".file-browser-quick-preview")) { event.preventDefault(); event.stopPropagation(); closePreview(); return; }
-    if (quickPreview || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.key !== "Tab" || !(event.target instanceof HTMLElement) || !event.target.matches(".file-browser-list")) return;
+    if (quickPreview || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.key !== "Tab" || !(event.target instanceof HTMLElement) || !event.target.matches(".file-browser-list, [data-browser-panel-focus]")) return;
     event.preventDefault(); event.stopPropagation(); const side = state.active === 0 ? 1 : 0;
     setState(current => ({ ...current, active: side }));
-    requestAnimationFrame(() => host.current?.querySelector<HTMLElement>(`[data-browser-side="${side}"][data-browser-row="${latestState.current.activeRows?.[side] ?? 0}"] .file-browser-list`)?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => host.current?.querySelector<HTMLElement>(`[data-browser-side="${side}"][data-browser-row="${latestState.current.activeRows?.[side] ?? 0}"] :is(.file-browser-list,[data-browser-panel-focus])`)?.focus({ preventScroll: true }));
   }}>
     {!compact && <header className="file-browser-heading"><ToolbarIcon name="compare" /><strong>文件浏览</strong><span>活动栏为来源 · 另一栏为目标</span>{onClose && <button type="button" className="btn-icon" title="返回原视图" aria-label="返回原视图" onClick={onClose}><ToolbarIcon name="chevronLeft" /></button>}</header>}
     {active && rootsOpen && workspace.revokeRoot && <WorkspaceDialog title="管理授权目录" onClose={() => { if (!rootRevoking.current) setRootsOpen(false); }}><FileBrowserRootManager roots={roots} displayPath={workspace.displayPath} revoke={async id => {
@@ -569,7 +611,33 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     {error && <div className="file-browser-error" role="alert">{error}<button type="button" aria-label="关闭浏览错误" onClick={() => setError("")}>×</button></div>}
     {opening && <p role="status" className="file-browser-opening">正在打开文件…</p>}
     <div className="file-browser-panes" style={{ gridTemplateColumns: previewWide ? "minmax(0, 1fr)" : `minmax(0, ${state.ratio}fr) 5px minmax(0, ${1 - state.ratio}fr)` }}>
-      {([0, 1] as const).map(side => <div key={side} id={`${paneId}-${side}`} hidden={previewWide && state.active === side} className="file-browser-pane-slot" data-mobile-active={oppositePane ? oppositePane.source !== side : quickPreview ? state.active !== side : state.active === side} style={{ gridColumn: previewWide || side === 0 ? 1 : 3 }}><div className="file-browser-directory-host file-browser-stack" hidden={oppositePane ? oppositePane.source !== side : quickPreview && state.active !== side}>{browserSideRows(state, side).slice(0, compact ? state.visibleRows?.[side] ?? 1 : 1).map((group, row) => { const rowPane = group.tabs[group.active], location = browserLocation(rowPane), rowActive = row === (state.activeRows?.[side] ?? 0); const activate = (current: typeof state) => activateBrowserRow(current, side, row); return <FileBrowserPane extension={paneExtension} directorySizes={compact ? sizeCache : undefined} prioritizeNames={compact && (side === 0 ? state.ratio < .5 : state.ratio > .5)} applicationMenu={applicationMenu} onShell={onShell} revealNode={revealFile && state.active === side && rowActive && location?.selected.includes(revealFile.node) && revealFile.rootId === location.rootId && revealFile.node.split("/").slice(0, -1).join("/") === location.node ? revealFile.node : undefined} target={rowActive && state.active !== side} row={row} rowControl={compact ? { count: state.visibleRows?.[side] ?? 1, change: count => setState(current => setBrowserRowCount(current, side, count)) } : undefined} previewRef={value => { if (rowActive) previewNavigation.current[side] = value; }} key={group.tabs[group.active].tabId} tabId={group.tabs[group.active].tabId} onCurrentChange={onCurrentChange} preservePreviewOnContext={compact && (quickPreview || Boolean(oppositePane))} side={side} active={state.active === side && rowActive} visible={active && (oppositePane ? oppositePane.source === side : !quickPreview || state.active === side)} refreshPaused={Boolean(operation || tool || opening || queueOpen || queueBusy)} onExternalChange={() => { sizeCache.invalidate(location?.rootId); setSizeScope(null); if (!compact && side === state.active) setPreviewRevision(value => value + 1); }} revision={listingRevision} pane={rowPane} roots={roots} provider={provider} onChange={next => setState(current => { const currentGroup = browserSideRows(current, side)[row]; return currentGroup?.tabs[currentGroup.active]?.tabId === group.tabs[group.active].tabId ? updateBrowserRow(current, side, row, pane => typeof next === "function" ? next(pane) : next) : current; })} onActivate={() => setState(current => current.active === side && (current.activeRows?.[side] ?? 0) === row ? current : activate(current))} onChoose={() => void choose(side, row)} onRefreshRoots={() => { sizeCache.invalidate(location?.rootId); setSizeScope(null); setRootsRevision(value => value + 1); }} onOpen={(rootId, rootName, node, siblings) => void open(rootId, rootName, node, undefined, siblings)} onShelf={compact ? addToShelf : undefined} onOperation={(kind, selection) => startOperation(kind, side, selection)} operationDisabled={(kind, count, selection) => operationDisabled(kind, side, count, selection)} onPreview={() => { setState(current => ({ ...current, active: side })); setQuickPreview(true); }} onClipboardPasteQueued={() => setQueueOpen(true)}
+      {([0, 1] as const).map(side => <div key={side} id={`${paneId}-${side}`} hidden={previewWide && state.active === side} className="file-browser-pane-slot" data-mobile-active={oppositePane ? oppositePane.source !== side : quickPreview ? state.active !== side : state.active === side} style={{ gridColumn: previewWide || side === 0 ? 1 : 3 }}><div className="file-browser-directory-host file-browser-stack" hidden={oppositePane ? oppositePane.source !== side : quickPreview && state.active !== side}>{browserSideRows(state, side).slice(0, compact ? state.visibleRows?.[side] ?? 1 : 1).map((group, row) => {
+      const rowPane = group.tabs[group.active], location = browserLocation(rowPane), rowActive = row === (state.activeRows?.[side] ?? 0);
+      const selected = state.active === side && rowActive;
+      const visible = active && (oppositePane ? oppositePane.source === side : !quickPreview || state.active === side);
+      const activate = (current: typeof state) => activateBrowserRow(current, side, row);
+      const activateRow = () => setState(current => current.active === side && (current.activeRows?.[side] ?? 0) === row ? current : activate(current));
+      const tabBar = <FileBrowserTabs compact={compact} onLibrary={LibraryPanel ? () => showLibrary(side, row) : undefined} group={group} roots={roots} side={side} targetFull={state.groups[side === 0 ? 1 : 0].tabs.length >= MAX_BROWSER_TABS} onClipboardPasteQueued={() => setQueueOpen(true)} onClipboardError={setError}
+        onTransfer={(id, copy) => {
+          const targetSide = side === 0 ? 1 : 0;
+          setState(current => transferBrowserTab(current, side, row, id, copy));
+          setQuickPreview(false);
+          focusTab(targetSide);
+        }}
+        onSelect={(index, close, confirmed) => { setState(current => selectBrowserTab(activate(current), side, index, close, confirmed)); focusTab(side); }}
+        onAdd={() => { tabCause.current = "new-tab-button"; setState(current => addBrowserTab(activate(current), side, roots[0]?.id)); focusTab(side); }}
+        onAction={(id, action, confirmed) => { setState(current => modifyBrowserTabs(activate(current), side, id, action, confirmed)); focusTab(side); }}
+        onReorder={(id, target) => setState(current => reorderBrowserTab(activate(current), side, id, target))} />;
+      if (rowPane.panel === "library" && LibraryPanel) {
+        return <section key={rowPane.tabId} className={`file-browser-pane${selected ? " is-active" : ""}`}
+          data-browser-side={side} data-browser-row={row} aria-label={`${side === 0 ? "左侧" : "右侧"}文档库${row ? ` ${row + 1}` : ""}`}
+          onFocusCapture={activateRow} onPointerDown={activateRow}>
+          <Suspense fallback={<>{tabBar}<p role="status">正在加载文档库…</p></>}>
+            <LibraryPanel side={side} tabBar={tabBar} visible={visible} revision={listingRevision} />
+          </Suspense>
+        </section>;
+      }
+      return <FileBrowserPane extension={paneExtension} directorySizes={compact ? sizeCache : undefined} prioritizeNames={compact && (side === 0 ? state.ratio < .5 : state.ratio > .5)} applicationMenu={applicationMenu} onShell={onShell} revealNode={revealFile && state.active === side && rowActive && location?.selected.includes(revealFile.node) && revealFile.rootId === location.rootId && revealFile.node.split("/").slice(0, -1).join("/") === location.node ? revealFile.node : undefined} target={rowActive && state.active !== side && !activePanel} row={row} rowControl={compact ? { count: state.visibleRows?.[side] ?? 1, change: count => setState(current => setBrowserRowCount(current, side, count)) } : undefined} previewRef={value => { if (rowActive) previewNavigation.current[side] = value; }} key={rowPane.tabId} tabId={rowPane.tabId} onCurrentChange={onCurrentChange} preservePreviewOnContext={compact && (quickPreview || Boolean(oppositePane))} side={side} active={selected} visible={visible} refreshPaused={Boolean(operation || tool || opening || queueOpen || queueBusy)} onExternalChange={() => { sizeCache.invalidate(location?.rootId); setSizeScope(null); if (!compact && side === state.active) setPreviewRevision(value => value + 1); }} revision={listingRevision} pane={rowPane} roots={roots} provider={provider} onChange={next => setState(current => { const currentGroup = browserSideRows(current, side)[row]; return currentGroup?.tabs[currentGroup.active]?.tabId === rowPane.tabId ? updateBrowserRow(current, side, row, pane => typeof next === "function" ? next(pane) : next) : current; })} onActivate={activateRow} onChoose={() => void choose(side, row)} onRefreshRoots={() => { sizeCache.invalidate(location?.rootId); setSizeScope(null); setRootsRevision(value => value + 1); }} onOpen={(rootId, rootName, node, siblings) => void open(rootId, rootName, node, undefined, siblings)} onShelf={compact ? addToShelf : undefined} onOperation={(kind, selection) => startOperation(kind, side, selection)} operationDisabled={(kind, count, selection) => operationDisabled(kind, side, count, selection)} onPreview={() => { setState(current => ({ ...current, active: side })); setQuickPreview(true); }} onClipboardPasteQueued={() => setQueueOpen(true)}
       onDragStart={(event, nodes, parent) => {
         if (!location || operation || tool || !workspace.canTransfer()) { event.preventDefault(); return; }
         const token = crypto.randomUUID();
@@ -583,13 +651,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
         const snapshot = drag.current, target = location; drag.current = null;
         if (!snapshot || !target || roots.some(root => root.id === target.rootId && root.remoteHost) || event.dataTransfer.getData(BROWSER_DRAG_TYPE) !== snapshot.token || operation || tool || opening || !workspace.canTransfer()) return;
         try { setOperation(planBrowserDrop(snapshot.source, { rootId: target.rootId, rootName: roots.find(root => root.id === target.rootId)?.name ?? target.rootId, parent }, event.shiftKey)); } catch (reason) { setError(String(reason)); }
-      }} tabBar={<FileBrowserTabs compact={compact} group={group} roots={roots} side={side} targetFull={state.groups[side === 0 ? 1 : 0].tabs.length >= MAX_BROWSER_TABS} onClipboardPasteQueued={() => setQueueOpen(true)} onClipboardError={setError}
-        onTransfer={(id, copy) => {
-          const targetSide = side === 0 ? 1 : 0;
-          setState(current => transferBrowserTab(current, side, row, id, copy));
-          setQuickPreview(false);
-          focusTab(targetSide);
-        }} onSelect={(index, close, confirmed) => { setState(current => selectBrowserTab(activate(current), side, index, close, confirmed)); focusTab(side); }} onAdd={() => { tabCause.current = "new-tab-button"; setState(current => addBrowserTab(activate(current), side)); focusTab(side); }} onAction={(id, action, confirmed) => { setState(current => modifyBrowserTabs(activate(current), side, id, action, confirmed)); focusTab(side); }} onReorder={(id, target) => setState(current => reorderBrowserTab(activate(current), side, id, target))} />} />; })}</div>{oppositePane && oppositePane.source !== side && <div className="file-browser-opposite-pane">{oppositePane.content(previewSource(oppositePane.source))}</div>}{quickPreview && state.active !== side && <FileBrowserQuickPreview settings={workspace.settings} rootId={currentLocation?.rootId ?? ""} node={previewNode} provider={provider} active={active} revision={compact ? 0 : listingRevision + previewRevision} onNavigate={direction => previewNavigation.current[state.active]?.step(direction) ?? false} onClose={closePreview}
+      }} tabBar={tabBar} />; })}</div>{oppositePane && oppositePane.source !== side && <div className="file-browser-opposite-pane">{oppositePane.content(previewSource(oppositePane.source))}</div>}{quickPreview && state.active !== side && <FileBrowserQuickPreview settings={workspace.settings} rootId={currentLocation?.rootId ?? ""} node={previewNode} provider={provider} active={active} revision={compact ? 0 : listingRevision + previewRevision} onNavigate={direction => previewNavigation.current[state.active]?.step(direction) ?? false} onClose={closePreview}
       directorySize={previewDirectory ? { cache: sizeCache, invalidation: sizeInvalidation } : undefined}
       navigationAfterInfo={compact} followSide={compact ? state.active : undefined}
       watchDisk={compact && Boolean(currentLocation && workspace.supportsDirectoryChanges(currentLocation.rootId))}
@@ -629,7 +691,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
     {archive && workspace.zipArchive && active && <FileBrowserToolDialog title="浏览 ZIP" onClose={() => setArchive(undefined)}>
       <Suspense fallback={<p role="status">正在加载 ZIP 浏览…</p>}><FileBrowserArchive archive={archive} port={workspace.zipArchive} /></Suspense>
     </FileBrowserToolDialog>}
-    {layoutsOpen && active && <FileBrowserNamedWorkspaces current={state} store={workspace.settings}
+    {layoutsOpen && active && <Suspense fallback={null}><FileBrowserNamedWorkspaces allowLibrary={Boolean(LibraryPanel)} current={state} store={workspace.settings}
       onLoad={async (layout, signal) => {
         const allowed = await workspace.roots();
         signal.throwIfAborted();
@@ -637,7 +699,7 @@ function FileBrowserWorkspaceBody({ workspace, paneExtension, active, initialRoo
         setRoots(allowed);
         setQuickPreview(false); setSizeScope(null); setLayoutsOpen(false);
         setState(restoreNamedBrowserWorkspace(layout, allowed.map(root => root.id)));
-      }} onClose={() => setLayoutsOpen(false)} />}
+      }} onClose={() => setLayoutsOpen(false)} /></Suspense>}
     {shelfOpen && active && <FileBrowserShelf entries={shelf} targets={[shelfTarget(0), shelfTarget(1)]} workspace={workspace}
       onRemove={id => setShelf(previous => previous.filter(entry => browserShelfId(entry) !== id))}
       onSubmit={submitTransferPlan} onClose={() => setShelfOpen(false)} />}

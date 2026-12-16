@@ -22,6 +22,12 @@
 | `db1f5830` | Cross 更多工具展开状态持久化，源码／渲染及窗口同步。 |
 | `20473822` | 状态栏折叠菜单加入渲染正文折叠图标可见性，与源码复用操作、分别记忆；完整／局部只读及 Cross 均接入。 |
 
+## Cross 多窗口与文档库（2026-12-17）
+
+- 窗口注册、同一文件的归属和分阶段退出见[多窗口决策](../decisions/008-cross-editor-windows.md)。文档库的身份、版本和草稿见[文档库决策](../decisions/009-cross-document-library.md)。浏览器只在 Cross 桌面主窗口装配文档库目录标签。目录状态的反序列化须明确启用此能力，不接受库标签上的文件路径或固定目录锚点。
+- 标签和目录历史在 `src/lib/local-files/browser-tabs.ts`。文档树及来源适配器在 `src/apps/cross/library/`。桌面命令在 `native/cross/src-tauri/src/document_library.rs`，SQLite 事务在 `native/cross-library/`。Editor 凭已登记文档 ID 访问正文，不获得整库枚举权限。
+- 本机三浏览器回归覆盖同名来源、保存失败和恢复、目录历史、跨栏移动、搜索与虚拟树。Cross 浏览器测试使用模拟桥接。隔离 macOS Tauri 包实测从主窗口创建父子文档、打开同名磁盘文件、两种 Markdown 模式自动保存、退出重启和定位已有标签。没有覆盖 Windows、Linux 的安装版交互或用户的实际数据库。
+
 ## Cross macOS 菜单栏（2026-12-16）
 
 - `native/cross/src-tauri/src/tray.rs` 优先处理 ⌘H 隐藏整个应用的情况。通过 AppKit 的 `isHidden` 判断，调用 `AppHandle::show` 取消隐藏，再恢复上次聚焦的窗口。仅浏览窗口隐藏或最小化时先召回它。正常显示时保留双窗口切换与单窗口显隐。
