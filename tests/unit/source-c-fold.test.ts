@@ -8,18 +8,29 @@ import {
   foldEffect,
   foldedRanges,
   matchBrackets,
+  syntaxTree,
 } from "@codemirror/language";
 import { cSourceSupport } from "../../src/lib/source-code-highlighting";
 import { cppDelimiterPairAt } from "../../src/lib/source-cpp-delimiters";
+
+// An EditorView normally publishes the completed parse on its next update.
+// ensureSyntaxTree only advances the parser context of a standalone state.
+function parsedState(doc: string, folding = false) {
+  const initial = EditorState.create({
+    doc,
+    extensions: [cSourceSupport(cpp()), ...(folding ? [codeFolding()] : [])],
+  });
+  expect(ensureSyntaxTree(initial, initial.doc.length, 1000)).not.toBeNull();
+  const state = initial.update({}).state;
+  expect(syntaxTree(state).length).toBe(state.doc.length);
+  return state;
+}
 
 describe("C/C++ adjacent branch folding", () => {
   it("keeps nested else branches separately reachable after folding if", () => {
     const doc =
       "if (outer) {\n  if (inner) {\n    first();\n  } else {\n    second();\n  }\n} else {\n  third();\n}";
-    let state = EditorState.create({
-      doc,
-      extensions: [cSourceSupport(cpp()), codeFolding()],
-    });
+    let state = parsedState(doc, true);
     for (const [ifLine, elseLine] of [
       [2, 4],
       [1, 7],
@@ -41,10 +52,7 @@ describe("C/C++ adjacent branch folding", () => {
   });
 
   it("retains the compact placeholder for a standalone block", () => {
-    const state = EditorState.create({
-      doc: "void run() {\n  work();\n}",
-      extensions: [cSourceSupport(cpp())],
-    });
+    const state = parsedState("void run() {\n  work();\n}");
     const range = foldable(state, 0, state.doc.line(1).to)!;
     expect(state.doc.sliceString(range.to)).toBe("}");
   });
@@ -72,11 +80,7 @@ describe("C/C++ adjacent branch folding", () => {
       "  return NULL;",
       "}",
     ].join("\n");
-    const state = EditorState.create({
-      doc,
-      extensions: [cSourceSupport(cpp())],
-    });
-    expect(ensureSyntaxTree(state, state.doc.length, 1000)).not.toBeNull();
+    const state = parsedState(doc);
     const functionBrace = state.doc.line(6);
     const bodyRange = foldable(state, functionBrace.from, functionBrace.to)!;
     expect(bodyRange).toBeTruthy();
@@ -160,10 +164,7 @@ describe("C/C++ adjacent branch folding", () => {
       "  }",
       "}",
     ].join("\n");
-    const state = EditorState.create({
-      doc,
-      extensions: [cSourceSupport(cpp())],
-    });
+    const state = parsedState(doc);
     const functionLine = state.doc.line(1);
     const functionRange = foldable(state, functionLine.from, functionLine.to)!;
     expect(state.doc.lineAt(functionRange.to).number).toBe(11);
