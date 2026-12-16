@@ -25,7 +25,7 @@ import type { ReplacementPaths, ReplacementReview } from "../../lib/local-files/
 export const WORKBENCH_ID = "cross.shell";
 /** Independent file host. Uses the real service authorization engine, without
  * starting Nine Rings App, builtin plugins, document database or sync services. */
-export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | Promise<void>, afterSave?: (rootId: string, node: string) => Promise<void>, directoryOperationsAllowed: () => boolean = () => true, allowOpenFileRelocation: () => boolean = () => true) {
+export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | Promise<void>, afterSave?: (rootId: string, node: string) => Promise<void>, directoryOperationsAllowed: () => boolean = () => true) {
   pluginRuntime.setEnabled(true);
   const owner = pluginRuntime.activate(WORKBENCH_ID, ["panels.present", "filesystem.files.read", "filesystem.files.write"]);
   workspacePanels.register(owner, { id: "browser", label: "文件工作台", icon: "compare", renderer: "file-browser" });
@@ -53,12 +53,13 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
       assertReplacementTarget(paths);
       return invoke<{ backupPath: string }>("workbench_replace_file", { paths, expected });
     } : undefined,
-    relocateOpen: isTauriRuntime() ? (rootId, node, parent, name, signal, inlineRename) => {
-      if (!allowOpenFileRelocation() && !inlineRename) throw new Error("PATH_IN_USE: 请先保存并关闭相关编辑标签，再执行文件树操作。");
+    relocateAcrossRoots: isTauriRuntime(),
+    relocateOpen: isTauriRuntime() ? (rootId, node, parent, name, signal, inlineRename, targetRootId = rootId) => {
+      if (isRemoteRoot(rootId) || isRemoteRoot(targetRootId)) throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 请先处理远程编辑标签。");
       if (signal.aborted) throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 已停止移动");
       if (isLocalFileReadOnly(rootId, node)) throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 来源为只读");
-      if (isLocalFileReadOnly(rootId, [parent, name].filter(Boolean).join("/"))) throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 目标为只读");
-      return invoke<string>("workbench_move_open_file", { rootId, node, parent, name, inlineRename });
+      if (isLocalFileReadOnly(targetRootId, [parent, name].filter(Boolean).join("/"))) throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 目标为只读");
+      return invoke<string>("workbench_move_open_file", { rootId, node, parent, name, inlineRename, targetRootId });
     } : undefined,
   }, notify, resolvePath: async (rootId, node) => isRemoteRoot(rootId) ? `ssh:${rootId}/${node}` : canonicalChildPath(await localFileService.displayPath(rootId, ""), node),
   async reconcileMove(rootId, node, targetRootId, targetNode) {

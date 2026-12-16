@@ -199,7 +199,15 @@ impl EditorSessionStore {
             if ids.contains(&relocation.target.id)
                 || !source.file["bufferId"].is_null()
                 || !relocation.target.file["bufferId"].is_null()
-                || source.file["rootId"] != relocation.target.file["rootId"]
+                || !Path::new(&source.id).is_absolute()
+                || !Path::new(&relocation.target.id).is_absolute()
+                || (source.file["rootId"] != relocation.target.file["rootId"]
+                    && relocation.target.file["relocatedFrom"]
+                        != format!(
+                            "{}:{}",
+                            source.file["rootId"].as_str().unwrap_or_default(),
+                            source.file["node"]["id"].as_str().unwrap_or_default()
+                        ))
             {
                 return Err("编辑器迁移记录无效".into());
             }
@@ -462,6 +470,107 @@ mod tests {
         );
         store.initialize(&[], None).unwrap();
         assert!(fixture.store().read().unwrap().unwrap().files.is_empty());
+    }
+    #[test]
+    fn cross_grant_move_requires_both_grants_and_recovers_the_target_after_publication() {
+        let fixture = Fixture::new();
+        let root = fixture.0.canonicalize().unwrap();
+        let from = root.join("from");
+        let to = root.join("to");
+        fs::create_dir_all(&from).unwrap();
+        fs::create_dir_all(to.join("sub")).unwrap();
+        fs::write(
+            root.join("local-file-roots.json"),
+            serde_json::to_vec(&serde_json::json!([
+                {"id":"root","path":from},{"id":"archive","path":to}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        let library = LocalFiles::load(&root);
+        fs::write(from.join("source.c"), "disk bytes").unwrap();
+        let (src, dst, target_node) = library
+            .editor_move_paths("root", "source.c", "archive", "sub", "source.c")
+            .unwrap();
+        let stamp = library
+            .editor_relocation_stamp("root", "source.c", &src)
+            .unwrap();
+        let mut source = file("source.c");
+        source.id = src.to_str().unwrap().to_owned();
+        let mut target = source.clone();
+        target.id = dst.to_str().unwrap().to_owned();
+        target.file["rootId"] = serde_json::json!("archive");
+        target.file["node"]["id"] = serde_json::json!(target_node);
+        let store = fixture.store();
+        let journal = |target: &EditorFile| Relocation {
+            source: source.id.clone(),
+            target: target.clone(),
+            stamp: stamp.clone(),
+        };
+        assert!(store
+            .prepare_relocation(
+                std::slice::from_ref(&source),
+                Some(&source.id),
+                journal(&target)
+            )
+            .is_err());
+        target.file["relocatedFrom"] = serde_json::json!("root:source.c");
+        store
+            .prepare_relocation(
+                std::slice::from_ref(&source),
+                Some(&source.id),
+                journal(&target),
+            )
+            .unwrap();
+        assert!(library
+            .publish_editor_move(
+                ("root", "source.c"),
+                ("missing", &target_node),
+                &src,
+                &dst,
+                &stamp
+            )
+            .is_err());
+        assert!(library
+            .publish_editor_move(
+                ("archive", "source.c"),
+                ("archive", &target_node),
+                &src,
+                &dst,
+                &stamp
+            )
+            .is_err());
+        fs::write(&dst, "other").unwrap();
+        assert!(library
+            .publish_editor_move(
+                ("root", "source.c"),
+                ("archive", &target_node),
+                &src,
+                &dst,
+                &stamp
+            )
+            .is_err());
+        assert_eq!(fs::read(&dst).unwrap(), b"other");
+        fs::remove_file(&dst).unwrap();
+        library
+            .publish_editor_move(
+                ("root", "source.c"),
+                ("archive", &target_node),
+                &src,
+                &dst,
+                &stamp,
+            )
+            .unwrap();
+        let mut recovery = fixture.store();
+        let mut notices = vec![];
+        recovery.recover_relocation(&library, &mut notices).unwrap();
+        let saved = recovery.read().unwrap().unwrap();
+        assert!(notices.is_empty());
+        assert_eq!(saved.current, Some(target.id));
+        assert_eq!(saved.files[0].file["rootId"], "archive");
+        assert_eq!(saved.files[0].file["relocatedFrom"], "root:source.c");
+        assert!(!src.exists());
+        assert_eq!(fs::read(&dst).unwrap(), b"disk bytes");
     }
     #[test]
     fn process_restart_resolves_open_relocation_from_the_original_file_identity() {

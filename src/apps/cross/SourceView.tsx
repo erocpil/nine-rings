@@ -492,7 +492,8 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
           throw new Error("磁盘版本已变化，请先处理后再重命名或移动。");
         }
         if (!baseline || loading || busy.current || reading.current || candidate || !draftAvailable || leave || replacementPending ||
-            handle.current?.view.composing || renderedEditor.current?.view.composing || document.querySelector("dialog[open], [role=dialog]")) {
+            handle.current?.view.composing || renderedEditor.current?.view.composing ||
+            document.querySelector("dialog[open]:not(.file-browser-queue-dialog), [role=dialog]:not(.file-browser-queue-dialog)")) {
           throw new Error("请先处理恢复草稿或完成当前编辑操作，再重命名或移动。");
         }
         if ((handle.current && !handle.current.view.state.readOnly) || renderedEditor.current?.isEditable) {
@@ -500,12 +501,8 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
         }
         const text = current();
         const draft = await host.drafts.read(identity);
-        const sameDirectory = file.node.id.split("/").slice(0, -1).join("/") === relocation.targetNode.split("/").slice(0, -1).join("/");
-        if (!sameDirectory && (text !== baseline.source || draft)) {
-          throw new Error("此标签有未保存内容或恢复草稿，请保存或处理草稿后再移动。");
-        }
         if (draft && !matchesDraftBase(draft, identity, baseline)) throw new Error("请先处理原文件的恢复草稿。");
-        const target = `${file.rootId}:${relocation.targetNode}`;
+        const target = `${relocation.targetRootId ?? file.rootId}:${relocation.targetNode}`;
         if (await host.drafts.read(target)) throw new Error("新路径已有恢复草稿，请先处理。");
         if (!live) return;
         const saved = capturePosition();

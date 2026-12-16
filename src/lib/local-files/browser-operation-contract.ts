@@ -47,7 +47,9 @@ export interface BrowserOperationHost<Lease extends BrowserOperationLease> {
     transferReviewed?: import("./browser-verified-transfer").VerifiedTransferPort["copy"];
     transfer(rootId: string, node: string, targetRootId: string, parent: string, name: string, moving: boolean, onProgress?: (progress: TransferProgress) => void): Promise<string>;
     replace?(paths: ReplacementPaths, expected: ReplacementReview, signal: AbortSignal): Promise<{ backupPath: string }>;
-    relocateOpen?(rootId: string, node: string, parent: string, name: string, signal: AbortSignal, inlineRename?: true): Promise<string>;
+    /** Cross-grant relays must validate both grants at native publication. */
+    relocateAcrossRoots?: boolean;
+    relocateOpen?(rootId: string, node: string, parent: string, name: string, signal: AbortSignal, inlineRename?: true, targetRootId?: string): Promise<string>;
     move(rootId: string, node: string, parent: string, name: string): Promise<string>;
     trash(rootId: string, node: string): Promise<void>;
     create(rootId: string, parent: string, name: string, directory: boolean): Promise<string>;

@@ -61,8 +61,10 @@ it("moves directory and file favorites by authorized root and subtree, without d
 
 function setup(
   resolvePath?: (rootId: string, node: string) => Promise<string>,
+  relocateAcrossRoots = false,
 ) {
   const files = {
+    relocateAcrossRoots,
     transfer: vi.fn(async () => "dest/folder"),
     move: vi.fn(async () => "renamed"),
     relocateOpen: vi.fn(async () => "renamed"),
@@ -527,3 +529,94 @@ it.each(["root:renamed", "alias:folder", "root:folder/note.md"])(
     host.dispose();
   },
 );
+
+it("moves draft owners serially across opted-in grants without launching a transfer", async () => {
+  const host = setup(async (root, node) => `/fixture/${root}/${node}`, true);
+  const nodes = ["draft.txt", "other.txt"];
+  vi.mocked(host.drafts.list).mockResolvedValue(
+    nodes.map((node) => ({ identity: `root:${node}` })) as Awaited<
+      ReturnType<LocalDraftStore["list"]>
+    >,
+  );
+  host.files.relocateOpen
+    .mockResolvedValueOnce("dest/draft.txt")
+    .mockRejectedValueOnce(
+      new Error("MOVE_RELOCATION_NOT_WRITTEN: 来源标签已关闭"),
+    );
+  const blocked = vi.fn();
+  host.subscribeDraftBlocks(blocked);
+  host.queue.enqueue({ ...host.operation, kind: "move", nodes }, "");
+  await vi.waitFor(() =>
+    expect(host.queue.getSnapshot()[0].status).toBe("failed"),
+  );
+  expect(host.files.transfer).not.toHaveBeenCalled();
+  expect(host.files.relocateOpen).toHaveBeenCalledTimes(2);
+  expect(host.files.relocateOpen).toHaveBeenNthCalledWith(
+    1,
+    "root",
+    "draft.txt",
+    "dest",
+    "draft.txt",
+    expect.any(AbortSignal),
+    undefined,
+    "other",
+  );
+  expect(host.notify).toHaveBeenCalledWith({
+    kind: "move",
+    rootId: "root",
+    node: nodes[0],
+    targetRootId: "other",
+    targetNode: "dest/draft.txt",
+  });
+  expect(host.queue.getSnapshot()[0].items.map((item) => item.status)).toEqual([
+    "completed",
+    "failed",
+  ]);
+  expect(blocked).toHaveBeenCalledWith(
+    expect.objectContaining({ identity: "root:other.txt" }),
+  );
+  expect(isLocalOperationLocked("other", "dest/draft.txt")).toBe(false);
+  host.dispose();
+});
+it("never migrates over a destination draft, even with a live source", async () => {
+  const host = setup(async (root, node) => `/fixture/${root}/${node}`, true);
+  vi.mocked(host.drafts.list).mockResolvedValue([
+    { identity: "root:folder" },
+    { identity: "other:dest/folder" },
+  ] as Awaited<ReturnType<LocalDraftStore["list"]>>);
+  host.queue.enqueue({ ...host.operation, kind: "move" }, "");
+  await vi.waitFor(() =>
+    expect(host.queue.getSnapshot()[0].status).toBe("failed"),
+  );
+  expect(host.files.relocateOpen).not.toHaveBeenCalled();
+  expect(host.files.transfer).not.toHaveBeenCalled();
+  host.dispose();
+});
+it("batch rename uses editor receipts per owner and ordinary moves only for clean closed files", async () => {
+  const host = setup(async (root, node) => `/fixture/${root}/${node}`);
+  vi.mocked(host.drafts.list).mockResolvedValue([
+    { identity: "root:a" },
+  ] as Awaited<ReturnType<LocalDraftStore["list"]>>);
+  host.queue.enqueue(
+    {
+      ...host.operation,
+      kind: "batch-rename",
+      nodes: ["a", "b"],
+      names: { a: "first", b: "second" },
+    },
+    "",
+  );
+  await vi.waitFor(() =>
+    expect(host.queue.getSnapshot()[0].status).toBe("completed"),
+  );
+  expect(host.files.relocateOpen).toHaveBeenCalledWith(
+    "root",
+    "a",
+    "",
+    "first",
+    expect.any(AbortSignal),
+  );
+  expect(host.files.move).toHaveBeenCalledOnce();
+  expect(host.files.move).toHaveBeenCalledWith("root", "b", "", "second");
+  host.dispose();
+});

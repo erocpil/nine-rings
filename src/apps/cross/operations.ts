@@ -91,10 +91,13 @@ export function createWorkbenchOperations(host: Pick<BrowserOperationHost<Browse
         }
       }),
       move: (rootId, node, parent, name) => destination(rootId, path(parent, name), () => host.files.move(rootId, node, parent, name)),
-      relocateOpen: relocateOpen && ((rootId, node, parent, name, signal, inlineRename) =>
-        destination(rootId, path(parent, name), () => inlineRename
-          ? relocateOpen(rootId, node, parent, name, signal, true)
-          : relocateOpen(rootId, node, parent, name, signal))),
+      relocateAcrossRoots: host.files.relocateAcrossRoots,
+      relocateOpen: relocateOpen && ((rootId, node, parent, name, signal, inlineRename, targetRootId) =>
+        destination(targetRootId ?? rootId, path(parent, name), () => targetRootId !== undefined
+          ? relocateOpen(rootId, node, parent, name, signal, undefined, targetRootId)
+          : inlineRename
+            ? relocateOpen(rootId, node, parent, name, signal, true)
+            : relocateOpen(rootId, node, parent, name, signal))),
       create: (rootId, parent, name, directory) => destination(rootId, path(parent, name), () => host.files.create(rootId, parent, name, directory)),
       trash: (rootId, node) => host.files.trash(rootId, node),
     },

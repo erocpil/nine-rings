@@ -4725,7 +4725,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
     let next = 1;
     const callbacks = new Map<number, (event: unknown) => void>();
     const handlers = new Map<string, number>();
-    const state = { files: Object.entries(sources).map(([name, source]) => ({ id: `/root/${name}`, file: { rootId: "root", rootName: "Root", node: { id: name, name, size: source.length, directory: false } } })), current: `/root/${initial}`, revision: 1, closing: null as null | { token: number; quit: boolean }, relocation: null as null | { id: string; token: number; targetNode: string } };
+    const state = { files: Object.entries(sources).map(([name, source]) => ({ id: `/root/${name}`, file: { rootId: "root", rootName: "Root", node: { id: name, name, size: source.length, directory: false } } })), current: `/root/${initial}`, revision: 1, closing: null as null | { token: number; quit: boolean }, relocation: null as null | { id: string; token: number; targetNode: string; targetRootId?: string } };
     if (initial !== "alpha.c") state.files = state.files.filter(file => file.id === state.current);
     const records: Record<string, any> = JSON.parse(localStorage.getItem("fixture-editor-buffers") ?? "{}");
     const session = (record: any) => ({ id: `workbench-buffer:${record.id}`, file: { rootId: "workbench-buffer", rootName: "编辑文档", node: { id: record.id, name: record.name, directory: false, size: record.source.length }, bufferId: record.id, bufferPath: record.path, untitled: !record.path } });
@@ -4772,7 +4772,8 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
     Object.assign(fixture, { watches });
     Object.assign(fixture, { fileVersions, fileReads, directoryDenials });
     const emit = (event: string, payload: unknown = null) => callbacks.get(handlers.get(event)!)?.({ event, id: 1, payload });
-    const requestRelocation = (targetNode: string) => { state.relocation = { id: state.current, token: ++state.revision, targetNode }; emit("workbench:editor-changed"); };
+    let completeMove: ((failure?: string) => void) | undefined;
+    const requestRelocation = (targetNode: string, targetRootId = "root") => { state.relocation = { id: state.current, token: ++state.revision, targetNode, targetRootId }; emit("workbench:editor-changed"); };
     Object.assign(window, { __editorFixture: fixture, __editorEmit: emit, __editorRequestRelocation: requestRelocation, __editorClose: (quit = false) => { state.revision++; state.closing = { token: state.revision, quit }; emit("workbench:editor-changed"); } });
     const textSnapshot = (text: string) => ({ source: text, revision: text, size: text.length, modifiedMs: 1, lineEnding: "lf", bom: false });
     const snapshot = (node: string) => {
@@ -4844,6 +4845,14 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
         if (command === "workbench_set_editor_menu") { (window as any).__editorMenuStates = args.states; return; }
         if (command === "plugin:event|listen") { handlers.set(args.event, args.handler); return next++; }
         if (command === "workbench_editor_state") return structuredClone({ ...state, restoredFiles });
+        if (command === "workbench_move_open_file" && args.node && args.targetRootId === "destination") {
+          if (args.rootId !== "root" || state.current !== `/root/${args.node}`) throw new Error("MOVE_RELOCATION_NOT_WRITTEN: wrong source identity");
+          const target = [args.parent, args.name].filter(Boolean).join("/");
+          return new Promise((resolve, reject) => {
+            completeMove = error => { completeMove = undefined; if (error) reject(new Error("MOVE_RELOCATION_NOT_WRITTEN: " + error)); else resolve(target); };
+            requestRelocation(target, args.targetRootId);
+          });
+        }
         if (command === "workbench_editor_relocation_reply") {
           const pending = state.relocation;
           if (!pending || args.token !== pending.token) return;
@@ -4852,15 +4861,19 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           const oldNode = item.file.node.id;
           if (args.revision && args.revision === sources[oldNode]) {
             Object.assign(item.file, { sessionKey: (item.file as { sessionKey?: string }).sessionKey ?? item.id, relocatedFrom: `root:${oldNode}` });
-            sources[pending.targetNode] = sources[oldNode]!;
+            const destination = pending.targetRootId === "destination";
+            (destination ? fixture.targetFiles : sources)[pending.targetNode] = sources[oldNode]!;
             delete sources[oldNode];
-            item.id = `/root/${pending.targetNode}`;
+            item.file.rootId = destination ? "destination" : "root";
+            item.id = `/${item.file.rootId}/${pending.targetNode}`;
             Object.assign(item.file.node, { id: pending.targetNode, name: pending.targetNode.split("/").pop() });
             activationOrder = activationOrder.map(id => id === pending.id ? item.id : id);
             state.current = item.id;
             persistSession();
           }
-          state.relocation = null; state.revision++; emit("workbench:editor-changed"); return;
+          state.relocation = null; state.revision++; emit("workbench:editor-changed");
+          completeMove?.(args.reason || (item.id === pending.id ? "stale" : undefined));
+          return;
         }
         if (command === "workbench_editor_relocation_preferences_done") {
           const item = state.files.find(file => file.id === args.id);
@@ -4968,9 +4981,10 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           if (!directory && files[args.node] === undefined) throw new Error("文件不存在");
           return { path: `/root/${args.node}`, size: files[args.node]?.length ?? 0, directory, modifiedMs: 1, createdMs: 1600000000000, accessedMs: 1600000300000 };
         }
-        if (command === "local_files_read") return snapshot(args.node);
+        if (command === "local_files_read") return args.rootId === "destination" ? textSnapshot(fixture.targetFiles[args.node]!) : snapshot(args.node);
         if (command === "local_files_stat") {
           fixture.stats.push(args.node);
+          if (args.rootId === "destination") return { size: fixture.targetFiles[args.node]?.length, modifiedMs: 1 };
           const image = images[args.node];
           if (args.node.endsWith(".svg") && image === undefined) throw new Error("image unavailable");
           if (image === undefined && sources[args.node] === undefined) throw new Error("文件不存在");
@@ -4983,7 +4997,12 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
         }
         if (command === "local_files_write") {
           if (fixture.staleWrite === args.node) throw new Error("STALE_REVISION: 文件已变化");
-          fixture.writes.push(args.node); sources[args.node] = args.source; return snapshot(args.node);
+          fixture.writes.push(args.node);
+          if (args.rootId === "destination") {
+            if (args.expectedRevision !== fixture.targetFiles[args.node]) throw new Error("STALE_REVISION: wrong destination");
+            fixture.targetFiles[args.node] = args.source; return textSnapshot(args.source);
+          }
+          sources[args.node] = args.source; return snapshot(args.node);
         }
         if (command === "local_files_choose") {
           fixture.additionalGrant = true;
@@ -6423,7 +6442,46 @@ test("磁盘变更稍后处理时拒绝改名，原标签和未保存正文仍�
   expect(await page.evaluate(() => (window as any).__editorFixture.sources)).toEqual({ "old.txt": "external changes" });
 });
 
-test("已打开文件只在干净时跨目录迁移，源码实例、选区、撤销和偏好跟随新路径", async ({ page }) => {
+test("Editor 文件树跨授权目录移动未保存文件，队列不阻断回执且只写入新路径", async ({ page }) => {
+  await setupIndependentEditor(page, { "example.txt": "saved bytes" }, "example.txt", {}, false, 50);
+  const view = page.locator(".cm-content:visible");
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await view.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("not yet saved");
+  const drafts = () => readFileRecoveryDrafts(page, "file-workbench-local-recovery");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ identity: "root:example.txt", source: "not yet saved" })]);
+  await view.evaluate(element => element.setAttribute("data-retained-check", "before-move"));
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  await tree.getByRole("button", { name: "example.txt", exact: true }).click({ button: "right" });
+  await page.getByRole("menu", { name: "文件树菜单" }).getByRole("menuitem", { name: "移动到…" }).click();
+  const destination = page.getByRole("dialog", { name: "移动到目录" });
+  await destination.getByRole("button", { name: "添加授权目录" }).click();
+  await destination.getByRole("button", { name: "deep", exact: true }).click();
+  await destination.getByRole("button", { name: "移动到此目录" }).click();
+  const queue = page.getByRole("dialog", { name: "文件操作队列" });
+  await expect(queue.getByRole("article").last()).toContainText("成功 1 项");
+  await queue.getByRole("button", { name: "收起操作队列" }).click();
+  await expect(view).toHaveAttribute("data-retained-check", "before-move");
+  await expect(view).toHaveText("not yet saved");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ identity: "destination:deep/example.txt", source: "not yet saved", baseSource: "saved bytes" })]);
+  const disk = () => page.evaluate(() => {
+    const fixture = (window as any).__editorFixture;
+    return [fixture.sources["example.txt"] ?? null, fixture.targetFiles["deep/example.txt"], fixture.writes];
+  });
+  expect(await disk()).toEqual([null, "saved bytes", []]);
+  await view.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(view).toHaveText("saved bytes");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(view).toHaveText("not yet saved");
+  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await expect.poll(disk).toEqual([null, "not yet saved", ["deep/example.txt"]]);
+  await expect.poll(drafts).toEqual([]);
+});
+
+test("已打开文件跨目录迁移拒绝冲突草稿，源码实例、选区、撤销和偏好跟随新路径", async ({ page }) => {
   await setupIndependentEditor(page);
   const editor = page.locator(".cm-content:visible");
   const relocate = () => page.evaluate(() => (window as any).__editorRequestRelocation("sub/moved.c"));
@@ -6433,8 +6491,21 @@ test("已打开文件只在干净时跨目录迁移，源码实例、选区、�
   await editor.click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type("// stored edit");
+  const targetDraft = (remove: boolean) => page.evaluate(remove => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open("file-workbench-local-recovery", 1);
+    open.onsuccess = () => {
+      const tx = open.result.transaction("drafts", "readwrite"), store = tx.objectStore("drafts");
+      const identity = "root:sub/moved.c";
+      if (remove) store.delete(identity);
+      else store.put({ identity, source: "other draft", savedAt: Date.now() });
+      tx.oncomplete = () => { open.result.close(); resolve(); };
+      tx.onabort = () => reject(tx.error);
+    };
+  }), remove);
+  await targetDraft(false);
   await relocate();
-  await expect.poll(replies).toMatchObject([{ reason: expect.stringContaining("未保存") }]);
+  await expect.poll(replies).toMatchObject([{ reason: expect.stringContaining("新路径已有恢复草稿") }]);
+  await targetDraft(true);
   await expect(editor).toHaveAttribute("contenteditable", "true");
   await page.getByRole("button", { name: "保存文件", exact: true }).click();
   await expect(page.getByRole("button", { name: "保存文件", exact: true })).toBeDisabled();

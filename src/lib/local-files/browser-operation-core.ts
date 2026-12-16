@@ -10,8 +10,10 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
     const progress: BrowserProgress = { completed: 0, skipped: 0, total: operation.nodes.length || 1, current: "" };
     const check = () => { signal.throwIfAborted(); host.assertActive(); };
     const nodes = operation.nodes.length ? [...operation.nodes] : [""];
+    const canRelocate = operation.kind === "rename" || operation.kind === "batch-rename"
+      || (operation.kind === "move" && (operation.targetRootId === operation.rootId || host.files.relocateAcrossRoots));
     const checkSource = (node: string, lease?: Lease) =>
-      operation.kind === "rename" && host.checkRenameSource && host.files.relocateOpen
+      canRelocate && host.checkRenameSource && host.files.relocateOpen
         ? host.checkRenameSource(operation.rootId, node)
         : host.assertPathClean(operation.rootId, node, lease);
     if (operation.kind === "batch-rename") {
@@ -64,24 +66,28 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
           try {
             emit({ node, targetName, status: "running" });
             attempted = true;
-            const moveOpenFallback = async (write: Promise<string> | null, rootId: string, parent: string) => {
+            const moveOpenFallback = async (write: () => Promise<string>, targetRootId: string, parent: string) => {
               const relocate = host.files.relocateOpen;
-              if (write) {
-                try { return await write; }
+              const rootId = operation.rootId;
+              // A pending draft must never reach ordinary transfer, even briefly.
+              if (!requiresEditor) {
+                try { return await write(); }
                 catch (error) {
                   if (operation.kind === "move" && /^(?:Error: )?MOVE_COPY_PUBLISHED:/.test(String(error))) {
-                    host.notify({ kind: "refresh", rootId: operation.rootId, node, targetRootId: rootId, targetNode: [parent, targetName].filter(Boolean).join("/") });
+                    host.notify({ kind: "refresh", rootId, node, targetRootId, targetNode: [parent, targetName].filter(Boolean).join("/") });
                     throw error;
                   }
-                  if (!relocate || nodes.length !== 1 || rootId !== operation.rootId || !/^(?:Error: )?PATH_IN_USE:/.test(String(error))) throw error;
+                  if (!relocate || !canRelocate || !/^(?:Error: )?PATH_IN_USE:/.test(String(error))) throw error;
                 }
               }
               if (!relocate) throw new Error("PATH_IN_USE: 请先处理文件草稿");
               if (signal.aborted) throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 已停止移动");
               try {
-                const target = operation.kind === "rename" && operation.inlineRename
-                  ? await relocate(rootId, node, parent, targetName, signal, true)
-                  : await relocate(rootId, node, parent, targetName, signal);
+                const target = targetRootId !== rootId
+                  ? await relocate(rootId, node, parent, targetName, signal, undefined, targetRootId)
+                  : operation.kind === "rename" && operation.inlineRename
+                    ? await relocate(rootId, node, parent, targetName, signal, true)
+                    : await relocate(rootId, node, parent, targetName, signal);
                 movedByEditor = true;
                 return target;
               }
@@ -93,10 +99,10 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
                 }
                 if (/MOVE_RELOCATION_PUBLISHED:/.test(String(cause))) {
                   const targetNode = [parent, targetName].filter(Boolean).join("/");
-                  host.notify({ kind: "move", rootId, node, targetRootId: rootId, targetNode });
+                  host.notify({ kind: "move", rootId, node, targetRootId, targetNode });
                 } else if (/MOVE_RELOCATION_UNCERTAIN:/.test(String(cause))) {
                   const targetNode = [parent, targetName].filter(Boolean).join("/");
-                  host.notify({ kind: "refresh", rootId, node, targetRootId: rootId, targetNode });
+                  host.notify({ kind: "refresh", rootId, node, targetRootId, targetNode });
                 }
                 throw cause;
               }
@@ -109,18 +115,18 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
                 try { onProgress({ ...progress }); } catch { /* Isolate progress UI from disk writes. */ }
               };
               const destination = [operation.targetParent, node.slice(base.length)].filter(Boolean).join("/");
-              const transfer = (operation.reviewed
+              const transfer = () => (operation.reviewed
                 ? host.files.transferReviewed!({ rootId: operation.rootId, node }, { rootId: operation.targetRootId, node: destination },
                     operation.reviewed[node], signal, report).then(() => destination)
                 : host.files.transfer(operation.rootId, node, operation.targetRootId, operation.targetParent, targetName, operation.kind === "move", report)
               ).finally(() => { acceptingProgress = false; });
-              const next = operation.kind === "move" ? await moveOpenFallback(transfer, operation.targetRootId, operation.targetParent) : await transfer;
+              const next = operation.kind === "move" ? await moveOpenFallback(transfer, operation.targetRootId, operation.targetParent) : await transfer();
               confirmed = true;
               try { if (operation.kind === "move" && !movedByEditor) await host.reconcileMove(operation.rootId, node, operation.targetRootId, next, operation.targetRootName); }
               finally { host.notify({ kind: operation.kind === "move" ? "move" : "refresh", rootId: operation.rootId, node, targetRootId: operation.targetRootId, targetNode: next }); }
             } else if (operation.kind === "rename" || operation.kind === "batch-rename") {
               const write = () => host.files.move(operation.rootId, node, operation.parent, targetName);
-              const next = operation.kind === "rename" ? await moveOpenFallback(requiresEditor ? null : write(), operation.rootId, operation.parent) : await write();
+              const next = await moveOpenFallback(write, operation.rootId, operation.parent);
               confirmed = true;
               try { if (!movedByEditor) await host.reconcileMove(operation.rootId, node, operation.rootId, next, operation.rootName); }
               finally { host.notify({ kind: "move", rootId: operation.rootId, node, targetRootId: operation.rootId, targetNode: next }); }

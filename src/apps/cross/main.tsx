@@ -67,7 +67,7 @@ let editorPresent = false, editorPresenceRevision = -1;
 let updateEditorPresence: ((value: boolean) => void) | undefined;
 let nativeRole: "browser" | "editor" | undefined;
 let showFile: (file: BrowserFileOpen) => void | Promise<void>;
-const host = createWorkbenchHost(file => showFile(file), async (rootId, node) => { if (nativeRole === "editor") await notifyEditorSaved(rootId, node); }, () => nativeRole !== "browser" || !editorPresent, () => nativeRole !== "editor");
+const host = createWorkbenchHost(file => showFile(file), async (rootId, node) => { if (nativeRole === "editor") await notifyEditorSaved(rootId, node); }, () => nativeRole !== "browser" || !editorPresent);
 let removeToolbarPreferences: (() => void) | undefined;
 window.addEventListener("pagehide", event => { if (!event.persisted) { removeToolbarPreferences?.(); removeNativeViewMenu?.(); removeNativeApplicationMenu?.(); removeNativeClose?.(); removeNativeFileEvents.forEach(stop => stop()); host.dispose(); } });
 const MarkdownLinkUpdateDialog = lazy(() => import("./MarkdownLinkUpdateDialog").then(module => ({ default: module.MarkdownLinkUpdateDialog })));

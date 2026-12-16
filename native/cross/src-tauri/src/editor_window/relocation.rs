@@ -1,4 +1,4 @@
-//! Coordinate a clean editor handoff around an exclusive native move.
+//! Coordinate a version-checked editor handoff around an exclusive native move.
 use super::*;
 use std::sync::mpsc;
 
@@ -8,6 +8,7 @@ pub(super) struct RelocationRequest {
     id: String,
     token: u64,
     target_node: String,
+    target_root_id: String,
 }
 pub(super) struct PendingRelocation {
     label: String,
@@ -22,18 +23,21 @@ pub async fn workbench_move_open_file(
     parent: String,
     name: String,
     inline_rename: Option<bool>,
+    target_root_id: Option<String>,
 ) -> Result<String, String> {
-    if inline_rename == Some(true) && window.label() != "main" {
+    if window.label() != "main" {
         editor(&window)?;
-        if node.rsplit_once('/').map_or("", |(parent, _)| parent) != parent {
-            return Err("MOVE_RELOCATION_NOT_WRITTEN: 编辑器只支持在原目录内重命名".into());
-        }
-    } else {
-        crate::main_window(&window)?;
+    }
+    let target_root_id = target_root_id.as_deref().unwrap_or(&root_id).to_owned();
+    if inline_rename == Some(true)
+        && (target_root_id != root_id
+            || node.rsplit_once('/').map_or("", |(parent, _)| parent) != parent)
+    {
+        return Err("MOVE_RELOCATION_NOT_WRITTEN: 原地改名不能更改目录".into());
     }
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        relocate_open_file(&app, &root_id, &node, &parent, &name)
+        relocate_open_file(&app, &root_id, &node, &target_root_id, &parent, &name)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -102,12 +106,13 @@ fn relocate_open_file(
     app: &tauri::AppHandle,
     root_id: &str,
     node: &str,
+    target_root_id: &str,
     parent: &str,
     name: &str,
 ) -> Result<String, String> {
     let library = app.state::<local_files::LocalFiles>();
     let (source, target, target_node) =
-        library.editor_relocation_paths(root_id, node, parent, name)?;
+        library.editor_move_paths(root_id, node, target_root_id, parent, name)?;
     let editor = window(app).ok_or("来源标签已关闭，请重试普通移动")?;
     let (old_id, new_id) = (
         source.to_str().ok_or("来源文件路径无法编码")?,
@@ -141,6 +146,10 @@ fn relocate_open_file(
             .unwrap_or(old_id)
             .to_owned();
         destination.id = new_id.to_owned();
+        destination.file["rootId"] = json!(target_root_id);
+        if target_root_id != root_id {
+            destination.file["rootName"] = json!("本地文件");
+        }
         destination.file["node"]["id"] = json!(target_node);
         destination.file["node"]["name"] = json!(name);
         destination.file["location"] = Value::Null;
@@ -162,6 +171,7 @@ fn relocate_open_file(
             id: old_id.to_owned(),
             token,
             target_node: target_node.clone(),
+            target_root_id: target_root_id.to_owned(),
         });
         (token, journal)
     };
@@ -185,10 +195,9 @@ fn relocate_open_file(
         let store = app.state::<crate::editor_session::EditorSessionStore>();
         store.prepare_relocation(&state.files, state.current.as_deref(), journal.clone())?;
         let result = lease.publish_editor_relocation(editor.label(), &source, &target, || {
-            library.publish_editor_relocation(
-                root_id,
-                node,
-                &target_node,
+            library.publish_editor_move(
+                (root_id, node),
+                (target_root_id, &target_node),
                 &source,
                 &target,
                 &journal.stamp,

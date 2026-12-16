@@ -1,4 +1,4 @@
-//! Exact-file relocation within a single Workbench grant.
+//! Exact-file relocation between granted directories on a single volume.
 use super::*;
 
 /// Scope and revision proof used by Workbench's editor relocation journal.
@@ -25,19 +25,43 @@ impl LocalFiles {
         parent: &str,
         name: &str,
     ) -> Result<(PathBuf, PathBuf, String), String> {
+        self.editor_move_paths(root_id, node, root_id, parent, name)
+    }
+
+    pub fn editor_move_paths(
+        &self,
+        root_id: &str,
+        node: &str,
+        target_root_id: &str,
+        parent: &str,
+        name: &str,
+    ) -> Result<(PathBuf, PathBuf, String), String> {
         if node.is_empty() {
             return Err("不能移动授权根目录".into());
         }
         valid_name(name)?;
         let root = self.root(root_id)?;
         let source = checked_path(&root, node)?;
-        let destination = checked_path(&root, parent)?;
+        let destination = checked_path(&self.root(target_root_id)?, parent)?;
         if !destination.is_dir()
             || !fs::symlink_metadata(&source)
                 .map_err(|error| error.to_string())?
                 .is_file()
         {
-            return Err("只能迁移同一授权根内的普通文件".into());
+            return Err("只能迁移授权目录内的普通文件".into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if fs::metadata(&source)
+                .map_err(|error| error.to_string())?
+                .dev()
+                != fs::metadata(&destination)
+                    .map_err(|error| error.to_string())?
+                    .dev()
+            {
+                return Err("打开中的文件不能跨卷移动，请先保存并关闭编辑标签".into());
+            }
         }
         let target = destination.join(name);
         match fs::symlink_metadata(&target) {
@@ -74,9 +98,26 @@ impl LocalFiles {
         target: &Path,
         stamp: &RelocationStamp,
     ) -> Result<(), String> {
+        self.publish_editor_move(
+            (root_id, node),
+            (root_id, target_node),
+            source,
+            target,
+            stamp,
+        )
+    }
+
+    pub fn publish_editor_move(
+        &self,
+        (root_id, node): (&str, &str),
+        (target_root_id, target_node): (&str, &str),
+        source: &Path,
+        target: &Path,
+        stamp: &RelocationStamp,
+    ) -> Result<(), String> {
         let (parent, name) = target_node.rsplit_once('/').unwrap_or(("", target_node));
         let (current_source, current_target, _) =
-            self.editor_relocation_paths(root_id, node, parent, name)?;
+            self.editor_move_paths(root_id, node, target_root_id, parent, name)?;
         let roots = self.roots.lock().map_err(|_| "目录状态不可用")?;
         let root = roots.get(root_id).ok_or("目录授权已撤销")?;
         if source != current_source
@@ -85,7 +126,8 @@ impl LocalFiles {
         {
             return Err("来源在迁移期间已变化，请先刷新编辑器".into());
         }
-        let current_parent = checked_path(root, parent)?;
+        let target_root = roots.get(target_root_id).ok_or("目标目录授权已撤销")?;
+        let current_parent = checked_path(target_root, parent)?;
         if target.parent() != Some(&current_parent) {
             return Err("目标目录在迁移期间已变化".into());
         }
@@ -99,7 +141,13 @@ impl LocalFiles {
                 if relocation_stamp(source)? != *stamp {
                     return Err("来源在迁移期间已变化，请先刷新编辑器".into());
                 }
-                move_exclusive(source, target).map_err(|error| error.to_string())
+                move_exclusive(source, target).map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::CrossesDevices {
+                        "打开中的文件不能跨卷移动，请先保存并关闭编辑标签".to_owned()
+                    } else {
+                        error.to_string()
+                    }
+                })
             }
         });
         drop(roots);
