@@ -1,4 +1,5 @@
 import type { BrowserSettingsStore } from "./browser-workspace-contract";
+import { pdfSpread, type PdfSpread } from "./pdf-spread";
 import { normalizePdfWidth } from "../reader-width";
 export interface ReaderLocation {
   page: number;
@@ -15,6 +16,7 @@ export interface ReaderExtras {
   chapters: Record<string, number>;
   rotation: number;
   continuous: boolean;
+  spread: PdfSpread;
   fitPage: boolean;
   lockedWidthRatio: number | null;
   lineHeight: number;
@@ -196,6 +198,7 @@ export function readReaderExtras(
       typeof value?.continuous === "boolean"
         ? value.continuous
         : defaultContinuous,
+    spread: pdfSpread(value?.spread),
     fitPage: value?.fitPage === true,
     lockedWidthRatio: normalizePdfWidth(value?.lockedWidthRatio),
     lineHeight: number(value?.lineHeight, 1.75, 1.2, 2.4),

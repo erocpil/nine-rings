@@ -34,6 +34,7 @@ import { FileBrowserPdfThumbnails } from "./FileBrowserPdfThumbnails";
 import { useReaderPreviewNavigation } from "./ReaderPreviewNavigation";
 import { fingerprintReadingFile } from "../lib/reading-backup-format";
 import { PdfBlobRange } from "../lib/local-files/pdf-blob-range";
+import { pdfSpread, pdfSpreadRange, type PdfSpread } from "../lib/local-files/pdf-spread";
 import { lockedPdfScale, normalizePdfWidth } from "../lib/reader-width";
 import { resolvePdfPage } from "../lib/local-files/pdf-page-labels";
 import {
@@ -765,6 +766,21 @@ export function FileBrowserPreviewPdf({
           : "未找到此页码，可输入 # 加实际页序。",
       );
   };
+  const { previous: previousPage, next: nextPage } = pdfSpreadRange(
+    page, doc?.numPages ?? 1, reading.extras.continuous ? reading.extras.spread : "none",
+  );
+  const changeLayout = (continuous: boolean, spread: PdfSpread = reading.extras.spread) => {
+    if (reading.extras.continuous !== continuous) {
+      const point = continuousHandle.current?.location() ?? {
+        page, top: viewport.current?.scrollTop ?? 0, left: viewport.current?.scrollLeft ?? 0,
+      };
+      restore.current = { top: Math.max(0, point.top), left: point.left };
+      ready.current = false;
+      setBusy(true);
+      setPage(point.page);
+    }
+    reading.update({ continuous, spread });
+  };
   const selectZoom = (value: string) => {
     if (value === "fit-page") {
       reading.update({ fitPage: true, lockedWidthRatio: null });
@@ -837,11 +853,11 @@ export function FileBrowserPreviewPdf({
           return;
         if (event.key === "PageDown") {
           event.preventDefault();
-          jump(page + 1);
+          jump(nextPage);
         }
         if (event.key === "PageUp") {
           event.preventDefault();
-          jump(page - 1);
+          jump(previousPage);
         }
       }}
     >
@@ -861,8 +877,8 @@ export function FileBrowserPreviewPdf({
               type="button"
               className="btn-icon"
               aria-label="PDF 上一页"
-              disabled={!doc || page <= 1}
-              onClick={() => jump(page - 1)}
+              disabled={!doc || previousPage < 1}
+              onClick={() => jump(previousPage)}
             >
               <ToolbarIcon name="chevronLeft" />
             </button>
@@ -920,8 +936,8 @@ export function FileBrowserPreviewPdf({
               type="button"
               className="btn-icon"
               aria-label="PDF 下一页"
-              disabled={!doc || page >= doc.numPages}
-              onClick={() => jump(page + 1)}
+              disabled={!doc || nextPage > doc.numPages}
+              onClick={() => jump(nextPage)}
             >
               <ToolbarIcon name="chevronRight" />
             </button>
@@ -987,18 +1003,7 @@ export function FileBrowserPreviewPdf({
                   : "逐页浏览 · 切换到连续竖向滚动"
               }
               aria-pressed={reading.extras.continuous}
-              onClick={() => {
-                const point = continuousHandle.current?.location() ?? {
-                  page,
-                  top: viewport.current?.scrollTop ?? 0,
-                  left: viewport.current?.scrollLeft ?? 0,
-                };
-                restore.current = { top: Math.max(0, point.top), left: point.left };
-                ready.current = false;
-                setBusy(true);
-                setPage(point.page);
-                reading.update({ continuous: !reading.extras.continuous });
-              }}
+              onClick={() => changeLayout(!reading.extras.continuous)}
             >
               <ToolbarIcon name="sortSource" />
             </button>
@@ -1007,6 +1012,15 @@ export function FileBrowserPreviewPdf({
         settings={
           <>
             <div className="reader-pdf-options">
+              <label className="reader-layout-choice">页面布局
+                <select aria-label="PDF 页面布局" disabled={!doc || busy} value={reading.extras.continuous ? reading.extras.spread : "single"}
+                  onChange={event => event.target.value === "single" ? changeLayout(false) : changeLayout(true, pdfSpread(event.target.value))}>
+                  <option value="single">逐页</option>
+                  <option value="none">连续单列</option>
+                  <option value="facing" disabled={!doc || doc.numPages < 2}>连续双页</option>
+                  <option value="cover" disabled={!doc || doc.numPages < 2}>双页 · 封面独立</option>
+                </select>
+              </label>
               <button
                 type="button"
                 className="btn-icon"
@@ -1171,6 +1185,7 @@ export function FileBrowserPreviewPdf({
               page={page}
               zoom={zoom}
               rotation={reading.extras.rotation}
+              spread={reading.extras.spread}
               fitPage={reading.extras.fitPage}
               lockedWidthRatio={reading.extras.lockedWidthRatio}
               initialLeft={restore.current?.left ?? 0}

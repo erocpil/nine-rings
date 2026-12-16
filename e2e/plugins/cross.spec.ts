@@ -8223,6 +8223,79 @@ async function simulateEarlierReaderBookmarkRevision(page: Page) {
   });
 }
 
+for (const quick of [true, false]) test("PDF 连续双页按整组翻页，支持独立封面、不同纸宽和右页恢复 quick=" + quick, async ({ page }) => {
+  const { PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  for (const width of [360, 520, 330, 450, 400, 360]) {
+    const sheet = pdf.addPage([width, 1050]);
+    sheet.drawText("Sheet " + pdf.getPageCount(), { x: 30, y: 960 });
+  }
+  const folder = await mkdtemp(join(tmpdir(), "nr-pdf-spread-"));
+  try {
+    await writeFile(join(folder, "pairs.pdf"), await pdf.save());
+    await page.goto("/cross.html");
+    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
+    if (quick) await displayWorkbenchPalette(page, "calm");
+    const file = page.getByRole("option", { name: /^pairs\.pdf/ }).first();
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    const open = async () => {
+      if (quick) { await file.click(); await page.getByRole("button", { name: "快速预览", exact: true }).click(); }
+      else await file.dblclick();
+      await expect(preview.getByRole("button", { name:"PDF 连续滚动", exact:true })).toBeEnabled();
+      await openPreviewReaderPanel(preview, "PDF", "阅读设置");
+    };
+    await open();
+    const choice = preview.getByRole("combobox", { name: "PDF 页面布局" });
+    const number = preview.getByRole("spinbutton", { name: "PDF 页码" });
+    const scroller = preview.getByLabel("PDF 连续内容");
+    const groups = () => scroller.locator(".spread").evaluateAll(rows => rows.map(row =>
+      Array.from(row.querySelectorAll(".page"), page => Number(page.getAttribute("data-page-number")))));
+    await expect(choice).toHaveValue("none");
+    await choice.selectOption("facing");
+    await expect.poll(groups).toEqual([[1,2],[3,4],[5,6]]);
+    const next = preview.getByRole("button", { name:"PDF 下一页", exact:true });
+    const previous = preview.getByRole("button", { name:"PDF 上一页", exact:true });
+    const fits = () => scroller.evaluate(root => {
+      const box = root.getBoundingClientRect();
+      const pages = Array.from(root.querySelectorAll(".spread:first-child .page .canvasWrapper"), item => item.getBoundingClientRect());
+      return pages.length === 2 && pages[0].width < pages[1].width &&
+        pages[0].right <= pages[1].left && Math.abs(pages[0].top-pages[1].top)<2 &&
+        pages[0].left >= box.left && pages[1].right <= box.right+1;
+    });
+    await expect.poll(fits).toBe(true);
+    await next.click();
+    await expect(number).toHaveValue("3");
+    await previous.click();
+    await expect(number).toHaveValue("1");
+    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
+    await choice.selectOption("cover");
+    await expect.poll(groups).toEqual([[1],[2,3],[4,5],[6]]);
+    await next.click();
+    await expect(number).toHaveValue("2");
+    await number.fill("3");
+    const right = scroller.locator('.page[data-page-number="3"]');
+    await expect(right.locator("canvas")).toBeInViewport();
+    await expect(number).toHaveValue("3");
+    await selectPdfMode(preview, false);
+    await expect(preview.locator(".file-browser-pdf-page .textLayer")).toContainText("Sheet 3");
+    await selectPdfMode(preview, true);
+    await expect(right.locator("canvas")).toBeInViewport();
+    await expect(number).toHaveValue("3");
+    await preview.getByRole("button", { name: quick ? "关闭快速预览" : "返回文件浏览", exact: true }).click();
+    await open();
+    await expect(choice).toHaveValue("cover");
+    await expect(right.locator("canvas")).toBeInViewport();
+    await expect(number).toHaveValue("3");
+    await next.click();
+    await expect(number).toHaveValue("4");
+    await next.click();
+    await expect(number).toHaveValue("6");
+    await expect(next).toBeDisabled();
+    await previous.click();
+    await expect(number).toHaveValue("4");
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
 test("PDF 默认连续竖向浏览，切换模式后保留页码和已保存选择", async ({ page }) => {
   const { PDFDocument } = await import("pdf-lib");
   const pdf = await PDFDocument.create();
