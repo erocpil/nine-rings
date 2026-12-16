@@ -10967,8 +10967,8 @@ test("Editor 收藏可在关闭标签和重启后打开，与 Cross 共用目录
   await expect(favorite("移除收藏目录 docs")).toBeInViewport();
 });
 
-async function enableTreeRename(page: Page) {
-  await page.evaluate(() => {
+async function enableTreeRename(page: Page, hold = false) {
+  await page.evaluate(hold => {
     const fixtureWindow = window as any;
     const bridge = fixtureWindow.__TAURI_INTERNALS__;
     const invoke = bridge.invoke.bind(bridge);
@@ -10983,14 +10983,15 @@ async function enableTreeRename(page: Page) {
             if (reply.reason || !reply.revision) reject(new Error(`MOVE_RELOCATION_NOT_WRITTEN: ${reply.reason}`));
             else resolve(target);
           };
-          fixtureWindow.__editorRequestRelocation(target);
+          if (hold) fixtureWindow.__releaseRename = () => fixtureWindow.__editorRequestRelocation(target);
+          else fixtureWindow.__editorRequestRelocation(target);
         });
       }
       const result = await invoke(command, args);
       if (command === "workbench_editor_relocation_reply") finish?.(args);
       return result;
     };
-  });
+  }, hold);
 }
 
 test("Editor 慢速二次点击文件名可原地改名并保留打开的标签", async ({ page }) => {
@@ -10998,7 +10999,7 @@ test("Editor 慢速二次点击文件名可原地改名并保留打开的标签"
   await displayWorkbenchPalette(page, "yugen");
   await page.getByRole("tab", { name: "docs/active.txt", exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "添加到收藏", exact: true }).click();
-  await enableTreeRename(page);
+  await enableTreeRename(page, true);
   await page.getByRole("button", { name: "文件树", exact: true }).click();
   const tree = page.getByRole("complementary", { name: "文件树", exact: true });
   const name = tree.getByText("active.txt", { exact: true });
@@ -11009,6 +11010,11 @@ test("Editor 慢速二次点击文件名可原地改名并保留打开的标签"
   await expect(input).toBeFocused();
   await input.fill("renamed.txt");
   await input.press("Enter");
+  await expect(input).toHaveAttribute("aria-busy", "true");
+  await page.locator(".cm-content:visible").click();
+  await expect(input).toHaveValue("renamed.txt");
+  await expect.poll(() => page.evaluate(() => typeof (window as any).__releaseRename)).toBe("function");
+  await page.evaluate(() => (window as any).__releaseRename());
   await expect(page.getByRole("tab", { name: "renamed.txt", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("button", { name: "切换编辑文件", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "切换编辑文件" });
@@ -13886,4 +13892,63 @@ test("Git 检测错误和只读目录阻止初始化，跨窗口创建后重新�
   await dialog.getByRole("button", { name: "Initialize", exact: true }).click();
   await expect(editor.getByRole("button", { name: "Git Review", exact: true })).toContainText("main", { timeout: 3000 });
   expect(attempts).toBe(1);
+});
+
+test("Cross 原地改名点击空白、其它行和对侧时取消，保留目标点击", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/one.txt": "one", "from/two.txt": "two", "to/third.txt": "three" });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const list = left.getByRole("listbox", { name: "文件列表" });
+  const input = left.getByRole("textbox", { name: "重命名", exact: true });
+  const first = left.getByRole("option", { name: /^one\.txt/ });
+  const second = left.getByRole("option", { name: /^two\.txt/ });
+  await first.click();
+  await list.press("F2");
+  await expect(input).toBeFocused();
+  await left.locator(".file-browser-pane-status").click();
+  await expect(input).toHaveCount(0);
+  await list.press("F2");
+  await input.fill("discard.txt");
+  await input.click();
+  await expect(input).toHaveValue("discard.txt");
+  await second.click();
+  await expect(input).toHaveCount(0);
+  await expect(second).toHaveAttribute("aria-selected", "true");
+  await expect(first).toBeVisible();
+  await list.press("F2");
+  await input.fill("invalid:name");
+  await input.press("Enter");
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+  const other = page.getByRole("option", { name: /^third\.txt/ });
+  await other.click();
+  await expect(other).toHaveAttribute("aria-selected", "true");
+  await expect(input).toHaveCount(0);
+  await expect(left.getByRole("alert")).toHaveCount(0);
+  await expect(second).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__roadmapTransfers)).toEqual([]);
+});
+
+test("Editor 原地改名点击正文、工具按钮和另一文件时取消，不吞掉点击", async ({ page }) => {
+  await setupIndependentEditor(page, { "docs/active.txt": "original", "docs/other.txt": "other" }, "docs/active.txt", {}, false, 50);
+  await displayWorkbenchPalette(page, "yugen");
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const file = tree.getByRole("button", { name: "active.txt", exact: true });
+  const input = tree.getByRole("textbox", { name: "重命名", exact: true });
+  await file.press("F2");
+  await expect(input).toHaveValue("active.txt");
+  await page.locator(".cm-content:visible").click();
+  await expect(input).toHaveCount(0);
+  await file.press("F2");
+  await input.fill("discard.txt");
+  await page.getByRole("button", { name: "切换编辑文件", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "切换编辑文件" })).toBeVisible();
+  await expect(input).toHaveCount(0);
+  await page.getByRole("button", { name: "关闭切换编辑文件" }).click();
+  await file.press("F2");
+  await input.fill("discard.txt");
+  await tree.getByRole("button", { name: "other.txt", exact: true }).click();
+  await expect(input).toHaveCount(0);
+  await expect(file).toBeVisible();
+  await expect(page.locator(".cm-content:visible")).toHaveText("other");
+  expect(await page.evaluate(() => Object.keys((window as any).__editorFixture.sources))).toEqual(["docs/active.txt", "docs/other.txt"]);
 });

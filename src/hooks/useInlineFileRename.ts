@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import type { BrowserWorkspaceHost } from "../lib/local-files/browser-workspace-contract";
 import { browserJobSettled } from "../lib/local-files/browser-queue-core";
 import { fileSegments, type FileNode } from "../lib/local-files/file-model";
@@ -51,6 +51,13 @@ export function useInlineFileRename(queue: BrowserWorkspaceHost["queue"], scope:
       if (document.activeElement === document.body) focus.current(value);
     });
   };
+  // An outside press owns its own focus and may start another action. Only
+  // Escape and explicit completion should try to return focus to the row.
+  const cancelOutside = useCallback(() => {
+    if (pending.current !== undefined) return;
+    click.current = undefined;
+    setState(current => current?.job === undefined ? undefined : current);
+  }, []);
   const change = (value: string) => setState(current => current && { ...current, value, error: undefined });
   const submit = () => {
     if (!entry || entry.blocked || pending.current !== undefined) return;
@@ -94,6 +101,6 @@ export function useInlineFileRename(queue: BrowserWorkspaceHost["queue"], scope:
     inspect();
     return unsubscribe;
   }, [queue, scope, state]);
-  return { entry, errorId, pointerDown, clickedNameAgain, start, change, submit,
+  return { entry, errorId, pointerDown, clickedNameAgain, start, change, submit, cancelOutside,
     cancel: () => { if (entry && entry.job === undefined) dismiss(entry); } };
 }

@@ -10,6 +10,17 @@ export function InlineFileRename({ rename }: { rename: ReturnType<typeof useInli
     input.current?.focus({ preventScroll: true });
     input.current?.setSelectionRange(0, !directory && dot > 0 && dot < name.length - 1 ? dot : name.length);
   }, [name, directory]);
+  const { cancelOutside } = rename;
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    const outside = (event: PointerEvent) => {
+      if (!event.composedPath().includes(field)) cancelOutside();
+    };
+    // Blank areas and controls that prevent focus changes do not emit blur.
+    field.ownerDocument.addEventListener("pointerdown", outside, true);
+    return () => field.ownerDocument.removeEventListener("pointerdown", outside, true);
+  }, [cancelOutside]);
   return <input ref={input} type="text" className="file-inline-rename"
     aria-label="重命名" aria-busy={entry.job !== undefined || undefined} aria-invalid={Boolean(entry.error) || undefined} aria-describedby={entry.error ? rename.errorId : undefined}
     value={entry.value} maxLength={255} spellCheck={false} readOnly={entry.job !== undefined || entry.blocked}

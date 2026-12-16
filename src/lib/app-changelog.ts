@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-16",
+    title: "Cross 原地改名",
+    changes: [
+      "在文件列表或 Editor 文件树中，点击改名框外部会取消尚未确认的改名。",
+    ],
+  },
+  {
     date: "2026-12-15",
     title: "Cross 目录工具栏、改名与渲染编辑",
     changes: [
