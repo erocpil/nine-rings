@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { createBlankDocument } from "../helpers/document";
+import { stationaryHover } from "../helpers/stationary-hover";
 import {
   sourceInfo,
   selectSource,
@@ -8,6 +9,8 @@ import {
   expectSourceWhitespaceWrapping,
   wrappedSourceSample,
 } from "../helpers/source-editor";
+
+test.use(stationaryHover);
 
 test("源码编辑高亮、列表续写、Tab、搜索替换和视图切换撤销", async ({
   page,
@@ -40,6 +43,7 @@ test("源码编辑高亮、列表续写、Tab、搜索替换和视图切换撤�
   await toolbar.getByRole("button", { name: "查找替换", exact: true }).hover();
   await expect(page.getByRole("tooltip")).toHaveText(/^查找替换/);
   await page.mouse.move(600, 600);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
   const area = page.getByRole("textbox", {
     name: "Markdown 源码",
     exact: true,
@@ -274,16 +278,15 @@ test("只读源码点击高亮且折叠命中区与行号对齐", async ({ page 
     // Native mobile handles can extend a selection in either direction.
     const selection = window.getSelection()!;
     selection.setBaseAndExtent(end, 6, start, 2);
-    const clipboardData = new DataTransfer();
-    el.dispatchEvent(
-      new ClipboardEvent("copy", {
-        clipboardData,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    const copy = new ClipboardEvent("copy", {
+      clipboardData: new DataTransfer(),
+      bubbles: true,
+      cancelable: true,
+    });
+    el.dispatchEvent(copy);
     return {
-      text: clipboardData.getData("text/plain"),
+      // Firefox creates its own DataTransfer for a synthetic copy event.
+      text: copy.clipboardData?.getData("text/plain"),
       selected: selection.toString(),
       color: getComputedStyle(first, "::selection").backgroundColor,
       selectable:

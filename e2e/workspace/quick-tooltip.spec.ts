@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { createBlankDocument } from "../helpers/document";
+import { stationaryHover } from "../helpers/stationary-hover";
+
+test.use(stationaryHover);
 
 const styles = ["classic", "calm", "calm-compact", "paper", "minimal", "nine-rings", "mono-aware", "yugen", "wabi-sabi"] as const;
 for (const [index, style] of styles.entries()) {
