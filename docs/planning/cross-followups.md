@@ -491,7 +491,7 @@ Nine Rings入口不安装此适配器，维持其原有工具栏生命周期。�
 | 6 | [x] EPUB 分页阅读 | 借鉴 calibre 的分页与滚动视图。章节在已有隔离页内按实际视口分栏。字号、窗口和模式变化后按正文偏移恢复，翻页可跨章，查找和书签复用同一套定位。 [calibre 阅读器](https://manual.calibre-ebook.com/en/viewer.html) |
 | 7 | [x] 复制当前阅读位置 | 借鉴 calibre 的位置复制。复制纯文本文件名与 PDF 页序、标签或 EPUB 章节和可选章内页号。可点击位置链接另行评估，打开时需核验文件身份和当前授权。 [calibre 阅读器快捷键](https://manual.calibre-ebook.com/en/viewer.html#keyboard-shortcuts) |
 | 8 | [x] EPUB 朗读 | 借鉴 calibre 的带句子高亮朗读。本地语音从当前章节可见位置逐句朗读，支持高亮、进度、暂停与取消。macOS WKWebView 静音探针验证系统语音与控制，三浏览器使用模拟语音检查界面和会话生命周期。Windows 和 Linux 原生语音仍待实机验收。 [calibre 朗读](https://manual.calibre-ebook.com/en/viewer.html#read-aloud) |
-| 9 | [ ] PDF 抓手平移 | 借鉴 Acrobat 的抓手。大倍率下可切换文字选择和拖动平移，临时按键释放后回到原工具。 [Acrobat 视图调整](https://helpx.adobe.com/acrobat/using/adjusting-pdf-views.html) |
+| 9 | [x] PDF 抓手平移 | 借鉴 Acrobat 的抓手。连续和逐页布局共用抓手，正文聚焦时可按住空格临时平移，松开或失焦恢复。保留可点击链接和触屏默认滚动。 [Acrobat 视图调整](https://helpx.adobe.com/acrobat/using/adjusting-pdf-views.html) |
 | 10 | [ ] EPUB 排版预设 | 借鉴 calibre 的阅读配置切换。保存字号、行距、边距和颜色为命名预设，套用时保留同书的阅读位置。 [calibre 阅读器快捷键](https://manual.calibre-ebook.com/en/viewer.html#keyboard-shortcuts) |
 
 本轮同时补齐 PDF 25%–400% 缩放、阅读宽度锁定和窗口内全屏，以及 EPUB 专注模式、可折叠目录和自定义背景。内置阅读上限调整为 PDF 250 MiB、EPUB 100 MiB。超过旧上限的 PDF 使用 Blob 分段供给 PDF.js，阅读位置按同一文档的内容指纹保存。磁盘读取仍由原有目录授权控制，EPUB 解压继续受展开体积、条目数和超时限制。

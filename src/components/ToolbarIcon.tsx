@@ -97,6 +97,7 @@ const paths = {
   panel: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16" /></>,
   scrollSync: <path d="M7 4v16m-3-13 3-3 3 3m-6 10 3 3 3-3M17 4v16m-3-13 3-3 3 3m-6 10 3 3 3-3M7 12h10" />,
   rename: <><path d="m14 4 6 6M4 20l5-1L21 7l-4-4L5 15ZM13 21h8" /></>,
+  hand: <path d="M7 13V5.5a1.5 1.5 0 0 1 3 0V11 3.5a1.5 1.5 0 0 1 3 0V11 4.5a1.5 1.5 0 0 1 3 0V12 7a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-7 7c-3 0-4.5-1.3-6-3.5l-3.2-5a1.7 1.7 0 0 1 2.7-2L7 13Z" />,
   move: <path d="M13 4h7v7m0-7L9 15M10 5H4v15h15v-6" />,
   trash: <><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" /></>,
   lock: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V6a4 4 0 0 1 8 0v4M12 14v3" /></>,

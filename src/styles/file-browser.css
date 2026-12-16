@@ -317,6 +317,15 @@
 .file-browser-pdf-preview, .file-browser-markdown-preview { flex: 1; min-height: 0; overflow: hidden; }
 .file-browser-pdf-preview, .file-browser-markdown-preview { display: flex; flex-direction: column; }
 .file-browser-pdf-scroll { flex: 1; min-height: 0; overflow: auto; padding: 12px; background: var(--bg-secondary); }
+.file-browser-pdf-preview[data-pdf-hand] :is(.file-browser-pdf-scroll, .reader-pdf-continuous-scroll),
+.file-browser-pdf-preview[data-pdf-hand] :is(.file-browser-pdf-scroll, .reader-pdf-continuous-scroll) :is(.page, .textLayer, .textLayer *) {
+  cursor: grab;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+.file-browser-pdf-preview[data-pdf-hand="dragging"] :is(.file-browser-pdf-scroll, .reader-pdf-continuous-scroll),
+.file-browser-pdf-preview[data-pdf-hand="dragging"] :is(.file-browser-pdf-scroll, .reader-pdf-continuous-scroll) * { cursor: grabbing !important; }
+.file-browser-reader-middle button[aria-pressed="true"] { color: var(--accent); background: var(--active-bg); }
 .file-browser-pdf-page { position: relative; margin-inline: auto; background: white; }
 .file-browser-pdf-page canvas { display: block; }
 .file-browser-pdf-preview .textLayer {

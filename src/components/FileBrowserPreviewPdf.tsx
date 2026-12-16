@@ -30,6 +30,7 @@ const FileBrowserPdfContinuous = lazy(() =>
     default: module.FileBrowserPdfContinuous,
   })),
 );
+import { usePdfHand } from "../hooks/usePdfHand";
 import { usePdfContentWidth } from "./usePdfContentWidth";
 import { FileBrowserPdfThumbnails } from "./FileBrowserPdfThumbnails";
 import { useReaderPreviewNavigation } from "./ReaderPreviewNavigation";
@@ -820,9 +821,11 @@ export function FileBrowserPreviewPdf({
     .reverse()
     .find((size) => size < effectiveZoom - 0.01);
   const higherZoom = zoomChoices.find((size) => size > effectiveZoom + 0.01);
+  const hand = usePdfHand(reading.extras.continuous);
   return (
     <div
       className="file-browser-pdf-preview"
+      {...hand.handlers}
       onKeyDown={(event) => {
         if (
           (event.ctrlKey || event.metaKey) &&
@@ -988,6 +991,17 @@ export function FileBrowserPreviewPdf({
                 </option>
               ))}
             </FileBrowserReaderSizeControls>
+            <button
+              type="button"
+              className="btn-icon"
+              disabled={!doc}
+              aria-label="PDF 抓手"
+              title={hand.active ? "抓手平移 · 切换回文字选择" : "抓手平移 · 在正文中按住空格可临时使用"}
+              aria-pressed={hand.active}
+              onClick={hand.toggle}
+            >
+              <ToolbarIcon name="hand" />
+            </button>
             <button
               type="button"
               className="btn-icon"

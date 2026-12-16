@@ -8310,6 +8310,68 @@ for (const quick of [true, false]) test("PDF 连续双页按整组翻页，支�
   } finally { await rm(folder, { recursive: true, force: true }); }
 });
 
+for (const quick of [true, false]) test("PDF 抓手在连续和逐页模式平移正文，空格临时切换并在失焦时复位 quick=" + quick, async ({ page }) => {
+  const { PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  pdf.addPage([720, 950]).drawText("Drag or select this text", { x: 50, y: 900 });
+  pdf.addPage([720, 950]).drawText("Second", { x: 20, y: 900 });
+  const folder = await mkdtemp(join(tmpdir(), "cross-pdf-hand-"));
+  try {
+    await writeFile(join(folder, "wide.pdf"), await pdf.save());
+    await page.goto("/cross.html");
+    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
+    const file = page.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /^wide.pdf/ });
+    if (quick) { await file.click(); await page.getByRole("button", { name:"快速预览", exact:true }).click(); }
+    else await file.dblclick();
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    const hand = preview.getByRole("button", { name: "PDF 抓手", exact: true });
+    const reader = preview.locator(".file-browser-pdf-preview");
+    await expect(hand).toBeEnabled();
+    await expect(hand).toHaveAttribute("aria-pressed", "false");
+    for (const continuous of [true, false]) {
+      await selectPdfMode(preview, continuous);
+      await preview.getByRole("combobox", { name: "PDF 缩放" }).selectOption("3");
+      const scroll = preview.getByLabel(continuous ? "PDF 连续内容" : "PDF 内容", { exact: true });
+      await expect.poll(() => scroll.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(170);
+      await expect(scroll.locator(".textLayer").first()).toContainText("Drag or select");
+      const position = () => scroll.evaluate(el => [el.scrollLeft, el.scrollTop]);
+      const drag = async () => {
+        await scroll.evaluate(el => el.scrollTo(0,0));
+        await expect.poll(position).toEqual([0,0]);
+        const box = (await scroll.boundingBox())!;
+        await page.mouse.move(box.x + 175, box.y + 139);
+        await page.mouse.down();
+        await expect(reader).toHaveAttribute("data-pdf-hand", "dragging");
+        await page.mouse.move(box.x + 75, box.y + 59, { steps: 4 });
+        await page.mouse.up();
+        await expect.poll(position).toEqual([100,80]);
+        expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("");
+      };
+      await hand.click();
+      await expect(hand).toHaveAttribute("aria-pressed", "true");
+      await drag();
+      await hand.click();
+      await expect(hand).toHaveAttribute("aria-pressed", "false");
+      await scroll.focus();
+      await page.keyboard.down("Space");
+      await expect(hand).toHaveAttribute("aria-pressed", "true");
+      await drag();
+      await page.keyboard.up("Space");
+      await expect(hand).toHaveAttribute("aria-pressed", "false");
+      await scroll.focus();
+      await page.keyboard.down("Space");
+      await expect(hand).toHaveAttribute("aria-pressed", "true");
+      await preview.getByRole("spinbutton", { name: "PDF 页码" }).focus();
+      await expect(hand).toHaveAttribute("aria-pressed", "false");
+      await page.keyboard.up("Space");
+      await expect.poll(() => scroll.locator(".textLayer").first().evaluate(el => {
+        const style = getComputedStyle(el);
+        return style.userSelect || style.getPropertyValue("-webkit-user-select");
+      })).toBe("text");
+    }
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
 for (const quick of [true, false]) test("PDF 适应内容宽度保留偏心正文、双页边缘和空白回退 quick=" + quick, async ({ page }) => {
   const { PDFDocument, rgb } = await import("pdf-lib");
   const pdf = await PDFDocument.create();
