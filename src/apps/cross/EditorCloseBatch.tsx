@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useBatchDestination } from "./useBatchDestination";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import type { WorkbenchCloseAction, WorkbenchCloseDecision, WorkbenchCloseStatus } from "./native-lifecycle";
 import {
@@ -35,6 +36,19 @@ export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, canc
   const discards = pending.filter(item => item.action === "discard");
   const custom = pending.some(item => item.action !== "draft");
   const status = (row: CloseBatchRow) => statuses[row.id] ?? row.status;
+  const unsaved = pending.filter(({ row }) => row.bufferId && status(row) === "untitled").map(item => item.row);
+  const named = new Set(pending.filter(item => item.action === "save" && status(item.row) === "untitled").map(item => item.row.id));
+  const firstSave = useBatchDestination(unsaved, named);
+  const chooseFolder = async () => {
+    if (running.current) return;
+    running.current = true;
+    setConfirmed(false);
+    try {
+      if (await firstSave.choose()) {
+        setChoices(previous => ({ ...previous, ...Object.fromEntries(unsaved.map(row => [row.id, "save" as const])) }));
+      }
+    } finally { running.current = false; }
+  };
   const choose = (id: string, choice: BatchChoice) => {
     setChoices(current => ({ ...current, [id]: choice }));
     setConfirmed(false);
@@ -43,16 +57,17 @@ export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, canc
     const next = inspect(id);
     if (next) {
       setStatuses(current => ({ ...current, [id]: next }));
-      if (next !== "save" && choices[id] === "save") choose(id, "draft");
+      if (next !== "save" && next !== "untitled" && choices[id] === "save") choose(id, "draft");
     }
   };
   const run = async (mode: WorkbenchCloseAction | "custom") => {
-    if (running.current || (mode === "custom" && discards.length && !confirmed)) return;
+    if (running.current || (mode === "custom" && (firstSave.invalid || (discards.length && !confirmed)))) return;
     running.current = true;
     progress.current?.focus({ preventScroll: true });
     const steps = batchSteps(rows, done.current, statuses, choices, mode);
     try {
-      await prepareCloseSteps(steps, done.current, prepare, (index, row, choice) => {
+      await prepareCloseSteps(steps, done.current, (id, step) =>
+        prepare(id, step, step === "save" ? firstSave.target(id) : undefined), (index, row, choice) => {
         setAction({ id: row.id, label: `${index + 1} / ${steps.length} · ${actionLabel[choice]} · ${row.name}` });
       }, (id, result) => {
         if (result.error) refreshStatus(id);
@@ -86,16 +101,26 @@ export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, canc
   };
   const cancelIfIdle = () => { if (!running.current) cancel(); };
   const hasSave = pending.some(({ row }) => status(row) === "save");
+  const busy = Boolean(action) || firstSave.choosing;
   if (reviewing) return null;
   return <WorkspaceDialog title={`有 ${rows.length} 个文件尚未保存`} className="workbench-close-batch"
     dismissOnBackdrop={false} onClose={cancelIfIdle}>
+    {!!unsaved.length && <div className="workbench-batch-destination">
+      <button type="button" disabled={busy} onClick={() => void chooseFolder()}>
+        {firstSave.destination ? "更换保存目录…" : "集中保存未命名文件…"}
+      </button>
+      <span>{firstSave.destination?.path ?? "选择一次目录，逐项填写文件名，只新建文件。"}</span>
+    </div>}
+    {firstSave.error && <p role="alert">{firstSave.error}</p>}
     <ul className="workbench-close-batch-list" aria-label="未保存文件">
       {rows.map(row => {
         const result = results[row.id];
         const complete = done.current.has(row.id);
+        const error = firstSave.issues.get(row.id);
+        const display = complete && result?.label === "已保存" ? firstSave.names[row.id] ?? row.name : row.name;
         return <li key={row.id} aria-busy={action?.id === row.id}>
           <div className="workbench-close-batch-file">
-            <strong>{row.name}</strong>
+            <strong>{display}</strong>
             {row.directory && <span>{row.directory}</span>}
           </div>
           <div className="workbench-close-batch-row-actions">
@@ -103,34 +128,39 @@ export function EditorCloseBatch({ rows, inspect, prepare, review, proceed, canc
               {result?.label ?? statusLabel[status(row)]}
             </span>
             {!complete && <>
-              <select aria-label={`处理方式 ${row.name}`} value={choices[row.id] ?? "draft"} disabled={Boolean(action)}
+              <select aria-label={`处理方式 ${row.name}`} value={choices[row.id] ?? "draft"} disabled={busy}
                 onChange={event => choose(row.id, event.target.value as BatchChoice)}>
                 <option value="draft">保留草稿</option>
-                {status(row) === "save" && <option value="save">保存</option>}
+                {(status(row) === "save" || (status(row) === "untitled" && firstSave.destination)) && <option value="save">保存</option>}
                 {status(row) !== "waiting" && <option value="discard">放弃修改</option>}
               </select>
-              <button type="button" disabled={Boolean(action)} aria-label={`处理 ${row.name}`} onClick={() => void reviewRow(row.id)}>处理…</button>
+              <button type="button" disabled={busy} aria-label={`处理 ${row.name}`} onClick={() => void reviewRow(row.id)}>处理…</button>
             </>}
           </div>
-          {result?.error && <p role="alert">{result.error}</p>}
+          {named.has(row.id) && <label className="workbench-batch-name">文件名
+            <input type="text" aria-label={`文件名 ${rows.indexOf(row) + 1}`} value={firstSave.names[row.id] ?? ""}
+              disabled={busy} aria-invalid={Boolean(error)} onChange={event => { firstSave.edit(row.id, event.target.value); setConfirmed(false);
+                if (result?.error) setResults(previous => { const next = { ...previous }; delete next[row.id]; return next; }); }} />
+          </label>}
+          {(error || result?.error) && <p role="alert">{error || result?.error}</p>}
         </li>;
       })}
     </ul>
-    <p ref={progress} role="status" tabIndex={-1}>{action?.label ?? `还有 ${pending.length} 个文件待处理`}</p>
+    <p ref={progress} role="status" tabIndex={-1}>{action?.label ?? (firstSave.checking ? "正在核对文件名…" : `还有 ${pending.length} 个文件待处理`)}</p>
     {!!discards.length && <label className="workbench-batch-confirm">
-      <input type="checkbox" disabled={Boolean(action)} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+      <input type="checkbox" disabled={busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
       确认关闭时放弃 {discards.length} 个文件的未保存修改并删除对应草稿
     </label>}
     <div className="workbench-leave-actions">
       {custom ? <>
-        <button type="button" className="workbench-close-batch-primary" disabled={Boolean(action) || (!!discards.length && !confirmed)} onClick={() => void run("custom")}>按所选方式继续</button>
-        <button type="button" disabled={Boolean(action)} onClick={() => { setChoices({}); setConfirmed(false); }}>重置选择</button>
+        <button type="button" className="workbench-close-batch-primary" disabled={busy || firstSave.invalid || (!!discards.length && !confirmed)} onClick={() => void run("custom")}>按所选方式继续</button>
+        <button type="button" disabled={busy} onClick={() => { setChoices({}); setConfirmed(false); }}>重置选择</button>
       </> : <>
-        <button type="button" className="workbench-close-batch-primary" disabled={Boolean(action)} onClick={() => void run("draft")}>全部保留草稿并继续</button>
-        <button type="button" disabled={Boolean(action) || !hasSave} onClick={() => void run("save")}>保存可直接保存的文件</button>
-        <button type="button" disabled={Boolean(action)} onClick={() => proceed(done.current)}>逐项处理</button>
+        <button type="button" className="workbench-close-batch-primary" disabled={busy} onClick={() => void run("draft")}>全部保留草稿并继续</button>
+        <button type="button" disabled={busy || !hasSave} onClick={() => void run("save")}>保存可直接保存的文件</button>
+        <button type="button" disabled={busy} onClick={() => proceed(done.current)}>逐项处理</button>
       </>}
-      <button type="button" disabled={Boolean(action)} onClick={cancelIfIdle}>取消</button>
+      <button type="button" disabled={busy} onClick={cancelIfIdle}>取消</button>
     </div>
   </WorkspaceDialog>;
 }

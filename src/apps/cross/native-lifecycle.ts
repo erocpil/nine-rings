@@ -23,7 +23,7 @@ export type WorkbenchCloseRequest = ((
   batch?: {
     inspect(): WorkbenchCloseStatus | null;
     planDiscard(): WorkbenchDiscardPlan;
-    prepare(action: WorkbenchCloseAction): Promise<WorkbenchCloseProof>;
+    prepare(action: WorkbenchCloseAction, target?: import("./buffer-documents").BufferTarget): Promise<WorkbenchCloseProof>;
   };
 };
 export interface WorkbenchCloseTransport {

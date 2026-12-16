@@ -4,12 +4,13 @@ export interface CloseBatchRow {
   id: string;
   name: string;
   directory?: string;
+  bufferId?: string;
   status: WorkbenchCloseStatus;
 }
 export type BatchChoice = WorkbenchCloseAction | "discard";
 export type CloseBatchDecision = { prepared: WorkbenchCloseProof } | { decision: WorkbenchCloseDecision; valid?: WorkbenchCloseProof };
 export interface RowResult { label: string; error?: string }
-export type PrepareClose = (id: string, action: BatchChoice) => Promise<CloseBatchDecision>;
+export type PrepareClose = (id: string, action: BatchChoice, target?: import("./buffer-documents").BufferTarget) => Promise<CloseBatchDecision>;
 
 export function validateDiscardPlans(decisions: ReadonlyMap<string, CloseBatchDecision>) {
   for (const result of decisions.values()) {

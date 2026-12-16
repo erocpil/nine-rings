@@ -4786,9 +4786,21 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           if (fixture.rejectCheckpoint === args.id) throw new Error("本机草稿无法写入");
           const record = records[args.id]; if (record.version !== args.version) throw new Error("stale buffer"); record.source = args.source; record.position = args.position; if (args.base) Object.assign(record, { baseSource: args.base.source, baseRevision: args.base.revision, bom: args.base.bom, lineEnding: args.base.lineEnding }); record.version++; persist(); return structuredClone(record); }
         if (command === "workbench_buffer_snapshot") { const record = records[args.id]; const disk = fixture.bufferFiles[record.path]; return disk !== undefined ? textSnapshot(disk) : { ...textSnapshot(record.path ? record.baseSource : record.source), revision: record.path ? record.baseRevision : `buffer:${record.version}`, modifiedMs: 0 }; }
+        if (command === "workbench_buffer_choose_destination") {
+          (window as any).__batchIds = args.ids;
+          return { key: "chosen", path: "/chosen" };
+        }
+        if (command === "workbench_buffer_release_destination") { (window as any).__batchReleased = args.key; return; }
+        if (command === "workbench_buffer_check_destinations") {
+          return args.items.map(({name}: {name:string}) => name === "existing.txt" ? "同名文件或目录已存在，请更换名称。" : null);
+        }
         if (command === "workbench_buffer_save") {
-          if (fixture.cancelSave) return null;
-          const record = records[args.id]; record.path ??= "/chosen/saved.txt"; record.name = "saved.txt"; record.source = record.baseSource = args.source; record.baseRevision = `saved:${++record.version}`; fixture.saves.push(record.path);
+          if (args.target) {
+            if (args.target.key !== "chosen" || !(window as any).__batchIds.includes(args.id)) throw new Error("保存位置已失效");
+            if (args.target.name === "race.txt") throw new Error("同名文件或目录已存在，请更换名称。");
+            records[args.id].path = "/chosen/" + args.target.name;
+          } else if (fixture.cancelSave) return null;
+          const record = records[args.id]; record.path ??= "/chosen/saved.txt"; record.name = args.target?.name ?? "saved.txt"; record.source = record.baseSource = args.source; record.baseRevision = `saved:${++record.version}`; fixture.saves.push(record.path);
           const index = state.files.findIndex(item => item.id === `workbench-buffer:${record.id}`); state.files[index] = session(record) as any; persist(); state.revision++; emit("workbench:editor-changed");
           return { record: structuredClone(record), snapshot: { source: record.source, revision: record.baseRevision, size: record.source.length, modifiedMs: 1, bom: false, lineEnding: "lf" } };
         }
@@ -11426,6 +11438,43 @@ test("Editor 原生通知可核验首次保存的单独授权文件", async ({ p
   await expect(editor).toHaveText("single file");
   await dialog.getByRole("button", { name: "载入磁盘版本", exact: true }).click();
   await expect(editor).toHaveText("outside edit");
+});
+
+test("Editor 批量关闭集中保存未命名文件，一次选目录，核验重名和路径，竞争后只重试失败行", async ({ page }) => {
+  await setupIndependentEditor(page, { "start.c": "test" }, "start.c");
+  const editor = page.locator(".cm-content:visible");
+  await expect(editor).toHaveText("test");
+  for (const text of ["first","second"]) {
+    await page.getByRole("button", { name: "新建文件", exact: true }).click();
+    await replaceSource(editor, text);
+  }
+  await page.evaluate(() => (window as any).__editorClose());
+  const summary = page.getByRole("dialog", { name: "有 2 个文件尚未保存" });
+  await summary.getByRole("button", { name: "集中保存未命名文件…" }).click();
+  const submit = summary.getByRole("button", { name: "按所选方式继续" });
+  const first = summary.getByRole("textbox", { name:"文件名 1" });
+  const second = summary.getByRole("textbox", { name:"文件名 2" });
+  await first.fill("Å.txt");
+  await second.fill("a\u030a.TXT");
+  await expect(summary.getByRole("alert")).toHaveCount(2);
+  await expect(submit).toBeDisabled();
+  await second.fill("../file");
+  await expect(summary.getByRole("alert")).toContainText("不能包含路径");
+  await second.fill("existing.txt");
+  await expect(summary.getByRole("alert")).toContainText("已存在");
+  await expect(submit).toBeDisabled();
+  await second.fill("race.txt");
+  await submit.click();
+  await expect(summary).toContainText("已保存");
+  await expect(summary).toContainText("还有 1 个文件待处理");
+  await expect(summary.getByRole("alert")).toContainText("已存在");
+  await second.fill("other.txt");
+  await submit.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished[0]?.cancelled)).toBe(false);
+  expect(await page.evaluate(() => (window as any).__editorFixture.saves)).toEqual(["/chosen/Å.txt","/chosen/other.txt"]);
+  expect(await page.evaluate(() => Object.values((window as any).__editorFixture.records).map((r:any)=>[r.path,r.source])))
+    .toEqual([["/chosen/Å.txt","first"],["/chosen/other.txt","second"]]);
+  await expect.poll(() => page.evaluate(() => (window as any).__batchReleased)).toBe("chosen");
 });
 
 test("Editor 批量关闭混合处理，保存失败时只重试待处理文件，确认后才放弃所选修改", async ({ page }) => {

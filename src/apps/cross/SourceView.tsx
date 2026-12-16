@@ -8,7 +8,7 @@ import type { WorkbenchRelocationRequest, WorkbenchEditorPort } from "./editor-w
 import type { LinkViewPosition, LinkRequest } from "./link-navigation";
 import { setNavigationSelection } from "../../hooks/useEditorNavigation";
 import { TOOLBAR_PREFERENCES_ERROR } from "./toolbar-preferences";
-import { BufferSaveCancelled } from "./buffer-documents";
+import { BufferSaveCancelled, type BufferTarget, type BufferSourceHost } from "./buffer-documents";
 import { MoreToolsButton } from "../../components/MoreToolsButton";
 import { useFocusEditorTools } from "../../stores/useFocusEditorTools";
 import { isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../../lib/shortcuts";
@@ -105,7 +105,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   headerActions?: ReactNode;
   gitStatus?: ReactNode;
   gitLineBlame?: LineBlamePort;
-  file: BrowserFileOpen & { relocatedFrom?: string }; host: LocalSourceHost; provider: BrowserDirectoryProvider; onClose: (decision?: WorkbenchCloseDecision) => void;
+  file: BrowserFileOpen & { relocatedFrom?: string }; host: BufferSourceHost; provider: BrowserDirectoryProvider; onClose: (decision?: WorkbenchCloseDecision) => void;
   closeRequest: MutableRefObject<WorkbenchCloseRequest | null>;
   onNavigate?: (direction: -1 | 1) => void; previous?: boolean; next?: boolean;
 }) {
@@ -651,7 +651,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       onCloseCancelled?.();
     }).finally(() => { reading.current = false; });
   }, [candidate, checkpoint, current, draftAvailable, finishClose, onClose, loading, onCloseCancelled, untitled, relocation, leave, handle, host, file.rootId, file.node.id, file.node.name, documentPath, diskChangeId, changeStore, changeId]);
-  const save = useCallback(async (batchFailure?: (message: string) => void) => {
+  const save = useCallback(async (batchFailure?: (message: string) => void, target?: BufferTarget) => {
     if (isLocalFileReadOnly(accessRoot, accessNode)) { setNotice("此目录被设置为只读。未保存编辑仍保留。"); return false; }
     const baseline = baseRef.current;
     if (relocation || busy.current || !baseline) return false;
@@ -691,7 +691,11 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     busy.current = true; setSaving(true); setError("");
     try {
       const result = await saveLocalSource({ submitted, base: baseline, currentSource: current,
-        write: (text, snapshot) => host.write(file.rootId, file.node.id, text, snapshot),
+        write: (text, snapshot) => {
+          if (!target) return host.write(file.rootId, file.node.id, text, snapshot);
+          if (!untitled || !host.writeNew) throw new Error("此文档无法使用批量首次保存。");
+          return host.writeNew(target, text, snapshot);
+        },
         committed: saved => { baseRef.current = saved; setBase(saved); changeStore.clear(changeId); changeStore.dismissSaveConflict(changeId); setDiskIssue(""); },
         clearDraft: () => host.drafts.remove(identity),
         keepDraft: (text, saved) => host.drafts.write({ identity, source: text, baseSource: saved.source, baseRevision: saved.revision, bom: saved.bom, lineEnding: saved.lineEnding, savedAt: Date.now(), position: capturePosition() }),
@@ -747,15 +751,16 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       if (isLocalFileReadOnly(accessRoot, accessNode) || !host.canSaveOriginal(file.rootId)) return "readonly";
       return "save";
     };
-    const prepare = async (action: WorkbenchCloseAction) => {
+    const prepare = async (action: WorkbenchCloseAction, target?: BufferTarget) => {
       const status = inspect();
       if (status === "waiting") throw new Error("文件尚未就绪，请逐项处理或稍后重试。");
-      if (status && action === "save" && status !== "save") throw new Error("此文件需要逐项处理。");
+      if (target && status !== "untitled") throw new Error("保存位置已变化，请重新核对。");
+      if (status && action === "save" && status !== "save" && !(status === "untitled" && target)) throw new Error("此文件需要逐项处理。");
       const before = current();
       if (status && action === "draft") await checkpoint();
       if (status && action === "save") {
         let failure = "保存尚未完成，请检查文件后重试。";
-        if (!await save(message => { failure = message; })) throw new Error(failure);
+        if (!await save(message => { failure = message; }, target)) throw new Error(failure);
       }
       if (current() !== before) throw new Error("编辑内容已变化，请重新核对。");
       const baseAtPreparation = baseRef.current;

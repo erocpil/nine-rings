@@ -1,5 +1,6 @@
 //! Durable, path-free editor documents. A save dialog grants one exact file;
 //! its parent is never added to the directory browser's authorized roots.
+pub mod batch;
 use nine_rings_file_host::{local_files, window_access::FileWindowAccess};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -427,6 +428,7 @@ pub async fn workbench_buffer_save(
     revision: String,
     bom: bool,
     line_ending: String,
+    target: Option<batch::Target>,
 ) -> Result<Option<Value>, String> {
     super::editor_window::editor(&window)?;
     let app = window.app_handle().clone();
@@ -446,7 +448,26 @@ pub async fn workbench_buffer_save(
         }
     }
     let _reservation = Reservation(&window, reservation.clone());
-    let (path, snapshot) = if let Some(path) = record.path {
+    let (path, snapshot) = if let Some(target) = target {
+        let owner = window.clone();
+        let scope = reservation.clone();
+        let buffer = id.clone();
+        tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+            let (grant, path) = batch::resolve(&owner, &buffer, &target)?;
+            let access = owner.state::<FileWindowAccess>();
+            let mut held = scope.lock().map_err(|_| "保存状态不可用")?;
+            if !access.protect_editor_path(owner.label(), &path)? {
+                return Err("保存目标已被占用。".into());
+            }
+            *held = Some(path.clone());
+            drop(held);
+            let _lease = access.begin_paths(owner.label(), false, vec![path.clone()])?;
+            let snapshot = grant.folder.create(&target.name, &source)?;
+            Ok((path, snapshot))
+        })
+        .await
+        .map_err(|e| e.to_string())??
+    } else if let Some(path) = record.path {
         let value = path.clone();
         let target = window.clone();
         let text = source.clone();

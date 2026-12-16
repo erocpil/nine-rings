@@ -16,7 +16,9 @@ use std::{
 };
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
+mod new_documents;
 mod relocation;
+pub use new_documents::NewDocumentFolder;
 pub mod replacement;
 pub use relocation::{sync_relocation_paths, RelocationStamp};
 #[cfg(test)]
@@ -1434,6 +1436,17 @@ fn write_save_as(
     expected: Option<(String, SaveMetadata)>,
     before_publish: impl FnOnce(),
 ) -> Result<u128, String> {
+    write_save_as_checked(target, bytes, expected, || {
+        before_publish();
+        Ok(())
+    })
+}
+fn write_save_as_checked(
+    target: &Path,
+    bytes: &[u8],
+    expected: Option<(String, SaveMetadata)>,
+    before_publish: impl FnOnce() -> Result<(), String>,
+) -> Result<u128, String> {
     if expected.is_some() && bytes.len() as u64 > MAX_DIGEST_BYTES {
         return Err("覆盖核验最多支持 256 MiB 文件，请另选文件名".into());
     }
@@ -1449,7 +1462,7 @@ fn write_save_as(
         )?;
         let modified_ms = modified_millis(&file.metadata().map_err(|error| error.to_string())?);
         drop(file);
-        before_publish();
+        before_publish()?;
         if let Some((revision, metadata)) = &expected {
             if save_as_revision(target)? != expected {
                 return Err("保存目标已变化，请重新确认文件名".into());

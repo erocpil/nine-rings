@@ -986,6 +986,19 @@ fn publish_restored_file(
     Ok(opened_id)
 }
 
+pub(crate) fn require_buffer(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
+    let owner = app.state::<EditorWindows>();
+    let state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
+    if !state
+        .files
+        .iter()
+        .any(|item| item.file["bufferId"].as_str() == Some(id))
+    {
+        return Err("未命名文档已经关闭。".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn reserve_buffer_save(
     app: &tauri::AppHandle,
     id: &str,
@@ -1541,6 +1554,8 @@ pub fn workbench_editor_request_quit(window: tauri::WebviewWindow) -> Result<(),
 }
 pub fn destroyed(app: &tauri::AppHandle, label: &str) {
     app.state::<FileWindowAccess>().revoke_editor(label);
+    app.state::<super::buffers::batch::Destinations>()
+        .revoke(label, None);
     let owner = app.state::<EditorWindows>();
     if let Ok(mut current) = owner.2.lock() {
         if current.as_deref() != Some(label) {

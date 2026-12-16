@@ -10,13 +10,17 @@ export interface BufferRecord {
   position?: LocalDraftPosition;
 }
 type BufferBase = Pick<LocalFileSnapshot, "source" | "revision" | "bom" | "lineEnding">;
+export interface BufferTarget { key: string; name: string }
+export interface BufferSourceHost extends LocalSourceHost {
+  writeNew?(target: BufferTarget, source: string, base: LocalFileSnapshot): Promise<LocalFileSnapshot>;
+}
 export interface BufferDocumentPort {
   create(): Promise<void>;
   discard(id: string): Promise<void>;
   read(id: string): Promise<BufferRecord>;
   checkpoint(id: string, version: number, source: string, base?: BufferBase, position?: LocalDraftPosition): Promise<BufferRecord>;
   snapshot(id: string): Promise<LocalFileSnapshot>;
-  save(id: string, source: string, base: LocalFileSnapshot): Promise<{ record: BufferRecord; snapshot: LocalFileSnapshot } | null>;
+  save(id: string, source: string, base: LocalFileSnapshot, target?: BufferTarget): Promise<{ record: BufferRecord; snapshot: LocalFileSnapshot } | null>;
 }
 export const bufferDocumentPort: BufferDocumentPort = {
   create: () => invoke("workbench_new_document"),
@@ -24,7 +28,7 @@ export const bufferDocumentPort: BufferDocumentPort = {
   read: id => invoke("workbench_buffer_read", { id }),
   checkpoint: (id, version, source, base, position) => invoke("workbench_buffer_checkpoint", { id, version, source, base, position }),
   snapshot: id => invoke("workbench_buffer_snapshot", { id }),
-  save: (id, source, base) => invoke("workbench_buffer_save", { id, source, revision: base.revision, bom: base.bom, lineEnding: base.lineEnding }),
+  save: (id, source, base, target) => invoke("workbench_buffer_save", { id, source, target, revision: base.revision, bom: base.bom, lineEnding: base.lineEnding }),
 };
 export class BufferSaveCancelled extends Error {}
 /** One ordered lane for autosave, explicit save and close. Recovery documents
@@ -46,7 +50,14 @@ export function createBufferDocumentHost(initial: BufferRecord, source: LocalSou
     );
     if (text !== value.source || nextBase || moved) accept(await port.checkpoint(value.id, value.version, text, nextBase, position));
   };
-  const host: LocalSourceHost = {
+  const write = (text: string, base: LocalFileSnapshot, target?: BufferTarget) => lane(async () => {
+    if (target && value.path) throw new Error("此文档已选定保存位置，请重新核对。");
+    await checkpoint(text, base);
+    const result = target ? await port.save(value.id, text, base, target) : await port.save(value.id, text, base);
+    if (!result) throw new BufferSaveCancelled();
+    accept(result.record); return result.snapshot;
+  });
+  const host: BufferSourceHost = {
     assertActive: source.assertActive,
     read: () => lane(() => port.snapshot(value.id)),
     watch: (_root, _node, signal, notify) => value.path
@@ -55,12 +66,8 @@ export function createBufferDocumentHost(initial: BufferRecord, source: LocalSou
       : Promise.resolve(false),
     canSaveOriginal: () => true,
     saveCopy: source.saveCopy,
-    write: (_root, _node, text, base) => lane(async () => {
-      await checkpoint(text, base);
-      const result = await port.save(value.id, text, base);
-      if (!result) throw new BufferSaveCancelled();
-      accept(result.record); return result.snapshot;
-    }),
+    write: (_root, _node, text, base) => write(text, base),
+    writeNew: (target, text, base) => write(text, base, target),
     drafts: {
       list: async () => [],
       read: () => lane(async () => value.path && value.source !== value.baseSource

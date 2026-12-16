@@ -277,7 +277,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       const status = closeRefs.current.get(item.id)?.current?.batch?.inspect();
       if (!status) return [];
       const path = item.file.remotePath ?? (item.file.bufferId ? item.file.bufferPath : item.id);
-      return [{ id: item.id, name: item.file.node.name, directory: containingDirectory(path) ?? undefined, status }];
+      return [{ id: item.id, name: item.file.node.name, bufferId: item.file.bufferId, directory: containingDirectory(path) ?? undefined, status }];
     });
     closeProperties();
     setFileSwitcherOpen(false);
@@ -818,10 +818,10 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     })}</DocumentDockFileTreeContext.Provider>
     {closeBatch && <EditorCloseBatch rows={closeBatch.rows}
       inspect={id => closeRefs.current.get(id)?.current?.batch?.inspect()}
-      prepare={(id, action) => withCloseProgress(id, async () => {
+      prepare={(id, action, target) => withCloseProgress(id, async () => {
         const session = closeRefs.current.get(id)?.current?.batch;
         if (!session) throw new Error("文件会话已变化，请取消后重试。");
-        return action === "discard" ? session.planDiscard() : { prepared: await session.prepare(action) };
+        return action === "discard" ? session.planDiscard() : { prepared: await session.prepare(action, target) };
       })}
       review={id => withCloseProgress(id, () => requestFileClose(id))}
       proceed={decisions => { setCloseBatch(undefined); closeBatch.proceed(decisions); }}

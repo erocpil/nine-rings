@@ -265,6 +265,10 @@ html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialo
 .workbench-leave-file { overflow-wrap: anywhere; }
 .workspace-dialog.workbench-close-batch { width: min(700px, calc(100vw - 24px)); }
 .workbench-close-batch [role="status"] { overflow-wrap: anywhere; }
+.workbench-batch-destination, .workbench-batch-name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; grid-column: 1 / -1; }
+.workbench-batch-destination > span { flex: 1 1 170px; font-size: .9em; overflow-wrap: anywhere; color: var(--text-secondary); }
+.workbench-batch-name input { flex: 1 1 120px; min-width: 0; font: inherit; }
+.workbench-batch-name input[aria-invalid="true"] { border-color: var(--danger); }
 .workbench-batch-confirm { display: flex; gap: 6px; align-items: center; color: var(--danger, #b33b36); }
 .workbench-close-batch-list > li[aria-busy="true"] { background: color-mix(in srgb, var(--accent) 11%, var(--surface)); }
 .workbench-close-batch-row-actions select { max-width: 100%; font: inherit; }

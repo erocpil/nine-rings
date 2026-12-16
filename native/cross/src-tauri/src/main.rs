@@ -218,6 +218,7 @@ fn main() {
             app.manage(remote::RemoteRoots::load(
                 &directory.join("remote-roots.json"),
             ));
+            app.manage(buffers::batch::Destinations::default());
             app.manage(buffers::BufferDocuments::load(
                 &directory.join("editor-documents"),
                 &mut notices,
@@ -299,6 +300,9 @@ fn main() {
             buffers::workbench_buffer_checkpoint,
             buffers::workbench_buffer_snapshot,
             buffers::workbench_buffer_save,
+            buffers::batch::workbench_buffer_choose_destination,
+            buffers::batch::workbench_buffer_check_destinations,
+            buffers::batch::workbench_buffer_release_destination,
             buffers::workbench_buffer_discard,
             buffers::workbench_reopen_drafts,
             editor_window::workbench_window_role,

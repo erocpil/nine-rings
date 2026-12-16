@@ -145,3 +145,22 @@ describe("persistent workbench documents", () => {
     expect(value.record().source).toBe("");
   });
 });
+it("checkpoints before publishing a chosen batch name, and never sends it for an existing file", async () => {
+  const value = fixture();
+  const target = { key: "window-key", name: "first.txt" };
+  await expect(
+    value.binding.host.writeNew!(target, "draft", value.snapshot),
+  ).rejects.toThrow(BufferSaveCancelled);
+  expect(value.record().source).toBe("draft");
+  expect(value.port.save).toHaveBeenCalledWith(
+    "buffer-1",
+    "draft",
+    value.snapshot,
+    target,
+  );
+  const existing = fixture("/original.txt");
+  await expect(
+    existing.binding.host.writeNew!(target, "never", existing.snapshot),
+  ).rejects.toThrow("已选定保存位置");
+  expect(existing.port.save).not.toHaveBeenCalled();
+});

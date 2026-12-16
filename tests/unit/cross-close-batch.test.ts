@@ -66,3 +66,27 @@ it("retries only unfinished work and never executes a discard during preparation
   expect(() => validateDiscardPlans(done)).toThrow("未开始放弃");
   expect(discard).not.toHaveBeenCalled();
 });
+it("rejects path components, empty names, normalization aliases and excessive encoded byte length", async () => {
+  const { proposedNameErrors } =
+    await import("../../src/apps/cross/useBatchDestination");
+  const values = [
+    "",
+    "../escape",
+    "a/b",
+    "a\\b",
+    "x:y",
+    "..",
+    "\tbad",
+    "字".repeat(86),
+    "Å.TXT",
+    "a\u030a.txt",
+    "ok",
+  ];
+  const result = proposedNameErrors(
+    values.map((name, index) => ({ name, id: String(index) })),
+  );
+  expect(result.slice(0, -1).every(Boolean)).toBe(true);
+  expect(result[8]).toContain("重复");
+  expect(result[9]).toContain("重复");
+  expect(result[10]).toBeNull();
+});
