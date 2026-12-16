@@ -8296,6 +8296,68 @@ for (const quick of [true, false]) test("PDF 连续双页按整组翻页，支�
   } finally { await rm(folder, { recursive: true, force: true }); }
 });
 
+for (const quick of [true, false]) test("PDF 适应内容宽度保留偏心正文、双页边缘和空白回退 quick=" + quick, async ({ page }) => {
+  const { PDFDocument, rgb } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  for (const offset of [210, 90, null, 200]) {
+    const sheet = pdf.addPage([600, 1200]);
+    if (offset !== null) {
+      sheet.drawRectangle({ x: offset, y: 300, width: 300, height: 800, color: rgb(.7, .86, .93) });
+      sheet.drawText("Content", { x: offset+10, y: 1060 });
+    }
+  }
+  const dir = await mkdtemp(join(tmpdir(), "cross-ink-"));
+  try {
+    await writeFile(join(dir, "margins.pdf"), await pdf.save());
+    await page.goto("/cross.html");
+    await page.getByLabel("选择目录快照", { exact:true }).setInputFiles(dir);
+    const file = page.getByRole("option", { name: /^margins\.pdf/ }).first();
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    const open = async () => {
+      if (quick) { await file.click(); await page.getByRole("button", { name: "快速预览", exact: true }).click(); }
+      else await file.dblclick();
+      await expect(preview.getByRole("button", { name:"PDF 连续滚动", exact:true })).toBeEnabled();
+    };
+    await open();
+    const zoom = preview.getByRole("combobox", { name:"PDF 缩放",exact:true });
+    const number = preview.getByRole("spinbutton", { name:"PDF 页码" });
+    const continuous = preview.getByLabel("PDF 连续内容");
+    const single = preview.getByLabel("PDF 内容", {exact:true});
+    const visibleInk = (root: Locator, index:number, offset:number) => root.evaluate((el, {index,offset})=>{
+      const sheet = el.querySelector(index ? '.page[data-page-number="'+index+'"] .canvasWrapper' : ".file-browser-pdf-page canvas");
+      if (!sheet) return false;
+      const {left,right,width} = el.getBoundingClientRect(), box = sheet.getBoundingClientRect();
+      const start = box.left + box.width * offset / 600;
+      const end = start + box.width / 2;
+      return start > left && end < right && end - start > width*.77 && Math.abs((start-left)-(right-end)) < 12;
+    },{index,offset});
+    await zoom.selectOption("fit-content");
+    await expect.poll(() => visibleInk(continuous,1,210)).toBe(true);
+    await number.fill("2");
+    await expect.poll(() => visibleInk(continuous,2,90)).toBe(true);
+    await selectPdfMode(preview,false);
+    await expect.poll(() => visibleInk(single,0,90)).toBe(true);
+    await number.fill("3");
+    await expect.poll(() => single.evaluate(el=>!!el.querySelector("canvas") && el.scrollWidth<=el.clientWidth+1)).toBe(true);
+    await number.fill("4");
+    await number.fill("1");
+    await expect.poll(() => visibleInk(single,0,210)).toBe(true);
+    await preview.getByRole("button", { name: quick ? "关闭快速预览" : "返回文件浏览", exact: true }).click();
+    await open();
+    await expect(zoom).toHaveValue("fit-content");
+    await expect.poll(() => visibleInk(single,0,210)).toBe(true);
+    await openPreviewReaderPanel(preview, "PDF", "阅读设置");
+    await preview.getByRole("combobox", { name:"PDF 页面布局" }).selectOption("facing");
+    await expect.poll(() => continuous.evaluate(root => {
+      const [a,b] = Array.from(root.querySelectorAll(".spread:first-child .canvasWrapper"),item=>item.getBoundingClientRect());
+      const box = root.getBoundingClientRect();
+      return !!b && a.left < box.left && a.left + a.width*.35 > box.left && b.right > box.right && b.right - b.width*.35 < box.right;
+    })).toBe(true);
+    await zoom.selectOption("0");
+    await expect.poll(() => continuous.evaluate(root=>root.scrollWidth<=root.clientWidth+1)).toBe(true);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
 test("PDF 默认连续竖向浏览，切换模式后保留页码和已保存选择", async ({ page }) => {
   const { PDFDocument } = await import("pdf-lib");
   const pdf = await PDFDocument.create();

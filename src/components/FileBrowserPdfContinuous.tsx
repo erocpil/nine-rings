@@ -7,6 +7,7 @@ import {
   ScrollMode,
   SpreadMode,
 } from "pdfjs-dist/web/pdf_viewer.mjs";
+import type { PdfContentWidth } from "../lib/local-files/pdf-content-width";
 import { pdfSpreadRange, pdfSpreadSize, type PdfSpread } from "../lib/local-files/pdf-spread";
 import { browserPreviewMatches, type PreviewSearchOptions } from "../lib/local-files/browser-preview";
 import { lockedPdfScale } from "../lib/reader-width";
@@ -27,6 +28,7 @@ export function FileBrowserPdfContinuous({
   zoom,
   rotation,
   spread,
+  contentWidth,
   fitPage,
   lockedWidthRatio,
   initialLeft,
@@ -42,6 +44,7 @@ export function FileBrowserPdfContinuous({
   zoom: number;
   rotation: number;
   spread: PdfSpread;
+  contentWidth: PdfContentWidth | null | undefined;
   fitPage: boolean;
   lockedWidthRatio: number | null;
   initialLeft: number;
@@ -59,6 +62,7 @@ export function FileBrowserPdfContinuous({
     zoom,
     rotation,
     spread,
+    contentWidth,
     fitPage,
     lockedWidthRatio,
     initialLeft,
@@ -74,6 +78,7 @@ export function FileBrowserPdfContinuous({
     zoom,
     rotation,
     spread,
+    contentWidth,
     fitPage,
     lockedWidthRatio,
     initialLeft,
@@ -209,8 +214,18 @@ export function FileBrowserPdfContinuous({
       const previous = oldScale ?? viewer.currentScale;
       const point = anchor ?? handle.location();
       const size = currentSize();
+      const ink = value.contentWidth;
+      const applies = ink && point.page >= ink.first && point.page <= ink.last;
+      // While the next sample is pending, keep the current scale. A transient
+      // fit-width between two samples would cause a second visible jump.
+      if (!anchor && (ink === undefined || (ink && !applies))) return;
       if (size && value.lockedWidthRatio !== null) {
         const scale = viewer.currentScale * lockedPdfScale(value.lockedWidthRatio, root.clientWidth, size.width);
+        if (Math.abs(viewer.currentScale - scale) >= .002) viewer.currentScale = scale;
+      } else if (applies && size) {
+        const full = ink.first === ink.last ? currentPage()?.viewport.width : size.width;
+        if (!full) return;
+        const scale = viewer.currentScale * Math.max(1, root.clientWidth - 48) / (full * (ink.right - ink.left));
         if (Math.abs(viewer.currentScale - scale) >= .002) viewer.currentScale = scale;
       } else if (size && value.spread !== "none" && (value.fitPage || !value.zoom)) {
         // The built-in page-width preset assumes identical paper sizes.
@@ -226,10 +241,19 @@ export function FileBrowserPdfContinuous({
         handle.jump(point.page, point.top * ratio);
         root.scrollLeft = point.left * ratio;
       }
+      if (applies) {
+        const start = viewer.getPageView(ink.first - 1)?.div;
+        const end = viewer.getPageView(ink.last - 1)?.div;
+        if (!start || !end) return;
+        const left = start.offsetLeft + start.clientLeft;
+        const full = end.offsetLeft + end.clientLeft + end.clientWidth - left;
+        root.scrollLeft = left + full * (ink.left + ink.right) / 2 - root.clientWidth / 2;
+      }
     };
     const scheduleScale = () => {
       const value = live.current;
-      if (!active || frame || (value.lockedWidthRatio === null && (value.spread === "none" || (value.zoom && !value.fitPage)))) return;
+      if (!active || frame || (value.lockedWidthRatio === null && !value.contentWidth &&
+        (value.spread === "none" || (value.zoom && !value.fitPage)))) return;
       frame = requestAnimationFrame(() => { frame = 0; applyScale(); });
     };
     scaleView.current = () => {
@@ -327,7 +351,7 @@ export function FileBrowserPdfContinuous({
   }, [doc]);
   useEffect(() => {
     scaleView.current();
-  }, [zoom, rotation, spread, fitPage, lockedWidthRatio]);
+  }, [zoom, rotation, spread, contentWidth, fitPage, lockedWidthRatio]);
   return (
     <div className="reader-pdf-continuous">
       <div

@@ -18,6 +18,7 @@ export interface ReaderExtras {
   continuous: boolean;
   spread: PdfSpread;
   fitPage: boolean;
+  fitContent: boolean;
   lockedWidthRatio: number | null;
   lineHeight: number;
   margin: number;
@@ -200,6 +201,7 @@ export function readReaderExtras(
         : defaultContinuous,
     spread: pdfSpread(value?.spread),
     fitPage: value?.fitPage === true,
+    fitContent: value?.fitContent === true && value?.fitPage !== true && normalizePdfWidth(value?.lockedWidthRatio) === null,
     lockedWidthRatio: normalizePdfWidth(value?.lockedWidthRatio),
     lineHeight: number(value?.lineHeight, 1.75, 1.2, 2.4),
     margin: number(value?.margin, 5, 1, 12),

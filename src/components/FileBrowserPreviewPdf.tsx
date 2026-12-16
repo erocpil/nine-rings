@@ -30,6 +30,7 @@ const FileBrowserPdfContinuous = lazy(() =>
     default: module.FileBrowserPdfContinuous,
   })),
 );
+import { usePdfContentWidth } from "./usePdfContentWidth";
 import { FileBrowserPdfThumbnails } from "./FileBrowserPdfThumbnails";
 import { useReaderPreviewNavigation } from "./ReaderPreviewNavigation";
 import { fingerprintReadingFile } from "../lib/reading-backup-format";
@@ -206,6 +207,8 @@ export function FileBrowserPreviewPdf({
     },
     true,
   );
+  const contentWidth = usePdfContentWidth(doc, reading.extras.fitContent, page, reading.extras.rotation,
+    reading.extras.continuous ? reading.extras.spread : "none");
   const persist = () => {
     if (!fingerprint.current) return;
     const value = live.current;
@@ -514,7 +517,7 @@ export function FileBrowserPreviewPdf({
     };
   }, [blob]);
   useEffect(() => {
-    if (!doc || !width || reading.extras.continuous) return;
+    if (!doc || !width || reading.extras.continuous || contentWidth === undefined) return;
     const box = surface.current!;
     let live = true;
     let cancel = () => {};
@@ -536,7 +539,9 @@ export function FileBrowserPreviewPdf({
                 Math.max(100, width - 24) / base.width,
                 Math.max(100, height - 24) / base.height,
               )
-            : zoom || Math.max(100, width - 24) / base.width;
+            : contentWidth
+              ? Math.max(100, width - 24) / (base.width * (contentWidth.right - contentWidth.left))
+              : zoom || Math.max(100, width - 24) / base.width;
       const view = pdfPage.getViewport({
         scale,
         rotation: (pdfPage.rotate + reading.extras.rotation) % 360,
@@ -638,6 +643,9 @@ export function FileBrowserPreviewPdf({
             const [left, top] = view.convertToViewportPoint(anchor.x, anchor.y);
             viewport.current.scrollTo(left, top);
           }
+          if (contentWidth && !destination) {
+            viewport.current.scrollLeft = 12 + view.width * (contentWidth.left + contentWidth.right) / 2 - width / 2;
+          }
           lastScroll.current = {
             left: viewport.current.scrollLeft,
             top: viewport.current.scrollTop,
@@ -670,6 +678,7 @@ export function FileBrowserPreviewPdf({
     reading.extras.rotation,
     reading.extras.fitPage,
     reading.extras.lockedWidthRatio,
+    contentWidth,
   ]);
   useEffect(() => {
     if (reading.extras.continuous && continuousHandle.current) {
@@ -783,23 +792,23 @@ export function FileBrowserPreviewPdf({
   };
   const selectZoom = (value: string) => {
     if (value === "fit-page") {
-      reading.update({ fitPage: true, lockedWidthRatio: null });
+      reading.update({ fitPage: true, fitContent: false, lockedWidthRatio: null });
       return;
     }
-    reading.update({ fitPage: false, lockedWidthRatio: null });
+    reading.update({ fitPage: false, fitContent: value === "fit-content", lockedWidthRatio: null });
     persist();
     restore.current = {
       top: viewport.current?.scrollTop ?? 0,
       left: viewport.current?.scrollLeft ?? 0,
     };
-    setZoom(Number(value));
+    setZoom(value === "fit-content" ? 0 : Number(value));
   };
   const zoomValue =
     reading.extras.lockedWidthRatio !== null
       ? "locked"
       : reading.extras.fitPage
         ? "fit-page"
-        : zoom;
+        : reading.extras.fitContent ? "fit-content" : zoom;
   const effectiveZoom =
     zoomValue === zoom && zoom > 0
       ? zoom
@@ -965,6 +974,7 @@ export function FileBrowserPreviewPdf({
             >
               <option value="fit-page">适应整页</option>
               <option value={0}>适应宽度</option>
+              <option value="fit-content">适应内容宽度</option>
               {reading.extras.lockedWidthRatio !== null && (
                 <option value="locked" disabled>
                   已锁定宽度
@@ -986,6 +996,7 @@ export function FileBrowserPreviewPdf({
               onClick={() =>
                 reading.update({
                   fitPage: !reading.extras.fitPage,
+                  fitContent: false,
                   lockedWidthRatio: null,
                 })
               }
@@ -1060,6 +1071,7 @@ export function FileBrowserPreviewPdf({
                   if (ratio)
                     reading.update({
                       fitPage: false,
+                      fitContent: false,
                       lockedWidthRatio: normalizePdfWidth(ratio),
                     });
                 }}
@@ -1185,6 +1197,7 @@ export function FileBrowserPreviewPdf({
               page={page}
               zoom={zoom}
               rotation={reading.extras.rotation}
+              contentWidth={contentWidth}
               spread={reading.extras.spread}
               fitPage={reading.extras.fitPage}
               lockedWidthRatio={reading.extras.lockedWidthRatio}
