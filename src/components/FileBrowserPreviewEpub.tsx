@@ -304,6 +304,7 @@ export function FileBrowserPreviewEpub({
       (fragment || selectedSearch.current ? {} : (reading.extras.chapterAnchors[String(index)] ?? {}));
     fragmentRef.current = fragment ?? "";
     if (index !== chapter) {
+      bridge.beginChapterChange();
       restored.current = false;
       setChapter(index);
     } else if (restored.current) bridge.send({ type: "seek", position: takePosition() });

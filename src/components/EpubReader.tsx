@@ -474,7 +474,7 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
   }, [book, chapter, contentWidth, fontSize, manualLineMerges, smartLineMerge, theme, themeBackgrounds]);
   const displayError = error ?? chapterResult.error;
   const bridge = useIsolatedEpubFrame(!loading && !displayError && Boolean(chapterResult.content), receiveFrameEvent);
-  const sendFrame = bridge.send;
+  const { send: sendFrame, beginChapterChange } = bridge;
   const [frameReady, setFrameReady] = useState(false);
 
   const tocTree = useMemo<EpubTocItem[]>(() => book
@@ -506,6 +506,7 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
   }) => {
     if (!book) return;
     const targetChapter = Math.max(0, Math.min(book.chapters.length - 1, next));
+    if (targetChapter !== chapter) beginChapterChange();
     const currentPath = book.chapters[chapter]?.path;
     if (currentPath) chapterProgressRef.current[currentPath] = readFrameScrollProgress();
     const targetPath = book.chapters[targetChapter].path;
@@ -518,7 +519,7 @@ export function EpubReader({ documentId, fullscreen: controlledFullscreen, onClo
     setScrollProgress(targetProgress);
     setChapter(targetChapter);
     if (targetChapter === chapter) sendFrame({ type: "seek", position: { progress: targetProgress, fragment: options?.fragment } });
-  }, [book, chapter, readFrameScrollProgress, sendFrame]);
+  }, [beginChapterChange, book, chapter, readFrameScrollProgress, sendFrame]);
 
   const changeChapter = useCallback((next: number) => {
     goToChapter(next);

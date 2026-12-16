@@ -82,6 +82,49 @@ test("资料库 EPUB 保留离线图片、书内字体和音频，阻止外部�
   expect(externalRequests).toEqual([]);
 });
 
+test("EPUB 换章时残留的旧页滚动不能覆盖目标章节的阅读进度", async ({ page }) => {
+  // Model WebKit delivering a queued scroll immediately after a swipe, before
+  // React commits the new chapter. The old page was at the top of the book.
+  await page.addInitScript(() => {
+    if (window.top !== window) return;
+    const post = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (message, options) {
+      if (message?.command?.type === "render" && this.onmessage) {
+        MessagePort.prototype.postMessage = post;
+        const receive = this.onmessage;
+        this.onmessage = (event) => {
+          receive.call(this, event);
+          if (event.data?.event?.type === "scroll" && event.data.event.top > 400)
+            document.body.dataset.receivedPosition = "true";
+          if (event.data?.event?.action === "swipe-left" && document.body.dataset.receivedPosition) {
+            document.body.dataset.sentLateScroll = "true";
+            receive.call(this, new MessageEvent("message", { data: {
+              revision: event.data.revision,
+              event: { type: "scroll", top: 0, progress: 0 },
+            } }));
+          }
+        };
+      }
+      return post.call(this, message, options);
+    };
+  });
+  const frame = await openFocusReader(page);
+  const swipe = (direction: number) => frame.locator("body").evaluate((body, step) => {
+    body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: 180, clientY: 100 }));
+    body.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", clientX: 180 - step * 100, clientY: 100 }));
+  }, direction);
+  await swipe(1);
+  await expect(frame.getByRole("heading", { name: "第二章" })).toBeVisible();
+  await frame.locator("html").evaluate(() => window.scrollTo(0, 900));
+  await expect(page.locator("body")).toHaveAttribute("data-received-position", "true");
+  await swipe(-1);
+  await expect(frame.getByRole("heading", { name: "第一章" })).toBeVisible();
+  await swipe(1);
+  await expect(page.locator("body")).toHaveAttribute("data-sent-late-scroll", "true");
+  await expect(frame.getByRole("heading", { name: "第二章" })).toBeVisible();
+  await expect.poll(() => frame.locator("html").evaluate(() => window.scrollY)).toBeGreaterThan(400);
+});
+
 test("本地 EPUB 可导入、阅读目录章节并恢复进度", async ({ page, browserName }) => {
   test.setTimeout(60_000);
   await page.goto("/");

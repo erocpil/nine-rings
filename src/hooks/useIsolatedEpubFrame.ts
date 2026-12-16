@@ -104,10 +104,13 @@ export function useIsolatedEpubFrame(
       setConnected(false);
     };
   }, [enabled, token]);
+  // Invalidate the outgoing frame immediately. A queued scroll can follow a
+  // swipe in the same turn, before React sends the next chapter's render.
+  const beginChapterChange = useCallback(() => { revision.current++; }, []);
   const send = useCallback((command: EpubFrameCommand) => {
     if (!port.current) return;
     if (command.type === "render") revision.current++;
     port.current.postMessage({ revision: revision.current, command });
   }, []);
-  return { iframe, src: `${import.meta.env.BASE_URL}epub-frame.html#${token}`, connected, send };
+  return { iframe, src: `${import.meta.env.BASE_URL}epub-frame.html#${token}`, connected, send, beginChapterChange };
 }
