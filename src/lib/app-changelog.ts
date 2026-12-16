@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-17",
+    title: "Cross 多窗口编辑",
+    changes: [
+      "在双栏或文件树中右键文本文件，可选择「在新编辑器窗口打开」。同一文件会定位到已有标签，退出前会逐个窗口确认未保存内容。",
+    ],
+  },
+  {
     date: "2026-12-16",
     title: "Cross 目录同步、SSH 传输和窗口召回",
     changes: [

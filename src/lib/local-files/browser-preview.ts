@@ -35,6 +35,11 @@ export function createBrowserPreviewMatcher(query: string, { matchCase, wholeWor
   };
 }
 
+export function canOpenTextInEditor(item: FileNode) {
+  return !item.directory && (!item.link || item.link === "file")
+    && browserPreviewKind(item.name) === "text" && !/\.zip$/i.test(item.name);
+}
+
 export function browserPreviewKind(name: string) {
   if (/\.pdf$/i.test(name)) return "pdf";
   if (/\.epub$/i.test(name)) return "epub";

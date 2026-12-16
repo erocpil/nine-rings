@@ -33,7 +33,7 @@ import { useFileBrowserTree } from "../hooks/useFileBrowserTree";
 import { useFileBrowserRefresh } from "../hooks/useFileBrowserRefresh";
 import { browserRefreshScroll, browserRefreshSelection, readBrowserPage, readBrowserPages } from "../lib/local-files/browser-refresh";
 import { BROWSER_DRAG_TYPE } from "../lib/local-files/browser-drag";
-import { browserPreviewIndex, browserSelectionSummary, type BrowserPreviewNavigation } from "../lib/local-files/browser-preview";
+import { browserPreviewIndex, browserSelectionSummary, canOpenTextInEditor, type BrowserPreviewNavigation } from "../lib/local-files/browser-preview";
 import { isLocalFileTreeReadOnly } from "../lib/local-files/access";
 import { useInlineFileRename } from "../hooks/useInlineFileRename";
 import { useBrowserFileClipboard } from "../hooks/useBrowserFileClipboard";
@@ -529,7 +529,11 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     } catch (cause) { showMessage(String(cause), "error"); }
   };
   const batchOpening = useRef(false);
-  const selectedEditorFiles = menu ? nodes.filter(item => menu.selection.includes(item.id) && !item.directory && !item.link && !/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico|tiff?|heic|heif|pdf|epub|zip)$/i.test(item.name)) : [];
+  const selectedEditorFiles = menu ? nodes.filter(item => menu.selection.includes(item.id) && !item.link && canOpenTextInEditor(item)) : [];
+  const openInNewWindow = menu && menu.selection.length === 1 && workspace.openInNewEditor && canOpenTextInEditor(menu.item)
+    ? [{ label: "在新编辑器窗口打开", run: () => {
+      void workspace.openInNewEditor?.(rootId, menu.item).catch(cause => showMessage(String(cause), "error"));
+    } }] : [];
   const openSelectedEditors = async () => {
     if (!workspace.openEditors || batchOpening.current || !selectedEditorFiles.length) return;
     batchOpening.current = true;
@@ -550,10 +554,12 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   };
   const menuActions: FileBrowserMenuAction[] = menu?.item.link ? [
     { label: "打开链接目标", disabled: menu.selection.length !== 1, run: () => openItem(menu.item) },
+    ...openInNewWindow,
     { label: "复制名称", run: () => copy(menu.item.name, "名称") },
   ] : menu ? [
     ...(menu.selection.length > 1 && workspace.openEditors && selectedEditorFiles.length ? [{ label: `使用内置编辑器打开所选文件（${selectedEditorFiles.length}）`, run: () => { void openSelectedEditors(); } }] : []),
     ...(!compact || menu.selection.length === 1 ? [{ label: "打开", disabled: menu.selection.length !== 1, run: () => openItem(menu.item) }] : []),
+    ...openInNewWindow,
     ...(!compact || (menu.selection.length === 1 && !menu.item.directory && workspace.externalOpen && !root?.remoteHost) ? [{ label: "打开方式", disabled: menu.selection.length !== 1 || menu.item.directory, children: [
       { label: workspace.zipArchive && /\.zip$/i.test(menu.item.name) ? "浏览 ZIP" : "内置编辑器", run: () => openItem(menu.item) },
       { label: "系统默认应用", disabled: !workspace.externalOpen, hint: !workspace.externalOpen ? "仅桌面版" : undefined, separator: true, run: () => openExternal(false) },

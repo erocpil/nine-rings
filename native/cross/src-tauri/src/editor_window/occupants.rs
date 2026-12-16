@@ -9,6 +9,8 @@ pub struct Occupant {
     token: String,
     window: String,
     name: String,
+    #[serde(rename = "otherWindow")]
+    other_window: bool,
 }
 
 fn matching_tabs(
@@ -16,14 +18,15 @@ fn matching_tabs(
     label: &str,
     paths: &HashSet<PathBuf>,
     reservation: impl Fn(&str) -> PathBuf,
+    redirect: impl Fn(&Path) -> bool,
 ) -> Vec<(Occupant, String)> {
     state
         .files
         .iter()
         .enumerate()
         .filter_map(|(index, file)| {
-            let path = file.file["bufferPath"].as_str().unwrap_or(&file.id);
-            if !paths.contains(&reservation(path)) {
+            let path = reservation(file.file["bufferPath"].as_str().unwrap_or(&file.id));
+            if !paths.contains(&path) {
                 return None;
             }
             let name = file.file["node"]["id"]
@@ -39,6 +42,7 @@ fn matching_tabs(
                         label.strip_prefix("workbench-editor-").unwrap_or(label)
                     ),
                     name: name.to_owned(),
+                    other_window: redirect(&path),
                 },
                 file.id.clone(),
             ))
@@ -68,6 +72,7 @@ pub async fn workbench_editor_occupants(
                 .authorized_scope(&root_id, &node)?
                 .1
         };
+        let requested = nine_rings_file_host::window_access::EditorFileIdentity::new(&path);
         let access = app.state::<FileWindowAccess>();
         let owner = app.state::<EditorWindows>();
         let mut sessions = owner.registry()?;
@@ -75,7 +80,15 @@ pub async fn workbench_editor_occupants(
         let mut selected = None;
         for (label, state) in sessions.iter() {
             let paths = access.editor_occupants(label, &path)?;
-            for (item, id) in matching_tabs(state, label, &paths, |id| remote.reservation(id)) {
+            // Directory occupants and conservative case collisions are
+            // useful diagnostics, but cannot redirect a file-open request.
+            for (item, id) in matching_tabs(
+                state,
+                label,
+                &paths,
+                |id| remote.reservation(id),
+                |path| window.label() != label && requested.matches(path),
+            ) {
                 if focus.as_ref() == Some(&item.token) {
                     if state.relocation.is_some() || !state.ready {
                         return Err(stale.to_owned());
@@ -115,10 +128,20 @@ mod tests {
             state.open(file).unwrap();
         }
         let paths = HashSet::from([PathBuf::from("a"), PathBuf::from("saved")]);
-        let find = |s: &Session, label| matching_tabs(s, label, &paths, |path| PathBuf::from(path));
+        let find = |s: &Session, label| {
+            matching_tabs(
+                s,
+                label,
+                &paths,
+                |path| PathBuf::from(path),
+                |path| path == Path::new("saved"),
+            )
+        };
         let initial = find(&state, "workbench-editor-2");
         assert_eq!(initial.len(), 2);
         assert_eq!(initial[1].1, "b");
+        assert!(!initial[0].0.other_window);
+        assert!(initial[1].0.other_window);
         assert_eq!(initial[0].0.window, "Editor 2");
         assert_ne!(
             find(&state, "workbench-editor-3")[0].0.token,

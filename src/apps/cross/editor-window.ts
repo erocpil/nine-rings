@@ -16,7 +16,8 @@ export interface WorkbenchEditorPort {
   listen(changed: () => void): Promise<() => void>;
   select(id: string): Promise<void>;
   reorder(id: string, anchor: string, after: boolean): Promise<void>;
-  followLink?(sourceId: string, rootId: string, node: string): Promise<string>;
+  followLink?(sourceId: string, rootId: string, node: string, fragment?: string): Promise<string | null>;
+  focusOtherWindow?(rootId: string, node: string): Promise<boolean>;
   openTreeFile?(rootId: string, node: string, replace?: { id: string; discardUntitled: boolean }, encoding?: FileDecodeMode): Promise<string>;
   remove(id: string, discardUntitled?: boolean): Promise<void>;
   confirm(token: number, id: string): Promise<void>;
@@ -32,7 +33,14 @@ export const editorWindowPort: WorkbenchEditorPort = {
   listen: changed => listen("workbench:editor-changed", changed),
   select: id => invoke("workbench_editor_select", { id }),
   reorder: (id, anchor, after) => invoke("workbench_editor_reorder", { id, anchor, after }),
-  followLink: (sourceId, rootId, node) => invoke("workbench_follow_editor_link", { sourceId, rootId, node }),
+  followLink: (sourceId, rootId, node, fragment) => invoke("workbench_follow_editor_link", { sourceId, rootId, node, ...(fragment ? { fragment } : {}) }),
+  async focusOtherWindow(rootId, node) {
+    const tabs = await invoke<{ token: string; otherWindow: boolean }[]>("workbench_editor_occupants", { rootId, node });
+    const existing = tabs.find(tab => tab.otherWindow);
+    if (!existing) return false;
+    await invoke("workbench_editor_occupants", { rootId, node, focus: existing.token });
+    return true;
+  },
   openTreeFile: (rootId, node, replace, encoding) => invoke("workbench_editor_open_tree_file", { rootId, node, ...(replace ? { replace } : {}), ...(encoding ? { encoding } : {}) }),
   remove: (id, discardUntitled) => invoke("workbench_editor_remove", { id, ...(discardUntitled ? { discardUntitled } : {}) }),
   confirm: (token, id) => invoke("workbench_editor_confirm_file", { token, id }),

@@ -1,3 +1,4 @@
+import { canOpenTextInEditor } from "../../lib/local-files/browser-preview";
 import { verifiedTransfers } from "./transfer";
 import { canonicalChildPath } from "../../lib/local-files/workbench-path-protection";
 import { createBrowserViewMenu } from "../../lib/local-files/browser-view-menu";
@@ -106,6 +107,13 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
         { shortcut: "Mod+Shift+J", label: "切换工作台和编辑器窗口" },
       ] : []),
     ],
+    openInNewEditor: isTauriRuntime() ? async (rootId, node) => {
+      assertActive(); operations.assertIdle();
+      const target = node.link === "file" ? await workbenchFiles.resolveLink(rootId, node.id) : node;
+      assertActive(); operations.assertIdle();
+      if (!canOpenTextInEditor(target) || target.link) throw new Error("请在文件浏览窗口预览此类型的文件。");
+      await invoke("workbench_open_in_new_editor", { rootId, node: target.id });
+    } : undefined,
     openEditors: isTauriRuntime() ? async files => {
       const signal = new AbortController().signal;
       let opened = 0;

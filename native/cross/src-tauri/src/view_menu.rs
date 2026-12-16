@@ -81,10 +81,10 @@ fn update_application_menu(
     #[cfg(target_os = "macos")]
     {
         let role = role_for_window(window.label()).ok_or("Unknown menu owner")?;
-        menu.application.publish(role, states)?;
+        menu.application.publish(window.label(), role, states)?;
         if window.is_focused().unwrap_or(false) {
             menu.application
-                .apply(Some(role))
+                .apply(window.label())
                 .map_err(|error| error.to_string())?;
         }
     }
@@ -153,14 +153,19 @@ struct ApplicationCommand {
 struct ApplicationCommands {
     items: HashMap<String, ApplicationCommand>,
     groups: Vec<(Submenu<tauri::Wry>, Vec<String>)>,
-    snapshots: Mutex<[HashMap<String, EditorMenuState>; 2]>,
+    snapshots: Mutex<HashMap<String, HashMap<String, EditorMenuState>>>,
 }
 
 #[cfg(target_os = "macos")]
 impl ApplicationCommands {
-    fn publish(&self, role: MenuRole, states: Vec<EditorMenuState>) -> Result<(), String> {
+    fn publish(
+        &self,
+        label: &str,
+        role: MenuRole,
+        states: Vec<EditorMenuState>,
+    ) -> Result<(), String> {
         let mut slots = self.snapshots.lock().map_err(|error| error.to_string())?;
-        slots[role as usize] = states
+        let state = states
             .into_iter()
             .filter(|state| {
                 self.items
@@ -169,15 +174,16 @@ impl ApplicationCommands {
             })
             .map(|state| (state.id.clone(), state))
             .collect();
+        slots.insert(label.to_owned(), state);
         Ok(())
     }
 
-    fn apply(&self, role: Option<MenuRole>) -> tauri::Result<()> {
+    fn apply(&self, label: &str) -> tauri::Result<()> {
         let states = self
             .snapshots
             .lock()
             .ok()
-            .and_then(|slots| role.map(|role| slots[role as usize].clone()))
+            .and_then(|slots| slots.get(label).cloned())
             .unwrap_or_default();
         for (id, command) in &self.items {
             let state = states.get(id);
@@ -354,6 +360,15 @@ fn install_application_commands(
 }
 
 #[cfg(target_os = "macos")]
+pub fn forget_editor(app: &tauri::AppHandle, label: &str) {
+    if let Some(menu) = app.try_state::<ViewMenu>() {
+        if let Ok(mut slots) = menu.application.snapshots.lock() {
+            slots.remove(label);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub fn focus_application_menu(app: &tauri::AppHandle, label: &str) {
     if let Some(menu) = app.try_state::<ViewMenu>() {
         let _ = menu.hidden.set_enabled(
@@ -362,7 +377,7 @@ pub fn focus_application_menu(app: &tauri::AppHandle, label: &str) {
                     .hidden_available
                     .load(std::sync::atomic::Ordering::Relaxed),
         );
-        let _ = menu.application.apply(role_for_window(label));
+        let _ = menu.application.apply(label);
     }
 }
 

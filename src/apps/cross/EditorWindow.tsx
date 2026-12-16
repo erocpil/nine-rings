@@ -435,7 +435,8 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     if (linkInFlight.current) return;
     linkInFlight.current = true;
     try {
-      const id = same ? item.id : await port.followLink!(item.id, target.rootId, target.node);
+      const id = same ? item.id : await port.followLink!(item.id, target.rootId, target.node, target.fragment);
+      if (!id) return; // The owning window handles its own fragment and history.
       const destination = { file: id, fragment: target.fragment, start: same && !target.fragment };
       history.current.record({ file: item.id, position }, destination, sameFile);
       navigateLink(id, destination);
@@ -558,6 +559,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
         const target = node.link ? await workbenchFiles.resolveLink(rootId, node.id) : node;
         const path = await workbenchFiles.displayPath(rootId, target.id);
         if (path === (activeFile.file.remotePath ?? activeFile.file.bufferPath ?? activeFile.id)) return;
+        if (await port.focusOtherWindow?.(rootId, target.id)) return;
         const decision = await requestFileClose(id, "replace");
         if (!decision) return;
         if (typeof decision === "function") await decision();

@@ -269,6 +269,8 @@ fn main() {
                     .release_window(window.app_handle(), window.label());
                 if window.label().starts_with("workbench-editor-") {
                     editor_window::destroyed(window.app_handle(), window.label());
+                    #[cfg(target_os = "macos")]
+                    view_menu::forget_editor(window.app_handle(), window.label());
                 }
                 if let Some(files) = window.try_state::<local_files::LocalFiles>() {
                     files.release_window_watches(window.label());
@@ -314,6 +316,7 @@ fn main() {
             editor_window::workbench_editor_presence,
             editor_window::occupants::workbench_editor_occupants,
             editor_window::workbench_open_editor,
+            editor_window::workbench_open_in_new_editor,
             editor_window::open_pdf_print_preview,
             editor_window::print_pdf_document,
             editor_window::save_rendered_html,

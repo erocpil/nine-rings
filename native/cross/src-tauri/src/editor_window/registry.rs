@@ -72,11 +72,14 @@ impl Registry {
     }
 
     pub(super) fn document(&self, file: &EditorFile) -> Option<(&str, &EditorFile)> {
-        if let Some(existing) = self.files().find(|(_, open)| open.id == file.id) {
+        self.matching(&file.id, file.disk_path())
+    }
+
+    pub(super) fn matching(&self, id: &str, path: Option<&Path>) -> Option<(&str, &EditorFile)> {
+        if let Some(existing) = self.files().find(|(_, open)| open.id == id) {
             return Some(existing);
         }
-        let path = file.disk_path()?;
-        let requested = EditorFileIdentity::new(path);
+        let requested = EditorFileIdentity::new(path?);
         self.files()
             .find(|(_, open)| open.disk_path().is_some_and(|path| requested.matches(path)))
     }

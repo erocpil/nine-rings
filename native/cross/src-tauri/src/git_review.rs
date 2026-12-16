@@ -635,35 +635,39 @@ pub async fn workbench_git_open(
     let service = window.state::<GitReview>();
     let sequence = service.sequence.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
-        let (directory, directory_path) = if location.root_id.starts_with(super::remote::PREFIX) {
-            let info = remote_repository(&window, &location)?
-                .ok_or("No remote Git worktree covers this path.")?;
-            let profile = window
-                .state::<super::remote::RemoteRoots>()
-                .profile(&location.root_id)?;
-            let path = if info.scope_path.is_empty() {
-                info.key
+        let (directory, directory_path, file_id) =
+            if location.root_id.starts_with(super::remote::PREFIX) {
+                let info = remote_repository(&window, &location)?
+                    .ok_or("No remote Git worktree covers this path.")?;
+                let profile = window
+                    .state::<super::remote::RemoteRoots>()
+                    .profile(&location.root_id)?;
+                let path = if info.scope_path.is_empty() {
+                    info.key
+                } else {
+                    format!(
+                        "{}/{}",
+                        info.key.trim_end_matches(['/', '\\']),
+                        info.scope_path
+                    )
+                };
+                (
+                    info.directory,
+                    info.directory.then(|| format!("{}:{path}", profile.host)),
+                    super::remote::file_id(&location.root_id, &location.node)
+                        .filter(|_| !info.directory),
+                )
             } else {
-                format!(
-                    "{}/{}",
-                    info.key.trim_end_matches(['/', '\\']),
-                    info.scope_path
+                let (_, path, _) = resolve(&window.state::<LocalFiles>(), &location)?
+                    .ok_or("There is no authorized Git working tree for this path.")?;
+                let directory = path.is_dir();
+                (
+                    directory,
+                    directory.then(|| path.to_string_lossy().into_owned()),
+                    (!directory).then(|| path.to_string_lossy().into_owned()),
                 )
             };
-            (
-                info.directory,
-                info.directory.then(|| format!("{}:{path}", profile.host)),
-            )
-        } else {
-            let (_, path, _) = resolve(&window.state::<LocalFiles>(), &location)?
-                .ok_or("There is no authorized Git working tree for this path.")?;
-            let directory = path.is_dir();
-            (
-                directory,
-                directory.then(|| path.to_string_lossy().into_owned()),
-            )
-        };
-        let editor = super::editor_window::tool_window(window.app_handle())
+        let editor = super::editor_window::review_window(window.app_handle(), file_id.as_deref())
             .map_err(|_| "Could not open the Editor window for Git Review.")?;
         let state = window.state::<GitReview>();
         let mut slot = state
@@ -688,9 +692,7 @@ pub async fn workbench_git_open(
         editor
             .emit("workbench:git-open", ())
             .map_err(|error| error.to_string())?;
-        editor.unminimize().map_err(|error| error.to_string())?;
-        editor.show().map_err(|error| error.to_string())?;
-        editor.set_focus().map_err(|error| error.to_string())
+        super::editor_window::present(&editor)
     })
     .await
     .map_err(|error| error.to_string())?

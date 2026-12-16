@@ -1,4 +1,4 @@
-import type { FileRoot } from "./file-model";
+import type { FileNode, FileRoot } from "./file-model";
 import type { BrowserDirectoryProvider } from "./browser-contract";
 import type { BrowserMutation, ReplacementPaths, ReplacementReview } from "./browser-operation-contract";
 import type { BrowserOperationQueueCore } from "./browser-queue-core";
@@ -13,6 +13,7 @@ export interface BrowserWorkspaceHost {
   readonly verifiedTransfers?: import("./directory-sync").DirectorySyncPort;
   readonly fileClipboard?: import("./browser-file-clipboard").BrowserFileClipboard;
   /** Optional multi-session editor capability; hosts without it retain single-file opening. */
+  openInNewEditor?(rootId: string, node: FileNode): Promise<void>;
   openEditors?(files: readonly import("./browser-contract").BrowserFileOpen[]): Promise<void>;
   readonly provider: BrowserDirectoryProvider;
   readonly queue: BrowserOperationQueueCore;

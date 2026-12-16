@@ -1,3 +1,4 @@
+import { canOpenTextInEditor } from "../../lib/local-files/browser-preview";
 import { createPortal } from "react-dom";
 import type { EditorFavorite } from "./editor-favorites";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
@@ -485,12 +486,15 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     if (!next.delete(key)) next.add(key);
     return next;
   });
-  const open = async (rootId: string, node: FileNode, replace = false) => {
+  const open = async (rootId: string, node: FileNode, mode: "open" | "replace" | "newWindow") => {
     if (openingRef.current || (node.link && node.link !== "file")) return;
     openingRef.current = true;
     setOpening(true);
     setError("");
-    try { await onOpen(rootId, node, replace); }
+    try {
+      if (mode === "newWindow") await workspace.openInNewEditor?.(rootId, node);
+      else await onOpen(rootId, node, mode === "replace");
+    }
     catch (cause) { setError(`无法打开文件：${String(cause)}`); }
     finally { openingRef.current = false; setOpening(false); }
   };
@@ -654,7 +658,8 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
             onClick={event => {
               if (slowRename(event, entry)) return;
               rename.cancel();
-              void open(rootId, child, event.button === 0 && event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey);
+              const replace = event.button === 0 && event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey;
+              void open(rootId, child, replace ? "replace" : "open");
             }}
             {...rowMenu(entry)}>
             {icon}<span data-file-rename-name>{child.name}</span>
@@ -781,6 +786,9 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
         { label: "复制文件名", run: () => copy(entry.item.name, "文件名") },
       ]),
       { label: "复制完整路径", disabled: !menu.path, run: () => { if (menu.path) copy(menu.path, "完整路径"); } },
+      ...(workspace.openInNewEditor && canOpenTextInEditor(entry.item) ? [
+        { label: "在新编辑器窗口打开", separator: true, run: () => { void open(entry.rootId, entry.item, "newWindow"); } },
+      ] : []),
       ...(!entry.item.link || entry.item.link === "file" ? [favoriteAction({
         rootId: entry.rootId, node: entry.item.id, directory: entry.item.directory,
         rootLabel: roots.find(root => root.id === entry.rootId)?.name,

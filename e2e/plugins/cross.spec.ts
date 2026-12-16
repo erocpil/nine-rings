@@ -4788,6 +4788,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
       transformCallback(callback: (event: unknown) => void) { const id = next++; callbacks.set(id, callback); return id; },
       unregisterCallback(id: number) { callbacks.delete(id); },
       async invoke(command: string, args: any) {
+        if (command === "workbench_open_in_new_editor") { (window as any).__newEditorFile = args; return; }
         if (command === "workbench_git_park_tabs") {
           if (args.revision !== state.revision) throw new Error("The Editor tabs changed.");
           Object.assign(fixture, { parkedGitTabs: args.ids });
@@ -5335,6 +5336,9 @@ test("Editor 文件树打开符号链接时复用目标标签，目标失效时�
   await page.getByRole("button", { name: "文件树", exact: true }).click();
   const tree = page.getByRole("complementary", { name: "文件树", exact: true });
   const target = page.getByRole("tab", { name: "target.txt", exact: true });
+  await tree.getByRole("button", { name: "alias.txt", exact: true }).click({button:"right"});
+  await page.getByRole("menuitem",{name:"在新编辑器窗口打开",exact:true}).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__newEditorFile)).toEqual({rootId:"root",node:"target.txt"});
   await tree.getByRole("button", { name: "alias.txt", exact: true }).click();
   await expect(target).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".cm-content:visible")).toContainText("actual content");
@@ -5445,6 +5449,29 @@ test("Editor 文件树按名称插入同目录标签，并保留手动排序与�
   await page.reload();
   await expect.poll(tabPaths).toEqual(manual);
   await expect(ten).toHaveAttribute("aria-selected", "true");
+});
+
+test("Editor 跨窗口打开已占用的文件不会丢弃当前修改或替换当前标签", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "start", "beta.c": "second" }, "alpha.c", {}, false, 50);
+  await page.evaluate(() => {
+    const w = window as any;
+    const original = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (command: string,args: any) => {
+      if (command === "workbench_editor_occupants" && args.node === "beta.c") {
+        if (args.focus) { w.__focusedEditor = args.focus; return []; }
+        return [{ otherWindow:true, token:"another:5:1" }];
+      }
+      return original(command,args);
+    };
+  });
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await replaceSource(page.locator(".cm-content:visible"), "unsaved");
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  await page.getByRole("complementary", { name: "文件树", exact: true }).getByRole("button", { name: "beta.c", exact: true }).click({ modifiers: ["Meta"] });
+  await expect.poll(() => page.evaluate(() => (window as any).__focusedEditor)).toBe("another:5:1");
+  await expect(page.getByRole("dialog", { name: "未保存的文件编辑", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: /alpha\.c$/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".cm-content:visible")).toHaveText("unsaved");
 });
 
 test("Editor Command 单击文件树替换标签，保留取消、缺失目标和外部变化的原标签", async ({ page }) => {
@@ -5718,6 +5745,14 @@ test("Editor 文件树右键菜单按文件、目录和空白处提供操作", a
   const file = tree.getByRole("button", { name: "guide.md", exact: true });
   await expect(file).toBeVisible();
 
+  const newWindow = menu.getByRole("menuitem", { name: "在新编辑器窗口打开", exact: true });
+  await file.click({ button: "right" });
+  await newWindow.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__newEditorFile)).toEqual({ rootId:"root",node:"notes/guide.md" });
+  await expect(page.getByRole("tab", {name:"alpha.c",exact:true})).toHaveAttribute("aria-selected","true");
+  await notes.click({button:"right"});
+  await expect(newWindow).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await file.press("Shift+F10");
   await expect(menu.getByRole("menuitem", { name: "在编辑器中打开", exact: true })).toHaveCount(0);
   await expect(menu.getByRole("menuitem", { name: "复制文件名", exact: true })).toBeFocused();
@@ -7737,6 +7772,7 @@ test("桌面浏览入口委派独立编辑器，创建失败保留原列表与�
         if (command === "local_files_list") return { nodes: [{ id: "alpha.c", name: "alpha.c", directory: false, size: 5 }, { id: "beta.c", name: "beta.c", directory: false, size: 5 }, { id: "folder", name: "folder", directory: true }, { id: "picture.png", name: "picture.png", directory: false, size: 5 }], next: null };
         if (command === "local_files_stat") return { size: 5, modifiedMs: 1 };
         if (command === "local_files_display_path") return `/root/${args.node}`;
+        if (command === "workbench_open_in_new_editor") { (window as any).__newEditorFile = args; if ((window as any).__failEditor) throw new Error("new window failed"); return; }
         if (command === "workbench_open_editor") { (window as any).__openEditorCalls.push(args); if ((window as any).__failEditor) throw new Error("editor creation failed"); }
         return next++;
       },
@@ -7747,6 +7783,18 @@ test("桌面浏览入口委派独立编辑器，创建失败保留原列表与�
   const left = browser.getByRole("region", { name: "左侧目录", exact: true });
   const item = left.getByRole("option", { name: /alpha.c/ });
   const primary = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control");
+  const newWindow = page.getByRole("menuitem", {name: "在新编辑器窗口打开", exact: true});
+  for (const name of [/folder/, /picture\.png/]) {
+    await left.getByRole("option", {name}).click({button:"right"});
+    await expect(page.getByRole("menuitem",{name:"打开", exact:true})).toBeVisible();
+    await expect(newWindow).toHaveCount(0);
+    await page.keyboard.press("Escape");
+  }
+  await item.click({ button: "right" });
+  await newWindow.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__newEditorFile)).toEqual({rootId:"root",node:"alpha.c"});
+  await expect(item).toHaveAttribute("aria-selected", "true");
+  await expect(browser).toBeVisible();
   await item.dblclick({ modifiers: [primary] });
   await expect.poll(() => page.evaluate(() => (window as any).__openEditorCalls.length)).toBe(1);
   await expect(browser).toBeVisible(); await expect(page.locator(".cm-content")).toHaveCount(0);
@@ -7773,6 +7821,7 @@ test("桌面浏览入口委派独立编辑器，创建失败保留原列表与�
   for (const name of ["beta.c", "folder", "picture.png"]) await left.getByRole("option", { name: new RegExp(name.replace(".", "\\.")) }).click({ modifiers: [primary] });
   const second = left.getByRole("option", { name: /beta.c/ });
   await second.click({ button: "right" });
+  await expect(newWindow).toHaveCount(0);
   await page.getByRole("menuitem", { name: "使用内置编辑器打开所选文件（2）", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__openEditorCalls.map((call: any) => call.node))).toEqual(["alpha.c", "beta.c"]);
   await expect(left.locator(".file-browser-row[aria-selected=true]")).toHaveCount(4);

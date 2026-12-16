@@ -4,6 +4,7 @@ import {
   createBrowserPreviewMatcher,
   browserPreviewMatches,
   browserSelectionSummary,
+  canOpenTextInEditor,
 } from "../../src/lib/local-files/browser-preview";
 import type { FileNode } from "../../src/lib/local-files/service";
 
@@ -13,6 +14,28 @@ const nodes: FileNode[] = [
   { id: "b", name: "b", directory: false, size: 10, modifiedMs: 1 },
   { id: "unknown", name: "unknown", directory: false, size: 0 },
 ];
+it("offers text editing for files and authorized file links, leaving directories and viewers alone", () => {
+  expect(canOpenTextInEditor(nodes[0])).toBe(false);
+  expect(canOpenTextInEditor(nodes[1])).toBe(true);
+  expect(
+    canOpenTextInEditor({ ...nodes[1], name: "README.md", link: "file" }),
+  ).toBe(true);
+  for (const link of [
+    "directory",
+    "missing",
+    "outside-root",
+    "unsupported",
+  ] as const)
+    expect(canOpenTextInEditor({ ...nodes[1], link })).toBe(false);
+  for (const name of [
+    "archive.ZIP",
+    "page.pdf",
+    "book.ePub",
+    "photo.png",
+    "drawing.svg",
+  ])
+    expect(canOpenTextInEditor({ ...nodes[1], name })).toBe(false);
+});
 it("matches literal text with real UTF-16 offsets, case control, regex punctuation and bounded results", () => {
   expect(browserPreviewMatches("Ab ab AB", "ab").matches).toEqual([
     { from: 0, to: 2 },

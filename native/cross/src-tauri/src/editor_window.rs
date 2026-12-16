@@ -269,20 +269,47 @@ pub fn focused(app: &tauri::AppHandle, label: &str) {
     }
 }
 
-fn present(target: &tauri::WebviewWindow) -> Result<(), String> {
+pub(super) fn present(target: &tauri::WebviewWindow) -> Result<(), String> {
     target.unminimize().map_err(|e| e.to_string())?;
     target.show().map_err(|e| e.to_string())?;
-    target.set_focus().map_err(|e| e.to_string())
+    target.set_focus().map_err(|e| e.to_string())?;
+    // A second open can arrive before the OS delivers a focus event. Route
+    // that request to the editor we just presented, even in the background.
+    focused(target.app_handle(), target.label());
+    Ok(())
 }
 
 fn build_editor_window(app: &tauri::AppHandle, label: &str) -> tauri::Result<tauri::WebviewWindow> {
     tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("cross.html".into()))
-        .title("Cross — Editor")
+        .title(format!(
+            "Cross — Editor {}",
+            label.trim_start_matches("workbench-editor-")
+        ))
         .visible(false)
         .inner_size(1100., 800.)
         .min_inner_size(600., 400.)
         .disable_drag_drop_handler()
         .build()
+}
+
+pub(super) fn review_window(
+    app: &tauri::AppHandle,
+    file_id: Option<&str>,
+) -> Result<tauri::WebviewWindow, String> {
+    let fallback = tool_window(app)?;
+    if let Some(id) = file_id {
+        let label = {
+            let owner = app.state::<EditorWindows>();
+            let sessions = owner.registry()?;
+            sessions
+                .matching(id, Path::new(id).is_absolute().then_some(Path::new(id)))
+                .map(|(key, _)| key.to_owned())
+        };
+        if let Some(target) = label.and_then(|label| app.get_webview_window(&label)) {
+            return Ok(target);
+        }
+    }
+    Ok(fallback)
 }
 
 /// Open an editor-hosted tool without creating or persisting a document.
@@ -432,13 +459,39 @@ fn open_editor(
 }
 
 #[tauri::command]
+pub async fn workbench_open_in_new_editor(
+    window: tauri::WebviewWindow,
+    root_id: String,
+    node: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if window.label() != "main" {
+            editor(&window)?;
+        }
+        let app = window.app_handle().clone();
+        let caller = window.label().to_owned();
+        let file = disk_editor_file(window, &app, root_id, node, None)?;
+        publish_request(&app, file, true, EditorOpenOrigin::NewWindow(&caller))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn workbench_follow_editor_link(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     source_id: String,
     root_id: String,
     node: String,
-) -> Result<String, String> {
+    fragment: Option<String>,
+) -> Result<Option<String>, String> {
+    if fragment
+        .as_ref()
+        .is_some_and(|text| text.encode_utf16().count() > 4096)
+    {
+        return Err("标题或锚点过长".into());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         editor(&window)?;
         if !std::path::Path::new(&node)
@@ -471,7 +524,13 @@ pub async fn workbench_follow_editor_link(
         }
         let label = window.label().to_owned();
         let file = disk_editor_file(window, &app, root, node, None)?;
-        publish_restored_file(&app, file, true, EditorOpenOrigin::Link(&label, &source_id))
+        let opened = publish_restored_file(
+            &app,
+            file,
+            true,
+            EditorOpenOrigin::Link(&label, &source_id, fragment.as_deref()),
+        )?;
+        Ok((!opened.redirected).then_some(opened.id))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -521,7 +580,7 @@ pub async fn workbench_editor_open_tree_file(
             file,
             true,
             EditorOpenOrigin::Tree(&label, replace.as_ref()),
-        )
+        ).map(|opened|opened.id)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -667,6 +726,19 @@ pub(super) fn publish_from(
     protect: bool,
     caller: &str,
 ) -> Result<(), String> {
+    let origin = if caller == "main" {
+        EditorOpenOrigin::External
+    } else {
+        EditorOpenOrigin::Caller(caller)
+    };
+    publish_request(app, file, protect, origin)
+}
+fn publish_request(
+    app: &tauri::AppHandle,
+    file: EditorFile,
+    protect: bool,
+    origin: EditorOpenOrigin<'_>,
+) -> Result<(), String> {
     let owner = app.state::<EditorWindows>();
     let _restore = owner.restoring.lock().map_err(|_| "编辑器恢复状态不可用")?;
     if app
@@ -679,11 +751,6 @@ pub(super) fn publish_from(
     if window(app).is_none() {
         restore_locked(app)?;
     }
-    let origin = if caller == "main" {
-        EditorOpenOrigin::External
-    } else {
-        EditorOpenOrigin::Caller(caller)
-    };
     publish_restored_file(app, file, protect, origin).map(|_| ())
 }
 
@@ -844,17 +911,22 @@ pub async fn workbench_editor_reopen_closed_tab(
 enum EditorOpenOrigin<'a> {
     External,
     Restore,
-    Link(&'a str, &'a str),
+    NewWindow(&'a str),
+    Link(&'a str, &'a str, Option<&'a str>),
     Tree(&'a str, Option<&'a TreeTabReplacement>),
     Reopen(&'a str, &'a ClosedTab),
     Caller(&'a str),
+}
+struct PublishedFile {
+    id: String,
+    redirected: bool,
 }
 fn publish_restored_file(
     app: &tauri::AppHandle,
     mut file: EditorFile,
     protect: bool,
     origin: EditorOpenOrigin<'_>,
-) -> Result<String, String> {
+) -> Result<PublishedFile, String> {
     let owner = app.state::<EditorWindows>();
     let _creation = owner.creating.lock().map_err(|_| "编辑器创建状态不可用")?;
     let reopening = matches!(origin, EditorOpenOrigin::Reopen(..));
@@ -865,20 +937,28 @@ fn publish_restored_file(
     }
     let caller = match origin {
         EditorOpenOrigin::Tree(label, _)
-        | EditorOpenOrigin::Link(label, _)
+        | EditorOpenOrigin::Link(label, _, _)
         | EditorOpenOrigin::Caller(label) => Some(label),
-        EditorOpenOrigin::Reopen(label, _) if label != "main" => Some(label),
+        EditorOpenOrigin::Reopen(label, _) | EditorOpenOrigin::NewWindow(label)
+            if label != "main" =>
+        {
+            Some(label)
+        }
         _ => None,
     };
+    let mut reusing = false;
     let destination = {
         let sessions = owner.registry()?;
         if sessions.quitting() {
             return Err("编辑器正在退出".into());
         }
         if let Some(label) = caller {
-            sessions.get(label)?;
+            if sessions.get(label)?.closing.is_some() {
+                return Err("请先完成或取消关闭确认".into());
+            }
         }
         if let Some((label, existing)) = sessions.document(&file) {
+            reusing = true;
             // First saves keep their original buffer id and mounted undo stack.
             let location = file.file["location"].clone();
             let fragment = file.file["headingFragment"].clone();
@@ -886,6 +966,11 @@ fn publish_restored_file(
             file.file["location"] = location;
             file.file["headingFragment"] = fragment;
             Some(label.to_owned())
+        } else if matches!(origin, EditorOpenOrigin::NewWindow(_)) {
+            if sessions.files().count() >= 32 {
+                return Err("所有编辑器窗口最多同时保留32个文件，请先关闭部分标签".into());
+            }
+            None
         } else {
             caller.or_else(|| sessions.recent()).map(str::to_owned)
         }
@@ -910,13 +995,29 @@ fn publish_restored_file(
         }
         if let Some(caller) = caller {
             let source = sessions.get(caller)?;
-            if let EditorOpenOrigin::Link(_, id) = origin {
+            if source.closing.is_some() {
+                return Err("请先完成或取消关闭确认".into());
+            }
+            if let EditorOpenOrigin::Link(_, id, fragment) = origin {
+                if redirected {
+                    file.file["headingFragment"] = json!(fragment);
+                }
                 if source.current.as_deref() != Some(id) {
                     return Err("来源文件已切换，请重新打开链接".into());
                 }
             }
         }
         let mut next = sessions.get(label)?.clone();
+        // The window lookup released the registry. Never recreate a stale
+        // first-save buffer if it was closed or relocated in the meantime.
+        if reusing
+            && !next
+                .files
+                .iter()
+                .any(|open| open.id == file.id && open.disk_path() == file.disk_path())
+        {
+            return Err("目标标签已变化，请重新打开文件".into());
+        }
         if next.relocation.is_some() {
             return Err("文件正在移动，请稍后重试".into());
         }
@@ -972,12 +1073,15 @@ fn publish_restored_file(
         || redirected
         || matches!(
             origin,
-            EditorOpenOrigin::External | EditorOpenOrigin::Restore
+            EditorOpenOrigin::External | EditorOpenOrigin::Restore | EditorOpenOrigin::NewWindow(_)
         )
     {
         present(&target)?;
     }
-    Ok(opened_id)
+    Ok(PublishedFile {
+        id: opened_id,
+        redirected,
+    })
 }
 
 pub(crate) fn require_buffer(window: &tauri::WebviewWindow, id: &str) -> Result<(), String> {
@@ -1344,9 +1448,7 @@ pub async fn workbench_show_editor(window: tauri::WebviewWindow) -> Result<(), S
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let editor = tool_window(&app)?;
-        editor.unminimize().map_err(|e| e.to_string())?;
-        editor.show().map_err(|e| e.to_string())?;
-        editor.set_focus().map_err(|e| e.to_string())
+        present(&editor)
     })
     .await
     .map_err(|error| error.to_string())?
