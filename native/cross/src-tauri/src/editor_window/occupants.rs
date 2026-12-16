@@ -59,13 +59,6 @@ pub async fn workbench_editor_occupants(
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let stale = "占用标签已变化，请重新检查文件操作";
-        let Some(target) = self::window(&app) else {
-            return if focus.is_some() {
-                Err(stale.to_owned())
-            } else {
-                Ok(vec![])
-            };
-        };
         let remote = app.state::<remote::RemoteRoots>();
         let path = if root_id.starts_with(remote::PREFIX) {
             remote.profile(&root_id)?;
@@ -75,29 +68,33 @@ pub async fn workbench_editor_occupants(
                 .authorized_scope(&root_id, &node)?
                 .1
         };
-        let paths = app
-            .state::<FileWindowAccess>()
-            .editor_occupants(target.label(), &path)?;
+        let access = app.state::<FileWindowAccess>();
         let owner = app.state::<EditorWindows>();
-        let mut state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
-        let tabs = matching_tabs(&state, target.label(), &paths, |id| remote.reservation(id));
-        if let Some(token) = focus {
-            let (_, id) = tabs
-                .into_iter()
-                .find(|(item, _)| item.token == token)
-                .ok_or(stale)?;
-            if state.relocation.is_some() || !state.ready {
-                return Err(stale.to_owned());
+        let mut sessions = owner.registry()?;
+        let mut tabs = Vec::new();
+        let mut selected = None;
+        for (label, state) in sessions.iter() {
+            let paths = access.editor_occupants(label, &path)?;
+            for (item, id) in matching_tabs(state, label, &paths, |id| remote.reservation(id)) {
+                if focus.as_ref() == Some(&item.token) {
+                    if state.relocation.is_some() || !state.ready {
+                        return Err(stale.to_owned());
+                    }
+                    selected = Some((label.to_owned(), id));
+                }
+                tabs.push(item);
             }
-            select_file(&app, &mut state, id)?;
-            drop(state);
-            changed(&app);
-            target.unminimize().map_err(|e| e.to_string())?;
-            target.show().map_err(|e| e.to_string())?;
-            target.set_focus().map_err(|e| e.to_string())?;
+        }
+        if focus.is_some() {
+            let (label, id) = selected.ok_or(stale)?;
+            select_file(&app, &mut sessions, &label, id)?;
+            drop(sessions);
+            changed(&app, &label);
+            let target = app.get_webview_window(&label).ok_or(stale)?;
+            present(&target)?;
             return Ok(vec![]);
         }
-        Ok(tabs.into_iter().map(|(item, _)| item).collect())
+        Ok(tabs)
     })
     .await
     .map_err(|error| error.to_string())?

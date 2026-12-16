@@ -1,4 +1,6 @@
 pub mod occupants;
+mod registry;
+use registry::Registry;
 pub mod relocation;
 use super::editor_session::{ClosedDocument, ClosedTab, EditorSessionStore, CLOSED_TAB_LIMIT};
 use nine_rings_file_host::{local_files, window_access::FileWindowAccess};
@@ -66,15 +68,21 @@ pub struct Session {
     unsynced_move: Option<(std::path::PathBuf, std::path::PathBuf)>,
 }
 #[derive(Default)]
-pub struct EditorWindows(
-    Mutex<Session>,
-    Mutex<()>,
-    Mutex<Option<String>>,
-    AtomicU64,
-    Mutex<()>,
-    Mutex<Option<PendingRelocation>>,
-);
+pub struct EditorWindows {
+    sessions: Mutex<Registry>,
+    creating: Mutex<()>,
+    sequence: AtomicU64,
+    presence: AtomicU64,
+    restoring: Mutex<()>,
+    pending: Mutex<Option<PendingRelocation>>,
+}
+impl EditorWindows {
+    fn registry(&self) -> Result<std::sync::MutexGuard<'_, Registry>, String> {
+        self.sessions.lock().map_err(|_| "编辑器状态不可用".into())
+    }
+}
 impl Session {
+    #[cfg(test)]
     fn clear(&mut self) {
         let revision = self.revision + 1;
         *self = Self {
@@ -195,16 +203,6 @@ impl Session {
         }
         Ok(())
     }
-    fn persist(&mut self, app: &tauri::AppHandle) -> Result<(), String> {
-        let store = app.state::<super::editor_session::EditorSessionStore>();
-        if let Some((source, target)) = &self.unsynced_move {
-            local_files::sync_relocation_paths(source, target)?;
-            store.finish_relocation(&self.files, self.current.as_deref())?;
-            self.unsynced_move = None;
-            return Ok(());
-        }
-        store.save(&self.files, self.current.as_deref())
-    }
     fn reorder(&mut self, id: &str, anchor: &str, after: bool) -> Result<bool, String> {
         if self.closing.is_some() || self.relocation.is_some() {
             return Err("编辑器正在确认关闭或移动文件，请等待完成".into());
@@ -255,8 +253,20 @@ pub fn editor(window: &tauri::WebviewWindow) -> Result<(), String> {
 }
 pub fn window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
     let state = app.state::<EditorWindows>();
-    let label = state.2.lock().ok()?.clone()?;
+    let label = state.registry().ok()?.recent()?.to_owned();
     app.get_webview_window(&label)
+}
+
+pub fn focused(app: &tauri::AppHandle, label: &str) {
+    if let Ok(mut sessions) = app.state::<EditorWindows>().registry() {
+        sessions.focus(label);
+    }
+}
+
+fn present(target: &tauri::WebviewWindow) -> Result<(), String> {
+    target.unminimize().map_err(|e| e.to_string())?;
+    target.show().map_err(|e| e.to_string())?;
+    target.set_focus().map_err(|e| e.to_string())
 }
 
 fn build_editor_window(app: &tauri::AppHandle, label: &str) -> tauri::Result<tauri::WebviewWindow> {
@@ -275,60 +285,65 @@ pub(crate) fn tool_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow
         restore(app)?;
     }
     let owner = app.state::<EditorWindows>();
-    let _creation = owner.1.lock().map_err(|_| "编辑器创建状态不可用")?;
+    let _creation = owner.creating.lock().map_err(|_| "编辑器创建状态不可用")?;
     if let Some(existing) = window(app) {
         return Ok(existing);
     }
+    create_window(app, &owner)
+}
+
+// Called only with the creation mutex held. Register an empty hidden window
+// before WebView startup, without ever publishing tabs for a failed build.
+fn create_window(
+    app: &tauri::AppHandle,
+    owner: &EditorWindows,
+) -> Result<tauri::WebviewWindow, String> {
     let label = format!(
         "workbench-editor-{}",
-        owner.3.fetch_add(1, Ordering::SeqCst) + 1
+        owner.sequence.fetch_add(1, Ordering::SeqCst) + 1
     );
     let access = app.state::<FileWindowAccess>();
-    owner.0.lock().map_err(|_| "编辑器状态不可用")?.clear();
-    let mut label_slot = owner.2.lock().map_err(|_| "编辑器窗口状态不可用")?;
     access.grant_editor(&label)?;
-    *label_slot = Some(label.clone());
-    drop(label_slot);
+    if let Err(error) = owner
+        .registry()
+        .and_then(|mut registry| registry.register(&label))
+    {
+        access.revoke_editor(&label);
+        return Err(error);
+    }
     match build_editor_window(app, &label) {
         Ok(window) => {
             publish_presence(app);
             Ok(window)
         }
         Err(error) => {
-            access.revoke_editor(&label);
-            *owner.2.lock().map_err(|_| "编辑器窗口状态不可用")? = None;
+            destroyed(app, &label);
             Err(error.to_string())
         }
     }
 }
+
+fn presence(owner: &EditorWindows) -> Result<Value, String> {
+    let sessions = owner.registry()?;
+    Ok(
+        json!({"present": sessions.recent().is_some(), "revision": owner.presence.load(Ordering::SeqCst)}),
+    )
+}
 fn publish_presence(app: &tauri::AppHandle) {
     let owner = app.state::<EditorWindows>();
-    if let Ok(state) = owner.0.lock() {
-        let revision = state.revision;
-        drop(state);
-        let _ = app.emit_to(
-            "main",
-            "workbench:editor-presence",
-            json!({ "present": window(app).is_some(), "revision": revision }),
-        );
-    };
+    owner.presence.fetch_add(1, Ordering::SeqCst);
+    if let Ok(status) = presence(&owner) {
+        let _ = app.emit_to("main", "workbench:editor-presence", status);
+    }
 }
 #[tauri::command]
 pub fn workbench_editor_presence(window: tauri::WebviewWindow) -> Result<Value, String> {
     super::main_window(&window)?;
-    let revision = window
-        .state::<EditorWindows>()
-        .0
-        .lock()
-        .map_err(|_| "编辑器状态不可用")?
-        .revision;
-    Ok(json!({ "present": self::window(window.app_handle()).is_some(), "revision": revision }))
+    presence(&window.state::<EditorWindows>())
 }
-pub fn changed(app: &tauri::AppHandle) {
+fn changed(app: &tauri::AppHandle, label: &str) {
     super::view_menu::refresh_reopen(app);
-    if let Some(window) = window(app) {
-        let _ = window.emit("workbench:editor-changed", ());
-    }
+    let _ = app.emit_to(label, "workbench:editor-changed", ());
 }
 #[tauri::command]
 pub fn workbench_window_role(window: tauri::WebviewWindow) -> Result<&'static str, String> {
@@ -430,9 +445,10 @@ pub async fn workbench_follow_editor_link(
             return Err("文档内跳转需要 Markdown 文件".into());
         }
         let owner = app.state::<EditorWindows>();
-        let _restore = owner.4.lock().map_err(|_| "编辑器恢复状态不可用")?;
+        let _restore = owner.restoring.lock().map_err(|_| "编辑器恢复状态不可用")?;
         let source = {
-            let state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
+            let sessions = owner.registry()?;
+            let state = sessions.get(window.label())?;
             state
                 .files
                 .iter()
@@ -447,8 +463,9 @@ pub async fn workbench_follow_editor_link(
         if root != root_id {
             return Err("来源授权目录已变化，请重新打开链接".into());
         }
+        let label = window.label().to_owned();
         let file = disk_editor_file(window, &app, root, node, None)?;
-        publish_restored_file(&app, file, true, EditorOpenOrigin::Link(&source_id))
+        publish_restored_file(&app, file, true, EditorOpenOrigin::Link(&label, &source_id))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -492,7 +509,7 @@ pub async fn workbench_editor_open_tree_file(
         let label = window.label().to_owned();
         let file = disk_editor_file(window, &app, root_id, node, None)?;
         let owner = app.state::<EditorWindows>();
-        let _restore = owner.4.lock().map_err(|_| "编辑器恢复状态不可用")?;
+        let _restore = owner.restoring.lock().map_err(|_| "编辑器恢复状态不可用")?;
         publish_restored_file(
             &app,
             file,
@@ -537,8 +554,9 @@ pub fn workbench_editor_link_origin(
     editor(&window)?;
     let source = {
         let owner = window.state::<EditorWindows>();
-        let state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
-        state
+        let sessions = owner.registry()?;
+        sessions
+            .get(window.label())?
             .files
             .iter()
             .find(|file| file.id == source_id)
@@ -608,7 +626,8 @@ pub(super) fn require_remote_file(
 ) -> Result<(), String> {
     let id = super::remote::file_id(root_id, node).ok_or("无效的远程文件")?;
     let state = window.state::<EditorWindows>();
-    let state = state.0.lock().map_err(|_| "编辑器状态不可用")?;
+    let sessions = state.registry()?;
+    let state = sessions.get(window.label())?;
     if state.files.iter().any(|file| {
         file.id == id && file.file["rootId"] == root_id && file.file["node"]["id"] == node
     }) {
@@ -633,8 +652,17 @@ pub(crate) fn open_native_path(
 }
 
 pub fn publish_file(app: &tauri::AppHandle, file: EditorFile, protect: bool) -> Result<(), String> {
+    publish_from(app, file, protect, "main")
+}
+
+pub(super) fn publish_from(
+    app: &tauri::AppHandle,
+    file: EditorFile,
+    protect: bool,
+    caller: &str,
+) -> Result<(), String> {
     let owner = app.state::<EditorWindows>();
-    let _restore = owner.4.lock().map_err(|_| "编辑器恢复状态不可用")?;
+    let _restore = owner.restoring.lock().map_err(|_| "编辑器恢复状态不可用")?;
     if app
         .state::<super::editor_session::EditorSessionStore>()
         .restoring
@@ -645,7 +673,12 @@ pub fn publish_file(app: &tauri::AppHandle, file: EditorFile, protect: bool) -> 
     if window(app).is_none() {
         restore_locked(app)?;
     }
-    publish_restored_file(app, file, protect, EditorOpenOrigin::External).map(|_| ())
+    let origin = if caller == "main" {
+        EditorOpenOrigin::External
+    } else {
+        EditorOpenOrigin::Caller(caller)
+    };
+    publish_restored_file(app, file, protect, origin).map(|_| ())
 }
 
 fn update_closed_tabs(
@@ -724,10 +757,10 @@ fn resolve_closed_tab(
     }
 }
 
-fn reopen_closed_tab(app: &tauri::AppHandle) -> Result<Vec<String>, String> {
+fn reopen_closed_tab(app: &tauri::AppHandle, caller: &str) -> Result<Vec<String>, String> {
     let owner = app.state::<EditorWindows>();
     let _restore = owner
-        .4
+        .restoring
         .try_lock()
         .map_err(|_| "编辑器正在打开或恢复标签，请稍后重试")?;
     let store = app.state::<EditorSessionStore>();
@@ -743,8 +776,7 @@ fn reopen_closed_tab(app: &tauri::AppHandle) -> Result<Vec<String>, String> {
     let mut skipped = Vec::new();
     let result = (|| loop {
         {
-            let state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
-            if state.closing.is_some() || state.relocation.is_some() {
+            if owner.registry()?.busy() {
                 return Err("编辑器正在确认关闭或移动文件，请稍后重试".into());
             }
         }
@@ -752,12 +784,12 @@ fn reopen_closed_tab(app: &tauri::AppHandle) -> Result<Vec<String>, String> {
             return Ok(());
         };
         if let Some((file, protect)) = resolve_closed_tab(app, &entry)? {
-            publish_restored_file(app, file, protect, EditorOpenOrigin::Reopen(&entry))?;
+            publish_restored_file(app, file, protect, EditorOpenOrigin::Reopen(caller, &entry))?;
             return Ok(());
         }
-        let state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
+        let sessions = owner.registry()?;
         let mut snapshot = store.read()?.ok_or("没有可恢复的标签")?;
-        if state.closing.is_some() || state.relocation.is_some() {
+        if sessions.busy() {
             return Err("编辑器正在确认关闭或移动文件，请稍后重试".into());
         }
         snapshot.recently_closed = remaining_closed_tabs(&snapshot.recently_closed, &entry)?;
@@ -785,7 +817,8 @@ pub async fn workbench_editor_reopen_closed_tab(
         editor(&window)?;
     }
     let app = window.app_handle().clone();
-    let reopened = tauri::async_runtime::spawn_blocking(move || reopen_closed_tab(&app))
+    let caller = window.label().to_owned();
+    let reopened = tauri::async_runtime::spawn_blocking(move || reopen_closed_tab(&app, &caller))
         .await
         .map_err(|error| error.to_string())??;
     if !reopened.is_empty() {
@@ -805,9 +838,10 @@ pub async fn workbench_editor_reopen_closed_tab(
 enum EditorOpenOrigin<'a> {
     External,
     Restore,
-    Link(&'a str),
+    Link(&'a str, &'a str),
     Tree(&'a str, Option<&'a TreeTabReplacement>),
-    Reopen(&'a ClosedTab),
+    Reopen(&'a str, &'a ClosedTab),
+    Caller(&'a str),
 }
 fn publish_restored_file(
     app: &tauri::AppHandle,
@@ -816,127 +850,93 @@ fn publish_restored_file(
     origin: EditorOpenOrigin<'_>,
 ) -> Result<String, String> {
     let owner = app.state::<EditorWindows>();
-    let _creation = owner.1.lock().map_err(|_| "编辑器创建状态不可用")?;
-    let reopening = matches!(origin, EditorOpenOrigin::Reopen(_));
-    // A document first saved from a buffer keeps its identity and undo history.
-    // Reopening its disk path must activate that same session, never a second writer.
-    if file.file["bufferId"].is_null() {
-        if app.state::<super::buffers::BufferDocuments>().is_saving()? {
-            return Err("新建文档正在保存，请完成保存后再打开磁盘文件".into());
+    let _creation = owner.creating.lock().map_err(|_| "编辑器创建状态不可用")?;
+    let reopening = matches!(origin, EditorOpenOrigin::Reopen(..));
+    if (file.file["bufferId"].is_null() || reopening)
+        && app.state::<super::buffers::BufferDocuments>().is_saving()?
+    {
+        return Err("新建文档正在保存，请完成保存后再打开文件".into());
+    }
+    let caller = match origin {
+        EditorOpenOrigin::Tree(label, _)
+        | EditorOpenOrigin::Link(label, _)
+        | EditorOpenOrigin::Caller(label) => Some(label),
+        EditorOpenOrigin::Reopen(label, _) if label != "main" => Some(label),
+        _ => None,
+    };
+    let destination = {
+        let sessions = owner.registry()?;
+        if sessions.quitting() {
+            return Err("编辑器正在退出".into());
         }
-        let state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
-        if let Some(existing) = state.files.iter().find(|item| {
-            item.file["bufferPath"]
-                .as_str()
-                .is_some_and(|path| path == file.id)
-        }) {
+        if let Some(label) = caller {
+            sessions.get(label)?;
+        }
+        if let Some((label, existing)) = sessions.document(&file) {
+            // First saves keep their original buffer id and mounted undo stack.
             let location = file.file["location"].clone();
-            let heading_fragment = file.file["headingFragment"].clone();
+            let fragment = file.file["headingFragment"].clone();
             file = existing.clone();
             file.file["location"] = location;
-            file.file["headingFragment"] = heading_fragment;
-        }
-    }
-    if reopening {
-        if app.state::<super::buffers::BufferDocuments>().is_saving()? {
-            return Err("文件正在保存，请稍后恢复关闭的标签".into());
-        }
-        if let Some(path) = file.file["bufferPath"].as_str() {
-            let state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
-            if let Some(existing) = state.files.iter().find(|item| {
-                let existing_path = item.file["bufferPath"].as_str().unwrap_or(&item.id);
-                existing_path == path
-            }) {
-                file = existing.clone();
-            }
-        }
-    }
-    // The creation mutex serializes publication while WebView construction runs off the UI thread.
-    let access = app.state::<FileWindowAccess>();
-    let existing = self::window(app);
-    if let EditorOpenOrigin::Tree(label, _) = origin {
-        if !existing
-            .as_ref()
-            .is_some_and(|window| window.label() == label)
-        {
-            return Err("编辑器窗口已关闭".into());
-        }
-    }
-    let label = existing
-        .as_ref()
-        .map(|window| window.label().to_string())
-        .unwrap_or_else(|| {
-            format!(
-                "workbench-editor-{}",
-                owner.3.fetch_add(1, Ordering::SeqCst) + 1
-            )
-        });
-    if existing.is_none() {
-        access.grant_editor(&label)?;
-    }
-    struct PendingGrant<'a>(Option<&'a FileWindowAccess>, &'a str);
-    impl Drop for PendingGrant<'_> {
-        fn drop(&mut self) {
-            if let Some(access) = self.0 {
-                access.revoke_editor(self.1);
-            }
-        }
-    }
-    let mut grant = PendingGrant(
-        if existing.is_none() {
-            Some(&access)
+            file.file["headingFragment"] = fragment;
+            Some(label.to_owned())
         } else {
-            None
-        },
-        &label,
-    );
-    let state = app.state::<EditorWindows>();
-    if existing.is_none() {
-        let mut value = state.0.lock().map_err(|_| "编辑器状态不可用")?;
-        value.clear();
-        drop(value);
-        *state.2.lock().map_err(|_| "编辑器窗口状态不可用")? = Some(label.clone());
-    }
+            caller.or_else(|| sessions.recent()).map(str::to_owned)
+        }
+    };
+    let created = destination.is_none();
+    let target = match destination {
+        Some(label) => app.get_webview_window(&label).ok_or("编辑器窗口已关闭")?,
+        None => create_window(app, &owner)?,
+    };
+    let label = target.label();
+    let redirected = caller.is_some_and(|caller| caller != label);
+    let access = app.state::<FileWindowAccess>();
     let protected_path = app
         .state::<super::remote::RemoteRoots>()
         .reservation(file.file["bufferPath"].as_str().unwrap_or(&file.id));
-    let new_path = protect && access.protect_editor_path(&label, &protected_path)?;
     let opened_id = file.id.clone();
-    let store = app.state::<EditorSessionStore>();
-    let mut previous_snapshot = None;
+    let mut new_path = false;
     let opened = (|| {
-        let mut state = state.0.lock().map_err(|_| "编辑器状态不可用")?;
-        if let EditorOpenOrigin::Link(id) = origin {
-            if state.current.as_deref() != Some(id) {
-                return Err("来源文件已切换，请重新打开链接".into());
+        let mut sessions = owner.registry()?;
+        if sessions.quitting() {
+            return Err("编辑器正在退出".into());
+        }
+        if let Some(caller) = caller {
+            let source = sessions.get(caller)?;
+            if let EditorOpenOrigin::Link(_, id) = origin {
+                if source.current.as_deref() != Some(id) {
+                    return Err("来源文件已切换，请重新打开链接".into());
+                }
             }
         }
-        let mut next = state.clone();
+        let mut next = sessions.get(label)?.clone();
+        if next.relocation.is_some() {
+            return Err("文件正在移动，请稍后重试".into());
+        }
+        new_path = protect && access.protect_editor_path(label, &protected_path)?;
         if let EditorOpenOrigin::Tree(_, Some(replace)) = origin {
-            if next.replace_current(&replace.id, file)? {
-                let window = existing.as_ref().ok_or("编辑器窗口已关闭")?;
-                let removal = if replace.discard_untitled {
-                    BufferRemoval::DiscardUntitled
-                } else {
-                    BufferRemoval::Close
-                };
-                publish_session_removal(window, &mut state, next, &replace.id, removal)?;
+            if !redirected {
+                if next.replace_current(&replace.id, file)? {
+                    let removal = if replace.discard_untitled {
+                        BufferRemoval::DiscardUntitled
+                    } else {
+                        BufferRemoval::Close
+                    };
+                    publish_session_removal(&target, &mut sessions, next, &replace.id, removal)?;
+                }
+                return Ok(());
             }
-            return Ok(());
         }
-        if let EditorOpenOrigin::Reopen(entry) = origin {
-            if state.relocation.is_some() {
-                return Err("文件正在移动，请稍后恢复关闭的标签".into());
-            }
+        if let EditorOpenOrigin::Reopen(_, entry) = origin {
+            let store = app.state::<EditorSessionStore>();
             let snapshot = store.read()?.ok_or("没有可恢复的标签")?;
             let history = remaining_closed_tabs(&snapshot.recently_closed, entry)?;
             let position = entry.position.min(next.files.len());
             next.open_at(file, position)?;
-            store.save_history(&next.files, next.current.as_deref(), history)?;
-            if existing.is_none() {
-                previous_snapshot = Some(snapshot);
-            }
-            *state = next;
+            let (files, current) = sessions.manifest(label, &next)?;
+            store.save_history(&files, current.as_deref(), history)?;
+            *sessions.get_mut(label)? = next;
             return Ok(());
         }
         if matches!(origin, EditorOpenOrigin::Tree(_, None)) {
@@ -949,57 +949,35 @@ fn publish_restored_file(
         {
             next.restored_files.push(opened_id.clone());
         }
-        next.persist(app)?;
-        *state = next;
-        Ok::<_, String>(())
+        sessions.persist(app, label, next)
     })();
     if let Err(error) = opened {
         if new_path {
-            access.release_editor_path(&label, &protected_path);
+            access.release_editor_path(label, &protected_path);
         }
-        if existing.is_none() {
-            access.revoke_editor(&label);
+        if created {
+            let _ = target.destroy();
         }
         return Err(error);
     }
-    let target = if let Some(existing) = existing {
-        existing
-    } else {
-        match build_editor_window(app, &label) {
-            Ok(window) => window,
-            Err(error) => {
-                access.revoke_editor(&label);
-                state.0.lock().map_err(|_| "编辑器状态不可用")?.clear();
-                *state.2.lock().map_err(|_| "编辑器窗口状态不可用")? = None;
-                publish_presence(app);
-                if let Some(snapshot) = previous_snapshot {
-                    store
-                        .commit_value(snapshot)
-                        .map_err(|rollback| format!("{error}；标签记录回滚失败：{rollback}"))?;
-                }
-                return Err(error.to_string());
-            }
-        }
-    };
-    grant.0 = None;
-    publish_presence(app);
-    changed(app);
-    if reopening
+    changed(app, label);
+    if created
+        || reopening
+        || redirected
         || matches!(
             origin,
             EditorOpenOrigin::External | EditorOpenOrigin::Restore
         )
     {
-        target.unminimize().map_err(|e| e.to_string())?;
-        target.show().map_err(|e| e.to_string())?;
-        target.set_focus().map_err(|e| e.to_string())?;
+        present(&target)?;
     }
     Ok(opened_id)
 }
 
-pub(crate) fn require_buffer(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
-    let owner = app.state::<EditorWindows>();
-    let state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
+pub(crate) fn require_buffer(window: &tauri::WebviewWindow, id: &str) -> Result<(), String> {
+    let owner = window.state::<EditorWindows>();
+    let sessions = owner.registry()?;
+    let state = sessions.get(window.label())?;
     if !state
         .files
         .iter()
@@ -1011,17 +989,20 @@ pub(crate) fn require_buffer(app: &tauri::AppHandle, id: &str) -> Result<(), Str
 }
 
 pub(crate) fn reserve_buffer_save(
-    app: &tauri::AppHandle,
+    window: &tauri::WebviewWindow,
     id: &str,
 ) -> Result<super::buffers::Saving, String> {
-    let owner = app.state::<EditorWindows>();
-    let _publication = owner.1.lock().map_err(|_| "编辑器创建状态不可用")?;
-    app.state::<super::buffers::BufferDocuments>()
+    let owner = window.state::<EditorWindows>();
+    let _publication = owner.creating.lock().map_err(|_| "编辑器创建状态不可用")?;
+    require_buffer(window, id)?;
+    window
+        .state::<super::buffers::BufferDocuments>()
         .begin_save(id)
 }
-pub fn update_buffer(app: &tauri::AppHandle, file: EditorFile) -> Result<(), String> {
-    let owner = app.state::<EditorWindows>();
-    let mut state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
+pub fn update_buffer(window: &tauri::WebviewWindow, file: EditorFile) -> Result<(), String> {
+    let owner = window.state::<EditorWindows>();
+    let mut sessions = owner.registry()?;
+    let state = sessions.get_mut(window.label())?;
     let current = state
         .files
         .iter_mut()
@@ -1031,8 +1012,8 @@ pub fn update_buffer(app: &tauri::AppHandle, file: EditorFile) -> Result<(), Str
     // manifest already keeps its identity, order and selection.
     current.file = file.file;
     state.revision += 1;
-    drop(state);
-    changed(app);
+    drop(sessions);
+    changed(window.app_handle(), window.label());
     Ok(())
 }
 pub fn path_is_open(
@@ -1041,14 +1022,12 @@ pub fn path_is_open(
     except: &str,
 ) -> Result<bool, String> {
     let owner = app.state::<EditorWindows>();
-    let state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
-    Ok(state.files.iter().any(|item| {
-        item.id != except
-            && (std::path::Path::new(&item.id) == path
-                || item.file["bufferPath"]
-                    .as_str()
-                    .is_some_and(|value| std::path::Path::new(value) == path))
-    }))
+    let identity = nine_rings_file_host::window_access::EditorFileIdentity::new(path);
+    let sessions = owner.registry()?;
+    let found = sessions.files().any(|(_, item)| {
+        item.id != except && item.disk_path().is_some_and(|path| identity.matches(path))
+    });
+    Ok(found)
 }
 
 #[tauri::command]
@@ -1061,7 +1040,8 @@ pub async fn workbench_buffer_watch(
     tauri::async_runtime::spawn_blocking(move || {
         let path = {
             let owner = window.state::<EditorWindows>();
-            let session = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
+            let sessions = owner.registry()?;
+            let session = sessions.get(window.label())?;
             session
                 .files
                 .iter()
@@ -1088,7 +1068,8 @@ pub fn workbench_editor_state(
     state: tauri::State<'_, EditorWindows>,
 ) -> Result<Session, String> {
     editor(&window)?;
-    let mut state = state.0.lock().map_err(|_| "编辑器状态不可用")?;
+    let mut sessions = state.registry()?;
+    let state = sessions.get_mut(window.label())?;
     state.ready = true;
     Ok(state.clone())
 }
@@ -1096,22 +1077,26 @@ pub fn workbench_editor_state(
 pub fn workbench_editor_select(window: tauri::WebviewWindow, id: String) -> Result<(), String> {
     editor(&window)?;
     let state = window.state::<EditorWindows>();
-    let mut state = state.0.lock().map_err(|_| "编辑器状态不可用")?;
-    select_file(window.app_handle(), &mut state, id)?;
-    drop(state);
-    changed(window.app_handle());
+    let mut sessions = state.registry()?;
+    select_file(window.app_handle(), &mut sessions, window.label(), id)?;
+    drop(sessions);
+    changed(window.app_handle(), window.label());
     Ok(())
 }
-fn select_file(app: &tauri::AppHandle, state: &mut Session, id: String) -> Result<(), String> {
+fn select_file(
+    app: &tauri::AppHandle,
+    sessions: &mut Registry,
+    label: &str,
+    id: String,
+) -> Result<(), String> {
+    let state = sessions.get(label)?;
     if state.closing.is_some() || !state.files.iter().any(|file| file.id == id) {
         return Err("文件会话已变化，请重试".into());
     }
     let mut next = state.clone();
     next.activate(id);
     next.revision += 1;
-    next.persist(app)?;
-    *state = next;
-    Ok(())
+    sessions.persist(app, label, next)
 }
 #[tauri::command]
 pub fn workbench_editor_remove(
@@ -1137,10 +1122,8 @@ pub(super) fn park_git_tabs(
 ) -> Result<(), String> {
     editor(window)?;
     let owner = window.state::<EditorWindows>();
-    let mut state = owner
-        .0
-        .lock()
-        .map_err(|_| "Could not read the Editor session.")?;
+    let mut sessions = owner.registry()?;
+    let state = sessions.get(window.label())?;
     if state.revision != revision
         || state.closing.is_some()
         || state.relocation.is_some()
@@ -1161,14 +1144,13 @@ pub(super) fn park_git_tabs(
         }
         next.close(id)?;
     }
-    next.persist(window.app_handle())?;
-    *state = next;
+    sessions.persist(window.app_handle(), window.label(), next)?;
     let access = window.state::<FileWindowAccess>();
     for id in ids {
         access.release_editor_path(window.label(), Path::new(id));
     }
-    drop(state);
-    changed(window.app_handle());
+    drop(sessions);
+    changed(window.app_handle(), window.label());
     Ok(())
 }
 
@@ -1182,16 +1164,15 @@ pub fn workbench_editor_reorder(
     editor(&window)?;
     let owner = window.state::<EditorWindows>();
     let _restoring = owner
-        .4
+        .restoring
         .try_lock()
         .map_err(|_| "标签清单仍在恢复，请稍后调整顺序")?;
-    let mut state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
-    let mut next = state.clone();
+    let mut sessions = owner.registry()?;
+    let mut next = sessions.get(window.label())?.clone();
     if next.reorder(&id, &anchor, after)? {
-        next.persist(window.app_handle())?;
-        *state = next;
-        drop(state);
-        changed(window.app_handle());
+        sessions.persist(window.app_handle(), window.label(), next)?;
+        drop(sessions);
+        changed(window.app_handle(), window.label());
     }
     Ok(())
 }
@@ -1211,11 +1192,13 @@ fn remove_file(
 ) -> Result<(), String> {
     editor(&window)?;
     let state = window.state::<EditorWindows>();
-    let mut value = state.0.lock().map_err(|_| "编辑器状态不可用")?;
+    let mut sessions = state.registry()?;
+    let value = sessions.get(window.label())?;
     if value.closing.is_some() || value.relocation.is_some() {
         return Err("编辑器正在确认关闭或移动标签，请等待完成".into());
     }
-    remove_session_file(&window, &mut value, &id, removal)?;
+    remove_session_file(&window, &mut sessions, &id, removal)?;
+    let value = sessions.get_mut(window.label())?;
     if value.files.is_empty() {
         value.revision += 1;
         value.closing = Some(Close {
@@ -1224,28 +1207,29 @@ fn remove_file(
             confirmed: Vec::new(),
         });
     }
-    drop(value);
-    changed(window.app_handle());
+    drop(sessions);
+    changed(window.app_handle(), window.label());
     Ok(())
 }
 fn remove_session_file(
     window: &tauri::WebviewWindow,
-    value: &mut Session,
+    sessions: &mut Registry,
     id: &str,
     removal: BufferRemoval,
 ) -> Result<(), String> {
-    let mut next = value.clone();
+    let mut next = sessions.get(window.label())?.clone();
     next.close(id)?;
-    publish_session_removal(window, value, next, id, removal)
+    publish_session_removal(window, sessions, next, id, removal)
 }
 
 fn publish_session_removal(
     window: &tauri::WebviewWindow,
-    value: &mut Session,
+    sessions: &mut Registry,
     next: Session,
     id: &str,
     removal: BufferRemoval,
 ) -> Result<(), String> {
+    let value = sessions.get(window.label())?;
     let position = value
         .files
         .iter()
@@ -1288,7 +1272,8 @@ fn publish_session_removal(
             documents.retain_for_reopen(buffer)?;
         }
     }
-    store.save_history(&next.files, next.current.as_deref(), history)?;
+    let (files, current) = sessions.manifest(window.label(), &next)?;
+    store.save_history(&files, current.as_deref(), history)?;
     if let Some(buffer) = buffer {
         let discarded = match removal {
             BufferRemoval::Close => Ok(()),
@@ -1302,9 +1287,12 @@ fn publish_session_removal(
             return Err(error);
         }
     }
-    *value = next;
+    *sessions.get_mut(window.label())? = next;
     if let Some(ClosedDocument::Buffer(id)) = evicted {
-        if !value.files.iter().any(|file| file.file["bufferId"] == id) {
+        if !sessions
+            .files()
+            .any(|(_, file)| file.file["bufferId"] == id)
+        {
             // Only clean disk-bound records are reclaimed. Drafts remain in recovery.
             let _ = documents.close(&id);
         }
@@ -1323,8 +1311,9 @@ pub fn workbench_show_browser(
     editor(&window)?;
     if let Some(id) = id {
         let state = window.state::<EditorWindows>();
-        let state = state.0.lock().map_err(|_| "编辑器状态不可用")?;
-        let file = state
+        let sessions = state.registry()?;
+        let file = sessions
+            .get(window.label())?
             .files
             .iter()
             .find(|file| file.id == id)
@@ -1370,9 +1359,8 @@ pub fn workbench_editor_saved(
     editor(&window)?;
     let state = window.state::<EditorWindows>();
     if !state
-        .0
-        .lock()
-        .map_err(|_| "编辑器状态不可用")?
+        .registry()?
+        .get(window.label())?
         .files
         .iter()
         .any(|file| file.file["rootId"] == root_id && file.file["node"]["id"] == node)
@@ -1387,12 +1375,13 @@ pub fn workbench_editor_saved(
         )
         .map_err(|e| e.to_string())
 }
-pub fn request_close(app: &tauri::AppHandle, quit: bool) -> Result<(), String> {
-    let state = app.state::<EditorWindows>();
-    let mut state = state.0.lock().map_err(|_| "编辑器状态不可用")?;
+pub fn request_close(app: &tauri::AppHandle, label: &str, quit: bool) -> Result<(), String> {
+    let owner = app.state::<EditorWindows>();
+    let mut sessions = owner.registry()?;
+    let state = sessions.get_mut(label)?;
     if !state.ready {
-        drop(state);
-        if let Some(window) = self::window(app) {
+        drop(sessions);
+        if let Some(window) = app.get_webview_window(label) {
             window.destroy().map_err(|error| error.to_string())?;
         }
         if quit && app.state::<super::ClosePolicy>().confirm() {
@@ -1412,11 +1401,10 @@ pub fn request_close(app: &tauri::AppHandle, quit: bool) -> Result<(), String> {
         quit,
         confirmed: Vec::new(),
     });
-    drop(state);
-    changed(app);
-    if let Some(window) = self::window(app) {
-        let _ = window.show();
-        let _ = window.set_focus();
+    drop(sessions);
+    changed(app, label);
+    if let Some(window) = app.get_webview_window(label) {
+        present(&window)?;
     }
     Ok(())
 }
@@ -1428,12 +1416,12 @@ pub fn workbench_editor_confirm_file(
 ) -> Result<(), String> {
     editor(&window)?;
     let owner = window.state::<EditorWindows>();
-    let mut state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
-    state.confirm_file(token, &id)
+    let mut sessions = owner.registry()?;
+    sessions.get_mut(window.label())?.confirm_file(token, &id)
 }
 pub fn restore(app: &tauri::AppHandle) -> Result<(), String> {
     let owner = app.state::<EditorWindows>();
-    let _restore = owner.4.lock().map_err(|_| "编辑器恢复状态不可用")?;
+    let _restore = owner.restoring.lock().map_err(|_| "编辑器恢复状态不可用")?;
     restore_locked(app)
 }
 fn restore_locked(app: &tauri::AppHandle) -> Result<(), String> {
@@ -1480,7 +1468,11 @@ fn restore_locked(app: &tauri::AppHandle) -> Result<(), String> {
             publish_restored_file(app, file, protect, EditorOpenOrigin::Restore)?;
         }
         let owner = app.state::<EditorWindows>();
-        let mut state = owner.0.lock().map_err(|_| "编辑器状态不可用")?;
+        let mut sessions = owner.registry()?;
+        let Some(label) = sessions.recent().map(str::to_owned) else {
+            return Ok(());
+        };
+        let state = sessions.get_mut(&label)?;
         if let Some(id) = saved
             .current
             .filter(|id| state.files.iter().any(|file| &file.id == id))
@@ -1488,8 +1480,8 @@ fn restore_locked(app: &tauri::AppHandle) -> Result<(), String> {
             state.activate(id);
             state.revision += 1;
         }
-        drop(state);
-        changed(app);
+        drop(sessions);
+        changed(app, &label);
         Ok(())
     })();
     store.restoring.store(false, Ordering::SeqCst);
@@ -1504,59 +1496,62 @@ pub fn workbench_editor_finish_close(
 ) -> Result<(), String> {
     editor(&window)?;
     let app = window.app_handle().clone();
-    let state = app.state::<EditorWindows>();
-    let mut state = state.0.lock().map_err(|_| "编辑器状态不可用")?;
-    let Some(quit) = state.finish(token, cancelled)? else {
-        drop(state);
-        changed(&app);
+    let owner = app.state::<EditorWindows>();
+    let mut sessions = owner.registry()?;
+    let label = window.label();
+    let Some(quit) = sessions.get_mut(label)?.finish(token, cancelled)? else {
+        drop(sessions);
+        changed(&app, label);
         return Ok(());
     };
-    if quit && app.state::<super::tools::ToolJobs>().active() {
-        state.closing = None;
-        state.revision += 1;
-        drop(state);
-        changed(&app);
-        return Err("命令行工具仍在运行，请稍后退出".into());
-    }
-    // A cancel in any file dialog leaves all queued discards untouched. Only
-    // a confirmed window close removes them from the saved session and drafts.
-    let discard_untitled = discard_untitled.unwrap_or_default();
-    let discarded = (|| -> Result<(), String> {
-        for (index, id) in discard_untitled.iter().enumerate() {
-            if discard_untitled[..index].contains(id)
-                || !state.files.iter().any(|item| {
-                    item.id == *id
-                        && item.file["bufferId"].is_string()
-                        && item.file["bufferPath"].is_null()
-                })
-            {
-                return Err("丢弃列表包含无效或已保存的文件".into());
-            }
+    let result = (|| {
+        if quit && app.state::<super::tools::ToolJobs>().active() {
+            return Err("命令行工具仍在运行，请稍后退出".to_owned());
         }
-        for id in &discard_untitled {
-            let name = state
-                .files
-                .iter()
-                .find(|item| item.id == *id)
-                .and_then(|item| item.file["node"]["name"].as_str())
-                .unwrap_or(id)
-                .to_owned();
-            remove_session_file(&window, &mut state, id, BufferRemoval::DiscardUntitled)
-                .map_err(|error| format!("未能丢弃 {name}：{error}"))?;
-        }
-        Ok(())
+        discard_untitled_files(&window, &mut sessions, discard_untitled.unwrap_or_default())
     })();
-    if let Err(error) = discarded {
-        state.closing = None;
-        state.revision += 1;
-        drop(state);
-        changed(&app);
+    if let Err(error) = result {
+        sessions.get_mut(label)?.finish(token, true)?;
+        drop(sessions);
+        changed(&app, label);
         return Err(error);
     }
-    drop(state);
+    drop(sessions);
     window.destroy().map_err(|e| e.to_string())?;
     if quit && app.state::<super::ClosePolicy>().confirm() {
         app.exit(0);
+    }
+    Ok(())
+}
+
+fn discard_untitled_files(
+    window: &tauri::WebviewWindow,
+    sessions: &mut Registry,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    let state = sessions.get(window.label())?;
+    for (index, id) in ids.iter().enumerate() {
+        if ids[..index].contains(id)
+            || !state.files.iter().any(|item| {
+                item.id == *id
+                    && item.file["bufferId"].is_string()
+                    && item.file["bufferPath"].is_null()
+            })
+        {
+            return Err("丢弃列表包含无效或已保存的文件".into());
+        }
+    }
+    for id in &ids {
+        let name = sessions
+            .get(window.label())?
+            .files
+            .iter()
+            .find(|item| item.id == *id)
+            .and_then(|item| item.file["node"]["name"].as_str())
+            .unwrap_or(id)
+            .to_owned();
+        remove_session_file(window, sessions, id, BufferRemoval::DiscardUntitled)
+            .map_err(|error| format!("未能丢弃 {name}：{error}"))?;
     }
     Ok(())
 }
@@ -1572,15 +1567,9 @@ pub fn destroyed(app: &tauri::AppHandle, label: &str) {
     app.state::<super::buffers::batch::Destinations>()
         .revoke(label, None);
     let owner = app.state::<EditorWindows>();
-    if let Ok(mut current) = owner.2.lock() {
-        if current.as_deref() != Some(label) {
-            return;
-        }
-        *current = None;
-        if let Ok(mut state) = owner.0.lock() {
-            state.clear();
-        }
-    };
+    if let Ok(mut sessions) = owner.registry() {
+        sessions.unregister(label);
+    }
     publish_presence(app);
 }
 #[cfg(test)]

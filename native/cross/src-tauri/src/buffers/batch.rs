@@ -72,7 +72,7 @@ pub struct Proposed {
 }
 
 fn untitled(window: &WebviewWindow, id: &str) -> Result<(), String> {
-    require_buffer(window.app_handle(), id)?;
+    require_buffer(window, id)?;
     if window.state::<BufferDocuments>().get(id)?.path.is_some() {
         return Err("该文件已有保存位置，请重新核对。".into());
     }

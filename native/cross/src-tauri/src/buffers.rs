@@ -362,7 +362,9 @@ pub async fn workbench_new_document(window: tauri::WebviewWindow) -> Result<(), 
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let record = app.state::<BufferDocuments>().create()?;
-        if let Err(error) = super::editor_window::publish_file(&app, record.session(), false) {
+        if let Err(error) =
+            super::editor_window::publish_from(&app, record.session(), false, window.label())
+        {
             let retained = app
                 .state::<super::editor_session::EditorSessionStore>()
                 .read()?
@@ -388,6 +390,7 @@ pub fn workbench_buffer_read(
     id: String,
 ) -> Result<BufferRecord, String> {
     super::editor_window::editor(&window)?;
+    super::editor_window::require_buffer(&window, &id)?;
     window.state::<BufferDocuments>().get(&id)
 }
 #[tauri::command]
@@ -400,6 +403,7 @@ pub fn workbench_buffer_checkpoint(
     position: Option<BufferPosition>,
 ) -> Result<BufferRecord, String> {
     super::editor_window::editor(&window)?;
+    super::editor_window::require_buffer(&window, &id)?;
     window
         .state::<BufferDocuments>()
         .checkpoint(&id, version, source, base, position)
@@ -410,6 +414,7 @@ pub fn workbench_buffer_snapshot(
     id: String,
 ) -> Result<Value, String> {
     super::editor_window::editor(&window)?;
+    super::editor_window::require_buffer(&window, &id)?;
     let value = window.state::<BufferDocuments>().get(&id)?;
     if let Some(path) = value.path {
         serde_json::to_value(local_files::read_selected_file(&path)?)
@@ -432,7 +437,7 @@ pub async fn workbench_buffer_save(
 ) -> Result<Option<Value>, String> {
     super::editor_window::editor(&window)?;
     let app = window.app_handle().clone();
-    let _saving = super::editor_window::reserve_buffer_save(&app, &id)?;
+    let _saving = super::editor_window::reserve_buffer_save(&window, &id)?;
     let record = app.state::<BufferDocuments>().get(&id)?;
     let reservation: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
     struct Reservation<'a>(&'a tauri::WebviewWindow, Arc<Mutex<Option<PathBuf>>>);
@@ -532,7 +537,7 @@ pub async fn workbench_buffer_save(
                 path.display()
             )
         })?;
-    super::editor_window::update_buffer(&app, saved.session()).map_err(|error| {
+    super::editor_window::update_buffer(&window, saved.session()).map_err(|error| {
         format!(
             "文件已写入 {}，标签显示更新失败；本机编辑记录仍保留：{error}",
             path.display()
@@ -803,7 +808,7 @@ pub async fn workbench_reopen_drafts(window: tauri::WebviewWindow) -> Result<usi
             if files.iter().any(|open| open.id == file.id) {
                 continue;
             }
-            super::editor_window::publish_file(&app, file, document.path.is_some())
+            super::editor_window::publish_from(&app, file, document.path.is_some(), window.label())
                 .map_err(|error| format!("已恢复 {opened} 份编辑草稿；其余草稿仍保留：{error}"))?;
             opened += 1;
         }

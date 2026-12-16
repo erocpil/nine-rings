@@ -98,8 +98,8 @@ fn workbench_confirm_close(
     if window.state::<tools::ToolJobs>().active() {
         return Err("命令行工具仍在运行，请等待执行完成后退出。".into());
     }
-    if editor_window::window(&app).is_some() {
-        return editor_window::request_close(&app, true);
+    if let Some(target) = editor_window::window(&app) {
+        return editor_window::request_close(&app, target.label(), true);
     }
     if policy.confirm() {
         app.exit(0);
@@ -247,6 +247,9 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Focused(true)) {
+                if window.label().starts_with("workbench-editor-") {
+                    editor_window::focused(window.app_handle(), window.label());
+                }
                 window
                     .state::<window_activation::WindowActivation>()
                     .record(window.label());
@@ -274,7 +277,8 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label().starts_with("workbench-editor-") {
                     api.prevent_close();
-                    let _ = editor_window::request_close(window.app_handle(), false);
+                    let _ =
+                        editor_window::request_close(window.app_handle(), window.label(), false);
                 }
                 if window.label() == "main" {
                     api.prevent_close();
