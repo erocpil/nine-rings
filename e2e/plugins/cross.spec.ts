@@ -13169,6 +13169,22 @@ test("Cross Editor 块结构复制在只读与渲染编辑中保留 Markdown", a
   await expectBlockMenuCopy(page, preview, await expectCompactTable(preview), /第一格/, { label: "表格块菜单", input: "pointer" });
 });
 
+test("Cross 预览块菜单忽略迟到的滚动通知，实际滚动后关闭", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/menu.md": "# 预览标题\n\n" + "段落\n\n".repeat(80) });
+  await page.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /^menu\.md/ }).click();
+  await page.getByRole("button", { name: "快速预览", exact: true }).click();
+  const preview = page.getByRole("region", { name: "快速预览", exact: true });
+  const scroll = preview.locator(".markdown-preview-scroll");
+  const heading = preview.getByRole("heading", { name: "预览标题", exact: true });
+  const menu = await openStructureMenu(preview, heading, { label: "标题块菜单", input: "keyboard" });
+  await expect(menu).toBeVisible();
+  await scroll.evaluate(element => element.dispatchEvent(new Event("scroll")));
+  await expect(menu.getByRole("menuitem", { name: "复制标题锚点", exact: true })).toBeFocused();
+  await scroll.evaluate(element => { element.scrollTop += 100; });
+  await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await expect(menu).toHaveCount(0);
+});
+
 test("Cross 快速预览表格通过块菜单复制且不增加顶部留白", async ({ page }) => {
   await setupRoadmapFileBrowser(page, { "from/blocks.md": structuredCopyMarkdown });
   await page.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /^blocks\.md/ }).click();

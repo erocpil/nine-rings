@@ -11,10 +11,13 @@ export function NotesContextMenu({ target, close, actions, label = "随记菜单
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const viewport = useRef({ width: 0, height: 0 });
+  const anchor = useRef<{ rect: DOMRect; left: number; top: number }>();
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     viewport.current = { width: window.innerWidth, height: window.innerHeight };
+    const trigger = target.trigger;
+    anchor.current = { rect: trigger.getBoundingClientRect(), left: trigger.scrollLeft, top: trigger.scrollTop };
     const rect = el.getBoundingClientRect();
     el.style.left = `${Math.max(8, Math.min(target.x, innerWidth - rect.width - 8))}px`;
     el.style.top = `${Math.max(8, Math.min(target.y, innerHeight - rect.height - 8))}px`;
@@ -25,9 +28,22 @@ export function NotesContextMenu({ target, close, actions, label = "随记菜单
       if (window.innerWidth !== viewport.current.width || window.innerHeight !== viewport.current.height) close();
     };
     const outside = (event: Event) => {
-      // A retained editor may restore its own scroll after this menu opens.
-      // Only scrolling an ancestor of the trigger invalidates this anchor.
-      if (event.type === "scroll" && event.target instanceof Element && !event.target.contains(target.trigger)) return; if (ignoreTrigger && event.type === "pointerdown" && target.trigger.contains(event.target as Node)) return; if (!ref.current?.contains(event.target as Node)) close(); };
+      const origin = event.target as Node;
+      if (ref.current?.contains(origin)) return;
+      const trigger = target.trigger;
+      if (ignoreTrigger && event.type === "pointerdown" && trigger.contains(origin)) return;
+      if (event.type === "scroll" && trigger.isConnected) {
+        if (origin instanceof Element && !origin.contains(trigger)) return;
+        // Focus can reveal a block before Shift+F10 opens its menu, but deliver
+        // the scroll event afterwards. Compare with the location at open time.
+        const previous = anchor.current;
+        const rect = trigger.getBoundingClientRect();
+        if (previous && rect.left === previous.rect.left && rect.top === previous.rect.top
+          && rect.right === previous.rect.right && rect.bottom === previous.rect.bottom
+          && trigger.scrollLeft === previous.left && trigger.scrollTop === previous.top) return;
+      }
+      close();
+    };
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("scroll", outside, true);
     window.addEventListener("resize", resize);
