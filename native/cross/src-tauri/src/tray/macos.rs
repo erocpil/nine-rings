@@ -44,6 +44,10 @@ pub fn show_menu(tray: &TrayIcon) -> tauri::Result<()> {
     })
 }
 
+pub fn application_hidden() -> bool {
+    MainThreadMarker::new().is_some_and(|mtm| NSApplication::sharedApplication(mtm).isHidden())
+}
+
 pub fn activate(window: &WebviewWindow) -> tauri::Result<()> {
     let Some(main_thread) = MainThreadMarker::new() else {
         return window.set_focus();

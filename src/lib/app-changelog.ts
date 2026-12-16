@@ -2,9 +2,10 @@
 export const APP_CHANGELOG = [
   {
     date: "2026-12-16",
-    title: "Cross 原地改名",
+    title: "Cross 原地改名和窗口召回",
     changes: [
       "在文件列表或 Editor 文件树中，点击改名框外部会取消尚未确认的改名。",
+      "macOS 按 ⌘H 隐藏 Cross 后，点击菜单栏图标会先恢复上次使用的窗口。",
     ],
   },
   {

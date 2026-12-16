@@ -75,20 +75,23 @@ enum TrayAction {
     HideBrowser,
 }
 
-fn choose_window(
-    browser_available: bool,
-    editor_open: bool,
-    browser_was_last: bool,
-    browser_foreground: bool,
-) -> TrayAction {
-    if !browser_available {
-        TrayAction::ShowBrowser
-    } else if editor_open && browser_was_last {
-        TrayAction::ShowEditor
-    } else if !editor_open && browser_foreground {
-        TrayAction::HideBrowser
-    } else {
-        TrayAction::ShowBrowser
+enum BrowserState {
+    ApplicationHidden,
+    Unavailable,
+    Foreground,
+    Background,
+}
+
+fn choose_window(state: BrowserState, editor_open: bool, browser_was_last: bool) -> TrayAction {
+    match state {
+        // Restore the previous key window before resuming normal switching.
+        BrowserState::ApplicationHidden if editor_open && !browser_was_last => {
+            TrayAction::ShowEditor
+        }
+        BrowserState::ApplicationHidden | BrowserState::Unavailable => TrayAction::ShowBrowser,
+        _ if editor_open && browser_was_last => TrayAction::ShowEditor,
+        BrowserState::Foreground if !editor_open => TrayAction::HideBrowser,
+        _ => TrayAction::ShowBrowser,
     }
 }
 
@@ -102,14 +105,20 @@ fn switch_window(app: &AppHandle) -> tauri::Result<()> {
         None
     };
     let activation = app.state::<WindowActivation>();
-    let browser_available = browser.is_visible()? && !browser.is_minimized()?;
-    let browser_foreground = browser.is_focused()?;
-    match choose_window(
-        browser_available,
-        editor.is_some(),
-        activation.current() == "main",
-        browser_foreground,
-    ) {
+    #[cfg(target_os = "macos")]
+    let hidden = macos::application_hidden();
+    #[cfg(not(target_os = "macos"))]
+    let hidden = false;
+    let state = if hidden {
+        BrowserState::ApplicationHidden
+    } else if !browser.is_visible()? || browser.is_minimized()? {
+        BrowserState::Unavailable
+    } else if browser.is_focused()? {
+        BrowserState::Foreground
+    } else {
+        BrowserState::Background
+    };
+    match choose_window(state, editor.is_some(), activation.current() == "main") {
         TrayAction::ShowBrowser => present(&browser),
         TrayAction::ShowEditor => present(editor.as_ref().unwrap_or(&browser)),
         TrayAction::HideBrowser => {
@@ -123,6 +132,12 @@ fn present(window: &WebviewWindow) -> tauri::Result<()> {
     if window.label() == "main" {
         window.state::<ClosePolicy>().take_deferred_hide();
     }
+    // Command-H hides NSApplication. AppHandle::show invokes unhide: before
+    // we bring the chosen NSWindow forward, also for the tray menu's Show.
+    #[cfg(target_os = "macos")]
+    if macos::application_hidden() {
+        window.app_handle().show()?;
+    }
     window.unminimize()?;
     window.show()?;
     #[cfg(target_os = "macos")]
@@ -135,16 +150,37 @@ fn present(window: &WebviewWindow) -> tauri::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::BrowserState::*;
     use super::*;
+
+    #[test]
+    fn application_hide_restores_the_last_window_before_switching() {
+        assert_eq!(
+            choose_window(ApplicationHidden, true, true),
+            TrayAction::ShowBrowser
+        );
+        assert_eq!(
+            choose_window(ApplicationHidden, true, false),
+            TrayAction::ShowEditor
+        );
+        assert_eq!(
+            choose_window(ApplicationHidden, false, true),
+            TrayAction::ShowBrowser
+        );
+        assert_eq!(
+            choose_window(ApplicationHidden, false, false),
+            TrayAction::ShowBrowser
+        );
+    }
 
     #[test]
     fn switches_between_open_windows_even_when_the_tray_takes_key_focus() {
         assert_eq!(
-            choose_window(true, true, true, false),
+            choose_window(Background, true, true),
             TrayAction::ShowEditor
         );
         assert_eq!(
-            choose_window(true, true, false, false),
+            choose_window(Background, true, false),
             TrayAction::ShowBrowser
         );
     }
@@ -152,19 +188,19 @@ mod tests {
     #[test]
     fn recalls_a_hidden_or_minimized_browser_and_can_hide_it_without_an_editor() {
         assert_eq!(
-            choose_window(false, true, true, false),
+            choose_window(Unavailable, true, true),
             TrayAction::ShowBrowser
         );
         assert_eq!(
-            choose_window(false, false, true, true),
+            choose_window(Unavailable, false, true),
             TrayAction::ShowBrowser
         );
         assert_eq!(
-            choose_window(true, false, true, false),
+            choose_window(Background, false, true),
             TrayAction::ShowBrowser
         );
         assert_eq!(
-            choose_window(true, false, true, true),
+            choose_window(Foreground, false, true),
             TrayAction::HideBrowser
         );
     }
