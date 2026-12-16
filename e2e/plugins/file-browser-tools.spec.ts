@@ -6,10 +6,12 @@ async function fixture(page: Page, large = false) {
   await createBlankDocument(page, "效率工具前的文档");
   await page.evaluate(async () => {
     const { setPluginsEnabled } = await import("/src/lib/plugin-system/runtime.ts");
-    const { saveLocalFilesEnabled } = await import("/src/lib/plugin-system/builtin-local-files.ts");
     const { saveFileBrowserEnabled } = await import("/src/lib/plugin-system/builtin-file-browser.ts");
-    setPluginsEnabled(true); saveLocalFilesEnabled(true); saveFileBrowserEnabled(true);
+    setPluginsEnabled(true); saveFileBrowserEnabled(true);
   });
+  // The file tree mounts while hidden. Seed the shared service through
+  // the browser plugin before enabling the tree and its initial roots read.
+  await expect(page.getByRole("button", { name: "双栏浏览", exact: true })).toBeVisible();
   const roots = await page.evaluate(async largeDirectory => {
     const { localFileService } = await import("/src/lib/local-files/service.ts");
     const file = (path: string, text: string) => { const result = new File([text], path.split("/").pop()!, { lastModified: 5000 }); Object.defineProperty(result, "webkitRelativePath", { value: path }); return result; };
@@ -17,7 +19,10 @@ async function fixture(page: Page, large = false) {
     const right = localFileService.addFiles([file("Right/common.c", "int common = 0;\n"), file("Right/only.c", "int right = 0;\n")])!;
     return { left, right };
   }, large);
-  // The file tree hydrates its roots when it mounts. Seed the mocked service first.
+  await page.evaluate(async () => {
+    const { saveLocalFilesEnabled } = await import("/src/lib/plugin-system/builtin-local-files.ts");
+    saveLocalFilesEnabled(true);
+  });
   await page.getByRole("button", { name: "本地文件", exact: true }).click();
   const panel = page.getByRole("region", { name: "本地文件树", exact: true });
   await expect(panel.locator(`[data-local-file-id="${roots.left.id}:"]`)).toBeVisible();
@@ -509,7 +514,26 @@ test("预览内查找定位、逐项预览与分层 Esc 不改变文档或切入
   await wrap.click();
   await expect(wrap).toHaveAttribute("aria-pressed", "false");
   await expect.poll(() => preview.locator(".cm-scroller").evaluate(element => element.scrollWidth - element.clientWidth)).toBeGreaterThan(100);
-  expect(await preview.locator(".cm-scroller").evaluate(element => getComputedStyle(element, "::-webkit-scrollbar").height)).toBe("4px");
+  const scroller = preview.locator(".cm-scroller");
+  if (await scroller.evaluate(() => CSS.supports("selector(::-webkit-scrollbar)"))) {
+    expect(await scroller.evaluate(element => getComputedStyle(element, "::-webkit-scrollbar").height)).toBe("4px");
+  } else {
+    // Headless Gecko may force every native scrollbar to "none", including
+    // an explicitly thin one. Check the platform metric and actual movement.
+    const scroll = await scroller.evaluate(element => {
+      const probe = document.createElement("div");
+      probe.style.scrollbarWidth = "thin";
+      element.after(probe);
+      const thin = getComputedStyle(probe).scrollbarWidth;
+      probe.remove();
+      element.scrollLeft = 96;
+      const offset = element.scrollLeft;
+      element.scrollLeft = 0;
+      return { thin, actual: getComputedStyle(element).scrollbarWidth, offset };
+    });
+    expect(scroll.actual).toBe(scroll.thin);
+    expect(scroll.offset).toBeGreaterThan(80);
+  }
   await wrap.click();
   expect((await sourceInfo(preview.locator(".cm-content"))).value).toBe(data.source);
   await preview.getByRole("button", { name: "查找", exact: true }).click();

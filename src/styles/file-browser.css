@@ -388,6 +388,9 @@
 .file-browser-reading-notice button { float: right; color: inherit; background: transparent; border: 0; }
 .file-browser-text-reader .document-toolbar button[aria-pressed="true"] { background: var(--active-bg); color: var(--accent); }
 .file-browser-text-reader .cm-scroller::-webkit-scrollbar { width: 6px; height: 4px; }
+@supports not selector(::-webkit-scrollbar) {
+  .file-browser-text-reader .cm-scroller { scrollbar-width: thin; }
+}
 .file-browser-reader-search { display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 8px; }
 .file-browser-reader-search input { min-width:80px;flex:1; }
 .file-browser-reader-results { max-height:120px;overflow:auto;display:flex;flex-direction:column;flex-shrink:0; }
