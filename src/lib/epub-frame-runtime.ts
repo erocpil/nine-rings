@@ -1,3 +1,4 @@
+import { pageState, revealInColumns, revealTextOffset, turnToPage, visibleTextOffset } from "./epub-frame-pagination";
 import { markFrameSearch } from "./epub-frame-search";
 import { captureViewportTextAnchor, markFrameHighlights, restoreViewportTextAnchor, selectionLineMergeBoundary } from "./epub-frame-selection";
 import { installEpubFrameGestures } from "./epub-frame-gestures";
@@ -8,6 +9,11 @@ let port: MessagePort | undefined;
 let revision = 0;
 let ready = false;
 let reflow = false;
+let paged = false;
+let lastTextOffset: number | undefined;
+let trackText = false;
+let settleTimer: number | undefined;
+let height = 0;
 let width = 0;
 let urls: string[] = [];
 let headContent: Element[] = [];
@@ -22,13 +28,26 @@ function send(event: EpubFrameEvent) {
 const scrollTop = () => Math.max(0, scrollY);
 const scrollRange = () => Math.max(0, Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0) - innerHeight);
 
-function reportPosition(type: "ready" | "scroll") {
+function reportPosition(type: "ready" | "scroll", settled = true) {
+  if (paged) {
+    const { page, count } = pageState();
+    if (settled || lastTextOffset === undefined) lastTextOffset = visibleTextOffset();
+    send({ type, top: Math.abs(document.body.scrollLeft), progress: count > 1 ? (page - 1) / (count - 1) : 0,
+      pagination: { page, count }, textOffset: lastTextOffset });
+    return;
+  }
   const top = scrollTop(), range = scrollRange();
-  send({ type, top, progress: range ? Math.min(1, top / range) : 0 });
+  send({ type, top, progress: range ? Math.min(1, top / range) : 0,
+    textOffset: trackText && settled ? visibleTextOffset() : undefined });
+  // Avoid scanning paragraph offsets on every pixel of vertical scrolling.
+  if (trackText && !settled) {
+    clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(() => reportPosition("scroll"), 120);
+  }
 }
 
 function captureAnchor() {
-  if (!reflow) return;
+  if (!reflow || paged) return;
   anchor = null;
   for (const bias of [0.35, 0.5, 0.65]) {
     const x = innerWidth * bias;
@@ -44,15 +63,23 @@ function revealFragment(fragment: string) {
   try { decoded = decodeURIComponent(fragment); } catch { /* EPUB IDs may contain a literal percent. */ }
   const target = document.getElementById(decoded) ?? document.getElementById(fragment) ??
     [...document.getElementsByName(decoded)].find(element => element.localName === "a");
-  target?.scrollIntoView({ block: "start", inline: "nearest" });
+  if (paged && target) revealInColumns(target);
+  else target?.scrollIntoView({ block: "start", inline: "nearest" });
 }
 
 function seek(position: EpubFramePosition) {
-  scrollTo(0, position.top ?? (position.progress ?? 0) * scrollRange());
+  const restored = (paged || position.column !== undefined) &&
+    position.textOffset !== undefined && revealTextOffset(position.textOffset, paged);
+  if (!restored) {
+    if (paged) turnToPage(position.column ?? (1 + (position.progress ?? 0) * (pageState().count - 1)));
+    else scrollTo(0, position.top ?? (position.progress ?? 0) * scrollRange());
+  }
   if (position.fragment) revealFragment(position.fragment);
   if (position.search) {
     const { query, occurrence, options } = position.search;
-    markFrameSearch(document, query, occurrence, options)?.scrollIntoView({ block: "center" });
+    const hit = markFrameSearch(document, query, occurrence, options);
+    if (paged && hit) revealInColumns(hit);
+    else hit?.scrollIntoView({ block: "center" });
   }
   captureAnchor();
 }
@@ -89,7 +116,14 @@ async function registerResources(resources: EpubFrameResource[], epoch: number) 
 }
 
 async function render(command: Extract<EpubFrameCommand, { type: "render" }>, epoch: number) {
-  const textAnchor = command.preserveTextAnchor && ready ? captureViewportTextAnchor(document, window) : null;
+  const preserve = command.preserveTextAnchor && ready;
+  clearTimeout(settleTimer);
+  const offset = preserve && command.paged !== undefined ? (paged ? lastTextOffset : visibleTextOffset()) : undefined;
+  const textAnchor = preserve && command.paged === undefined && !paged ? captureViewportTextAnchor(document, window) : null;
+  trackText = command.paged !== undefined;
+  paged = command.paged === true;
+  lastTextOffset = undefined;
+  height = innerHeight;
   ready = false;
   decorations = command.decorations;
   reflow = command.reflow;
@@ -141,11 +175,24 @@ async function render(command: Extract<EpubFrameCommand, { type: "render" }>, ep
   const body = document.createDocumentFragment();
   while (parsed.body.firstChild) body.append(parsed.body.firstChild);
   document.body.replaceChildren(body);
+  if (paged) document.body.scrollLeft = 0;
+  // A new frame can already report fonts.ready before its first layout.
+  // Wait for pagination and font discovery before consuming a saved location.
+  if (paged || command.position.progress || command.position.top || command.position.textOffset) {
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    if (revision !== epoch) return;
+    void document.body.offsetWidth;
+  }
   await document.fonts.ready;
   await Promise.all([...document.images].map(image => image.decode?.().catch(() => {})));
   if (revision !== epoch) return;
+  if (paged) {
+    width = innerWidth;
+    height = innerHeight;
+  }
   const revealed = decorations && decorate(decorations);
-  if (textAnchor && restoreViewportTextAnchor(document, window, textAnchor)) captureAnchor();
+  if (offset !== undefined && revealTextOffset(offset, paged)) captureAnchor();
+  else if (textAnchor && restoreViewportTextAnchor(document, window, textAnchor)) captureAnchor();
   else if (!revealed) seek(command.position);
   ready = true;
   reportPosition("ready");
@@ -180,11 +227,24 @@ window.addEventListener("message", connect);
 window.addEventListener("load", () => parent.postMessage({ type: epubFrameType, token }, "*"), { once: true });
 window.addEventListener("scroll", () => {
   if (!ready) return;
+  if (paged) return;
   if (width === innerWidth) captureAnchor();
-  reportPosition("scroll");
+  reportPosition("scroll", false);
 }, { passive: true });
 window.addEventListener("resize", () => {
-  if (!ready || !reflow || innerWidth === width) return;
+  if (!ready) return;
+  if (paged) {
+    if (width === innerWidth && height === innerHeight) return;
+    const page = 1 + Math.round(Math.abs(document.body.scrollLeft) / Math.max(1, width));
+    height = innerHeight;
+    width = innerWidth;
+    // Keep the same anchor through successive resize events. Taking the new
+    // page's first word on every frame would creep towards the chapter start.
+    if (lastTextOffset === undefined || !revealTextOffset(lastTextOffset, true)) turnToPage(page);
+    reportPosition("scroll", false);
+    return;
+  }
+  if (!reflow || innerWidth === width) return;
   width = innerWidth;
   if (anchor) scrollBy(0, anchor.target.getBoundingClientRect().top - anchor.top);
   captureAnchor();
@@ -204,6 +264,12 @@ document.addEventListener("keydown", event => {
   if (!ready || event.isComposing || event.defaultPrevented) return;
   const primary = event.ctrlKey || event.metaKey;
   const key = event.key.toLowerCase();
+  if (paged && !primary && !event.altKey && !event.shiftKey &&
+    ["arrowleft", "arrowright", "pageup", "pagedown"].includes(key)) {
+    event.preventDefault();
+    send({ type: "key", action: key === "arrowleft" || key === "pageup" ? "previous-page" : "next-page" });
+    return;
+  }
   const action = key === "escape" ? "escape" : key === "f3" ? (event.shiftKey ? "previous-match" : "next-match") :
     primary && key === "f" ? "find" : primary && key === "g" ? "chapter" :
     primary && key === "arrowleft" ? "previous" : primary && key === "arrowright" ? "next" : undefined;
@@ -239,4 +305,16 @@ document.addEventListener("selectionchange", () => {
   if (selectionFrame !== undefined) cancelAnimationFrame(selectionFrame);
   selectionFrame = requestAnimationFrame(reportSelection);
 });
-installEpubFrameGestures(action => { if (ready && decorations) send({ type: "gesture", action }); });
+let wheelAt = -Infinity;
+window.addEventListener("wheel", event => {
+  if (!ready || !paged || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented) return;
+  if ((event.target as Element | null)?.closest?.("pre,table") && Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+  event.preventDefault();
+  const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+  if (performance.now() - wheelAt < 250 || Math.abs(delta) < (event.deltaMode ? 1 : 8)) return;
+  wheelAt = performance.now();
+  send({ type: "key", action: delta < 0 ? "previous-page" : "next-page" });
+}, { passive: false });
+installEpubFrameGestures(action => {
+  if (ready && (decorations || paged)) send({ type: "gesture", action });
+});

@@ -1,7 +1,8 @@
 import type { BrowserSettingsStore } from "./browser-workspace-contract";
 import { pdfSpread, type PdfSpread } from "./pdf-spread";
 import { normalizePdfWidth } from "../reader-width";
-export interface ReaderLocation {
+import { readEpubAnchor, type EpubAnchor } from "./reader-preview-state";
+export interface ReaderLocation extends EpubAnchor {
   page: number;
   top: number;
   label?: string;
@@ -14,6 +15,8 @@ export interface ReaderExtras {
   fingerprint: string;
   bookmarks: ReaderBookmark[];
   chapters: Record<string, number>;
+  chapterAnchors: Record<string, EpubAnchor>;
+  paged: boolean;
   rotation: number;
   continuous: boolean;
   spread: PdfSpread;
@@ -63,6 +66,7 @@ function normalizeBookmarks(
         )
         .map((item) => ({
           page: item.page,
+          ...readEpubAnchor(item),
           top: number(item.top, 0, -1e7, 1e7),
           label: typeof item.label === "string" ? item.label.slice(0, 120) : "",
           ...(typeof item.chapterPath === "string" &&
@@ -191,6 +195,12 @@ export function readReaderExtras(
             Number.isFinite(value),
         )
         .map(([key, value]) => [key, number(value, 0, 0, 1e7)]),
+    ),
+    paged: value?.paged === true,
+    chapterAnchors: Object.fromEntries(
+      Object.entries(value?.chapterAnchors && typeof value.chapterAnchors === "object" ? value.chapterAnchors : {})
+        .slice(-1000).filter(([key]) => /^\d{1,6}$/.test(key))
+        .map(([key, anchor]) => [key, readEpubAnchor(anchor)]),
     ),
     rotation: [0, 90, 180, 270].includes(value?.rotation ?? -1)
       ? value!.rotation

@@ -9,6 +9,14 @@ import {
 } from "../lib/local-files/reader-extras";
 import type { BrowserSettingsStore } from "../lib/local-files/browser-workspace-contract";
 import { ToolbarIcon } from "./ToolbarIcon";
+function samePosition(a: ReaderLocation, b: ReaderLocation, purpose: "bookmark" | "history") {
+  if (a.page !== b.page) return false;
+  if (a.textOffset !== undefined && b.textOffset !== undefined)
+    return a.textOffset === b.textOffset;
+  if (a.column !== undefined || b.column !== undefined) return a.column === b.column;
+  const distance = Math.abs(a.top - b.top);
+  return purpose === "bookmark" ? distance < 20 : distance <= 2;
+}
 export function useReaderPreviewNavigation(
   settings: BrowserSettingsStore,
   identity: string,
@@ -105,8 +113,7 @@ export function useReaderPreviewNavigation(
     const previous = history.current.back[history.current.back.length - 1];
     if (
       !previous ||
-      previous.page !== point.page ||
-      Math.abs(previous.top - point.top) > 2
+      !samePosition(previous, point, "history")
     )
       history.current.back.push(point);
     history.current.back = history.current.back.slice(-50);
@@ -165,8 +172,7 @@ export function useReaderPreviewNavigation(
             !extras.bookmarks.some(
               (item) =>
                 !item.previousRevision &&
-                item.page === point.page &&
-                Math.abs(item.top - point.top) < 20,
+                samePosition(item, point, "bookmark"),
             )
           )
             updateBookmarks([...extras.bookmarks, point]);

@@ -9181,6 +9181,99 @@ test("PDF 与 EPUB 可以实际打开超过原先 32 MiB 上限的文件", async
   } finally { await rm(folder, { recursive: true, force: true }); }
 });
 
+for (const quick of [true, false]) test("EPUB 分页按实际栏宽翻页，跨章、查找与改变排版后保留正文位置 quick=" + quick, async ({ page }) => {
+  const { createEpubFixture } = await import("../helpers/reader-fixtures");
+  const { unzipSync, strFromU8 } = await import("fflate");
+  const files = unzipSync(createEpubFixture());
+  const paragraphs = Array.from({ length: 80 }, (_, i) =>
+    `<p id="p${i}">段落编号${i}。${"在不同的章节中阅读时，改变窗口和字体大小应保持正文的位置。".repeat(2)}</p>`).join("");
+  files["OEBPS/chapter-1.xhtml"] = strToU8(strFromU8(files["OEBPS/chapter-1.xhtml"])
+    .replace("<p>这是", '<a href="#p79">跳到章末</a><p>这是').replace("</body>", paragraphs + "</body>"));
+  const folder = await mkdtemp(join(tmpdir(), "cross-epub-pages-"));
+  try {
+    await writeFile(join(folder, "book.epub"), zipSync(files));
+    await page.setViewportSize({ width: 1300, height: 880 });
+    await page.goto("/cross.html");
+    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
+    const file = page.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /^book.epub/ });
+    const open = async () => {
+      if (quick) {
+        await file.click();
+        await page.getByRole("button", { name: "快速预览", exact: true }).click();
+      } else await file.dblclick();
+    };
+    await open();
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    const frame = preview.frameLocator('iframe[title="EPUB 内容"]');
+    const next = preview.getByRole("button", { name: "EPUB 下一页", exact: true });
+    const previous = preview.getByRole("button", { name: "EPUB 上一页", exact: true });
+    const position = preview.locator(".reader-epub-page-controls");
+    const visibleIds = () => frame.locator("body").evaluate(body =>
+      Array.from(body.querySelectorAll("p[id^=p]")).filter(p => [...p.getClientRects()].some(
+        rect => rect.left >= 0 && rect.left < innerWidth && rect.bottom > 0 && rect.top < innerHeight,
+      )).map(p => p.id));
+    await expect(frame.getByRole("heading", { name: "第一章" })).toBeVisible();
+    await openPreviewReaderPanel(preview, "EPUB", "阅读设置");
+    const mode = preview.getByRole("combobox", { name: "EPUB 阅读方式" });
+    await expect(mode).toHaveValue("scroll");
+    await mode.selectOption("paged");
+    await preview.getByRole("button", { name: "EPUB 阅读设置", exact: true }).click();
+    await expect(next).toBeEnabled();
+    await expect(previous).toBeDisabled();
+    await expect(position).toContainText(/第1\/\d+页/);
+    await next.click();
+    await expect(position).toContainText("第2/");
+    await expect.poll(() => frame.locator("body").evaluate(el => Math.abs(el.scrollLeft - innerWidth))).toBeLessThan(2);
+    await frame.locator("body").click({ position: { x: 14, y: 85 } });
+    await page.keyboard.press("PageUp");
+    await expect(position).toContainText("第1/");
+    await frame.getByRole("link", { name: "跳到章末" }).click();
+    await expect.poll(visibleIds).toContain("p79");
+    await next.click();
+    await expect(frame.getByRole("heading", { name: "第二章" })).toBeVisible();
+    await expect(position).toContainText("第1/");
+    await previous.click();
+    await expect.poll(visibleIds).toContain("p79");
+    await openPreviewReaderPanel(preview, "EPUB", "查找");
+    await preview.getByRole("textbox", { name: "EPUB 全书查找" }).fill("段落编号37。");
+    await preview.getByRole("button", { name: "查找", exact: true }).click();
+    await preview.getByLabel("EPUB 查找结果").getByRole("button").click();
+    await expect.poll(visibleIds).toContain("p37");
+    await openPreviewReaderPanel(preview, "EPUB", "书签");
+    await preview.getByRole("button", { name: "添加阅读书签", exact: true }).click();
+    await preview.getByRole("button", { name: "EPUB 书签", exact: true }).click();
+    const savedPage = (await position.innerText()).trim();
+    const firstId = (await visibleIds())[0];
+    expect(firstId).toBeTruthy();
+    await next.click();
+    await expect(position).not.toContainText(savedPage);
+    await openPreviewReaderPanel(preview, "EPUB", "书签");
+    await preview.locator(".file-browser-reader-bookmark-list button").first().click();
+    await expect(position).toContainText(savedPage);
+    await expect.poll(visibleIds).toContain(firstId);
+    await preview.getByRole("combobox", { name: "EPUB 字号", exact: true }).selectOption("150");
+    await expect(position).not.toContainText(savedPage);
+    await expect.poll(visibleIds).toContain(firstId);
+    const beforeResize = (await visibleIds())[0];
+    for (const width of [1240, 1190, 1120, 1080]) {
+      await page.setViewportSize({ width, height: width - 350 });
+      await frame.locator("body").evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    }
+    await expect.poll(visibleIds).toContain(beforeResize);
+    const beforeClose = (await position.innerText()).trim();
+    const close = preview.getByRole("button", { name: quick ? "关闭快速预览" : "返回文件浏览", exact: true });
+    await close.click();
+    await open();
+    await expect(position).toContainText(beforeClose);
+    const beforeSwitch = (await visibleIds())[0];
+    await openPreviewReaderPanel(preview, "EPUB", "阅读设置");
+    await mode.selectOption("scroll");
+    await expect(position).toHaveCount(0);
+    await expect.poll(() => frame.locator("body").evaluate(() => scrollY)).toBeGreaterThan(400);
+    await expect.poll(visibleIds).toContain(beforeSwitch);
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
 test("EPUB 全书查找、脚注弹层、排版和章节位置共用阅读导航", async ({ page }) => {
   const { createEpubFixture } = await import("../helpers/reader-fixtures");
   const { unzipSync, zipSync, strToU8, strFromU8 } = await import("fflate");

@@ -1,7 +1,18 @@
 import type { BrowserSettingsStore } from "./browser-workspace-contract";
 export const READER_PREVIEW_STATE_KEY = "nr:file-browser-reading";
 export const READER_PREVIEW_STATE_BUDGET = 64 * 1024;
-export interface ReaderPreviewState {
+export interface EpubAnchor {
+  textOffset?: number;
+  column?: number;
+}
+export function readEpubAnchor(value?: EpubAnchor): EpubAnchor {
+  const offset = value?.textOffset, column = value?.column;
+  return {
+    ...(offset !== undefined && Number.isSafeInteger(offset) && offset >= 0 && offset <= 1e8 ? { textOffset: offset } : {}),
+    ...(column !== undefined && Number.isSafeInteger(column) && column >= 1 && column <= 1e6 ? { column } : {}),
+  };
+}
+export interface ReaderPreviewState extends EpubAnchor {
   fingerprint: string;
   continuous?: boolean;
   page: number;
@@ -37,6 +48,7 @@ export function readReaderPreviewState(
   const source = value?.fingerprint === fingerprint ? value : undefined;
   return {
     fingerprint,
+    ...readEpubAnchor(source),
     page: Math.max(1, Math.floor(finite(source?.page, 1, 100000))),
     zoom: finite(source?.zoom, 0, 4),
     top:

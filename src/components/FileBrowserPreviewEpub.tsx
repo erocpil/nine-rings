@@ -22,6 +22,8 @@ import {
 import { browserSettings } from "../lib/local-files/browser-settings";
 import type { BrowserSettingsStore } from "../lib/local-files/browser-workspace-contract";
 import {
+  readEpubAnchor,
+  type EpubAnchor,
   readReaderPreviewState,
   saveReaderPreviewState,
 } from "../lib/local-files/reader-preview-state";
@@ -44,7 +46,7 @@ import {
 } from "./FileBrowserReaderChrome";
 import { FileBrowserReaderSearch } from "./FileBrowserReaderSearch";
 import { useIsolatedEpubFrame } from "../hooks/useIsolatedEpubFrame";
-import type { EpubFrameEvent, EpubFramePosition } from "../lib/epub-frame-protocol";
+import type { EpubFrameEvent, EpubFramePosition, EpubPagination } from "../lib/epub-frame-protocol";
 
 export function FileBrowserPreviewEpub({
   blob,
@@ -78,6 +80,8 @@ export function FileBrowserPreviewEpub({
     [notice, setNotice] = useState("");
   const controller = useRef<AbortController | null>(null),
     fingerprint = useRef("");
+  const [pagination, setPagination] = useState<EpubPagination>();
+  const anchor = useRef<EpubAnchor>({});
   const top = useRef(0),
     scrollTimer = useRef<ReturnType<typeof setTimeout>>(),
     restored = useRef(false);
@@ -90,10 +94,12 @@ export function FileBrowserPreviewEpub({
     () => ({
       page: live.current.chapter + 1,
       top: top.current,
-      label: live.current.book?.chapters[live.current.chapter]?.title,
+      ...anchor.current,
+      label: [live.current.book?.chapters[live.current.chapter]?.title,
+        anchor.current.column && `第${anchor.current.column}页`].filter(Boolean).join(" · "),
       chapterPath: live.current.book?.chapters[live.current.chapter]?.path,
     }),
-    (point) => go(point.page - 1, undefined, point.top, false),
+    (point) => go(point.page - 1, undefined, point.top, false, readEpubAnchor(point)),
     false,
     bookmark => {
       if (!bookmark.chapterPath) return;
@@ -186,10 +192,16 @@ export function FileBrowserPreviewEpub({
         page: value.chapter + 1,
         zoom: 0,
         top: top.current,
+        ...anchor.current,
         left: 0,
         font: value.font,
       });
+      const chapterAnchors = { ...reading.extras.chapterAnchors };
+      if (anchor.current.column !== undefined || anchor.current.textOffset !== undefined)
+        chapterAnchors[String(value.chapter)] = anchor.current;
+      else delete chapterAnchors[String(value.chapter)];
       reading.update({
+        chapterAnchors,
         chapters: {
           ...reading.extras.chapters,
           [String(value.chapter)]: top.current,
@@ -224,6 +236,7 @@ export function FileBrowserPreviewEpub({
         fingerprint.current,
       );
       top.current = state.top;
+      anchor.current = readEpubAnchor(state);
       setFont(state.font);
       setChapter(Math.min(state.page - 1, parsed.chapters.length - 1));
       setBook(parsed);
@@ -241,6 +254,7 @@ export function FileBrowserPreviewEpub({
       abort.abort();
     };
   }, [blob, identity]);
+  const paged = reading.extras.paged;
   const customBackground = reading.extras.themeBackgrounds[reading.extras.theme];
   const chapterContent = useMemo(() => {
     if (!book) return null;
@@ -250,16 +264,22 @@ export function FileBrowserPreviewEpub({
       reading.extras.theme, customBackground,
       false, [],
     );
-    const layout = `<style>body{line-height:${reading.extras.lineHeight}!important;padding-left:${reading.extras.margin}vw!important;padding-right:${reading.extras.margin}vw!important}</style>`;
+    // One viewport per column. The gap includes the two adjoining page margins.
+    const columns = paged ? `
+      html{height:100%!important;overflow:hidden!important}
+      body{margin:0!important;width:100vw!important;max-width:none!important;height:100vh!important;min-height:0!important;max-height:100vh!important;box-sizing:border-box!important;padding-block:16px!important;overflow:hidden!important;column-count:1!important;column-width:${100 - 2 * reading.extras.margin}vw!important;column-fill:auto!important;column-gap:${2 * reading.extras.margin}vw!important}
+      img,svg,video{max-height:calc(100vh - 32px)!important;object-fit:contain}
+    ` : "";
+    const layout = `<style>${columns}body{line-height:${reading.extras.lineHeight}!important;padding-left:${reading.extras.margin}vw!important;padding-right:${reading.extras.margin}vw!important}</style>`;
     return { html: source.replace("</head>", `${layout}</head>`), resources };
   }, [
     book, chapter, font, reading.extras.theme, reading.extras.lineHeight,
-    reading.extras.margin, customBackground,
+    reading.extras.margin, customBackground, paged,
   ]);
   const fragmentRef = useRef("");
   const pendingSeek = useRef(false);
   const takePosition = useCallback((): EpubFramePosition => {
-    const position = { top: top.current, fragment: fragmentRef.current || undefined, search: selectedSearch.current ?? undefined };
+    const position = { top: top.current, ...anchor.current, fragment: fragmentRef.current || undefined, search: selectedSearch.current ?? undefined };
     fragmentRef.current = "";
     selectedSearch.current = null;
     pendingSeek.current = false;
@@ -270,6 +290,7 @@ export function FileBrowserPreviewEpub({
     fragment?: string,
     destinationTop?: number,
     track = true,
+    destinationAnchor?: EpubAnchor,
   ) => {
     if (!book || index < 0 || index >= book.chapters.length) return;
     clearTimeout(scrollTimer.current);
@@ -278,6 +299,8 @@ export function FileBrowserPreviewEpub({
     top.current =
       destinationTop ??
       (fragment ? 0 : (reading.extras.chapters[String(index)] ?? 0));
+    anchor.current = destinationAnchor ??
+      (fragment || selectedSearch.current ? {} : (reading.extras.chapterAnchors[String(index)] ?? {}));
     fragmentRef.current = fragment ?? "";
     if (index !== chapter) {
       restored.current = false;
@@ -306,7 +329,21 @@ export function FileBrowserPreviewEpub({
           : (activeHit + direction + results.length) % results.length,
       );
   };
+  const turnPage = (direction: -1 | 1) => {
+    if (!paged || !pagination || !restored.current) return;
+    const column = pagination.page + direction;
+    if (column > 0 && column <= pagination.count) {
+      bridge.send({ type: "seek", position: { column } });
+    } else {
+      go(chapter + direction, undefined, 0, true, { column: direction > 0 ? 1 : 1e6 });
+    }
+  };
   const receiveFrameEvent = (event: EpubFrameEvent) => {
+    if ((event.type === "ready" && !pendingSeek.current) ||
+      (event.type === "scroll" && restored.current)) {
+      setPagination(event.pagination);
+      anchor.current = { column: event.pagination?.page, textOffset: event.textOffset };
+    }
     if (event.type === "ready") {
       restored.current = true;
       setFrameReady(true);
@@ -338,6 +375,11 @@ export function FileBrowserPreviewEpub({
       if (index >= 0) go(index, target.fragment);
       return;
     }
+    if (event.type === "gesture" && paged) {
+      if (event.action === "swipe-left") turnPage(1);
+      else if (event.action === "swipe-right") turnPage(-1);
+      else controls.current.showTools?.();
+    }
     if (event.type !== "key") return;
     switch (event.action) {
       case "find":
@@ -351,6 +393,8 @@ export function FileBrowserPreviewEpub({
         break;
       case "previous-match": stepSearch.current(-1); break;
       case "next-match": stepSearch.current(1); break;
+      case "previous-page": turnPage(-1); break;
+      case "next-page": turnPage(1); break;
       case "previous": go(chapter - 1); break;
       case "next": go(chapter + 1); break;
       case "escape":
@@ -362,14 +406,19 @@ export function FileBrowserPreviewEpub({
   };
   const bridge = useIsolatedEpubFrame(Boolean(book), receiveFrameEvent);
   const { connected, send } = bridge;
+  const previousRender = useRef<{ book: ParsedEpub | null; chapter: number; paged: boolean }>();
   useLayoutEffect(() => {
     if (!chapterContent || !connected) return;
     clearTimeout(scrollTimer.current);
     setFrameReady(false);
     restored.current = false;
-    send({ type: "render", chapter: chapterContent,
-      position: takePosition(), reflow: Boolean(dockSettings) });
-  }, [connected, chapterContent, dockSettings, send, takePosition]);
+    const previous = previousRender.current;
+    const preserveTextAnchor = previous?.book === book && previous?.chapter === chapter &&
+      (previous.paged || paged || top.current > 0) && !pendingSeek.current;
+    previousRender.current = { book, chapter, paged };
+    send({ type: "render", chapter: chapterContent, paged, preserveTextAnchor,
+      position: takePosition(), reflow: Boolean(dockSettings) || paged });
+  }, [connected, chapterContent, dockSettings, send, takePosition, book, chapter, paged]);
   const goRef = useRef(go);
   goRef.current = go;
   const [selectedOutlineIndex, setSelectedOutlineIndex] = useState(-1);
@@ -425,6 +474,15 @@ export function FileBrowserPreviewEpub({
     <div
       className="file-browser-epub-preview"
       onKeyDownCapture={(event) => {
+        if (event.nativeEvent.isComposing || event.defaultPrevented) return;
+        if (paged && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+          (event.key === "PageDown" || event.key === "PageUp") &&
+          !(event.target as Element).closest("input,textarea,select,[contenteditable=true],.file-browser-reader-panel")) {
+          event.preventDefault();
+          event.stopPropagation();
+          turnPage(event.key === "PageDown" ? 1 : -1);
+          return;
+        }
         if (
           (event.ctrlKey || event.metaKey) &&
           event.key.toLowerCase() === "f"
@@ -533,6 +591,18 @@ export function FileBrowserPreviewEpub({
         }
         settings={
           <div className="reader-epub-preferences">
+            <label>
+              阅读方式
+              <select aria-label="EPUB 阅读方式" value={paged ? "paged" : "scroll"}
+                onChange={(event) => {
+                  persist();
+                  restored.current = false;
+                  reading.update({ paged: event.target.value === "paged" });
+                }}>
+                <option value="scroll">滚动</option>
+                <option value="paged">分页</option>
+              </select>
+            </label>
             <label>
               行距
               <select
@@ -714,7 +784,17 @@ export function FileBrowserPreviewEpub({
         {book && (
           <div aria-label="阅读进度" className="reader-preview-progress">
             第{chapter + 1}/{book.chapters.length}章 ·{" "}
-            {Math.round(((chapter + 1) / book.chapters.length) * 100)}%
+            {paged ? (
+              <span className="reader-epub-page-controls">
+                <button type="button" className="btn-icon" aria-label="EPUB 上一页" title="上一页 (Page Up)"
+                  disabled={!frameReady || !pagination || (!chapter && pagination.page === 1)}
+                  onClick={() => turnPage(-1)}><ToolbarIcon name="chevronLeft" /></button>
+                <span aria-live="polite">第{pagination?.page ?? "…"}/{pagination?.count ?? "…"}页</span>
+                <button type="button" className="btn-icon" aria-label="EPUB 下一页" title="下一页 (Page Down)"
+                  disabled={!frameReady || !pagination || (chapter === book.chapters.length - 1 && pagination.page === pagination.count)}
+                  onClick={() => turnPage(1)}><ToolbarIcon name="chevronRight" /></button>
+              </span>
+            ) : `${Math.round(((chapter + 1) / book.chapters.length) * 100)}%`}
           </div>
         )}
         {busy && (

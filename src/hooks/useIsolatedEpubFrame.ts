@@ -21,6 +21,14 @@ function isSelection(value: unknown) {
 function isFrameEvent(value: unknown): value is EpubFrameEvent {
   if (!value || typeof value !== "object" || !("type" in value)) return false;
   if (value.type === "ready" || value.type === "scroll") {
+    if ("pagination" in value && value.pagination !== undefined) {
+      const pages = value.pagination;
+      if (!pages || typeof pages !== "object" || !("page" in pages && "count" in pages) ||
+        typeof pages.count !== "number" || !Number.isSafeInteger(pages.count) || pages.count < 1 || pages.count > 1e6 ||
+        typeof pages.page !== "number" || !Number.isSafeInteger(pages.page) || pages.page < 1 || pages.page > pages.count) return false;
+    }
+    if ("textOffset" in value && value.textOffset !== undefined && (typeof value.textOffset !== "number" ||
+      !Number.isSafeInteger(value.textOffset) || value.textOffset < 0 || value.textOffset > 1e8)) return false;
     return "top" in value && typeof value.top === "number" && Number.isFinite(value.top) && value.top >= 0 &&
       "progress" in value && typeof value.progress === "number" && value.progress >= 0 && value.progress <= 1;
   }
@@ -33,7 +41,7 @@ function isFrameEvent(value: unknown): value is EpubFrameEvent {
       "note" in value && typeof value.note === "boolean";
   }
   return value.type === "key" && "action" in value && typeof value.action === "string" &&
-    ["find", "chapter", "escape", "previous", "next", "previous-match", "next-match"].includes(value.action);
+    ["find", "chapter", "escape", "previous", "next", "previous-match", "next-match", "previous-page", "next-page"].includes(value.action);
 }
 
 /** The packaged page establishes a private port. All chapter events use it. */

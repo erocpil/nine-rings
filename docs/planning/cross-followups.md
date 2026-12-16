@@ -488,7 +488,7 @@ Nine Rings入口不安装此适配器，维持其原有工具栏生命周期。�
 | 3 | [x] PDF／EPUB 查找选项 | 借鉴 SumatraPDF 与 calibre 的大小写和全词查找。复用两种格式的字面量匹配器，搜索结果和原文定位使用同一组选项。 [SumatraPDF 查找命令](https://www.sumatrapdfreader.org/docs/Commands) · [calibre 搜索](https://manual.calibre-ebook.com/en/viewer.html#searching-the-text) |
 | 4 | [x] PDF 双页与封面单独显示 | 借鉴 Preview 的双页以及 SumatraPDF 的对页与书籍模式。复用 PDF.js 跨页布局，按实际纸宽适配，验证了逐页切换、末页、封面和右页定位恢复。 [Apple Preview](https://support.apple.com/en-mide/guide/preview/prvw11470/mac) · [SumatraPDF 显示模式](https://www.sumatrapdfreader.org/docs/Viewing-modes) |
 | 5 | [x] PDF 适应内容宽度 | 借鉴 SumatraPDF 的空白边缘裁剪。以低分辨率分析墨迹范围并保留安全边距，只调整显示坐标。空白页和检测不可靠的页面回退到适应宽度。 [SumatraPDF 显示模式](https://www.sumatrapdfreader.org/docs/Viewing-modes) |
-| 6 | [ ] EPUB 分页阅读 | 借鉴 calibre 的分页与滚动视图。用同一安全章节内容生成分页，按文本锚点在调整字体、窗口或模式后恢复位置。 [calibre 阅读器](https://manual.calibre-ebook.com/en/viewer.html) |
+| 6 | [x] EPUB 分页阅读 | 借鉴 calibre 的分页与滚动视图。章节在已有隔离页内按实际视口分栏。字号、窗口和模式变化后按正文偏移恢复，翻页可跨章，查找和书签复用同一套定位。 [calibre 阅读器](https://manual.calibre-ebook.com/en/viewer.html) |
 | 7 | [ ] 复制当前阅读位置 | 借鉴 calibre 的位置复制。先提供可粘贴的文件名加 PDF 页码或 EPUB 章节。支持可点击位置链接后，在打开时核验文件身份和当前授权。 [calibre 阅读器快捷键](https://manual.calibre-ebook.com/en/viewer.html#keyboard-shortcuts) |
 | 8 | [ ] EPUB 朗读 | 借鉴 calibre 的带句子高亮朗读。先验证各宿主的系统语音列表、暂停和取消，再用清洗后的章节文本驱动朗读与可见进度。 [calibre 朗读](https://manual.calibre-ebook.com/en/viewer.html#read-aloud) |
 | 9 | [ ] PDF 抓手平移 | 借鉴 Acrobat 的抓手。大倍率下可切换文字选择和拖动平移，临时按键释放后回到原工具。 [Acrobat 视图调整](https://helpx.adobe.com/acrobat/using/adjusting-pdf-views.html) |
