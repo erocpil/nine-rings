@@ -4,6 +4,10 @@ import { createEpubFixture } from "../helpers/reader-fixtures";
 
 test.use({ deviceScaleFactor: 2 });
 
+// Cold WebKit workers may still be compiling the editor or reader at 5 s.
+// Keep the shorter default for all drag and geometry checks.
+const initialLoad = { timeout: 25000 };
+
 for (const format of ["pdf", "epub"] as const) {
   test(`桌面 ${format} 阅读分栏拖到最右后可连续拖回`, async ({ page }) => {
     test.setTimeout(90000);
@@ -11,7 +15,7 @@ for (const format of ["pdf", "epub"] as const) {
     page.on("pageerror", error => errors.push(error.stack ?? error.message));
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto("/");
-    await expect(page.locator(".ProseMirror")).toBeVisible();
+    await expect(page.locator(".ProseMirror")).toBeVisible(initialLoad);
     await page.evaluate(() => {
       const load = (path: string) => import(/* @vite-ignore */ path);
       const fixture = { result: "pending", task: Promise.resolve() };
@@ -45,13 +49,13 @@ for (const format of ["pdf", "epub"] as const) {
         for (let line = 0; line < 45; line++) pdfPage.drawText("Readable text while resizing the desktop workspace.", { x: 30, y: 760 - line * 15, size: 10 });
       }
       await page.locator('input[accept="application/pdf,.pdf"]').setInputFiles({ name: "resize.pdf", mimeType: "application/pdf", buffer: Buffer.from(await document.save()) });
-      await expect(page.locator(".pdf-text-layer").first()).toContainText("Resize page 1");
+      await expect(page.locator(".pdf-text-layer").first()).toContainText("Resize page 1", initialLoad);
       await page.getByRole("button", { name: "PDF 阅读设置", exact: true }).click();
       await page.getByRole("button", { name: "纵向", exact: true }).click();
       await page.getByRole("button", { name: "关闭 PDF 阅读设置", exact: true }).click();
     } else {
       await page.locator('input[accept="application/epub+zip,.epub"]').setInputFiles({ name: "resize.epub", mimeType: "application/epub+zip", buffer: createEpubFixture() });
-      await expect(page.frameLocator(".epub-chapter-frame").getByRole("heading", { name: "第一章" })).toBeVisible();
+      await expect(page.frameLocator(".epub-chapter-frame").getByRole("heading", { name: "第一章" })).toBeVisible(initialLoad);
     }
     const sidebar = page.locator(".app-sidebar");
     const width = () => sidebar.evaluate(el => el.getBoundingClientRect().width);
@@ -154,7 +158,7 @@ for (const format of ["pdf", "epub"] as const) {
 
 test("阅读资料库拖动期间冻结布局，取消拖动后恢复", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator(".ProseMirror")).toBeVisible();
+  await expect(page.locator(".ProseMirror")).toBeVisible(initialLoad);
   await page.getByRole("button", { name: "PDF / EPUB 阅读", exact: true }).click();
   const library = page.getByRole("region", { name: "阅读资料库", exact: true });
   await expect(library).toBeVisible();
