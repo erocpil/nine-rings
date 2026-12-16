@@ -10,6 +10,7 @@
 - [EPUB 章节与宿主的隔离边界](decisions/005-epub-frame-isolation.md)
 - [磁盘文本的保存与恢复协议](decisions/006-disk-text-save.md)
 - [Cross 的 SSH 远程工作区](decisions/007-workbench-ssh-workspace.md)
+- [Cross 多编辑器窗口与单写会话](decisions/008-cross-editor-windows.md)
 - [磁盘 Markdown 跨文件内容嵌入（设计稿）](planning/markdown-transclusion.md)
 
 ## 2026-12-16 Cross 磁盘阅读布局

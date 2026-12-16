@@ -943,6 +943,12 @@ pub(crate) fn windows_file_info(
 /// resolved paths. Looking up identity does not read file contents.
 #[cfg(feature = "desktop")]
 pub(crate) fn hard_link_identity(path: &Path) -> Option<(u64, u64)> {
+    let (volume, index, links) = regular_file_identity(path)?;
+    (links > 1).then_some((volume, index))
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn regular_file_identity(path: &Path) -> Option<(u64, u64, u64)> {
     let metadata = fs::symlink_metadata(path).ok()?;
     if !metadata.is_file() || is_link(&metadata) {
         return None;
@@ -950,7 +956,7 @@ pub(crate) fn hard_link_identity(path: &Path) -> Option<(u64, u64)> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        (metadata.nlink() > 1).then(|| (metadata.dev(), metadata.ino()))
+        Some((metadata.dev(), metadata.ino(), metadata.nlink()))
     }
     #[cfg(target_os = "windows")]
     {
@@ -960,12 +966,11 @@ pub(crate) fn hard_link_identity(path: &Path) -> Option<(u64, u64)> {
             return None;
         }
         let info = windows_file_info(&file).ok()?;
-        (info.nNumberOfLinks > 1).then(|| {
-            (
-                u64::from(info.dwVolumeSerialNumber),
-                u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
-            )
-        })
+        Some((
+            u64::from(info.dwVolumeSerialNumber),
+            u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
+            u64::from(info.nNumberOfLinks),
+        ))
     }
     #[cfg(not(any(unix, target_os = "windows")))]
     None

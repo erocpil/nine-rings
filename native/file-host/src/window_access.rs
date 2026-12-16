@@ -52,6 +52,36 @@ fn overlaps(left: &Path, right: &Path) -> bool {
         || crate::file_core::hard_link_identity(left)
             .is_some_and(|identity| crate::file_core::hard_link_identity(right) == Some(identity))
 }
+
+/// Compare already resolved editor targets. Normalization alone is not a
+/// reason to redirect the user to another file on a case-sensitive volume.
+pub struct EditorFileIdentity<'a> {
+    path: &'a Path,
+    key: PathBuf,
+    identity: Option<(u64, u64, u64)>,
+}
+impl<'a> EditorFileIdentity<'a> {
+    pub fn new(path: &'a Path) -> Self {
+        Self {
+            path,
+            key: comparison_path(path),
+            identity: crate::file_core::regular_file_identity(path),
+        }
+    }
+
+    pub fn matches(&self, other: &Path) -> bool {
+        self.path == other
+            || self.identity.is_some_and(|(volume, index, links)| {
+                (links > 1 || self.key == comparison_path(other))
+                    && crate::file_core::regular_file_identity(other)
+                        .is_some_and(|(dev, ino, _)| (volume, index) == (dev, ino))
+            })
+    }
+
+    fn conflicts(&self, other: &Path) -> bool {
+        self.key == comparison_path(other) || self.matches(other)
+    }
+}
 impl FileWindowAccess {
     pub fn grant_editor(&self, label: &str) -> Result<(), String> {
         if !label
@@ -85,6 +115,12 @@ impl FileWindowAccess {
         let mut state = self.0.lock().map_err(|_| "文件窗口状态不可用")?;
         if !state.editors.contains_key(label) {
             return Err("编辑器未授权".into());
+        }
+        let identity = EditorFileIdentity::new(path);
+        if state.editors.iter().any(|(owner, paths)| {
+            owner != label && paths.iter().any(|file| identity.conflicts(file))
+        }) {
+            return Err("PATH_IN_USE: 此文件已在另一个编辑器窗口中打开".into());
         }
         if state
             .mutations
@@ -130,13 +166,24 @@ impl FileWindowAccess {
         if label != "main" && !state.editors.contains_key(label) {
             return Err("此窗口无文件操作权限".into());
         }
-        if (directory_mutation || label == "main")
-            && state
+        let in_use = if directory_mutation || label == "main" {
+            state
                 .editors
                 .values()
                 .flatten()
                 .any(|file| paths.iter().any(|path| overlaps(file, path)))
-        {
+        } else {
+            // Index-only Git actions also lease a worktree directory. Only a
+            // write to a file belonging to a different editor conflicts here.
+            state.editors.len() > 1
+                && paths.iter().any(|path| {
+                    let target = EditorFileIdentity::new(path);
+                    state.editors.iter().any(|(owner, files)| {
+                        owner != label && files.iter().any(|file| target.conflicts(file))
+                    })
+                })
+        };
+        if in_use {
             return Err("PATH_IN_USE: 此文件或目录仍在编辑器中打开；请先保存并关闭相关文件".into());
         }
         if state.mutations.values().any(|other| {
@@ -327,6 +374,14 @@ mod tests {
         let editor = "workbench-editor-1";
         access.grant_editor(editor).unwrap();
         access.protect_editor_path(editor, &original).unwrap();
+        let second = "workbench-editor-2";
+        access.grant_editor(second).unwrap();
+        assert!(EditorFileIdentity::new(&original).matches(&alias));
+        assert!(!EditorFileIdentity::new(&original).matches(&directory.join("unrelated")));
+        assert!(access.protect_editor_path(second, &alias).is_err());
+        assert!(access
+            .begin_paths(second, false, vec![alias.clone()])
+            .is_err());
         assert!(access
             .begin_paths("main", true, vec![alias.clone()])
             .is_err());
@@ -447,6 +502,36 @@ mod scoped_tests {
     fn path(value: &str) -> PathBuf {
         std::env::temp_dir().join("workbench-path-test").join(value)
     }
+    #[test]
+    fn second_window_can_neither_reserve_nor_save_the_first_windows_files() {
+        let access = FileWindowAccess::default();
+        let (first, second) = ("workbench-editor-8", "workbench-editor-9");
+        let file = path("code/café.c");
+        access.grant_editor(first).unwrap();
+        access.grant_editor(second).unwrap();
+        access.protect_editor_path(first, &file).unwrap();
+        for name in [file.clone(), path("CODE/cafe\u{301}.c")] {
+            assert!(access.protect_editor_path(second, &name).is_err());
+            assert!(access.begin_paths(second, false, vec![name]).is_err());
+        }
+        assert!(access.begin_paths(first, false, vec![file.clone()]).is_ok());
+        assert!(access
+            .begin_paths(second, false, vec![path("code")])
+            .is_ok());
+        assert!(access
+            .begin_paths(second, true, vec![path("code")])
+            .is_err());
+        assert!(access
+            .protect_editor_path(second, &path("code/second.c"))
+            .unwrap());
+        access.revoke_editor(first);
+        assert!(access.protect_editor_path(second, &file).unwrap());
+        assert!(access
+            .begin_paths(first, false, vec![file.clone()])
+            .is_err());
+        assert!(access.begin_paths(second, false, vec![file]).is_ok());
+    }
+
     #[test]
     fn unrelated_operations_continue_but_open_files_and_parents_are_protected() {
         let editor = "workbench-editor-1";
