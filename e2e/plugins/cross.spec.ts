@@ -9352,6 +9352,80 @@ for (const quick of [true, false]) test("EPUB 分页按实际栏宽翻页，跨�
   } finally { await rm(folder, { recursive: true, force: true }); }
 });
 
+test("EPUB 排版预设跨书复用并保留本书位置、书签和阅读模式", async ({ page }) => {
+  const { createEpubFixture } = await import("../helpers/reader-fixtures");
+  const { unzipSync, strFromU8 } = await import("fflate");
+  const folder = await mkdtemp(join(tmpdir(), "cross-epub-preset-"));
+  try {
+    const files = unzipSync(createEpubFixture());
+    files["OEBPS/chapter-1.xhtml"] = strToU8(strFromU8(files["OEBPS/chapter-1.xhtml"]).replace("</body>",
+      Array.from({ length: 80 }, (_, i) => `<p id="para-${i}">这是第${i}个段落，测试更改排版后正文的位置。</p>`).join("") + "</body>"));
+    await writeFile(join(folder, "A.epub"), createEpubFixture());
+    await writeFile(join(folder, "B.epub"), zipSync(files));
+    await page.goto("/cross.html");
+    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
+    const left = page.getByRole("region", { name: "左侧目录", exact: true });
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    const frame = preview.frameLocator('iframe[title="EPUB 内容"]');
+    const settings = () => openPreviewReaderPanel(preview, "EPUB", "阅读设置");
+    const button = (name: string) => preview.getByRole("button", { name, exact: true });
+    const select = (name: string) => preview.getByRole("combobox", { name, exact: true });
+    await left.getByRole("option", {name:/^A\.epub/}).click();
+    await page.getByRole("button", { name: "快速预览", exact: true }).click();
+    await expect(frame.getByRole("heading", { name: "第一章" })).toBeVisible();
+    await settings();
+    await select("EPUB 字号").selectOption("150");
+    await select("EPUB 行距").selectOption("2");
+    await select("EPUB 页边距").selectOption("8");
+    await select("EPUB 配色").selectOption("dark");
+    await preview.getByLabel("自定义 EPUB 背景色").fill("#132435");
+    await preview.getByLabel("EPUB 排版预设名称").fill("夜读");
+    await button("保存当前排版").click();
+    await expect(select("选择 EPUB 排版预设")).toHaveValue("夜读");
+    await preview.getByLabel("EPUB 排版预设名称").fill("夜读");
+    await button("保存当前排版").click();
+    await expect(preview.getByRole("alert")).toContainText("同名");
+    await button("关闭快速预览").click();
+    await left.getByRole("option", {name:/^B\.epub/}).dblclick();
+    await expect(frame.locator("#para-5")).toBeVisible();
+    await settings();
+    await expect(select("EPUB 字号")).toHaveValue("100");
+    await select("EPUB 阅读方式").selectOption("paged");
+    await button("EPUB 阅读设置").click();
+    await button("EPUB 下一页").click();
+    await expect(preview.locator(".reader-epub-page-controls")).toContainText("第2/");
+    const visible = () => frame.locator("body").evaluate(body => Array.from(body.querySelectorAll("p[id^=para]"))
+      .filter(p=>[...p.getClientRects()].some(r=>r.left>=0 && r.left < innerWidth)).map(p=>p.id));
+    const before = (await visible())[0];
+    expect(before).toBeTruthy();
+    await openPreviewReaderPanel(preview, "EPUB", "书签");
+    await button("添加阅读书签").click();
+    await settings();
+    await select("选择 EPUB 排版预设").selectOption("夜读");
+    await button("应用预设").click();
+    await expect(select("EPUB 字号")).toHaveValue("150");
+    await expect(select("EPUB 行距")).toHaveValue("2");
+    await expect(select("EPUB 页边距")).toHaveValue("8");
+    await expect(select("EPUB 配色")).toHaveValue("dark");
+    await expect(select("EPUB 阅读方式")).toHaveValue("paged");
+    await expect.poll(() => frame.locator("html").evaluate(el => getComputedStyle(el).backgroundColor)).toBe("rgb(19, 36, 53)");
+    await expect.poll(visible).toContain(before);
+    await button("应用预设").click();
+    await button("删除预设").click();
+    await button("取消").click();
+    await button("删除预设").click();
+    await button("确认删除").click();
+    await expect(select("选择 EPUB 排版预设")).toHaveCount(0);
+    await openPreviewReaderPanel(preview, "EPUB", "书签");
+    await expect(button("删除阅读书签 1")).toBeVisible();
+    await button("EPUB 书签").click();
+    const position = preview.locator(".reader-epub-page-controls");
+    const label = await position.innerText();
+    await button("EPUB 下一页").click();
+    await expect(position).not.toContainText(label);
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
 for (const paged of [false, true]) test("EPUB 本地朗读逐句高亮，暂停、换章和关闭会终止过期请求 paged=" + paged, async ({ page }) => {
   const { createEpubFixture } = await import("../helpers/reader-fixtures");
   const { unzipSync } = await import("fflate");

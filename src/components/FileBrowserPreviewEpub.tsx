@@ -47,6 +47,8 @@ import {
 } from "./FileBrowserReaderChrome";
 import { FileBrowserReaderSearch } from "./FileBrowserReaderSearch";
 import { useEpubSpeech } from "../hooks/useEpubSpeech";
+import { EpubPresetControls } from "./EpubPresetControls";
+import { EPUB_FONT_SIZES, EPUB_LINE_HEIGHTS, EPUB_MARGINS } from "../lib/local-files/epub-presets";
 import { EpubSpeechSettings, EpubSpeechControls } from "./EpubSpeechControls";
 import { useIsolatedEpubFrame } from "../hooks/useIsolatedEpubFrame";
 import type { EpubFrameEvent, EpubFramePosition, EpubPagination } from "../lib/epub-frame-protocol";
@@ -477,7 +479,7 @@ export function FileBrowserPreviewEpub({
     }
     return entries;
   }, [book]);
-  const fontSizes = [75, 100, 125, 150, 175, 200];
+  const fontSizes = EPUB_FONT_SIZES;
   const smallerFont = [...fontSizes].reverse().find((size) => size < font);
   const largerFont = fontSizes.find((size) => size > font);
   const changeFont = (value: number) => {
@@ -632,7 +634,7 @@ export function FileBrowserPreviewEpub({
                   reading.update({ lineHeight: Number(event.target.value) });
                 }}
               >
-                {[1.4, 1.6, 1.75, 2, 2.2].map((value) => (
+                {EPUB_LINE_HEIGHTS.map((value) => (
                   <option key={value} value={value}>
                     {value}
                   </option>
@@ -650,7 +652,7 @@ export function FileBrowserPreviewEpub({
                   reading.update({ margin: Number(event.target.value) });
                 }}
               >
-                {[2, 5, 8, 12].map((value) => (
+                {EPUB_MARGINS.map((value) => (
                   <option key={value} value={value}>
                     {value}%
                   </option>
@@ -712,6 +714,19 @@ export function FileBrowserPreviewEpub({
                 恢复默认背景
               </button>
             )}
+            <EpubPresetControls settings={settings} current={{
+              font, lineHeight: reading.extras.lineHeight, margin: reading.extras.margin,
+              theme: reading.extras.theme, background: customBackground,
+            }} apply={(preset) => {
+              persist();
+              const themeBackgrounds = { ...reading.extras.themeBackgrounds };
+              if (preset.background) themeBackgrounds[preset.theme] = preset.background;
+              else delete themeBackgrounds[preset.theme];
+              setFont(preset.font);
+              reading.update({
+                lineHeight: preset.lineHeight, margin: preset.margin, theme: preset.theme, themeBackgrounds,
+              });
+            }} />
             <EpubSpeechSettings speech={speech} ready={frameReady} close={() => panels.change(null)} />
           </div>
         }

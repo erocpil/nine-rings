@@ -637,12 +637,15 @@
 .file-browser-reader-search-step { display: flex; gap: 5px; padding-block: 4px; }
 .file-browser-reader-results button[aria-current] { background: var(--active-bg); color: var(--accent); }
 .file-browser-reader-search button[aria-pressed="true"] { color: var(--accent); background: var(--active-bg); }
-.reader-speech-settings, .reader-speech-bar {
+.reader-epub-presets, .reader-speech-settings, .reader-speech-bar {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0;
 }
-.reader-speech-settings {
+.reader-epub-presets, .reader-speech-settings {
   width: 100%; border-top: 1px solid var(--border); padding-block-start: 8px; margin-top: 4px;
 }
+.reader-epub-presets > :is(form,div) { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; }
+.reader-epub-presets :is(select,input) { flex: 1; width: 0; min-width: 0; font: inherit; }
+.reader-epub-presets [role="alert"] { color: var(--danger); }
 .reader-speech-settings strong { width: 100%; }
 .reader-speech-settings label { display: flex; min-width: 0; gap: 5px; align-items: center; white-space: nowrap; }
 .reader-speech-settings label:first-of-type { width: 100%; }
