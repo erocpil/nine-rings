@@ -801,11 +801,18 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
       }} onDragEnd={() => { setDrop(null); onDragEnd(); }} data-tooltip-path={!loading && loadedKey.current === key && !rename.entry && hintPath?.rootId === rootId && hintPath.node === node ? item.id.slice(node ? node.length + 1 : 0).split("/").reduce(browserFullPath, hintPath.path) : undefined}
         data-tooltip-detail={measured ? `目录逻辑大小 ${measured.bytes.toLocaleString()} bytes\n统计时间 ${new Date(measured.measuredAt).toLocaleString()}` : undefined}
         onMouseDown={event => { if (event.button === 2 || (event.ctrlKey && isMacPlatform())) event.preventDefault(); }} onContextMenu={event => { event.preventDefault(); event.stopPropagation(); openMenu(item, event.clientX, event.clientY); }} onClick={event => {
-        if (loading || loadedKey.current !== key || (event.ctrlKey && isMacPlatform())) return;
+        if (loading || loadedKey.current !== key) return;
+        // On macOS some engines emit only click for Control-click, others
+        // also deliver contextmenu first. Open once, without following the row.
+        if (event.ctrlKey && isMacPlatform()) {
+          event.preventDefault(); event.stopPropagation();
+          if (menu?.item.id !== item.id) openMenu(item, event.clientX, event.clientY);
+          return;
+        }
         if (rename.clickedNameAgain(event, item.id) && selected.length === 1 && selected[0] === item.id && beginRename(item)) return;
         rename.cancel();
         chooseItem(item, event.ctrlKey || event.metaKey, event.shiftKey); scrollRef.current?.focus({ preventScroll: true });
-      }} onDoubleClick={event => { if (!loading && loadedKey.current === key) openItem(item, !isPrimaryShortcutModifier(event)); }}>
+      }} onDoubleClick={event => { if (!loading && loadedKey.current === key && !(event.ctrlKey && isMacPlatform())) openItem(item, !isPrimaryShortcutModifier(event)); }}>
         <span className={`file-browser-name${item.directory || item.link === "directory" ? " is-directory" : ""}`} style={depth ? { paddingInlineStart: (depth - 1) * 14 } : undefined}>
           {treeView && (branch ? <button type="button" className="file-browser-tree-toggle" tabIndex={-1}
             aria-label={`${branch.open ? "折叠" : "展开"} ${item.name}`} title={branch.empty ? "空目录" : undefined}

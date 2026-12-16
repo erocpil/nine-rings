@@ -3411,6 +3411,32 @@ test("独立桌面入口跨栏拖放先确认再复制，多选及Shift移动目
   expect(await page.evaluate(() => "nested/folder/child.txt" in (window as any).__dragFiles.files.target)).toBe(true);
 });
 
+test("Mac 仅收到 Control 点击时仍显示文件和工具菜单，不执行默认操作", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("cross:custom-tools-v1", JSON.stringify([
+    { id: "control", name: "右键工具", command: "tool", arguments: "", hint: "", icon: { kind: "preset", value: "code" } },
+  ])));
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "from/b.txt": "b" }, "MacIntel");
+  const pane = page.getByRole("region", { name: "左侧目录", exact: true });
+  const first = pane.getByRole("option", { name: /^a\.txt/ });
+  await first.click();
+  await page.getByRole("button", { name: "快速预览", exact: true }).click();
+  const preview = page.getByRole("region", { name: "快速预览", exact: true });
+  await expect(preview).toContainText("a.txt");
+  const ctrlClick = { button: 0, ctrlKey: true, detail: 1, clientX: 200, clientY: 120 };
+  // No native contextmenu event. The row's default action must stay suppressed.
+  const second = pane.getByRole("option", { name: /^b\.txt/ });
+  await second.dispatchEvent("click", ctrlClick);
+  await expect(page.getByRole("menu", { name: "文件菜单", exact: true })).toBeVisible();
+  await expect(preview).toContainText("a.txt");
+  await page.keyboard.press("Escape");
+  const tool = page.getByRole("button", { name: "右键工具", exact: true });
+  await tool.dispatchEvent("click", ctrlClick);
+  await expect(page.getByRole("menuitem", { name: "打开应用", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(preview).toContainText("a.txt");
+});
+
 test("桌面文件双击使用系统默认应用，本机主修饰键双击使用内置查看，Mac保留Control右键", async ({ page }) => {
   await page.addInitScript(() => {
     let id = 1;

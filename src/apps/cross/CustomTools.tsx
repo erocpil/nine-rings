@@ -205,7 +205,12 @@ export function CustomTools({ settings, context, onRun, onShowResult, hasResult,
     }} onClick={event => {
       const blocked = movingTool || (event.detail > 0 && suppressClick.current);
       suppressClick.current = false;
-      if (blocked || !isTauriRuntime() || (event.ctrlKey && isMacPlatform())) return;
+      if (blocked) return;
+      if (event.ctrlKey && isMacPlatform()) {
+        if (menu?.id !== tool.id) showMenu(event, tool);
+        return;
+      }
+      if (!isTauriRuntime()) return;
       onRun({ ...tool, arguments: "" }, context, true);
     }} onContextMenu={event => showMenu(event, tool)} onDragStart={event => event.preventDefault()}><ToolIcon tool={tool} /></button>)}
     <button type="button" aria-label="添加工具" title="添加或配置工具栏工具" onClick={() => configure()}><ToolbarIcon name="addTool" /></button>
