@@ -28,6 +28,7 @@ export function createLocalDraftStore(databaseName: string, notify: () => void, 
   list(): Promise<LocalFileDraft[]>;
   write(value: LocalFileDraft): Promise<void>;
   remove(identity: string): Promise<void>;
+  removeReviewed(expected: LocalFileDraft): Promise<void>;
   finishRename(from: string, to: string): Promise<void>;
 } {
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(databaseName)) throw new Error("无效的恢复草稿库名称");
@@ -98,7 +99,13 @@ export function createLocalDraftStore(databaseName: string, notify: () => void, 
   function removeLocalDraft(identity: string): Promise<void> {
     return enqueue(identity, async () => { await removeDraft(identity); notify(); });
   }
-  async function removeDraft(identity: string, expected?: LocalFileDraft): Promise<void> {
+  function removeReviewed(expected: LocalFileDraft) {
+    return enqueue(expected.identity, async () => {
+      try { await removeDraft(expected.identity, expected, true); }
+      finally { notify(); }
+    });
+  }
+  async function removeDraft(identity: string, expected?: LocalFileDraft, reviewed = false): Promise<void> {
     const db = await openDb();
     try { await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(STORE, "readwrite");
@@ -107,7 +114,9 @@ export function createLocalDraftStore(databaseName: string, notify: () => void, 
         const request = store.get(identity);
         request.onsuccess = () => {
           const value = request.result as LocalFileDraft | undefined;
-          if (value?.savedAt === expected.savedAt && value.source === expected.source && value.baseRevision === expected.baseRevision) store.delete(identity);
+          if (value?.savedAt === expected.savedAt && value.source === expected.source && value.baseRevision === expected.baseRevision
+            && value.renameTarget === expected.renameTarget) store.delete(identity);
+          else if (reviewed) reject(new Error("草稿已变化，请核对最新内容后再删除。"));
         };
       } else store.delete(identity);
       transaction.oncomplete = () => resolve();
@@ -153,7 +162,7 @@ export function createLocalDraftStore(databaseName: string, notify: () => void, 
     return result;
   }
 
-  return { read: readLocalDraft, list: listLocalDrafts, write: writeLocalDraft, remove: removeLocalDraft, finishRename };
+  return { read: readLocalDraft, list: listLocalDrafts, write: writeLocalDraft, remove: removeLocalDraft, removeReviewed, finishRename };
 }
 export type LocalDraftStore = Pick<ReturnType<typeof createLocalDraftStore>, "read" | "list" | "write" | "remove">;
 const defaults = createLocalDraftStore("nine-rings-local-file-recovery", announceLocalFileSessions);

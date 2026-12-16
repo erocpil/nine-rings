@@ -1,10 +1,10 @@
 import { createSyncRunner } from "./directory-sync";
-import type { DirectorySyncPort } from "../../lib/local-files/directory-sync";
+import { fullNode, type DirectorySyncPort } from "../../lib/local-files/directory-sync";
 import { parseDraftPath, protectedPathsOverlap } from "../../lib/local-files/workbench-path-protection";
 import { createBrowserOperationRunner } from "../../lib/local-files/browser-operation-core";
 import { BrowserOperationQueueCore, browserJobSettled } from "../../lib/local-files/browser-queue-core";
 import { lockLocalOperation } from "../../lib/local-files/operation-lock";
-import type { BrowserOperationHost, BrowserOperationLease } from "../../lib/local-files/browser-operation-contract";
+import type { BrowserOperationHost, BrowserOperationLease, BrowserOperationRunner } from "../../lib/local-files/browser-operation-contract";
 import type { LocalDraftStore } from "../../lib/local-files/recovery";
 
 export interface WorkbenchDraftBlock {
@@ -12,12 +12,14 @@ export interface WorkbenchDraftBlock {
   path: string;
   unresolved: boolean;
 }
+export interface BlockedPath { rootId: string; node: string }
 
 /** Open editor paths are protected natively. Recovery drafts are checked by
  * canonical path here and never silently moved or discarded. */
 export function createWorkbenchOperations(host: Pick<BrowserOperationHost<BrowserOperationLease>, "assertActive" | "files" | "notify"> & Partial<Pick<BrowserOperationHost<BrowserOperationLease>, "reconcileMove">> & { transfers?: DirectorySyncPort; resolvePath?: (rootId: string, node: string) => Promise<string> }, drafts: LocalDraftStore) {
   let disposed = false;
   const draftBlockListeners = new Set<(block: WorkbenchDraftBlock) => void>();
+  const blockedPathListeners = new Set<(paths: BlockedPath[]) => void>();
   const blockDraft = (block: WorkbenchDraftBlock, message: string): never => {
     for (const listener of draftBlockListeners) {
       try { listener(block); } catch { /* A diagnostic listener cannot change the protection result. */ }
@@ -100,8 +102,26 @@ export function createWorkbenchOperations(host: Pick<BrowserOperationHost<Browse
     reconcileTrash: () => {}, notify: host.notify,
   });
   const sync = host.transfers && createSyncRunner(host.transfers, { clean, notify: host.notify, assertActive });
-  const queue = new BrowserOperationQueueCore({ assertActive, execute: (...args) =>
-    args[0].sync && sync ? sync(...args) : runner(...args) });
+  const execute: BrowserOperationRunner = (operation, name, signal, progress, conflict, item) =>
+    (operation.sync && sync ? sync : runner)(operation, name, signal, progress, conflict, result => {
+      item?.(result);
+      if (!result.error || !/PATH_IN_USE:|MOVE_RELOCATION_NOT_WRITTEN:/.test(result.error)) return;
+      const transfer = operation.kind === "copy" || operation.kind === "move";
+      const targetName = operation.reviewed ? result.node.slice(operation.parent ? operation.parent.length + 1 : 0) : result.targetName;
+      const paths = operation.sync
+        ? operation.sync.directories.map(directory => fullNode(directory, result.node))
+        : [
+          { rootId: operation.rootId, node: result.node },
+          ...(operation.kind === "trash" ? [] : [{
+            rootId: transfer ? operation.targetRootId : operation.rootId,
+            node: path(transfer ? operation.targetParent : operation.parent, targetName),
+          }]),
+        ].filter(value => value.node);
+      for (const listener of blockedPathListeners) {
+        try { listener(paths); } catch { /* Diagnostics never decide the operation result. */ }
+      }
+    });
+  const queue = new BrowserOperationQueueCore({ assertActive, execute });
   const busy = () => queue.getSnapshot().some(job => !browserJobSettled(job));
   const assertIdle = () => { if (disposed) throw new Error("工作台已关闭"); if (busy()) throw new Error("目录操作尚未结束，请在操作队列中等待完成或停止，再打开文件或退出。"); };
   return {
@@ -110,6 +130,10 @@ export function createWorkbenchOperations(host: Pick<BrowserOperationHost<Browse
       draftBlockListeners.add(listener);
       return () => { draftBlockListeners.delete(listener); };
     },
-    dispose() { disposed = true; draftBlockListeners.clear(); queue.dispose(); },
+    subscribeBlockedPaths(listener: (paths: BlockedPath[]) => void) {
+      blockedPathListeners.add(listener);
+      return () => { blockedPathListeners.delete(listener); };
+    },
+    dispose() { disposed = true; draftBlockListeners.clear(); blockedPathListeners.clear(); queue.dispose(); },
   };
 }

@@ -1,3 +1,4 @@
+import { useWorkbenchProtection } from "./WorkbenchProtection";
 import { useEditorGit } from "./git/EditorGit";
 import type { GitLocation, GitRepository } from "../../features/git-review/model";
 import type { GitWorkspaceReceipt } from "../../features/git-review/GitWorkspaceActions";
@@ -720,6 +721,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     "workbench.switch-tab": { run: () => openFileSwitcher(switcherButton.current) },
     ...(!activeFile || git.activeDirectory ? { "workbench.settings": { run: () => setSettingsOpen(true) } } : {}),
   }, !state.closing && !closingFileTabs && !replacingTab);
+  const protection = useWorkbenchProtection(host, "editor");
   return <main className="cross-app workbench-editor-window">
     {!nativeApplicationMenu && <WorkbenchMenuBar role="editor" onError={report} />}
     {settingsOpen && <WorkbenchEditorSettingsDialog typography={typography} config={preferencesConfig} store={preferences} workspaceSettings={settings} standalone onClose={() => setSettingsOpen(false)} />}
@@ -855,5 +857,6 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       <span role="status">从文件浏览窗口打开现有文件。</span>
       <button type="button" onClick={createDocument}>新建文件</button>
     </div>}
+    {protection.surfaces}
   </main>;
 }

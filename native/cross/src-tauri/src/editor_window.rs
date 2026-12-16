@@ -1,3 +1,4 @@
+pub mod occupants;
 pub mod relocation;
 use super::editor_session::{ClosedDocument, ClosedTab, EditorSessionStore, CLOSED_TAB_LIMIT};
 use nine_rings_file_host::{local_files, window_access::FileWindowAccess};
@@ -1086,16 +1087,20 @@ pub fn workbench_editor_select(window: tauri::WebviewWindow, id: String) -> Resu
     editor(&window)?;
     let state = window.state::<EditorWindows>();
     let mut state = state.0.lock().map_err(|_| "编辑器状态不可用")?;
+    select_file(window.app_handle(), &mut state, id)?;
+    drop(state);
+    changed(window.app_handle());
+    Ok(())
+}
+fn select_file(app: &tauri::AppHandle, state: &mut Session, id: String) -> Result<(), String> {
     if state.closing.is_some() || !state.files.iter().any(|file| file.id == id) {
         return Err("文件会话已变化，请重试".into());
     }
     let mut next = state.clone();
     next.activate(id);
     next.revision += 1;
-    next.persist(window.app_handle())?;
+    next.persist(app)?;
     *state = next;
-    drop(state);
-    changed(window.app_handle());
     Ok(())
 }
 #[tauri::command]

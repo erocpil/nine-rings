@@ -157,7 +157,7 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
     subscribeMutations(listener) { mutations.add(listener); return () => { mutations.delete(listener); }; },
   };
   let disposed = false;
-  return { workspace, source, finishRenameDraft: drafts.finishRename, viewMenu, operations, receiveMutation: notify, dispose() {
+  return { workspace, source, finishRenameDraft: drafts.finishRename, removeReviewedDraft: drafts.removeReviewed, viewMenu, operations, receiveMutation: notify, dispose() {
     if (disposed) return;
     disposed = true; mutations.clear(); operations.dispose(); pluginRuntime.deactivate(WORKBENCH_ID); localFileService.release();
   } };

@@ -6,7 +6,7 @@ import type { FileRoot, LocalFileSnapshot } from "../../lib/local-files/file-mod
 import { LinkHistory, type LinkDestination, type LinkRequest, type LinkViewPosition } from "./link-navigation";
 import type { LocalMarkdownLink } from "../../lib/local-files/markdown-links";
 import { installWorkbenchToolbarPreferences, TOOLBAR_PREFERENCES_ERROR, TOOLBAR_PREFERENCES_KEY } from "./toolbar-preferences";
-import { bufferDocumentPort, reopenBufferDocuments } from "./buffer-documents";
+import { bufferDocumentPort } from "./buffer-documents";
 import { useEdgeScrollbars } from "../../hooks/useEdgeScrollbars";
 import { openWorkbenchEditor, showWorkbenchEditor, showWorkbenchManual, workbenchWindowRole, notifyEditorSaved, readEditorPresence, type WorkbenchEditorPresence } from "./editor-window";
 import { useDirectoryShell } from "./DirectoryShell";
@@ -32,14 +32,11 @@ import { FileBrowserQuickPreview } from "../../components/FileBrowserQuickPrevie
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import type { BrowserFileOpen } from "../../lib/local-files/browser-contract";
-import { WorkspaceDialog } from "../../components/WorkspaceDialog";
-import type { LocalFileDraft } from "../../lib/local-files/recovery";
-import { exportLocalSource } from "../../lib/local-files/source-download";
+import { useWorkbenchProtection } from "./WorkbenchProtection";
 import { isMacPlatform, isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../../lib/shortcuts";
 import { isTauriRuntime } from "../../lib/runtime";
 import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest } from "./native-lifecycle";
 import { createWorkbenchHost } from "./host";
-import type { WorkbenchDraftBlock } from "./operations";
 import { useEditorCommandShortcuts } from "../../hooks/useEditorCommandShortcuts";
 import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
 import { useReopenClosedTab } from "./useReopenClosedTab";
@@ -210,31 +207,7 @@ function Cross() {
     window.addEventListener("keydown", closeWithKeyboard);
     return () => window.removeEventListener("keydown", closeWithKeyboard);
   }, [closeFile, mediaPreview]);
-  const [draftToDelete, setDraftToDelete] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<LocalFileDraft[]>([]), [draftsOpen, setDraftsOpen] = useState(false), [draftError, setDraftError] = useState("");
-  const [blockedDraft, setBlockedDraft] = useState<WorkbenchDraftBlock>();
-  const [focusedDraft, setFocusedDraft] = useState<WorkbenchDraftBlock>();
-  const visibleDrafts = focusedDraft ? drafts.filter(draft => draft.identity === focusedDraft.identity) : drafts;
-  const openDrafts = (draft?: WorkbenchDraftBlock) => {
-    setFocusedDraft(draft);
-    setDraftToDelete(null);
-    setDraftsOpen(true);
-  };
-  useEffect(() => {
-    let live = true, generation = 0;
-    const refresh = () => {
-      const revision = ++generation;
-      void host.source.drafts.list().then(values => {
-        if (!live || revision !== generation) return;
-        setDrafts(values);
-        setBlockedDraft(previous => previous && values.some(draft => draft.identity === previous.identity) ? previous : undefined);
-      }).catch(cause => { if (live && revision === generation) setDraftError(`恢复草稿不可用：${String(cause)}`); });
-    };
-    const storage = (event: StorageEvent) => { if (event.key === "cross:drafts-revision" || event.key === null) refresh(); };
-    refresh(); window.addEventListener("cross:drafts", refresh); window.addEventListener("storage", storage);
-    const unsubscribe = host.operations.subscribeDraftBlocks(block => { setBlockedDraft(block); refresh(); });
-    return () => { live = false; unsubscribe(); window.removeEventListener("cross:drafts", refresh); window.removeEventListener("storage", storage); };
-  }, []);
+  const { surfaces, count, openDrafts } = useWorkbenchProtection(host, nativeRole);
   const [markdownMoves, setMarkdownMoves] = useState<MarkdownMoveBatch>();
   const [reviewMoves, setReviewMoves] = useState<MarkdownMoveBatch>();
   useEffect(() => host.workspace.subscribeMutations(change => {
@@ -268,7 +241,7 @@ function Cross() {
   const activeToolContext = file ? { ...toolContext, rootId: file.rootId, node: file.node.id.split("/").slice(0, -1).join("/"), selected: [file.node.id] } : toolContext;
   const tools = <>
     <CustomTools settings={host.workspace.settings} menuActive={!file} tools={customTools} onToolsChange={setCustomTools} context={activeToolContext?.rootId && isRemoteRoot(activeToolContext.rootId) ? null : activeToolContext} onRun={(tool, context, direct) => void execution.request(tool, context, direct)} onShowResult={execution.showLast} hasResult={execution.hasResult} />
-    <button type="button" aria-label={`恢复草稿（${drafts.length}）`} title={`恢复草稿（${drafts.length}）`} onClick={() => openDrafts()}><ToolbarIcon name="draftRecovery" /></button>
+    <button type="button" aria-label={`恢复草稿（${count}）`} title={`恢复草稿（${count}）`} onClick={() => openDrafts()}><ToolbarIcon name="draftRecovery" /></button>
     {nativeRole === "browser" && <button type="button" aria-label="显示编辑器窗口" title="显示独立编辑器窗口" onClick={showEditor}><ToolbarIcon name="editorWindow" /></button>}
     {remoteAvailable && <button type="button" aria-label="远程连接" title="连接 SSH 主机" onClick={showRemote}><ToolbarIcon name="remoteConnection" /></button>}
     {markdownMoves && <button type="button" aria-label="更新 Markdown 引用" title="预览最近改名或移动涉及的 Markdown 引用" onClick={reviewMarkdownLinks}><ToolbarIcon name="link" /></button>}
@@ -308,15 +281,10 @@ function Cross() {
       run: () => void execution.request(tool, toolContext),
     }))]} onToolContext={setToolContext} />
     {file && (mediaPreview ? <FileBrowserQuickPreview allowReaderDock settings={host.workspace.settings} rootId={file.rootId} node={file.node.id} provider={host.workspace.provider} active autoFocus navigationAfterInfo navigationAxis="horizontal" previous={previous} next={next} onNavigate={file.siblings ? stepPreview : undefined} revision={0} closeLabel="返回文件浏览" headerActions={externalEditor} onClose={closeFile} /> : <Suspense fallback={<p role="status">正在加载共享源码工作区…</p>}><SourceView key={`${file.rootId}:${file.node.id}`} file={file} linkRequest={linkRequest} onFollowFile={followLink} onLinkHistory={traverseLinks} linkHistory={{ back: linkHistory.current.back, forward: linkHistory.current.forward }} settings={host.workspace.settings} headerActions={externalEditor} host={host.source} provider={host.workspace.provider} onNavigate={file.siblings ? stepPreview : undefined} previous={previous} next={next} onClose={closeFile} closeRequest={closeSource} /></Suspense>)}</div>
-    {(shell.status || nativeNotice || draftError) && <footer>{shell.status}{nativeNotice && <span role="alert">{nativeNotice}</span>}{draftError && <span role="alert">{draftError}</span>}</footer>}
-    {blockedDraft && <div className="workbench-draft-block">
-      <span role="status">{blockedDraft.unresolved ? "无法核验草稿所属路径" : "恢复草稿阻止文件操作"} · {blockedDraft.path}</span>
-      <button type="button" onClick={() => openDrafts(blockedDraft)}>处理受阻草稿</button>
-      <button type="button" className="btn-icon" aria-label="关闭草稿占用提示" onClick={() => setBlockedDraft(undefined)}><ToolbarIcon name="close" /></button>
-    </div>}
+    {(shell.status || nativeNotice) && <footer>{shell.status}{nativeNotice && <span role="alert">{nativeNotice}</span>}</footer>}
+    {surfaces}
     {reviewMoves && <Suspense fallback={<p role="status">正在加载引用检查…</p>}><MarkdownLinkUpdateDialog batch={reviewMoves} provider={host.workspace.provider} read={host.source.read} write={writeMarkdownLinks}
       onClose={() => setReviewMoves(undefined)} onComplete={() => { setMarkdownMoves(value => value === reviewMoves ? undefined : value); }} /></Suspense>}
-    {draftsOpen && <WorkspaceDialog title="恢复草稿" onClose={() => { setDraftsOpen(false); setFocusedDraft(undefined); setDraftToDelete(null); }}>{draftError && <p role="alert">{draftError}</p>}{nativeRole === "browser" && <p><button type="button" onClick={() => { void reopenBufferDocuments().then(count => { if (count) setDraftsOpen(false); else setDraftError("没有已关闭的编辑草稿；仍打开的文件会在启动时恢复。"); }).catch(cause => setDraftError(String(cause))); }}>恢复已关闭的编辑草稿</button> 主动关闭的未命名内容不会自动重新打开，可在这里恢复后保存或删除。</p>}<p>草稿独立保存在本机。重新授权会生成新的目录身份，请下载草稿，再核对路径后手动恢复；不会自动覆盖重新授权的文件。最多保留 5 份草稿，不自动删除；满额时请先下载并处理旧草稿。</p>{focusedDraft && <button type="button" onClick={() => { setFocusedDraft(undefined); setDraftToDelete(null); }}>查看全部草稿</button>}{!visibleDrafts.length && <p>{focusedDraft ? "此草稿已处理。" : "没有未保存草稿。"}</p>}{visibleDrafts.map(draft => <article key={draft.identity}><strong>{focusedDraft?.path ?? draft.identity.slice(draft.identity.indexOf(":") + 1)}</strong><time>{new Date(draft.savedAt).toLocaleString()}</time><button type="button" onClick={() => { void exportLocalSource(draft.identity.split("/").pop()!.split(":").pop()!, draft.source, draft, host.source.saveCopy).catch(cause => setDraftError(String(cause))); }}>下载草稿</button><button type="button" onClick={() => setDraftToDelete(draft.identity)}>删除草稿</button>{draftToDelete === draft.identity && <div><p>确认删除这份恢复草稿？请先核对或下载其内容。</p><button type="button" onClick={() => { void host.source.drafts.remove(draft.identity).then(() => setDraftToDelete(null)).catch(cause => setDraftError(String(cause))); }}>确认删除草稿</button><button type="button" onClick={() => setDraftToDelete(null)}>取消</button></div>}<pre>{draft.source.slice(0, 2000)}{draft.source.length > 2000 ? "…" : ""}</pre></article>)}</WorkspaceDialog>}
   </main>;
 }
 function selectFocusedContent() {

@@ -2281,6 +2281,40 @@ test("文件剪贴板可粘贴到未选中的目录标签，剪切保留跳过�
   expect((await pathContents())["from/a.txt"]).toBeUndefined();
 });
 
+test("Cross 占用提示只定位受阻的编辑标签，过期请求不会打开新文件", async ({ context, page }) => {
+  await mockFileClipboard(context);
+  await setupRoadmapFileBrowser(page, { "from/locked.txt": "current" }, "Linux x86_64");
+  await page.evaluate(() => {
+    const bridge = (window as any).__TAURI_INTERNALS__;
+    const invoke = bridge.invoke.bind(bridge);
+    bridge.invoke = async (command: string, args: any) => {
+      if (command === "local_files_transfer") throw new Error("PATH_IN_USE: 文件正在打开");
+      if (command === "workbench_move_open_file") throw new Error("MOVE_RELOCATION_NOT_WRITTEN: 文件正在打开");
+      if (command === "workbench_editor_occupants") {
+        if (args.node !== "from/locked.txt") throw new Error("目标不存在");
+        if (args.focus === "stale") throw new Error("占用标签已变化");
+        if (args.focus === "valid") { (window as any).__located = args.node; return []; }
+        return [{ name: "locked.txt", window: "Editor 1", token: "stale" }, { name: "alias.txt", window: "Editor 2", token: "valid" }];
+      }
+      return invoke(command, args);
+    };
+  });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  await left.getByRole("option").filter({ hasText: "locked.txt" }).click({ button: "right" });
+  await page.getByRole("menu", { name: "文件菜单" }).getByRole("menuitem", { name: /^剪切/ }).click();
+  await page.getByRole("region", { name: "右侧目录", exact: true }).getByRole("listbox").press("Control+v");
+  const queue = page.getByRole("dialog", { name: "文件操作队列" });
+  await expect(queue).toContainText("文件正在打开");
+  await queue.getByRole("button", { name: "收起操作队列" }).click();
+  const hint = page.getByRole("group", { name: "占用文件的编辑标签" });
+  await hint.getByRole("button", { name: "定位 Editor 1 · locked.txt" }).click();
+  await expect(hint).toContainText("占用标签已变化");
+  await hint.getByRole("button", { name: "定位 Editor 2 · alias.txt" }).click();
+  await expect(hint).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__located)).toBe("from/locked.txt");
+  expect(await page.evaluate(() => (window as any).__roadmapFiles["from/locked.txt"])).toBe("current");
+});
+
 test("文件剪贴板的剪切在保护拒绝后保留，队列重试成功后清除", async ({ context, page }) => {
   const clipboard = await mockFileClipboard(context);
   await setupRoadmapFileBrowser(page, { "from/locked.txt": "current" }, "Linux x86_64");
@@ -4957,6 +4991,14 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           return { id: "destination", name: "Destination" };
         }
         if (command === "local_files_roots") return localStorage.getItem("fixture-editor-no-roots") ? [] : [{ id: "root", name: "Root" }, ...(fixture.additionalGrant ? [{ id: "destination", name: "Destination" }] : [])];
+        if (command === "workbench_editor_occupants") {
+          const matching = state.files.flatMap((file, index) => file.file.node.id === args.node || file.file.node.id.startsWith(`${args.node}/`)
+            ? [{ name: file.file.node.id, token: `${state.revision}:${index}`, window: "Editor 1", id: file.id }] : []);
+          if (!args.focus) return matching;
+          const focused = matching.find(item => item.token === args.focus);
+          if (!focused) throw new Error("占用标签已变化");
+          activate(focused.id); state.revision++; emit("workbench:editor-changed"); return [];
+        }
         if (["local_files_create", "local_files_move", "local_files_transfer", "local_files_trash"].includes(command)) {
           if (args.node && state.files.some(file => file.file.node.id === args.node || file.file.node.id.startsWith(`${args.node}/`))) {
             throw new Error("PATH_IN_USE: 此文件或目录仍在编辑器中打开；请先保存并关闭相关文件");
@@ -6279,8 +6321,18 @@ test("Cross 双栏给 Editor 已修改的文件改名，两个窗口共享草稿
   const original = "# Note\n\nBefore\n";
   await setupIndependentEditor(editor, { "note.md": original }, "note.md");
   await editor.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
-  await editor.locator(".ProseMirror:visible").getByText("Before", { exact: true }).click();
-  await editor.keyboard.press("End");
+  const body = editor.locator('.ProseMirror[contenteditable="true"]:visible').getByText("Before", { exact: true });
+  await expect(editor.locator('.ProseMirror[contenteditable="true"]:visible')).toBeFocused();
+  // Aim at the actual end of the text, independent of the width of the
+  // paragraph, its gutter and the system-specific End key behaviour.
+  await body.evaluate(element => {
+    const selection = element.ownerDocument.getSelection()!;
+    selection.collapse(element.firstChild, element.textContent!.length);
+  });
+  await expect.poll(() => body.evaluate(element => {
+    const selection = element.ownerDocument.getSelection();
+    return Boolean(selection?.isCollapsed && element.contains(selection.focusNode) && selection.focusOffset === "Before".length);
+  })).toBe(true);
   await editor.keyboard.insertText(" edited");
   const drafts = () => readFileRecoveryDrafts(editor, "file-workbench-local-recovery");
   await expect.poll(drafts).toEqual([expect.objectContaining({ identity: "root:note.md", source: expect.stringContaining("Before edited") })]);
@@ -11029,6 +11081,47 @@ test("Editor 系统菜单恢复最近关闭的标签，重开后可重试并恢�
   await expect(tab("beta.c")).toHaveAttribute("aria-selected", "true");
 });
 
+test("Editor 文件树可核对受阻草稿，删除确认不覆盖另一窗口的新草稿", async ({ page }) => {
+  await setupIndependentEditor(page, { "docs/active.txt": "active" }, "docs/active.txt", {}, false, 50);
+  const inject = (source: string) => page.evaluate(async content => {
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open("file-workbench-local-recovery", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("drafts", { keyPath: "identity" });
+      request.onsuccess = () => {
+        const db = request.result, tx = db.transaction("drafts", "readwrite");
+        tx.objectStore("drafts").put({ identity: "root:docs/other.txt", source: content, baseSource: "base", baseRevision: "1", savedAt: Date.now(), lineEnding: "lf", bom: false });
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onabort = () => reject(tx.error);
+      };
+      request.onerror = () => reject(request.error);
+    });
+  }, source);
+  await inject("review me");
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  await tree.getByRole("button", { name: "docs", exact: true }).click({ button: "right" });
+  await page.getByRole("menu", { name: "文件树菜单" }).getByRole("menuitem", { name: "删除本目录及所有子文件" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
+  const queue = page.getByRole("dialog", { name: "文件操作队列" });
+  await expect(queue).toContainText("关联恢复草稿");
+  await queue.getByRole("button", { name: "收起操作队列" }).click();
+  await page.getByRole("button", { name: "处理受阻草稿" }).click();
+  const dialog = page.getByRole("dialog", { name: "恢复草稿" });
+  await expect(dialog).toContainText("/root/docs/other.txt");
+  await expect(dialog).toContainText("review me");
+  await expect(dialog.getByRole("button", { name: "下载草稿" })).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: "恢复已关闭的编辑草稿" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "删除草稿", exact: true }).click();
+  await inject("preserve me");
+  await dialog.getByRole("button", { name: "确认删除草稿" }).click();
+  await expect(dialog).toContainText("草稿已变化");
+  await expect(dialog).toContainText("preserve me");
+  await dialog.getByRole("button", { name: "删除草稿", exact: true }).click();
+  await dialog.getByRole("button", { name: "确认删除草稿" }).click();
+  await expect(dialog).toContainText("此草稿已处理");
+  expect(await page.evaluate(() => (window as any).__editorFixture.sources["docs/active.txt"])).toBe("active");
+});
+
 test("Editor 文件树可对关闭文件改名和跨授权目录移动，并保护已打开的目录子项", async ({ page }) => {
   await setupIndependentEditor(page, { "docs/active.txt": "active" }, "docs/active.txt", {}, false, 50);
   await page.evaluate(() => {
@@ -11101,6 +11194,9 @@ test("Editor 文件树可对关闭文件改名和跨授权目录移动，并保�
   await action("docs", "删除本目录及所有子文件");
   await trash.getByRole("button", { name: "确认", exact: true }).click();
   await expect(queue.getByRole("article").last()).toContainText("PATH_IN_USE");
+  await closeQueue();
+  await page.getByRole("button", { name: "定位 Editor 1 · docs/active.txt", exact: true }).click();
+  await expect(page.getByRole("group", { name: "占用文件的编辑标签" })).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).__editorFixture.sources["docs/active.txt"])).toBe("active");
   await expect(page.getByRole("tab", { name: "docs/active.txt", exact: true })).toHaveAttribute("aria-selected", "true");
 });

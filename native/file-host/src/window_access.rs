@@ -106,6 +106,17 @@ impl FileWindowAccess {
             }
         }
     }
+    /// Diagnose a rejected operation using the same aliases as begin_paths.
+    /// Callers must resolve the requested scope under a current grant first.
+    pub fn editor_occupants(&self, label: &str, path: &Path) -> Result<HashSet<PathBuf>, String> {
+        let state = self.0.lock().map_err(|_| "文件窗口状态不可用")?;
+        let paths = state.editors.get(label).ok_or("编辑器窗口已关闭")?.clone();
+        drop(state);
+        Ok(paths
+            .into_iter()
+            .filter(|file| overlaps(file, path))
+            .collect())
+    }
     pub fn begin_paths(
         &self,
         label: &str,
@@ -448,12 +459,23 @@ mod scoped_tests {
             .begin_paths("main", true, vec![path("other/a.c"), path("target/a.c")])
             .is_ok());
         for blocked in ["code", "code/main.c", "CODE/MAIN.C"] {
+            assert_eq!(
+                access.editor_occupants(editor, &path(blocked)).unwrap(),
+                HashSet::from([path("code/main.c")])
+            );
             assert!(access
                 .begin_paths("main", true, vec![path(blocked)])
                 .err()
                 .unwrap()
                 .contains("PATH_IN_USE"));
         }
+        assert!(access
+            .editor_occupants(editor, &path("unrelated"))
+            .unwrap()
+            .is_empty());
+        assert!(access
+            .editor_occupants("workbench-editor-2", &path("code"))
+            .is_err());
         assert!(access
             .begin_paths("main", false, vec![path("code/main.c")])
             .is_err());
