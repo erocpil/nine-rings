@@ -1,3 +1,4 @@
+import { expectThinScrollbars } from "../helpers/thin-scrollbars";
 import { expect, test, type Page } from "@playwright/test";
 import { createBlankDocument } from "../helpers/document";
 import { sourceInfo } from "../helpers/source-editor";
@@ -514,26 +515,7 @@ test("预览内查找定位、逐项预览与分层 Esc 不改变文档或切入
   await wrap.click();
   await expect(wrap).toHaveAttribute("aria-pressed", "false");
   await expect.poll(() => preview.locator(".cm-scroller").evaluate(element => element.scrollWidth - element.clientWidth)).toBeGreaterThan(100);
-  const scroller = preview.locator(".cm-scroller");
-  if (await scroller.evaluate(() => CSS.supports("selector(::-webkit-scrollbar)"))) {
-    expect(await scroller.evaluate(element => getComputedStyle(element, "::-webkit-scrollbar").height)).toBe("4px");
-  } else {
-    // Headless Gecko may force every native scrollbar to "none", including
-    // an explicitly thin one. Check the platform metric and actual movement.
-    const scroll = await scroller.evaluate(element => {
-      const probe = document.createElement("div");
-      probe.style.scrollbarWidth = "thin";
-      element.after(probe);
-      const thin = getComputedStyle(probe).scrollbarWidth;
-      probe.remove();
-      element.scrollLeft = 96;
-      const offset = element.scrollLeft;
-      element.scrollLeft = 0;
-      return { thin, actual: getComputedStyle(element).scrollbarWidth, offset };
-    });
-    expect(scroll.actual).toBe(scroll.thin);
-    expect(scroll.offset).toBeGreaterThan(80);
-  }
+  await expectThinScrollbars(preview.locator(".cm-scroller"), 6, 4);
   await wrap.click();
   expect((await sourceInfo(preview.locator(".cm-content"))).value).toBe(data.source);
   await preview.getByRole("button", { name: "查找", exact: true }).click();

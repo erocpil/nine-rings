@@ -1,3 +1,4 @@
+import { expectThinScrollbars } from "../helpers/thin-scrollbars";
 import { verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
 import { expectWrappedCaret, wrappedItem } from "../helpers/rendered-caret";
 import { expectRenderedTailSelection } from "../helpers/rendered-tail";
@@ -5865,11 +5866,7 @@ test("Editor 文件树横纵向细滚动条和定位只滚动文件列表", asyn
   });
   await expect(active).toBeInViewport();
   await expect.poll(() => list.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollTop > 0)).toBe(true);
-  const bars = await list.evaluate(element => {
-    const style = getComputedStyle(element, "::-webkit-scrollbar");
-    return { width: style.width, height: style.height, canScrollAcross: element.scrollWidth > element.clientWidth };
-  });
-  expect(bars).toEqual({ width: "4px", height: "4px", canScrollAcross: true });
+  await expectThinScrollbars(list, 4, 4);
   const fixed = await positions();
   await list.evaluate(element => { element.scrollLeft = element.scrollWidth; });
   const horizontal = await list.evaluate(element => element.scrollLeft);
