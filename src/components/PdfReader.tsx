@@ -1527,23 +1527,20 @@ export function PdfReader({ documentId, resizing = false, onClose, onFullscreenC
   }, []);
 
   const handleAnnotationPointerUp = useCallback(async (event: React.PointerEvent<HTMLElement>) => {
-    const releasePointer = () => {
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    };
+    // The gesture is complete. React clears currentTarget after the event
+    // handler yields, even when the annotation write is still pending.
+    const { currentTarget, pointerId } = event;
+    if (currentTarget.hasPointerCapture(pointerId)) currentTarget.releasePointerCapture(pointerId);
     const manipulation = annotationManipulationRef.current;
     if (manipulation) {
       annotationManipulationRef.current = null;
-      releasePointer();
       await updateAnnotation(manipulation.id, { rect: manipulation.rect });
       return;
     }
     const draft = annotationDraftRef.current;
     annotationDraftRef.current = null;
     setAnnotationDraft(null);
-    if (!draft || !entry) {
-      releasePointer();
-      return;
-    }
+    if (!draft || !entry) return;
     const left = Math.min(draft.x1, draft.x2);
     const top = Math.min(draft.y1, draft.y2);
     const minimumWidth = draft.kind === "freeText" ? 0.22 : 0.04;
@@ -1553,10 +1550,7 @@ export function PdfReader({ documentId, resizing = false, onClose, onFullscreenC
     let text = "";
     if (draft.kind === "freeText") {
       text = window.prompt("输入 PDF 文本批注")?.trim() ?? "";
-      if (!text) {
-        releasePointer();
-        return;
-      }
+      if (!text) return;
     }
     try {
       const annotation = await addLocalPdfAnnotation({
@@ -1580,8 +1574,6 @@ export function PdfReader({ documentId, resizing = false, onClose, onFullscreenC
       showActionNotice(`已添加${annotationKindLabel(annotation.kind)}`);
     } catch (reason) {
       showActionNotice(`添加批注失败：${pdfErrorMessage(reason)}`);
-    } finally {
-      releasePointer();
     }
   }, [entry, showActionNotice, updateAnnotation]);
 

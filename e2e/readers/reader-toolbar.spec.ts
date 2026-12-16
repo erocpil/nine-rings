@@ -67,7 +67,9 @@ for (const format of ["PDF", "EPUB"] as const) {
   });
 }
 
-test("PDF 批注工具按需展开，绘制后可完成并查看、隐藏和导出", async ({ page }) => {
+async function chooseRectangle(page: Page) {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
   await page.setViewportSize({ width: 390, height: 800 });
   await openBook(page, "PDF");
   await expect(page.getByRole("button", { name: "矩形", exact: true })).toBeHidden();
@@ -76,44 +78,63 @@ test("PDF 批注工具按需展开，绘制后可完成并查看、隐藏和导�
   await page.getByRole("button", { name: "矩形", exact: true }).click();
   await expect(page.getByRole("region", { name: "PDF 批注工具", exact: true })).toBeHidden();
   await expect(page.locator(".reader-active-tool")).toContainText("矩形");
-  const box = await page.locator(".pdf-page-surface").boundingBox();
-  await page.mouse.move(box!.x + 40, box!.y + 40);
-  await page.mouse.down();
-  await page.mouse.move(box!.x + 140, box!.y + 90, { steps: 5 });
-  await page.mouse.up();
-  await expect(page.locator(".pdf-page-annotation-square")).toHaveCount(1);
-  await page.getByRole("button", { name: "完成批注", exact: true }).click();
-  await expect(page.locator(".pdf-annotation-overlay.drawing")).toHaveCount(0);
+  return { trigger, errors };
+}
+
+test("PDF 触屏点按创建矩形，保存后无指针事件异常", async ({ page }) => {
+  const { errors } = await chooseRectangle(page);
+  await page.locator(".pdf-annotation-overlay.drawing").tap({ position: { x: 50, y: 45 } });
+  await expect(page.locator(".pdf-page-annotation-square.selected")).toHaveCount(1);
+  await page.getByRole("button", { name: "完成批注", exact: true }).tap();
   await expect(page.locator(".reader-active-tool")).toHaveCount(0);
-  // Finishing drawing removes a toolbar row. ResizeObserver then requests a
-  // new text layer; selecting the old span before that commit loses the range.
-  // Wait for the actual viewport's render, not merely an attached old span.
-  await expect.poll(() => page.locator(".pdf-page-viewport").evaluate((viewport) => {
-    const canvas = viewport.querySelector<HTMLCanvasElement>(".pdf-page-surface canvas");
-    const signature = canvas?.dataset.pdfRenderSignature?.split(":");
-    return signature?.length === 4 && signature[1] === String(viewport.clientWidth)
-      && signature[2] === String(viewport.clientHeight) && signature[3] === "fit-width";
-  })).toBe(true);
-  await page.locator(".pdf-text-layer span").first().evaluate((element) => {
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
+  expect(errors).toEqual([]);
+});
+
+test.describe("鼠标拖绘", () => {
+  // Firefox touch emulation omits pointer events for emulated mouse drags.
+  test.use({ hasTouch: false });
+  test("PDF 批注工具按需展开，绘制后可完成并查看、隐藏和导出", async ({ page }) => {
+    const { trigger, errors } = await chooseRectangle(page);
+    const box = await page.locator(".pdf-page-surface").boundingBox();
+    await page.mouse.move(box!.x + 40, box!.y + 40);
+    await page.mouse.down();
+    await page.mouse.move(box!.x + 140, box!.y + 90, { steps: 5 });
+    await page.mouse.up();
+    await expect(page.locator(".pdf-page-annotation-square")).toHaveCount(1);
+    await page.getByRole("button", { name: "完成批注", exact: true }).click();
+    await expect(page.locator(".pdf-annotation-overlay.drawing")).toHaveCount(0);
+    await expect(page.locator(".reader-active-tool")).toHaveCount(0);
+    // Finishing drawing removes a toolbar row. ResizeObserver then requests a
+    // new text layer; selecting the old span before that commit loses the range.
+    // Wait for the actual viewport's render, not merely an attached old span.
+    await expect.poll(() => page.locator(".pdf-page-viewport").evaluate((viewport) => {
+      const canvas = viewport.querySelector<HTMLCanvasElement>(".pdf-page-surface canvas");
+      const signature = canvas?.dataset.pdfRenderSignature?.split(":");
+      return signature?.length === 4 && signature[1] === String(viewport.clientWidth)
+        && signature[2] === String(viewport.clientHeight) && signature[3] === "fit-width";
+    })).toBe(true);
+    await page.locator(".pdf-text-layer span").first().evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+    await page.getByRole("button", { name: "高亮", exact: true }).click();
+    await expect(page.locator(".pdf-annotation-highlight")).toHaveCount(1);
+    await trigger.click();
+    await page.getByRole("button", { name: "隐藏高亮", exact: true }).click();
+    await expect(page.locator(".pdf-annotation-highlight")).toHaveCount(0);
+    await page.getByRole("button", { name: "显示高亮", exact: true }).click();
+    await expect(page.locator(".pdf-annotation-highlight")).toHaveCount(1);
+    expect(errors).toEqual([]);
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "导出标注 PDF", exact: true }).click();
+    expect((await download).suggestedFilename()).toMatch(/\.pdf$/);
+    await page.getByTitle("查看和管理 PDF 批注").click();
+    await expect(page.getByRole("region", { name: "PDF 批注工具", exact: true })).toBeHidden();
+    await expect(page.locator(".pdf-annotation-directory")).toBeVisible();
   });
-  await page.getByRole("button", { name: "高亮", exact: true }).click();
-  await expect(page.locator(".pdf-annotation-highlight")).toHaveCount(1);
-  await trigger.click();
-  await page.getByRole("button", { name: "隐藏高亮", exact: true }).click();
-  await expect(page.locator(".pdf-annotation-highlight")).toHaveCount(0);
-  await page.getByRole("button", { name: "显示高亮", exact: true }).click();
-  await expect(page.locator(".pdf-annotation-highlight")).toHaveCount(1);
-  const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "导出标注 PDF", exact: true }).click();
-  expect((await download).suggestedFilename()).toMatch(/\.pdf$/);
-  await page.getByTitle("查看和管理 PDF 批注").click();
-  await expect(page.getByRole("region", { name: "PDF 批注工具", exact: true })).toBeHidden();
-  await expect(page.locator(".pdf-annotation-directory")).toBeVisible();
 });
 
 test("EPUB 手机设置关闭与人工修复入口不吞点击，搜索保留查询", async ({ page }) => {
