@@ -4726,7 +4726,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
     let next = 1;
     const callbacks = new Map<number, (event: unknown) => void>();
     const handlers = new Map<string, number>();
-    const state = { files: Object.entries(sources).map(([name, source]) => ({ id: `/root/${name}`, file: { rootId: "root", rootName: "Root", node: { id: name, name, size: source.length, directory: false } } })), current: `/root/${initial}`, revision: 1, closing: null as null | { token: number; quit: boolean }, relocation: null as null | { id: string; token: number; targetNode: string; targetRootId?: string } };
+    const state = { files: Object.entries(sources).map(([name, source]) => ({ id: `/root/${name}`, file: { rootId: "root", rootName: "Root", node: { id: name, name, size: source.length, directory: false } } })), current: `/root/${initial}`, revision: 1, closing: null as null | { token: number; quit: boolean; phase?: string }, relocation: null as null | { id: string; token: number; targetNode: string; targetRootId?: string } };
     if (initial !== "alpha.c") state.files = state.files.filter(file => file.id === state.current);
     const records: Record<string, any> = JSON.parse(localStorage.getItem("fixture-editor-buffers") ?? "{}");
     const session = (record: any) => ({ id: `workbench-buffer:${record.id}`, file: { rootId: "workbench-buffer", rootName: "编辑文档", node: { id: record.id, name: record.name, directory: false, size: record.source.length }, bufferId: record.id, bufferPath: record.path, untitled: !record.path } });
@@ -4968,6 +4968,10 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
         }
         if (command === "workbench_editor_finish_close") {
           fixture.finished.push(args);
+          if (!args.cancelled && state.closing?.phase === "review") {
+            state.closing.phase = "prepared";
+            state.revision++; emit("workbench:editor-changed"); return;
+          }
           if (!args.cancelled) {
             discardUntitled(args.discardUntitled ?? []);
             persist();
@@ -10539,6 +10543,38 @@ test("放弃渲染编辑后重新读取最新的磁盘 Markdown", async ({ page 
   await expect(rendered).toContainText("Newer version from disk");
   await expect(page.getByLabel("未保存修改", { exact: true })).toHaveCount(0);
   await expect.poll(drafts).toEqual([]);
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+});
+
+test("Editor 多窗口退出先等待其他窗口，再放弃修改，取消可恢复原编辑会话", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "initial" });
+  const drafts = async () => (await readFileRecoveryDrafts(page, "file-workbench-local-recovery")).map(draft => draft.identity);
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await replaceSource(page.locator(".cm-content:visible"), "important changes");
+  await expect.poll(drafts).toEqual(["root:alpha.c"]);
+  const phase = (value: "review" | "commit" | null) => page.evaluate(phase => {
+    const w = window as any;
+    const state = w.__editorFixture.state;
+    state.revision++;
+    state.closing = phase ? { token: state.closing?.token ?? state.revision, quit: true, phase } : null;
+    w.__editorEmit("workbench:editor-changed");
+  }, value);
+  for (const cancel of [true, false]) {
+    await phase("review");
+    await page.getByRole("button", {name: "放弃未保存修改", exact: true}).click();
+    await expect(page.getByText("等待其他编辑器窗口确认退出…", { exact: true })).toBeVisible();
+    await expect(page.locator(".workbench-editor-window")).toHaveAttribute("inert", "");
+    await expect.poll(drafts).toEqual(["root:alpha.c"]);
+    if (cancel) {
+      await phase(null);
+      await expect(page.locator(".workbench-editor-window")).not.toHaveAttribute("inert", "");
+      await expect(page.locator(".cm-content:visible")).toHaveText("important changes");
+      await expect.poll(drafts).toEqual(["root:alpha.c"]);
+    }
+  }
+  await phase("commit");
+  await expect.poll(drafts).toEqual([]);
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished.map((args:any) => Boolean(args.commitPrepared)))).toEqual([false,false,true]);
   expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
 });
 

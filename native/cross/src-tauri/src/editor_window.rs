@@ -1,6 +1,8 @@
 pub mod occupants;
 mod registry;
+mod shutdown;
 use registry::Registry;
+use shutdown::{notify_windows, QuitPhase};
 pub mod relocation;
 use super::editor_session::{ClosedDocument, ClosedTab, EditorSessionStore, CLOSED_TAB_LIMIT};
 use nine_rings_file_host::{local_files, window_access::FileWindowAccess};
@@ -48,6 +50,8 @@ impl EditorFile {
 pub struct Close {
     token: u64,
     quit: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phase: Option<QuitPhase>,
     #[serde(skip)]
     confirmed: Vec<String>,
 }
@@ -82,7 +86,6 @@ impl EditorWindows {
     }
 }
 impl Session {
-    #[cfg(test)]
     fn clear(&mut self) {
         let revision = self.revision + 1;
         *self = Self {
@@ -190,6 +193,9 @@ impl Session {
         Ok(Some(close.quit))
     }
     fn confirm_file(&mut self, token: u64, id: &str) -> Result<(), String> {
+        if !matches!(self.phase(), None | Some(QuitPhase::Review)) {
+            return Err("请先完成当前窗口的关闭确认".into());
+        }
         if !self.files.iter().any(|file| file.id == id) {
             return Err("文件会话已关闭".into());
         }
@@ -1200,12 +1206,7 @@ fn remove_file(
     remove_session_file(&window, &mut sessions, &id, removal)?;
     let value = sessions.get_mut(window.label())?;
     if value.files.is_empty() {
-        value.revision += 1;
-        value.closing = Some(Close {
-            token: value.revision,
-            quit: false,
-            confirmed: Vec::new(),
-        });
+        value.begin_close(false, None);
     }
     drop(sessions);
     changed(window.app_handle(), window.label());
@@ -1378,6 +1379,30 @@ pub fn workbench_editor_saved(
 pub fn request_close(app: &tauri::AppHandle, label: &str, quit: bool) -> Result<(), String> {
     let owner = app.state::<EditorWindows>();
     let mut sessions = owner.registry()?;
+    if sessions.quitting() {
+        let reviewing = sessions
+            .iter()
+            .find(|(_, state)| state.phase() == Some(QuitPhase::Review))
+            .map(|(key, _)| key.to_owned());
+        drop(sessions);
+        if let Some(target) = reviewing.and_then(|label| app.get_webview_window(&label)) {
+            present(&target)?;
+        }
+        return Ok(());
+    }
+    if quit && sessions.iter().count() > 1 {
+        sessions.start_quit(label)?;
+        let labels = sessions.labels();
+        drop(sessions);
+        if let Some(window) = app.get_webview_window(label) {
+            if let Err(error) = present(&window) {
+                owner.registry()?.cancel_quit();
+                return Err(error);
+            }
+        }
+        notify_windows(app, &labels);
+        return Ok(());
+    }
     let state = sessions.get_mut(label)?;
     if !state.ready {
         drop(sessions);
@@ -1395,12 +1420,7 @@ pub fn request_close(app: &tauri::AppHandle, label: &str, quit: bool) -> Result<
     if state.closing.is_some() {
         return Ok(());
     }
-    state.revision += 1;
-    state.closing = Some(Close {
-        token: state.revision,
-        quit,
-        confirmed: Vec::new(),
-    });
+    state.begin_close(quit, None);
     drop(sessions);
     changed(app, label);
     if let Some(window) = app.get_webview_window(label) {
@@ -1493,33 +1513,102 @@ pub fn workbench_editor_finish_close(
     token: u64,
     cancelled: bool,
     discard_untitled: Option<Vec<String>>,
+    commit_prepared: Option<bool>,
 ) -> Result<(), String> {
     editor(&window)?;
     let app = window.app_handle().clone();
     let owner = app.state::<EditorWindows>();
     let mut sessions = owner.registry()?;
     let label = window.label();
+    let phase = sessions.get(label)?.phase();
+    let coordinated = phase.is_some();
+    if !cancelled
+        && (!matches!(phase, None | Some(QuitPhase::Review | QuitPhase::Commit))
+            || commit_prepared.unwrap_or(false) != (phase == Some(QuitPhase::Commit)))
+    {
+        return Err("窗口退出阶段已变化".into());
+    }
+    let labels = if coordinated {
+        sessions.labels()
+    } else {
+        vec![label.to_owned()]
+    };
     let Some(quit) = sessions.get_mut(label)?.finish(token, cancelled)? else {
+        if coordinated {
+            sessions.cancel_quit();
+        }
         drop(sessions);
-        changed(&app, label);
+        notify_windows(&app, &labels);
         return Ok(());
     };
     let result = (|| {
         if quit && app.state::<super::tools::ToolJobs>().active() {
             return Err("命令行工具仍在运行，请稍后退出".to_owned());
         }
-        discard_untitled_files(&window, &mut sessions, discard_untitled.unwrap_or_default())
+        if phase != Some(QuitPhase::Review) {
+            discard_untitled_files(&window, &mut sessions, discard_untitled.unwrap_or_default())?;
+        }
+        if coordinated {
+            sessions.next_quit(label)
+        } else {
+            Ok(None)
+        }
     })();
-    if let Err(error) = result {
-        sessions.get_mut(label)?.finish(token, true)?;
+    let next = match result {
+        Ok(next) => next,
+        Err(error) => {
+            if coordinated {
+                sessions.cancel_quit();
+            } else {
+                sessions.get_mut(label)?.finish(token, true)?;
+            }
+            drop(sessions);
+            notify_windows(&app, &labels);
+            return Err(error);
+        }
+    };
+    if let Some(next) = next {
+        let review = sessions.get(&next)?.phase() == Some(QuitPhase::Review);
         drop(sessions);
-        changed(&app, label);
-        return Err(error);
+        if review {
+            if let Err(error) = app
+                .get_webview_window(&next)
+                .ok_or_else(|| "待确认的编辑器窗口已关闭".to_owned())
+                .and_then(|target| present(&target))
+            {
+                owner.registry()?.cancel_quit();
+                notify_windows(&app, &labels);
+                return Err(error);
+            }
+        }
+        notify_windows(&app, &labels);
+        return Ok(());
     }
+    if quit {
+        drop(sessions);
+        if app.state::<super::ClosePolicy>().confirm() {
+            app.exit(0);
+        }
+        return Ok(());
+    }
+    // A closed secondary window leaves the other sessions in the restart
+    // manifest. Closing the final editor keeps its tabs for the next launch.
+    let previous = if sessions.iter().count() > 1 {
+        let previous = sessions.get(label)?.clone();
+        let mut cleared = previous.clone();
+        cleared.clear();
+        cleared.closing = previous.closing.clone();
+        sessions.persist(&app, label, cleared)?;
+        Some(previous)
+    } else {
+        None
+    };
     drop(sessions);
-    window.destroy().map_err(|e| e.to_string())?;
-    if quit && app.state::<super::ClosePolicy>().confirm() {
-        app.exit(0);
+    if let Err(error) = window.destroy() {
+        if let Some(previous) = previous {
+            owner.registry()?.persist(&app, label, previous)?;
+        }
+        return Err(error.to_string());
     }
     Ok(())
 }
@@ -1568,7 +1657,16 @@ pub fn destroyed(app: &tauri::AppHandle, label: &str) {
         .revoke(label, None);
     let owner = app.state::<EditorWindows>();
     if let Ok(mut sessions) = owner.registry() {
+        let interrupted = sessions
+            .get(label)
+            .is_ok_and(|state| state.phase().is_some());
         sessions.unregister(label);
+        if interrupted {
+            sessions.cancel_quit();
+            let labels = sessions.labels();
+            drop(sessions);
+            notify_windows(app, &labels);
+        }
     }
     publish_presence(app);
 }
@@ -1787,6 +1885,7 @@ mod tests {
         state.closing = Some(Close {
             token: 3,
             quit: false,
+            phase: None,
             confirmed: Vec::new(),
         });
         assert!(state.open(file("0")).is_err());
@@ -1798,6 +1897,7 @@ mod tests {
         state.closing = Some(Close {
             token: 5,
             quit: true,
+            phase: None,
             confirmed: Vec::new(),
         });
         assert!(state.finish(4, true).is_err());
@@ -1809,6 +1909,7 @@ mod tests {
         state.closing = Some(Close {
             token: 6,
             quit: true,
+            phase: None,
             confirmed: Vec::new(),
         });
         state.close("a").unwrap();
@@ -1822,6 +1923,7 @@ mod tests {
         state.closing = Some(Close {
             token: 12,
             quit: true,
+            phase: None,
             confirmed: Vec::new(),
         });
         assert!(state.confirm_file(11, "a").is_err());

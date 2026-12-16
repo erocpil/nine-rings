@@ -87,6 +87,13 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   const closeRefs = useRef(new Map<string, MutableRefObject<WorkbenchCloseRequest | null>>());
   const container = useRef<HTMLDivElement>(null);
   const closing = useRef<{ token: number } | null>(null);
+  const preparedQuit = useRef<{ token: number; apply: () => Promise<void> }>();
+  const windowSurface = useRef<HTMLElement>(null);
+  const quitPhase = state.closing?.phase;
+  const waitingForQuit = Boolean(quitPhase && quitPhase !== "review");
+  useLayoutEffect(() => {
+    if (windowSurface.current) windowSurface.current.inert = waitingForQuit;
+  }, [waitingForQuit]);
   const [closeBatch, setCloseBatch] = useState<CloseBatch>();
   const tabClosing = useRef(false);
   const individualClose = useRef<{ id: string; cancel: () => void }>();
@@ -309,7 +316,26 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   };
   useEffect(() => {
     const request = state.closing;
-    if (!request || closing.current) return;
+    if (!request) {
+      preparedQuit.current = undefined;
+      return;
+    }
+    if (closing.current) return;
+    if (request.phase === "commit") {
+      const plan = preparedQuit.current;
+      preparedQuit.current = undefined;
+      if (plan?.token !== request.token) {
+        report("退出确认已过期，请重新退出。");
+        void port.finish(request.token, true).catch(report);
+        return;
+      }
+      closing.current = request;
+      void plan.apply().then(() => {
+        if (closing.current === request) closing.current = null;
+      }, cause => { report(cause); if (closing.current === request) cancelClosing(); });
+      return;
+    }
+    if (request.phase && request.phase !== "review") return;
     if (tabClosing.current || host.operations.busy()) { void port.finish(request.token, true).catch(report); return; }
     const ids = state.files.map(file => file.id);
     closing.current = request;
@@ -330,16 +356,27 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           });
           if (!confirmed) { if (closing.current === request) cancelClosing(); return; }
         }
-        validateDiscardPlans(reviewed);
-        for (const discard of discardEdits) await discard();
-        if (closing.current !== request) return;
-        await port.finish(request.token, false, discardUntitled);
-        if (closing.current === request) closing.current = null;
+        const apply = async () => {
+          validateDiscardPlans(reviewed);
+          for (const discard of discardEdits) await discard();
+          await port.finish(request.token, false, discardUntitled, request.phase === "review");
+        };
+        if (request.phase === "review") {
+          // A later window can still cancel. Keep the exact, version-checked
+          // actions in this WebView until native asks for the second pass.
+          validateDiscardPlans(reviewed);
+          preparedQuit.current = { token: request.token, apply };
+          closing.current = null;
+          await port.finish(request.token, false);
+        } else {
+          await apply();
+          if (closing.current === request) closing.current = null;
+        }
       })().catch(cause => { report(cause); if (closing.current === request) cancelClosing(); });
     }, cancelClosing);
-  // Each backend close token starts one leave transaction.
+  // Repeated snapshots within a phase must not replay a decision or discard.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.closing?.token, host.operations, port]);
+  }, [state.closing?.token, quitPhase, host.operations, port]);
   useLayoutEffect(() => {
     const open = new Set(state.files.map(editorSessionKey));
     const active = state.files.find(file => file.id === state.current);
@@ -722,7 +759,10 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     ...(!activeFile || git.activeDirectory ? { "workbench.settings": { run: () => setSettingsOpen(true) } } : {}),
   }, !state.closing && !closingFileTabs && !replacingTab);
   const protection = useWorkbenchProtection(host, "editor");
-  return <main className="cross-app workbench-editor-window">
+  return <main ref={windowSurface} className="cross-app workbench-editor-window">
+    {waitingForQuit && createPortal(<div className="workbench-quit-overlay" role="status">
+      <div className="workbench-quit-card"><strong>{quitPhase === "waiting" || quitPhase === "prepared" ? "等待其他编辑器窗口确认退出…" : "正在完成退出…"}</strong></div>
+    </div>, document.body)}
     {!nativeApplicationMenu && <WorkbenchMenuBar role="editor" onError={report} />}
     {settingsOpen && <WorkbenchEditorSettingsDialog typography={typography} config={preferencesConfig} store={preferences} workspaceSettings={settings} standalone onClose={() => setSettingsOpen(false)} />}
     {quitHint && <div className="workbench-quit-overlay"><div className="workbench-quit-card" role="status"><kbd>⌘Q</kbd><strong>{quitHint}</strong><span>继续使用则无需操作</span></div></div>}

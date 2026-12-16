@@ -5,7 +5,7 @@ import { isTauriRuntime } from "../../lib/runtime";
 import type { BrowserFileOpen } from "../../lib/local-files/browser-contract";
 export interface WorkbenchEditorSession { id: string; file: BrowserFileOpen & { bufferId?: string; bufferPath?: string; untitled?: boolean; sessionKey?: string; relocatedFrom?: string }; openRevision?: number }
 export interface WorkbenchRelocationRequest { id: string; token: number; targetNode: string; targetRootId?: string }
-export interface WorkbenchEditorState { files: WorkbenchEditorSession[]; current: string | null; revision: number; closing: { token: number; quit: boolean } | null; relocation?: WorkbenchRelocationRequest | null; restoredFiles?: readonly string[] }
+export interface WorkbenchEditorState { files: WorkbenchEditorSession[]; current: string | null; revision: number; closing: { token: number; quit: boolean; phase?: "review" | "waiting" | "prepared" | "commit" | "finished" } | null; relocation?: WorkbenchRelocationRequest | null; restoredFiles?: readonly string[] }
 export const editorSessionKey = (item: WorkbenchEditorSession) => item.file.sessionKey ?? item.id;
 export async function showWorkbenchManual() {
   if (isTauriRuntime()) await invoke("workbench_show_manual");
@@ -20,7 +20,7 @@ export interface WorkbenchEditorPort {
   openTreeFile?(rootId: string, node: string, replace?: { id: string; discardUntitled: boolean }, encoding?: FileDecodeMode): Promise<string>;
   remove(id: string, discardUntitled?: boolean): Promise<void>;
   confirm(token: number, id: string): Promise<void>;
-  finish(token: number, cancelled: boolean, discardUntitled?: string[]): Promise<void>;
+  finish(token: number, cancelled: boolean, discardUntitled?: string[], commitPrepared?: boolean): Promise<void>;
   showBrowser(id?: string): Promise<void>;
   listenQuit?(request: () => void): Promise<() => void>;
   quit?(): Promise<void>;
@@ -36,7 +36,7 @@ export const editorWindowPort: WorkbenchEditorPort = {
   openTreeFile: (rootId, node, replace, encoding) => invoke("workbench_editor_open_tree_file", { rootId, node, ...(replace ? { replace } : {}), ...(encoding ? { encoding } : {}) }),
   remove: (id, discardUntitled) => invoke("workbench_editor_remove", { id, ...(discardUntitled ? { discardUntitled } : {}) }),
   confirm: (token, id) => invoke("workbench_editor_confirm_file", { token, id }),
-  finish: (token, cancelled, discardUntitled) => invoke("workbench_editor_finish_close", { token, cancelled, ...(discardUntitled?.length ? { discardUntitled } : {}) }),
+  finish: (token, cancelled, discardUntitled, commitPrepared) => invoke("workbench_editor_finish_close", { token, cancelled, ...(commitPrepared ? { commitPrepared } : {}), ...(discardUntitled?.length ? { discardUntitled } : {}) }),
   showBrowser: id => invoke("workbench_show_browser", { id: id ?? null }),
   listenQuit: request => listen("workbench:confirm-quit", request),
   quit: () => invoke("workbench_editor_request_quit"),
