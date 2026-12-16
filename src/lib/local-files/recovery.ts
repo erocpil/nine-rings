@@ -1,3 +1,4 @@
+import type { FileTextEncoding } from "./file-model";
 import { announceLocalFileSessions } from "./session";
 const STORE = "drafts";
 const DRAFT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -15,6 +16,7 @@ export interface LocalFileDraft {
   source: string;
   baseSource: string;
   baseRevision: string;
+  encoding?: FileTextEncoding;
   bom: boolean;
   lineEnding: "lf" | "crlf" | "cr" | "mixed";
   savedAt: number;
@@ -115,7 +117,7 @@ export function createLocalDraftStore(databaseName: string, notify: () => void, 
         request.onsuccess = () => {
           const value = request.result as LocalFileDraft | undefined;
           if (value?.savedAt === expected.savedAt && value.source === expected.source && value.baseRevision === expected.baseRevision
-            && value.renameTarget === expected.renameTarget) store.delete(identity);
+            && value.renameTarget === expected.renameTarget && value.encoding === expected.encoding) store.delete(identity);
           else if (reviewed) reject(new Error("草稿已变化，请核对最新内容后再删除。"));
         };
       } else store.delete(identity);

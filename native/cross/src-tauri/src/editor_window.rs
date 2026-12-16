@@ -460,6 +460,7 @@ pub async fn workbench_editor_open_tree_file(
     root_id: String,
     node: String,
     replace: Option<TreeTabReplacement>,
+    encoding: Option<local_files::TextEncoding>,
 ) -> Result<String, String> {
     let remote = root_id.starts_with(super::remote::PREFIX);
     if replace.is_some() && !remote {
@@ -469,6 +470,7 @@ pub async fn workbench_editor_open_tree_file(
             window.state(),
             root_id.clone(),
             node.clone(),
+            Some(encoding.unwrap_or(local_files::TextEncoding::Auto)),
         )
         .await?;
     }

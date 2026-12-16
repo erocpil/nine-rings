@@ -9,6 +9,7 @@ default = ["desktop"]
 desktop = ["dep:icu_normalizer", "dep:tauri", "dep:tauri-plugin-dialog", "dep:notify", "dep:trash", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 
 [dependencies]
+encoding_rs = "0.8.42"
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"], optional = true }
 tauri = { version = "~2.11", optional = true }
 tauri-plugin-dialog = { version = "~2.7", optional = true }

@@ -125,7 +125,7 @@ export const workbenchFiles: typeof localFileService = {
     : localFileService.list(rootId, node, offset, options, signal),
   stat: (rootId, node) => isRemoteRoot(rootId) ? request(rootId, node, "stat") : localFileService.stat(rootId, node),
   digest: (rootId, node) => isRemoteRoot(rootId) ? request(rootId, node, "digest") : localFileService.digest(rootId, node),
-  readSnapshot: (rootId, node) => isRemoteRoot(rootId) ? readRemote(rootId, node) : localFileService.readSnapshot(rootId, node),
+  readSnapshot: (rootId, node, encoding) => isRemoteRoot(rootId) ? readRemote(rootId, node) : localFileService.readSnapshot(rootId, node, encoding),
   write: (rootId, node, source, base) => isRemoteRoot(rootId) ? saveRemote(rootId, node, source, base) : localFileService.write(rootId, node, source, base),
   resolveLink: (rootId, node) => isRemoteRoot(rootId) ? request(rootId, node, "resolveLink") : localFileService.resolveLink(rootId, node),
   async displayPath(rootId, node) {

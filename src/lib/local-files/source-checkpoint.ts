@@ -26,7 +26,7 @@ export async function checkpointLocalSource({
       const position = capturePosition?.();
       await drafts.write({
         identity, source, baseSource: base.source, baseRevision: base.revision,
-        bom: base.bom, lineEnding: base.lineEnding, savedAt: Date.now(), ...(position ? { position } : {}),
+        ...(base.encoding ? { encoding: base.encoding } : {}), bom: base.bom, lineEnding: base.lineEnding, savedAt: Date.now(), ...(position ? { position } : {}),
       });
     }
     const current = readIdle();

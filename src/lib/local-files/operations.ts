@@ -31,7 +31,7 @@ export async function saveLocalFileEdits(identity: string) {
   const colon = identity.indexOf(":");
   if (colon <= 0) throw new Error("无效的文件身份");
   await localFileService.write(identity.slice(0, colon), identity.slice(colon + 1), draft.source, {
-    source: draft.baseSource, revision: draft.baseRevision, bom: draft.bom,
+    source: draft.baseSource, revision: draft.baseRevision, encoding: draft.encoding, bom: draft.bom,
     lineEnding: draft.lineEnding, modifiedMs: 0, size: 0,
   });
   await removeLocalDraft(identity);

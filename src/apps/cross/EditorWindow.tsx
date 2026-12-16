@@ -31,7 +31,7 @@ import type { createWorkbenchHost } from "./host";
 import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision, type WorkbenchCloseProof, type WorkbenchDiscardEdits } from "./native-lifecycle";
 import { editorSessionKey, editorWindowPort, readWorkbenchLinkOrigin, showWorkbenchManual, watchWorkbenchEditor, type WorkbenchEditorPort, type WorkbenchEditorState } from "./editor-window";
 import { containingDirectory, moveWorkbenchFavorites, moveWorkbenchFilePreferences } from "./file-path-state";
-import { useWorkbenchEditorSettings } from "./editor-settings";
+import { readWorkbenchFileView, useWorkbenchEditorSettings } from "./editor-settings";
 import { EditorDirectoryTree, type TreeLocation } from "./EditorDirectoryTree";
 import type { FileNode } from "../../lib/local-files/file-model";
 import { isRemoteRoot, workbenchFiles } from "./remote-files";
@@ -524,7 +524,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
         const decision = await requestFileClose(id, "replace");
         if (!decision) return;
         if (typeof decision === "function") await decision();
-        await port.openTreeFile(rootId, target.id, { id, discardUntitled: decision === "discard" });
+        await port.openTreeFile(rootId, target.id, { id, discardUntitled: decision === "discard" }, readWorkbenchFileView(settings, `${rootId}:${target.id}`).encoding);
       } finally {
         tabClosing.current = false;
         setReplacingTab(null);

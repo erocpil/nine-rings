@@ -26,7 +26,13 @@ export interface FilePage {
   nodes: FileNode[];
   next: number | null;
 }
+export const FILE_TEXT_ENCODINGS = ["utf-8", "utf-16le", "utf-16be", "gb18030"] as const;
+export type FileTextEncoding = typeof FILE_TEXT_ENCODINGS[number];
+export type FileDecodeMode = "auto" | FileTextEncoding;
+export type LocalFileFormat = Pick<LocalFileSnapshot, "bom" | "lineEnding" | "encoding">;
 export interface LocalFileSnapshot extends LocalFileFingerprint {
+  /** Older snapshots and UTF-8-only hosts omit the encoding. */
+  encoding?: FileTextEncoding;
   source: string;
   revision: string;
   bom: boolean;

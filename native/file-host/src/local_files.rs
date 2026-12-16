@@ -2,7 +2,7 @@
 use crate::file_core::*;
 pub use crate::file_core::{
     compare_file_names, read_selected_file, write_selected_file, ContentDigest, Fingerprint,
-    ListOptions, Node, Page, Snapshot,
+    ListOptions, Node, Page, Snapshot, TextEncoding,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1222,12 +1222,15 @@ pub async fn local_files_read(
     library: State<'_, LocalFiles>,
     root_id: String,
     node: String,
+    encoding: Option<TextEncoding>,
 ) -> Result<Snapshot, String> {
     file_caller(&window)?;
     let root = library.root(&root_id)?;
-    let bytes = tauri::async_runtime::spawn_blocking(move || read(&root, &node))
-        .await
-        .map_err(|e| e.to_string())??;
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        read_encoded(&root, &node, encoding.unwrap_or_default())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     library.root(&root_id)?;
     Ok(bytes)
 }
@@ -1244,6 +1247,7 @@ pub async fn local_files_write(
     expected_revision: String,
     bom: bool,
     line_ending: String,
+    encoding: Option<TextEncoding>,
 ) -> Result<Snapshot, String> {
     file_caller(&window)?;
     let root = library.root(&root_id)?;
@@ -1252,13 +1256,16 @@ pub async fn local_files_write(
     let write_root_id = root_id.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _lease = _lease;
-        write(
+        write_encoded(
             &root,
             &node,
             &source,
             &expected_revision,
-            bom,
-            &line_ending,
+            TextFormat {
+                encoding: encoding.unwrap_or_default(),
+                bom,
+                line_ending: &line_ending,
+            },
             (roots, write_root_id),
         )
     })
@@ -1296,8 +1303,15 @@ pub async fn local_files_save_as(
     source: String,
     bom: bool,
     line_ending: String,
+    encoding: Option<TextEncoding>,
 ) -> Result<bool, String> {
-    choose_save_file(app, window, name, source, bom, line_ending, |_| Ok(()))
+    let bytes = TextFormat {
+        encoding: encoding.unwrap_or_default(),
+        bom,
+        line_ending: &line_ending,
+    }
+    .encode(&source, true)?;
+    choose_save_bytes(app, window, name, bytes, |_| Ok(()))
         .await
         .map(|path| path.is_some())
 }
@@ -1328,34 +1342,12 @@ pub async fn choose_save_file(
     line_ending: String,
     before_write: impl Fn(&Path) -> Result<(), String> + Send + 'static,
 ) -> Result<Option<(PathBuf, Snapshot)>, String> {
-    if source.len() as u64 > MAX_BYTES {
-        return Err("文件超过 4 MiB".into());
+    let bytes = TextFormat {
+        encoding: TextEncoding::Utf8,
+        bom,
+        line_ending: &line_ending,
     }
-    if source
-        .chars()
-        .any(|character| character.is_control() && !matches!(character, '\n' | '\t'))
-    {
-        return Err("文本包含不支持的控制字符".into());
-    }
-    let eol = if matches!(line_ending.as_str(), "lf" | "crlf" | "cr") {
-        line_ending
-    } else {
-        "lf".into()
-    };
-    let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
-    let text = match eol.as_str() {
-        "crlf" => normalized.replace('\n', "\r\n"),
-        "cr" => normalized.replace('\n', "\r"),
-        _ => normalized,
-    };
-    let mut bytes = Vec::with_capacity(text.len() + usize::from(bom) * 3);
-    if bom {
-        bytes.extend_from_slice(&[0xef, 0xbb, 0xbf]);
-    }
-    bytes.extend_from_slice(text.as_bytes());
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err("另存后文件超过 4 MiB".into());
-    }
+    .encode(&source, true)?;
     let mut snapshot = snapshot_from_bytes(&bytes, 0)?;
     Ok(choose_save_bytes(app, window, name, bytes, before_write)
         .await?
@@ -1636,6 +1628,67 @@ mod tests {
             resolve_file_link(&root, "alias.md").unwrap_err(),
             FileLink::OutsideRoot
         );
+    }
+
+    #[test]
+    fn encoded_saves_preserve_original_bytes_except_edits_and_check_every_revision() {
+        use TextEncoding::*;
+        let fixture = TransferFixture::new();
+        let root = &fixture.0;
+        let path = root.join("source.txt");
+        let grants = Arc::new(Mutex::new(HashMap::from([("s".into(), root.clone())])));
+        for encoding in [Utf8, Utf16Le, Utf16Be, Gb18030] {
+            for bom in [false, true] {
+                if bom && encoding == Gb18030 {
+                    continue;
+                }
+                for line_ending in ["lf", "crlf", "cr"] {
+                    let format = TextFormat {
+                        encoding,
+                        bom,
+                        line_ending,
+                    };
+                    let source = "目录\n漢字🌊 བོད་\n";
+                    let bytes = format.encode(source, false).unwrap();
+                    fs::write(&path, &bytes).unwrap();
+                    let snapshot =
+                        read_encoded(root, "source.txt", if bom { Auto } else { encoding })
+                            .unwrap();
+                    assert_eq!(snapshot.source, source);
+                    assert_eq!(snapshot.encoding, encoding);
+                    assert_eq!(snapshot.bom, bom);
+                    assert_eq!(snapshot.line_ending, line_ending);
+                    assert_eq!(snapshot.revision, save_digest(&path).unwrap());
+                    let save = |text: &str| {
+                        write_encoded(
+                            root,
+                            "source.txt",
+                            text,
+                            &snapshot.revision,
+                            format,
+                            (grants.clone(), "s".into()),
+                        )
+                    };
+                    if encoding == Gb18030 {
+                        assert!(save("\u{e5e5}").is_err());
+                        assert_eq!(fs::read(&path).unwrap(), bytes);
+                    }
+                    let edited = format!("{source}2");
+                    let saved = save(&edited).unwrap();
+                    assert_eq!(saved.source, edited);
+                    assert_eq!(saved.encoding, encoding);
+                    let mut expected = bytes;
+                    match encoding {
+                        Utf16Le => expected.extend([b'2', 0]),
+                        Utf16Be => expected.extend([0, b'2']),
+                        _ => expected.push(b'2'),
+                    }
+                    assert_eq!(fs::read(&path).unwrap(), expected);
+                    assert!(save("stale").err().unwrap().contains("STALE_REVISION"));
+                    assert_eq!(fs::read(&path).unwrap(), expected);
+                }
+            }
+        }
     }
 
     #[test]

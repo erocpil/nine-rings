@@ -1,3 +1,4 @@
+import { FILE_TEXT_ENCODINGS, type FileTextEncoding } from "../../lib/local-files/file-model";
 import { useSyncExternalStore } from "react";
 import { DOCUMENT_LANGUAGE_OPTIONS, AUTO_DOCUMENT_LANGUAGE } from "../../lib/document-language";
 import type { AppConfig } from "../../types/models";
@@ -106,11 +107,11 @@ export function saveWorkbenchFileLanguage(store: BrowserSettingsStore, identity:
   store.setItem(`language:${identity}`, value);
 }
 
-export interface WorkbenchFileView { readonly?: boolean; rendered?: boolean }
+export interface WorkbenchFileView { readonly?: boolean; rendered?: boolean; encoding?: FileTextEncoding }
 export function readWorkbenchFileView(store: BrowserSettingsStore, identity: string): WorkbenchFileView {
   try {
     const value = JSON.parse(store.getItem(`view:${identity}`) ?? "{}");
-    return { ...(typeof value?.readonly === "boolean" ? { readonly: value.readonly } : {}), ...(typeof value?.rendered === "boolean" ? { rendered: value.rendered } : {}) };
+    return { ...(FILE_TEXT_ENCODINGS.includes(value?.encoding) ? { encoding: value.encoding } : {}), ...(typeof value?.readonly === "boolean" ? { readonly: value.readonly } : {}), ...(typeof value?.rendered === "boolean" ? { rendered: value.rendered } : {}) };
   } catch { return {}; }
 }
 export function saveWorkbenchFileView(store: BrowserSettingsStore, identity: string, patch: WorkbenchFileView) {

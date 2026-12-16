@@ -4981,6 +4981,24 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           if (!directory && files[args.node] === undefined) throw new Error("文件不存在");
           return { path: `/root/${args.node}`, size: files[args.node]?.length ?? 0, directory, modifiedMs: 1, createdMs: 1600000000000, accessedMs: 1600000300000 };
         }
+        const codec = localStorage.getItem("fixture-text-encoding");
+        if (codec && ["local_files_read", "local_files_write", "local_files_save_as"].includes(command)) {
+          const format = { encoding: codec, bom: codec.startsWith("utf-16"), lineEnding: "crlf" };
+          if (command === "local_files_read") {
+            if (args.encoding !== codec && !(format.bom && args.encoding === "auto")) throw new Error("TEXT_ENCODING: 请选择文件编码");
+            return { ...snapshot(args.node), ...format };
+          }
+          if (command === "local_files_save_as") {
+            (window as any).__encodedCopy = args;
+            return true;
+          }
+          if (args.encoding !== codec || args.bom !== format.bom || args.lineEnding !== "crlf") throw new Error("错误的磁盘格式");
+          if (args.expectedRevision !== sources[args.node]) throw new Error("STALE_REVISION: 旧版本");
+          if (codec === "gb18030" && args.source.includes("\uE5E5")) throw new Error("GB18030 无法表示部分字符，请另存为 UTF-8 副本");
+          fixture.writes.push(args.node);
+          sources[args.node] = args.source;
+          return { ...snapshot(args.node), ...format };
+        }
         if (command === "local_files_read") return args.rootId === "destination" ? textSnapshot(fixture.targetFiles[args.node]!) : snapshot(args.node);
         if (command === "local_files_stat") {
           fixture.stats.push(args.node);
@@ -5071,6 +5089,75 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
   }, { sources, initial, images, macMenu, treePageSize, nativeWatches });
   await page.goto("/cross.html");
 }
+
+test("Editor 在解码失败后显式重读 GB18030，阻止有损写入并保留原文和恢复草稿", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("fixture-text-encoding", "gb18030"));
+  await setupIndependentEditor(page, { "notes.txt": "汉字" }, "notes.txt");
+  const dialog = page.getByRole("dialog", { name: "文件编码" });
+  await page.getByRole("button", { name: "选择文件编码" }).click();
+  const select = dialog.getByRole("combobox", { name: "读取编码" });
+  await expect(select).toBeFocused();
+  await select.selectOption("utf-16le");
+  const read = dialog.getByRole("button", { name: "按此编码重新读取" });
+  await read.click();
+  await expect(dialog.getByRole("alert")).toContainText("请选择文件编码");
+  await select.selectOption("gb18030");
+  await read.click();
+  const view = page.locator(".cm-content:visible");
+  await expect(view).toHaveText("汉字");
+  const encoding = page.getByRole("button", { name: "文件编码", exact: true });
+  await expect(encoding).toHaveText("GB18030");
+  await encoding.click();
+  await select.selectOption("utf-8");
+  await read.click();
+  await expect(dialog.getByRole("alert")).toContainText("请选择文件编码");
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(view).toHaveText("汉字");
+  await page.reload();
+  await expect(view).toHaveText("汉字");
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await view.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  const changed = "未保存\uE5E5";
+  await page.keyboard.insertText(changed);
+  const drafts = () => readFileRecoveryDrafts(page, "file-workbench-local-recovery");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ source: changed, encoding: "gb18030", lineEnding: "crlf" })]);
+  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  const rejected = page.getByRole("dialog", { name: "文件操作异常" });
+  await expect(rejected).toContainText("无法表示部分字符");
+  await rejected.getByRole("button", { name: "关闭文件操作异常", exact: true }).click();
+  await encoding.click();
+  await expect(read).toBeDisabled();
+  await dialog.getByRole("button", { name: "另存为 UTF-8 副本" }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__encodedCopy)).toMatchObject({ source: changed, encoding: "utf-8", bom: false, lineEnding: "crlf" });
+  await expect(view).toHaveText(changed);
+  expect(await page.evaluate(() => (window as any).__editorFixture.sources["notes.txt"])).toBe("汉字");
+  await view.focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("新内容");
+  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.sources["notes.txt"])).toBe("新内容");
+  await expect.poll(drafts).toEqual([]);
+});
+
+for (const codec of ["utf-16le", "utf-16be"]) test(`Editor 自动读取 ${codec} BOM 并在保存时保留原字节序和换行`, async ({ page }) => {
+  await page.addInitScript(value => localStorage.setItem("fixture-text-encoding", value), codec);
+  await setupIndependentEditor(page, { "doc.md": "# Heading\n\n内容" }, "doc.md");
+  const encoding = page.getByRole("button", { name: "文件编码", exact: true });
+  await expect(encoding).toHaveText(codec.toUpperCase());
+  await encoding.click();
+  const dialog = page.getByRole("dialog", { name: "文件编码" });
+  await expect(dialog).toContainText(codec.toUpperCase() + " BOM · CRLF");
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  const body = page.locator('.ProseMirror[contenteditable="true"]:visible');
+  await body.getByText("内容", { exact: true }).click();
+  await page.keyboard.insertText("编辑");
+  await expect(body).toContainText("编辑");
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.sources["doc.md"])).toContain("编辑");
+  await expect(encoding).toHaveText(codec.toUpperCase());
+});
 
 test("文件剪贴板在浏览窗口和 Editor 文件树间共享，正文快捷键保持文本操作", async ({ browserName, context, page }) => {
   const clipboard = await mockFileClipboard(context);

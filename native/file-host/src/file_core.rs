@@ -9,6 +9,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 pub(crate) mod save_io;
+mod text_encoding;
+pub use text_encoding::TextEncoding;
+pub(crate) use text_encoding::TextFormat;
 pub mod transfer;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod unix_path;
@@ -21,6 +24,7 @@ pub struct Snapshot {
     pub(crate) source: String,
     pub(crate) revision: String,
     pub(crate) bom: bool,
+    pub(crate) encoding: TextEncoding,
     pub(crate) line_ending: String,
     pub(crate) modified_ms: u128,
     pub(crate) size: u64,
@@ -700,6 +704,13 @@ pub fn compare_file_names(left: &str, right: &str) -> std::cmp::Ordering {
     left.cmp(right)
 }
 pub(crate) fn read(root: &Path, node: &str) -> Result<Snapshot, String> {
+    read_encoded(root, node, TextEncoding::Utf8)
+}
+pub(crate) fn read_encoded(
+    root: &Path,
+    node: &str,
+    encoding: TextEncoding,
+) -> Result<Snapshot, String> {
     if node.is_empty() {
         return Err("请选择文件".into());
     }
@@ -730,7 +741,7 @@ pub(crate) fn read(root: &Path, node: &str) -> Result<Snapshot, String> {
     {
         return Err("读取期间磁盘文件已变化，请重试".into());
     }
-    let mut snapshot = snapshot_from_bytes(&bytes, modified_millis(&meta))?;
+    let mut snapshot = snapshot_encoded(&bytes, modified_millis(&meta), encoding)?;
     snapshot.version_hint = version_hint;
     Ok(snapshot)
 }
@@ -786,17 +797,16 @@ pub(crate) fn matches_file_version_hint(left: &FileVersionHint, right: &FileVers
         && matches(&left.change_stamp, &right.change_stamp)
 }
 
+#[cfg(feature = "desktop")]
 pub(crate) fn snapshot_from_bytes(bytes: &[u8], modified_ms: u128) -> Result<Snapshot, String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "仅支持 UTF-8 文本文件")?;
-    if text
-        .chars()
-        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t' | '\x0b' | '\x0c'))
-    {
-        return Err("这是二进制或不支持的文本文件".into());
-    }
-    let bom = bytes.starts_with(&[0xef, 0xbb, 0xbf]);
-    let content = if bom { &bytes[3..] } else { bytes };
-    let decoded = std::str::from_utf8(content).map_err(|_| "仅支持 UTF-8 文本文件")?;
+    snapshot_encoded(bytes, modified_ms, TextEncoding::Utf8)
+}
+pub(crate) fn snapshot_encoded(
+    bytes: &[u8],
+    modified_ms: u128,
+    encoding: TextEncoding,
+) -> Result<Snapshot, String> {
+    let (decoded, encoding, bom) = encoding.decode(bytes)?;
     let without_crlf = decoded.replace("\r\n", "");
     let kinds = usize::from(decoded.contains("\r\n"))
         + usize::from(without_crlf.contains('\n'))
@@ -815,6 +825,7 @@ pub(crate) fn snapshot_from_bytes(bytes: &[u8], modified_ms: u128) -> Result<Sna
         source,
         revision: format!("{:x}", Sha256::digest(bytes)),
         bom,
+        encoding,
         line_ending: line_ending.into(),
         modified_ms,
         size: bytes.len() as u64,
@@ -1099,44 +1110,44 @@ pub(crate) fn write(
     line_ending: &str,
     authorization: (Arc<Mutex<HashMap<String, PathBuf>>>, String),
 ) -> Result<Snapshot, String> {
+    write_encoded(
+        root,
+        node,
+        source,
+        expected_revision,
+        TextFormat {
+            encoding: TextEncoding::Utf8,
+            bom,
+            line_ending,
+        },
+        authorization,
+    )
+}
+
+pub(crate) fn write_encoded(
+    root: &Path,
+    node: &str,
+    source: &str,
+    expected_revision: &str,
+    format: TextFormat<'_>,
+    authorization: (Arc<Mutex<HashMap<String, PathBuf>>>, String),
+) -> Result<Snapshot, String> {
     let (roots, root_id) = authorization;
-    if source.len() as u64 > MAX_BYTES {
-        return Err("文件超过 4 MiB".into());
-    }
-    if source
-        .chars()
-        .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
-    {
-        return Err("文本包含不支持的控制字符".into());
-    }
-    if line_ending == "mixed" {
-        return Err("文件包含混合换行符；为避免静默改写格式，请使用另存为副本".into());
-    }
-    if !matches!(line_ending, "lf" | "crlf" | "cr") {
-        return Err("换行格式无效".into());
-    }
+    let bytes = format.encode(source, false)?;
     let target = checked_path(root, node)?;
     require_single_save_link(&target)?;
     if save_digest(&target)? != expected_revision {
         return Err("STALE_REVISION: 磁盘文件已被外部修改".into());
     }
+    if format.encoding != TextEncoding::Utf8 {
+        let base = read_encoded(root, node, format.encoding)?;
+        if base.revision != expected_revision || base.bom != format.bom {
+            return Err("STALE_REVISION: 文件编码或磁盘修订已变化".into());
+        }
+    }
     let target_metadata = SaveMetadata::read(&target)?;
     if target_metadata.permissions.readonly() {
         return Err("文件为只读权限，无法保存".into());
-    }
-    let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
-    let encoded = match line_ending {
-        "crlf" => normalized.replace('\n', "\r\n"),
-        "cr" => normalized.replace('\n', "\r"),
-        _ => normalized,
-    };
-    let mut bytes = Vec::with_capacity(encoded.len() + usize::from(bom) * 3);
-    if bom {
-        bytes.extend_from_slice(&[0xef, 0xbb, 0xbf]);
-    }
-    bytes.extend_from_slice(encoded.as_bytes());
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err("按原换行格式编码后文件超过 4 MiB".into());
     }
     let parent = target.parent().ok_or("文件路径无效")?;
     let temp = parent.join(format!(".nr-save-{}.tmp", uuid::Uuid::new_v4()));
@@ -1176,7 +1187,7 @@ pub(crate) fn write(
         let _ = fs::remove_file(&temp);
     }
     result?;
-    let saved = read(root, node)?;
+    let saved = read_encoded(root, node, format.encoding)?;
     if saved.revision != format!("{:x}", Sha256::digest(&bytes)) {
         return Err("STALE_REVISION: 保存完成后磁盘文件再次变化".into());
     }

@@ -10,7 +10,7 @@ import { checkReaderPreviewSize } from "./reader-preview-limits";
 import { subscribeNativeFileChanges } from "./file-watch";
 import { fileListMatcher } from "./file-list-filter";
 
-import { fileSegments, MAX_SOURCE_BYTES, type FileRoot, type FileNode, type FilePage, type LocalFileSnapshot, type LocalFileFingerprint, type LocalFileDigest, type LocalFileDetails, type SaveAsResult } from "./file-model";
+import { fileSegments, MAX_SOURCE_BYTES, type FileRoot, type FileNode, type FilePage, type LocalFileSnapshot, type FileDecodeMode, type LocalFileFormat, type LocalFileFingerprint, type LocalFileDigest, type LocalFileDetails, type SaveAsResult } from "./file-model";
 export { fileSegments, MAX_SOURCE_BYTES } from "./file-model";
 export type { FileRoot, FileNode, FilePage, LocalFileSnapshot, LocalFileFingerprint, LocalFileDigest, SaveAsResult } from "./file-model";
 
@@ -80,6 +80,15 @@ async function requestWritePermission(handle: DirectoryHandle, check: () => void
   check();
   if (permission !== "granted") throw new Error("浏览器未授予目录写入权限");
 }
+function validateTextSize(source: string, base: LocalFileFormat | null) {
+  if (base?.encoding && base.encoding !== "utf-8") {
+    if (!isTauriRuntime()) throw new Error("此环境不支持按原编码保存，请另存为 UTF-8 副本。");
+    // UTF-8 length is not a bound for CJK in UTF-16 or GB18030. The native
+    // writer checks the actual encoded length including the BOM and newlines.
+    if (source.length > MAX_SOURCE_BYTES) throw new Error("文件超过 4 MiB");
+  } else if (new TextEncoder().encode(source).length > MAX_SOURCE_BYTES) throw new Error("文件超过 4 MiB");
+}
+
 export const localFileService = {
   digestByteLimit: () => (isTauriRuntime() ? 256 : 16) * 1024 * 1024,
   async digest(rootId: string, node: string): Promise<LocalFileDigest> {
@@ -482,18 +491,21 @@ export const localFileService = {
       next: offset + 200 < sorted.length ? offset + 200 : null,
     };
   },
-  async readSnapshot(rootId: string, node: string): Promise<LocalFileSnapshot> {
+  async readSnapshot(rootId: string, node: string, encoding?: FileDecodeMode): Promise<LocalFileSnapshot> {
     const check = guard();
     if (!fileSegments(node).length) throw new Error("请选择文件");
     let bytes: Uint8Array;
     if (isTauriRuntime()) {
       const result = await native<LocalFileSnapshot>("local_files_read", {
-        rootId,
-        node,
+        rootId, node, ...(encoding ? { encoding } : {}),
       });
       check();
+      if (encoding && encoding !== "auto" && (result.encoding ?? "utf-8") !== encoding) {
+        throw new Error("TEXT_ENCODING: 当前文件服务不支持所选编码。");
+      }
       return result;
     } else {
+      if (encoding && encoding !== "auto" && encoding !== "utf-8") throw new Error("此环境仅支持 UTF-8 文本");
       const entry = roots.get(rootId);
       if (!entry) throw new Error("目录授权已失效");
       let file = entry.files?.get(node);
@@ -558,10 +570,10 @@ export const localFileService = {
       if (isLocalFileReadOnly(rootId, node)) throw new Error("此本地文件当前为只读，请先切换为可编辑。");
       const owner = assert();
       pluginRuntime.assert(owner, "filesystem.files.write");
-      if (new TextEncoder().encode(source).length > MAX_SOURCE_BYTES) throw new Error("文件超过 4 MiB");
+      validateTextSize(source, base);
       if (base.lineEnding === "mixed") throw new Error("文件包含混合换行符；为避免静默改写格式，请使用另存为副本");
       if (isTauriRuntime()) {
-        const saved = await native<LocalFileSnapshot>("local_files_write", { rootId, node, source, expectedRevision: base.revision, bom: base.bom, lineEnding: base.lineEnding });
+        const saved = await native<LocalFileSnapshot>("local_files_write", { rootId, node, source, expectedRevision: base.revision, bom: base.bom, lineEnding: base.lineEnding, ...(base.encoding ? { encoding: base.encoding } : {}) });
         check();
         return saved;
       }
@@ -608,12 +620,12 @@ export const localFileService = {
       return saved;
     } finally { finish(); }
   },
-  async saveAs(name: string, source: string, base: Pick<LocalFileSnapshot, "bom" | "lineEnding"> | null): Promise<SaveAsResult> {
+  async saveAs(name: string, source: string, base: LocalFileFormat | null): Promise<SaveAsResult> {
     const check = guard();
     const owner = assert(); pluginRuntime.assert(owner, "filesystem.files.write");
-    if (new TextEncoder().encode(source).length > MAX_SOURCE_BYTES) throw new Error("文件超过 4 MiB");
+    validateTextSize(source, base);
     if (isTauriRuntime()) {
-      const result = await native<boolean>("local_files_save_as", { name, source, bom: base?.bom ?? false, lineEnding: base?.lineEnding ?? "lf" });
+      const result = await native<boolean>("local_files_save_as", { name, source, bom: base?.bom ?? false, lineEnding: base?.lineEnding ?? "lf", ...(base?.encoding ? { encoding: base.encoding } : {}) });
       check(); return result ? "saved" : "cancelled";
     }
     const picker = (window as unknown as { showSaveFilePicker?: (options: { suggestedName: string; types: Array<{ description: string; accept: Record<string, string[]> }> }) => Promise<{ createWritable(): Promise<{ write(data: string): Promise<void>; close(): Promise<void> }> }> }).showSaveFilePicker;

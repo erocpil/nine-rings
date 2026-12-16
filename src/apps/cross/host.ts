@@ -74,7 +74,8 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
   });
   const source: LocalSourceHost = {
     assertActive,
-    async read(rootId, node) { operations.assertIdle(); const result = await workbenchFiles.readSnapshot(rootId, node); assertActive(); return result; },
+    canChooseEncoding: rootId => isTauriRuntime() && !isRemoteRoot(rootId),
+    async read(rootId, node, encoding) { operations.assertIdle(); const result = await workbenchFiles.readSnapshot(rootId, node, encoding); assertActive(); return result; },
     watch: (rootId, node, signal, notify) => workbenchFiles.watch(rootId, node, true, signal, notify),
     async stat(rootId, node) {
       if (!workbenchFiles.supportsDirectoryChanges(rootId)) return null;

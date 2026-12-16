@@ -6,7 +6,7 @@ import { ToolbarIcon } from "./ToolbarIcon";
 
 /** Shared, opaque workspace overlay; it does not replace the mounted editor. */
 export function WorkspaceDialog({ title, onClose, children, initialFocusRef, restoreFocusRef, className, headingActions, previewBackdrop = false, dismissOnBackdrop = true }: {
-  title: string; onClose: () => void; children: ReactNode; initialFocusRef?: RefObject<HTMLInputElement>;
+  title: string; onClose: () => void; children: ReactNode; initialFocusRef?: RefObject<HTMLElement>;
   restoreFocusRef?: RefObject<HTMLElement | null>;
   className?: string;
   headingActions?: ReactNode;

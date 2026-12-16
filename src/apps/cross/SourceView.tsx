@@ -62,7 +62,8 @@ import { TextDiffView } from "../../components/TextDiffView";
 import { AUTO_DOCUMENT_LANGUAGE, DOCUMENT_LANGUAGE_OPTIONS, documentHasPreview, documentLanguageCommand, documentLanguageViewOptions, documentLanguageFromFilename } from "../../lib/document-language";
 import type { SourceEditorHandle } from "../../lib/source-editor-handle";
 import type { BrowserFileOpen } from "../../lib/local-files/browser-contract";
-import type { LocalFileSnapshot } from "../../lib/local-files/file-model";
+import type { FileDecodeMode, LocalFileSnapshot } from "../../lib/local-files/file-model";
+import { FileEncodingDialog, encodingName } from "./FileEncodingDialog";
 import type { LocalSourceHost } from "../../lib/local-files/source-host";
 import { saveLocalSource } from "../../lib/local-files/source-save";
 import { checkpointLocalSource } from "../../lib/local-files/source-checkpoint";
@@ -75,7 +76,7 @@ const SourceDocumentPreview = lazy(() => import("../../components/SourceDocument
 
 function matchesDraftBase(draft: LocalFileDraft, identity: string, disk: LocalFileSnapshot) {
   return draft.identity === identity && draft.baseRevision === disk.revision
-    && draft.baseSource === disk.source && draft.bom === disk.bom && draft.lineEnding === disk.lineEnding;
+    && draft.baseSource === disk.source && (draft.encoding ?? "utf-8") === (disk.encoding ?? "utf-8") && draft.bom === disk.bom && draft.lineEnding === disk.lineEnding;
 }
 
 export function WorkbenchSourceView({ file, host, provider, settings, preferences = settings, onClose, closeRequest, onNavigate, headerActions, previous = false, next = false, active = true, closeLabel = "返回文件浏览", onCloseCancelled, onDirtyChange, navigationRequest, beforeCloseActions, secondaryActions, onCreateDocument, untitled = false, initialReadonly = true, documentPath, persistDocument = false, onFollowFile, linkRequest, onLinkHistory, linkHistory, linkOrigin, relocation, relocationReply, diskChanges, diskChangeId, diskChangePending = false, closingReview = false, replacementPending = false, restoreDraftOnOpen = false, initialDraftPosition, titleProperties, onInspectProperties, gitStatus, gitLineBlame }: {
@@ -118,6 +119,9 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   };
   const identity = `${file.rootId}:${file.node.id}`;
   const initialView = useMemo(() => readWorkbenchFileView(settings, identity), [settings, identity]);
+  const supportsEncoding = Boolean(host.canChooseEncoding?.(file.rootId));
+  const decoding = useRef<FileDecodeMode | undefined>(supportsEncoding ? initialView.encoding ?? "auto" : undefined);
+  const [choosingEncoding, setChoosingEncoding] = useState(false);
   const [source, setSource] = useState(""), sourceRef = useRef("");
   const [languageOverride, setLanguageOverride] = useState(() => readWorkbenchFileLanguage(settings, identity));
   const renderedSession = useRef(identity);
@@ -365,10 +369,15 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   const changeStore = diskChanges ?? previewDiskChanges;
   const hasDiskChanges = useSyncExternalStore(changeStore.subscribe, () => Boolean(diskChanges && changeStore.snapshot().length));
   const statusAlert = active && hasDiskChanges ? <span className="disk-change-status-slot" ref={setDiskStatusTarget} /> : undefined;
-  const statusActions = active ? gitStatus : undefined;
+  const encodingControl = supportsEncoding && editorSettings.editor_show_status_bar && base && !loading
+    ? <button type="button" className="workbench-encoding" aria-label="文件编码" title={`文件编码 · ${encodingName(base.encoding)}${base.bom ? " BOM" : ""} · ${base.lineEnding.toUpperCase()}`}
+        onClick={() => setChoosingEncoding(true)}>{encodingName(base.encoding)}</button>
+    : null;
+  const statusActions = active ? encodingControl ? <>{encodingControl}{gitStatus}</> : gitStatus : undefined;
   const blameBlocked = diskChangePending ? "Reload the disk version before checking attribution."
     : dirty || saving ? "Save the file before checking attribution."
     : candidate || relocation || replacementPending ? "Finish the pending file operation before checking attribution."
+    : base?.encoding && base.encoding !== "utf-8" ? "Line attribution requires UTF-8 text."
     : base?.lineEnding === "cr" || base?.lineEnding === "mixed" ? "Line attribution requires LF or CRLF line endings."
     : undefined;
   const markRevision = base?.revision;
@@ -406,7 +415,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     try {
       const baseline = baseRef.current;
       const buffered = discardEdits ? current() : undefined;
-      const snapshot = await host.read(file.rootId, file.node.id);
+      const snapshot = await host.read(file.rootId, file.node.id, decoding.current);
       let draft: LocalFileDraft | null = null;
       if (discardEdits) {
         const verify = () => {
@@ -460,7 +469,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       });
       return () => cancelAnimationFrame(frame);
     }
-    void host.read(file.rootId, file.node.id).then(async snapshot => {
+    void host.read(file.rootId, file.node.id, decoding.current).then(async snapshot => {
       const recovery = await host.drafts.read(identity).then(draft => ({ draft, issue: "" })).catch(cause => ({ draft: null, issue: String(cause) }));
       if (!live) return;
       const draft = recovery.draft?.source !== snapshot.source ? recovery.draft : null;
@@ -510,7 +519,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
           // Keep the old key valid until the native journal confirms the move.
           await host.drafts.write({
             identity, renameTarget: target, source: text, baseSource: baseline.source,
-            baseRevision: baseline.revision, bom: baseline.bom, lineEnding: baseline.lineEnding,
+            baseRevision: baseline.revision, encoding: baseline.encoding, bom: baseline.bom, lineEnding: baseline.lineEnding,
             savedAt: Date.now(), position: saved,
           });
         } else if (draft) {
@@ -547,7 +556,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       key: JSON.stringify([file.rootId, file.node.id, documentPath]),
       subscribe: (signal, notify) => host.watch!(file.rootId, file.node.id, signal, notify),
     },
-    read: () => host.read(file.rootId, file.node.id),
+    read: () => host.read(file.rootId, file.node.id, decoding.current),
     readCurrent: current,
     saveCopy: () => { void copy(); },
     canDiscard: true,
@@ -563,7 +572,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       sourceProjection.current = next.source; change(next.source);
       setRenderPending(false); setDiskIssue("");
       if (persistDocument) {
-        void host.drafts.write({ identity, source: next.source, baseSource: next.source, baseRevision: next.revision, bom: next.bom, lineEnding: next.lineEnding, savedAt: Date.now() })
+        void host.drafts.write({ identity, source: next.source, baseSource: next.source, baseRevision: next.revision, encoding: next.encoding, bom: next.bom, lineEnding: next.lineEnding, savedAt: Date.now() })
           .catch(cause => { if (mounted.current) setNotice(`本机编辑记录更新失败：${String(cause)}`); });
       }
     },
@@ -632,7 +641,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     }
     if (untitled) { proceed(); return; }
     reading.current = true;
-    void host.read(file.rootId, file.node.id).then(disk => {
+    void host.read(file.rootId, file.node.id, decoding.current).then(disk => {
       if (baseRef.current !== baseline) throw new Error("原文件版本已变化，请重新操作。");
       if (disk.revision !== baseline.revision) {
         changeStore.record({ id: changeId, name: file.node.name, path: documentPath ?? diskChangeId ?? file.node.id, disk, dirty: current() !== baseline.source });
@@ -696,7 +705,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
         },
         committed: saved => { baseRef.current = saved; setBase(saved); changeStore.clear(changeId); changeStore.dismissSaveConflict(changeId); setDiskIssue(""); },
         clearDraft: () => host.drafts.remove(identity),
-        keepDraft: (text, saved) => host.drafts.write({ identity, source: text, baseSource: saved.source, baseRevision: saved.revision, bom: saved.bom, lineEnding: saved.lineEnding, savedAt: Date.now(), position: capturePosition() }),
+        keepDraft: (text, saved) => host.drafts.write({ identity, source: text, baseSource: saved.source, baseRevision: saved.revision, encoding: saved.encoding, bom: saved.bom, lineEnding: saved.lineEnding, savedAt: Date.now(), position: capturePosition() }),
       });
       if (result.recoveryIssue) (batchFailure ?? setError)(result.recoveryIssue);
       else setNotice("");
@@ -704,7 +713,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     } catch (cause) {
       if (cause instanceof BufferSaveCancelled) return false;
       if (String(cause).includes("STALE_REVISION")) {
-        reportConflict(await host.read(file.rootId, file.node.id).catch(() => null));
+        reportConflict(await host.read(file.rootId, file.node.id, decoding.current).catch(() => null));
       } else (batchFailure ?? setError)(String(cause));
       return false;
     } finally { busy.current = false; setSaving(false); }
@@ -775,7 +784,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       const source = current();
       const valid = () => mounted.current && baseRef.current === baseline && inspect() !== "waiting" && current() === source;
       const readDisk = async () => {
-        const disk = await host.read(file.rootId, file.node.id);
+        const disk = await host.read(file.rootId, file.node.id, decoding.current);
         if (!valid()) throw new Error("编辑内容已变化，请重新比较。");
         if (disk.revision === baseline.revision) {
           changeStore.clear(changeId);
@@ -938,7 +947,30 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
   }, active && Boolean(base) && !loading);
   const [navigationTarget, setNavigationTarget] = useState<HTMLSpanElement | null>(null);
   const accessToggle = <DocumentAccessToggle readonly={readonly} aria-label={readonly ? "允许编辑" : "设为只读"} title={readonly ? "允许编辑" : "设为只读"} disabled={!canToggleReadonly} onClick={toggleReadonly} />;
-  const unsupported = !base && /UTF-8|二进制/.test(error);
+  const unsupported = !base && /TEXT_ENCODING:|UTF-8|二进制/.test(error);
+  const cannotReinterpret = dirty || candidate || !draftAvailable ? "请先保存未提交的修改或处理草稿，再切换读取编码。"
+    : loading || saving || relocation || leave || replacementPending || diskChangePending || closingReview ? "请先完成正在进行的操作，再切换编码。" : undefined;
+  const reopenEncoded = async (mode: FileDecodeMode) => {
+    if (!supportsEncoding || cannotReinterpret || reading.current || busy.current) throw new Error(cannotReinterpret ?? "暂时无法切换编码。");
+    const before = baseRef.current;
+    if (before && current() !== before.source) throw new Error("请先保存当前修改。");
+    reading.current = true;
+    try {
+      const snapshot = await host.read(file.rootId, file.node.id, mode);
+      const draft = await host.drafts.read(identity);
+      if (!mounted.current || before !== baseRef.current || busy.current || (before && current() !== before.source)) throw new Error("文档已变化，请重新核对。");
+      if (before && snapshot.revision !== before.revision) throw new Error("磁盘版本已变化，请先核对文件。");
+      if (before && draft && draft.source !== before.source) throw new Error("存在待恢复的草稿，请核对后再切换编码。");
+      saveWorkbenchFileView(settings, identity, { encoding: mode === "auto" ? undefined : mode });
+      decoding.current = mode;
+      if (before) reloadPosition.current = capturePosition();
+      loadedFile.current = { identity, host };
+      setDraftAvailable(true);
+      setCandidate(draft && draft.source !== snapshot.source ? draft : null);
+      setError(""); setDiskIssue(""); setNotice("");
+      resetSource(snapshot); applyBase(snapshot);
+    } finally { reading.current = false; }
+  };
   const loadFileDetails=useCallback((signal:AbortSignal)=>provider.details ? provider.details(file.rootId,file.node.id,signal) : provider.properties(file.rootId,file.node.id,signal),[provider,file.rootId,file.node.id]);
   const fileDetails = useLocalFileDetails(identity, loadFileDetails, base, active || Boolean(onInspectProperties));
   const titleInfo = useMemo(() => ({
@@ -1127,7 +1159,13 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     {active && !closingReview && <DiskChangeNotice store={changeStore} active={!diskChanges || !(leave || (error && !unsupported) || notice || settingsOpen || linkNotice || linkCheck !== null || relocation || comparingDraft)}
       activeId={changeId} target={diskNoticeTarget} statusTarget={diskStatusTarget} activeFileOnly={Boolean(diskChanges)} reopenRequest={diskResolutionRequest} />}
     {diskIssue && <div className="workbench-source-notice"><span role="status">{diskIssue}</span><button className="btn-icon workbench-compact-dismiss" type="button" aria-label="关闭磁盘读取提示" onClick={() => setDiskIssue("")}><ToolbarIcon name="close" /></button></div>}
-    {error && !base && <>{unsupported && <p>此文件暂时无法内置预览，可使用其它应用打开。</p>}<FileBrowserFileDetails rootId={file.rootId} node={file.node.id} provider={provider} /></>}
+    {active && choosingEncoding && <FileEncodingDialog filename={file.node.name} base={base} mode={decoding.current ?? "auto"} disabledReason={cannotReinterpret}
+      onRead={reopenEncoded} onClose={() => setChoosingEncoding(false)}
+      onCopy={() => exportLocalSource(file.node.name, current(), { encoding: "utf-8", bom: false, lineEnding: base?.lineEnding ?? "lf" }, host.saveCopy)} />}
+    {error && !base && <>{unsupported && (supportsEncoding ? <div className="workbench-encoding-error">
+      <span role="status">{error.replace(/^(?:Error: )?TEXT_ENCODING: /, "")}</span>
+      <button type="button" onClick={() => setChoosingEncoding(true)}>选择文件编码</button>
+    </div> : <p>此文件暂时无法内置预览，可使用其它应用打开。</p>)}<FileBrowserFileDetails rootId={file.rootId} node={file.node.id} provider={provider} /></>}
     {error && !unsupported && !leave && active && <WorkspaceDialog title="文件操作异常" onClose={() => setError("")}><p role="alert">{error}</p></WorkspaceDialog>}
     {linkCheck !== null && active && <MarkdownLinkCheckDialog key={renderMarkdown ? "rendered" : "source"} node={linkOrigin?.node ?? file.node.id} rootId={linkOrigin?.rootId ?? file.rootId}
       source={linkCheck} provider={provider} read={readLinkTarget} onClose={() => setLinkCheck(null)}
@@ -1149,11 +1187,11 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
     {candidate && <div role="status" className="workbench-draft-notice">
       <span><span>发现此会话未保存草稿。</span>{draftConflicts && "磁盘版本已变化。"}</span>
       {draftConflicts && <button type="button" onClick={() => {
-        void host.read(file.rootId, file.node.id).then(disk => {
+        void host.read(file.rootId, file.node.id, decoding.current).then(disk => {
           if (mounted.current) setDraftComparison({ draft: candidate, disk });
         }).catch(cause => { if (mounted.current) setError(String(cause)); });
       }}>比较草稿与磁盘版本</button>}
-      <button type="button" onClick={() => { change(candidate.source); applyBase({ ...base!, source: candidate.baseSource, revision: candidate.baseRevision, bom: candidate.bom, lineEnding: candidate.lineEnding }); setCandidate(null); setReadonly(false); setSourceMounted(true); renderMode.current = false; setRenderMarkdown(false); }}>恢复草稿</button>
+      <button type="button" onClick={() => { change(candidate.source); applyBase({ ...base!, source: candidate.baseSource, revision: candidate.baseRevision, encoding: candidate.encoding, bom: candidate.bom, lineEnding: candidate.lineEnding }); setCandidate(null); setReadonly(false); setSourceMounted(true); renderMode.current = false; setRenderMarkdown(false); }}>恢复草稿</button>
       <button type="button" onClick={() => { void exportLocalSource(file.node.name, candidate.source, candidate, host.saveCopy).catch(cause => setError(String(cause))); }}>下载草稿</button>
       <button type="button" onClick={() => { void host.drafts.remove(identity).then(() => setCandidate(null)).catch(cause => setError(String(cause))); }}>删除草稿</button>
     </div>}
