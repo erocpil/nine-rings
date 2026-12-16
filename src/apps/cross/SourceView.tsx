@@ -73,6 +73,7 @@ import "../../styles/local-files.css";
 
 const MarkdownWorkspace = lazy(() => import("../../components/LocalMarkdownWorkspace").then(module => ({ default: module.LocalMarkdownWorkspace })));
 const SourceDocumentPreview = lazy(() => import("../../components/SourceDocumentPreview").then(module => ({ default: module.SourceDocumentPreview })));
+const batchDiskConflict = "磁盘版本已变化，请逐项处理或保留草稿。";
 
 function matchesDraftBase(draft: LocalFileDraft, identity: string, disk: LocalFileSnapshot) {
   return draft.identity === identity && draft.baseRevision === disk.revision
@@ -672,7 +673,7 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
           id: changeId, name: file.node.name, path: documentPath ?? diskChangeId ?? file.node.id,
           disk: snapshot, dirty: submitted !== baseline.source,
         });
-        batchFailure("磁盘版本已变化，请逐项处理或保留草稿。");
+        batchFailure(batchDiskConflict);
         return;
       }
       if (pendingClose.current || leave) {
@@ -762,7 +763,13 @@ export function WorkbenchSourceView({ file, host, provider, settings, preference
       const status = inspect();
       if (status === "waiting") throw new Error("文件尚未就绪，请逐项处理或稍后重试。");
       if (target && status !== "untitled") throw new Error("保存位置已变化，请重新核对。");
-      if (status && action === "save" && status !== "save" && !(status === "untitled" && target)) throw new Error("此文件需要逐项处理。");
+      if (action === "save") {
+        // A watcher may detect the external change after the close checklist
+        // opens but before this row reaches the write and revision check.
+        if (status === "conflict") throw new Error(batchDiskConflict);
+        if (status === "readonly") throw new Error("文件只读或无法写入，请逐项处理或保留草稿。");
+        if (status === "untitled" && !target) throw new Error("请先为未命名文件选择保存位置。");
+      }
       const before = current();
       if (status && action === "draft") await checkpoint();
       if (status && action === "save") {

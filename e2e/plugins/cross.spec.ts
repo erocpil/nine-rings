@@ -5014,7 +5014,11 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           return Array.from(new TextEncoder().encode(images[args.node]).slice(args.offset, args.offset + args.length));
         }
         if (command === "local_files_write") {
-          if (fixture.staleWrite === args.node) throw new Error("STALE_REVISION: 文件已变化");
+          if (fixture.staleWrite === args.node) {
+            const external = localStorage.getItem("fixture-change-during-write");
+            if (external) sources[args.node] = external;
+            throw new Error("STALE_REVISION: 文件已变化");
+          }
           fixture.writes.push(args.node);
           if (args.rootId === "destination") {
             if (args.expectedRevision !== fixture.targetFiles[args.node]) throw new Error("STALE_REVISION: wrong destination");
@@ -11830,7 +11834,7 @@ test("Editor 批量关闭集中保存未命名文件，一次选目录，核验�
 });
 
 test("Editor 批量关闭混合处理，保存失败时只重试待处理文件，确认后才放弃所选修改", async ({ page }) => {
-  await setupIndependentEditor(page, { "a.c":"A", "b.c":"B", "c.c":"C" });
+  await setupIndependentEditor(page, { "a.c":"A", "b.c":"B", "c.c":"C" }, undefined, {}, false, 50, true);
   const tab = (name: string) => page.getByRole("tab", { name: new RegExp(name.replace(".", "\\.") + "$") });
   const editor = page.locator(".cm-content:visible");
   for (const name of ["a.c","b.c","c.c"]) {
@@ -11852,11 +11856,13 @@ test("Editor 批量关闭混合处理，保存失败时只重试待处理文件�
   await choose("未命名").selectOption("discard");
   await expect(confirm).not.toBeChecked();
   await choose("c.c").selectOption("save");
+  // Make the watch notification win the race with the batch save.
   await page.evaluate(() => {
     const fixture = (window as any).__editorFixture;
-    fixture.staleWrite = "c.c";
     fixture.sources["c.c"] = "disk changed";
+    (window as any).__editorEmit("nr:local-files-changed", [...fixture.watches].map(([id]) => ({ id, reset: false })));
   });
+  await expect(tab("c.c")).toHaveAccessibleDescription("磁盘版本有变更");
   for (const [width, palette] of [[1200,"light"],[390,"calm"]] as const) {
     await page.setViewportSize({ width, height: 700 });
     await displayWorkbenchPalette(page, palette);
@@ -11873,6 +11879,8 @@ test("Editor 批量关闭混合处理，保存失败时只重试待处理文件�
   await expect(editor).toHaveText("scratch");
   expect(await page.evaluate(() => (window as any).__editorFixture.finished)).toEqual([]);
   await expect(choose("c.c")).toHaveValue("draft");
+  await expect(summary.getByRole("button", { name: "比较磁盘版本 c.c" })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual(["a.c"]);
   await confirm.check();
   await submit.click();
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished[0])).toMatchObject({
@@ -12104,7 +12112,8 @@ test("批量关闭保存期间发现磁盘版本竞争时留在清单并允许�
   await page.evaluate(() => {
     const fixture = (window as any).__editorFixture;
     fixture.staleWrite = "beta.c";
-    fixture.sources["beta.c"] = "int external_beta;";
+    // Keep the original revision visible until the write itself is attempted.
+    localStorage.setItem("fixture-change-during-write", "int external_beta;");
     localStorage.setItem("fixture-editor-disk-on-reload", JSON.stringify({ "beta.c": "int external_beta;" }));
   });
   await save.click();
