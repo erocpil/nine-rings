@@ -6971,16 +6971,20 @@ test("Cross 双栏给 Editor 已修改的文件改名，两个窗口共享草稿
   await editor.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
   const body = editor.locator('.ProseMirror[contenteditable="true"]:visible').getByText("Before", { exact: true });
   await expect(editor.locator('.ProseMirror[contenteditable="true"]:visible')).toBeFocused();
-  // Aim at the actual end of the text, independent of the width of the
-  // paragraph, its gutter and the system-specific End key behaviour.
-  await body.evaluate(element => {
-    const selection = element.ownerDocument.getSelection()!;
-    selection.collapse(element.firstChild, element.textContent!.length);
+  // A DOM-only collapse can be reverted by a view update before Firefox
+  // delivers selectionchange. Set the insertion point in the editor too.
+  const target = await body.evaluate(element => {
+    const { editor } = element.closest(".ProseMirror") as HTMLElement & { editor: import("@tiptap/core").Editor };
+    const end = editor.view.posAtDOM(element.firstChild!, element.textContent!.length);
+    editor.commands.setTextSelection(end);
+    return end;
   });
-  await expect.poll(() => body.evaluate(element => {
+  await expect.poll(() => body.evaluate((element, end) => {
+    const { editor } = element.closest(".ProseMirror") as HTMLElement & { editor: import("@tiptap/core").Editor };
     const selection = element.ownerDocument.getSelection();
-    return Boolean(selection?.isCollapsed && element.contains(selection.focusNode) && selection.focusOffset === "Before".length);
-  })).toBe(true);
+    return editor.state.selection.empty && editor.state.selection.head === end &&
+      Boolean(selection?.isCollapsed && element.contains(selection.focusNode) && selection.focusOffset === "Before".length);
+  }, target)).toBe(true);
   await editor.keyboard.insertText(" edited");
   const drafts = () => readFileRecoveryDrafts(editor, "file-workbench-local-recovery");
   await expect.poll(drafts).toEqual([expect.objectContaining({ identity: "root:note.md", source: expect.stringContaining("Before edited") })]);
