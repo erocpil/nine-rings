@@ -41,6 +41,8 @@ export interface LocalFileSnapshot extends LocalFileFingerprint {
 export interface LocalFileFingerprint {
   modifiedMs: number;
   size: number;
+  /** The native provider reports an offline or partially resident file. */
+  downloadRequired?: boolean;
   fileIdentity?: string;
   changeStamp?: string;
 }

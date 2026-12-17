@@ -80,6 +80,10 @@ Markdown 表格在完整渲染、局部只读、并排预览和快速预览中�
 
 Nine Rings 本地文件和 Cross Editor 共用 `useLocalFileRevisionCheck`。原生监听提供检查时机，监听注册失败或中断时继续轮询。轮询比较文件大小、修改时间及可用的原生文件身份和 Unix 状态变更时间，正文摘要决定是否报告变化。窗口重新获得焦点、页面重新可见或激活文件标签时也会复核。后台检查串行执行，文件切换或保存基准变化后，迟到结果会被丢弃。各宿主负责重载、位置恢复、冲突提示和草稿处理，写入仍在各自的文件服务中按修订校验。
 
+自动核验先读取元数据。当原生文件属性包含 [macOS 的 SF_DATALESS](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/stat.h) 或 [Windows 的 OFFLINE、RECALL_ON_OPEN、RECALL_ON_DATA_ACCESS](https://learn.microsoft.com/en-us/windows/win32/fileio/file-attribute-constants) 时，`stat` 可返回 `downloadRequired: true`。Windows 另查询指定文件的目录项。仍按原规则拒绝未获授权的路径、符号链接和 Windows 重解析点。单独授权的 Cross 文件通过现有 `workbench_buffer_snapshot` 的可选 `metadataOnly` 参数读取属性，路径只能来自该窗口已持有的会话。
+
+只要收到占位标记，自动检查便跳过正文读取，保留编辑内容、磁盘基线及未处理的冲突。下一次检查确认内容已在本地后再核验正文，即使文件大小和时间未变。该策略适用于已打开文件和快速预览的周期、焦点及通知复核。首次打开、用户主动载入和保存前的版本校验保持原行为。云盘提供方是否会因元数据查询而联网、是否提供对应标记，需要分别实测。
+
 Cross Editor 在后台只标记发生变更的标签。用户激活该标签或当前标签检测到变更时，弹层只处理该文件。稍后处理会保留标签标记和原有内容，临时锁住正文编辑及原文件保存；再次激活标签或点击标题下方的处理按钮可重新打开弹层。载入前重新核对磁盘版本，有未保存编辑时先比较双栏差异，再明确决定是否放弃编辑或另存为副本。
 
 ### 两种磁盘编辑入口的会话规则

@@ -61,6 +61,7 @@ export function useLocalFileRevisionCheck<Snapshot extends LocalFileFingerprint 
     let wakePending = false;
     let retry: number | undefined;
     let lastRead = 0;
+    let deferredDownload = false;
     let observed: { baselineRevision: string; fingerprint: LocalFileFingerprint } | undefined;
 
     const canCheck = () =>
@@ -91,14 +92,21 @@ export function useLocalFileRevisionCheck<Snapshot extends LocalFileFingerprint 
       try {
         const fingerprint = await latest.current.stat?.();
         if (!applicable() || fingerprint === null) return;
+        // A focus change or native event isn't consent to fetch cloud data.
+        // Keep the old baseline and any pending conflict until a real read.
+        if (fingerprint?.downloadRequired) {
+          deferredDownload = true;
+          return;
+        }
         const previous = observed?.baselineRevision === baseline.revision ? observed.fingerprint : baseline;
         const metadataChanged = fingerprint && !sameLocalFileFingerprint(fingerprint, previous);
-        if (!full && !metadataChanged && Date.now() - lastRead < 15_000) return;
+        if (!full && !deferredDownload && !metadataChanged && Date.now() - lastRead < 15_000) return;
         const next = await latest.current.read();
         if (!applicable()) return;
         const { size, modifiedMs, fileIdentity, changeStamp } = next;
         observed = { baselineRevision: baseline.revision, fingerprint: { size, modifiedMs, fileIdentity, changeStamp } };
         lastRead = Date.now();
+        deferredDownload = false;
         latest.current.onChecked(
           next.revision === baseline.revision ? null : next,
           baseline,

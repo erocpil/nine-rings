@@ -412,10 +412,18 @@ pub fn workbench_buffer_checkpoint(
 pub fn workbench_buffer_snapshot(
     window: tauri::WebviewWindow,
     id: String,
+    metadata_only: Option<bool>,
 ) -> Result<Value, String> {
     super::editor_window::editor(&window)?;
     super::editor_window::require_buffer(&window, &id)?;
     let value = window.state::<BufferDocuments>().get(&id)?;
+    if metadata_only == Some(true) {
+        return match value.path {
+            Some(path) => serde_json::to_value(local_files::stat_selected_file(&path)?)
+                .map_err(|error| error.to_string()),
+            None => Ok(Value::Null),
+        };
+    }
     if let Some(path) = value.path {
         serde_json::to_value(local_files::read_selected_file(&path)?)
             .map_err(|error| error.to_string())

@@ -2,7 +2,7 @@ import { subscribeNativeFileChanges } from "../../lib/local-files/file-watch";
 import { invoke } from "@tauri-apps/api/core";
 import type { LocalSourceHost } from "../../lib/local-files/source-host";
 import type { BrowserDirectoryProvider } from "../../lib/local-files/browser-contract";
-import type { LocalFileSnapshot } from "../../lib/local-files/file-model";
+import type { LocalFileFingerprint, LocalFileSnapshot } from "../../lib/local-files/file-model";
 import type { LocalDraftPosition } from "../../lib/local-files/recovery";
 export interface BufferRecord {
   id: string; name: string; source: string; version: number; path: string | null;
@@ -20,6 +20,7 @@ export interface BufferDocumentPort {
   read(id: string): Promise<BufferRecord>;
   checkpoint(id: string, version: number, source: string, base?: BufferBase, position?: LocalDraftPosition): Promise<BufferRecord>;
   snapshot(id: string): Promise<LocalFileSnapshot>;
+  stat?(id: string): Promise<LocalFileFingerprint | null>;
   save(id: string, source: string, base: LocalFileSnapshot, target?: BufferTarget): Promise<{ record: BufferRecord; snapshot: LocalFileSnapshot } | null>;
 }
 export const bufferDocumentPort: BufferDocumentPort = {
@@ -28,6 +29,7 @@ export const bufferDocumentPort: BufferDocumentPort = {
   read: id => invoke("workbench_buffer_read", { id }),
   checkpoint: (id, version, source, base, position) => invoke("workbench_buffer_checkpoint", { id, version, source, base, position }),
   snapshot: id => invoke("workbench_buffer_snapshot", { id }),
+  stat: id => invoke("workbench_buffer_snapshot", { id, metadataOnly: true }),
   save: (id, source, base, target) => invoke("workbench_buffer_save", { id, source, target, revision: base.revision, bom: base.bom, lineEnding: base.lineEnding }),
 };
 export class BufferSaveCancelled extends Error {}
@@ -57,8 +59,10 @@ export function createBufferDocumentHost(initial: BufferRecord, source: LocalSou
     if (!result) throw new BufferSaveCancelled();
     accept(result.record); return result.snapshot;
   });
+  const stat = port.stat;
   const host: BufferSourceHost = {
     assertActive: source.assertActive,
+    stat: stat ? () => lane(async () => value.path ? stat(value.id) : null) : undefined,
     read: () => lane(() => port.snapshot(value.id)),
     watch: (_root, _node, signal, notify) => value.path
       ? subscribeNativeFileChanges(signal, notify, watchId => invoke("workbench_buffer_watch", { id: value.id, watchId }),

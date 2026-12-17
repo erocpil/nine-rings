@@ -41,6 +41,8 @@ impl Snapshot {
 pub struct Fingerprint {
     pub(crate) modified_ms: u128,
     pub(crate) size: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) download_required: bool,
     #[serde(flatten)]
     pub(crate) version_hint: FileVersionHint,
 }
@@ -832,22 +834,64 @@ pub(crate) fn snapshot_encoded(
         version_hint: FileVersionHint::default(),
     })
 }
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn dataless(flags: u32) -> bool {
+    // Darwin sys/stat.h SF_DATALESS. Sparse files alone are not placeholders.
+    flags & 0x4000_0000 != 0
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn recall_required(attributes: u32) -> bool {
+    // WinNT.h FILE_ATTRIBUTE_OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS.
+    attributes & (0x1000 | 0x0004_0000 | 0x0040_0000) != 0
+}
+
+#[cfg(windows)]
+fn download_required(path: &Path, meta: &fs::Metadata) -> Result<bool, String> {
+    use std::os::windows::{ffi::OsStrExt, fs::MetadataExt};
+    use windows::{
+        core::PCWSTR,
+        Win32::Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW},
+    };
+    if recall_required(meta.file_attributes()) {
+        return Ok(true);
+    }
+    // RECALL_ON_OPEN is reported only by directory enumeration. Query the
+    // exact validated leaf without opening a data handle or listing siblings.
+    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut data = WIN32_FIND_DATAW::default();
+    // SAFETY: wide is NUL-terminated and data spans the entire call.
+    let search = unsafe { FindFirstFileW(PCWSTR(wide.as_ptr()), &mut data) }
+        .map_err(|error| error.to_string())?;
+    // SAFETY: the successful search handle is owned here and closed once.
+    unsafe { FindClose(search) }.map_err(|error| error.to_string())?;
+    Ok(recall_required(data.dwFileAttributes))
+}
+
 pub(crate) fn stat(root: &Path, node: &str) -> Result<Fingerprint, String> {
     let path = checked_path(root, node)?;
     let meta = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
     if !meta.is_file() || is_link(&meta) {
         return Err("节点不是普通文件".into());
     }
-    let modified_ms = meta
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|duration| duration.as_millis())
-        .unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    let download_required = {
+        use std::os::macos::fs::MetadataExt;
+        dataless(meta.st_flags())
+    };
+    #[cfg(windows)]
+    let download_required = download_required(&path, &meta)?;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let download_required = false;
     Ok(Fingerprint {
-        modified_ms,
+        modified_ms: modified_millis(&meta),
         size: meta.len(),
-        version_hint: stat_version_hint(&path, &meta),
+        download_required,
+        version_hint: if download_required {
+            FileVersionHint::default()
+        } else {
+            stat_version_hint(&path, &meta)
+        },
     })
 }
 pub(crate) fn save_digest(path: &Path) -> Result<String, String> {
@@ -1282,12 +1326,20 @@ pub(crate) fn read_asset_range(
         .map_err(|e| e.to_string())?;
     Ok(bytes)
 }
-pub fn read_selected_file(path: &Path) -> Result<Snapshot, String> {
+fn selected_file_parts(path: &Path) -> Result<(&Path, &str), String> {
     let root = path.parent().ok_or("文件路径无效")?;
     let node = path
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("文件名无效")?;
+    Ok((root, node))
+}
+pub fn stat_selected_file(path: &Path) -> Result<Fingerprint, String> {
+    let (root, node) = selected_file_parts(path)?;
+    stat(root, node)
+}
+pub fn read_selected_file(path: &Path) -> Result<Snapshot, String> {
+    let (root, node) = selected_file_parts(path)?;
     read(root, node)
 }
 pub fn write_selected_file(
@@ -1297,11 +1349,7 @@ pub fn write_selected_file(
     bom: bool,
     eol: &str,
 ) -> Result<Snapshot, String> {
-    let root = path.parent().ok_or("文件路径无效")?;
-    let node = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or("文件名无效")?;
+    let (root, node) = selected_file_parts(path)?;
     let id = "selected-file".to_owned();
     let roots = Arc::new(Mutex::new(HashMap::from([(id.clone(), root.to_owned())])));
     write(root, node, source, revision, bom, eol, (roots, id))

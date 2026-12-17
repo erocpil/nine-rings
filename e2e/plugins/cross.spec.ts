@@ -5160,7 +5160,16 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
         if (command === "workbench_buffer_checkpoint") {
           if (fixture.rejectCheckpoint === args.id) throw new Error("本机草稿无法写入");
           const record = records[args.id]; if (record.version !== args.version) throw new Error("stale buffer"); record.source = args.source; record.position = args.position; if (args.base) Object.assign(record, { baseSource: args.base.source, baseRevision: args.base.revision, bom: args.base.bom, lineEnding: args.base.lineEnding }); record.version++; persist(); return structuredClone(record); }
-        if (command === "workbench_buffer_snapshot") { const record = records[args.id]; const disk = fixture.bufferFiles[record.path]; return disk !== undefined ? textSnapshot(disk) : { ...textSnapshot(record.path ? record.baseSource : record.source), revision: record.path ? record.baseRevision : `buffer:${record.version}`, modifiedMs: 0 }; }
+        if (command === "workbench_buffer_snapshot") {
+          const record = records[args.id];
+          const disk = fixture.bufferFiles[record.path];
+          if (args.metadataOnly) {
+            fixture.stats.push(record.path);
+            return { size: disk?.length ?? record.baseSource.length, modifiedMs: 1, ...fileVersions[record.path] };
+          }
+          if (record.path) fileReads.push(record.path);
+          return disk !== undefined ? textSnapshot(disk) : { ...textSnapshot(record.path ? record.baseSource : record.source), revision: record.path ? record.baseRevision : `buffer:${record.version}`, modifiedMs: 0 };
+        }
         if (command === "workbench_buffer_choose_destination") {
           (window as any).__batchIds = args.ids;
           return { key: "chosen", path: "/chosen" };
@@ -12979,6 +12988,47 @@ test("Editor 原生通知刷新展开分支并核验同大小文档，保留已�
   await dialog.getByRole("button", { name: "稍后处理" }).click();
   await docs.click();
   await expect.poll(watched).not.toContainEqual({ node: "docs", file: false });
+});
+
+for (const selected of [false, true]) test(`Editor 云占位文件复核不读取正文，恢复后重新核验，单独授权=${selected}`, async ({ page }) => {
+  await page.clock.install();
+  await setupIndependentEditor(page, { "alpha.c": "int alpha;" }, "alpha.c", {}, false, 100, true);
+  const editor = page.locator(".cm-content:visible");
+  const path = selected ? "/chosen/saved.txt" : "alpha.c";
+  if (selected) {
+    await page.getByRole("button", { name: "新建文件", exact: true }).click();
+    await replaceSource(editor, "int alpha;");
+    await page.evaluate(() => { (window as any).__editorFixture.cancelSave = false; });
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(page.getByRole("tab", { name: "saved.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+  }
+  await expect(editor).toHaveText("int alpha;");
+  await expect.poll(() => page.evaluate(node => [...(window as any).__editorFixture.watches.values()].some((watch: any) => watch.node === node), path)).toBe(true);
+  await page.evaluate(node => {
+    const f = (window as any).__editorFixture;
+    f.fileVersions[node] = { downloadRequired: true };
+    (node === "alpha.c" ? f.sources : f.bufferFiles)[node] = "int omega;";
+    f.stats.length = 0;
+    f.fileReads.length = 0;
+    window.dispatchEvent(new Event("focus"));
+  }, path);
+  await page.clock.fastForward(31_000);
+  const signal = () => page.evaluate(node => {
+    const f = (window as any).__editorFixture;
+    const notices = [...f.watches].filter(([, w]) => w.node === node).map(([id]) => ({ id, reset: false }));
+    (window as any).__editorEmit("nr:local-files-changed", notices);
+  }, path);
+  await signal();
+  await expect.poll(() => page.evaluate(node => (window as any).__editorFixture.stats.filter((s: string) => s === node).length, path)).toBeGreaterThanOrEqual(3);
+  expect(await page.evaluate(() => (window as any).__editorFixture.fileReads)).not.toContain(path);
+  const dialog = page.getByRole("dialog", { name: "磁盘文件变更", exact: true });
+  await expect(dialog).toHaveCount(0);
+  await page.evaluate(node => { delete (window as any).__editorFixture.fileVersions[node]; }, path);
+  await signal();
+  await expect(dialog).toBeVisible();
+  await expect(editor).toHaveText("int alpha;");
+  await dialog.getByRole("button", { name: "载入磁盘版本", exact: true }).click();
+  await expect(editor).toHaveText("int omega;");
 });
 
 test("Editor 原生通知可核验首次保存的单独授权文件", async ({ page }) => {

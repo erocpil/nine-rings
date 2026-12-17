@@ -1,8 +1,8 @@
 //! Scoped local-file grants. Deliberately independent of image grants and document storage.
 use crate::file_core::*;
 pub use crate::file_core::{
-    compare_file_names, read_selected_file, write_selected_file, ContentDigest, Fingerprint,
-    ListOptions, Node, Page, Snapshot, TextEncoding,
+    compare_file_names, read_selected_file, stat_selected_file, write_selected_file, ContentDigest,
+    Fingerprint, ListOptions, Node, Page, Snapshot, TextEncoding,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -2256,6 +2256,28 @@ mod tests {
         );
     }
     #[test]
+    fn cloud_recall_hints_are_metadata_only_and_do_not_match_sparse_files() {
+        assert!(dataless(0x4000_0001));
+        assert!(!dataless(0x0000_0020));
+        for flag in [0x1000, 0x40000, 0x400000] {
+            assert!(recall_required(0x20 | flag));
+        }
+        assert!(!recall_required(0x20 | 0x200 | 0x80000 | 0x100000));
+        let fixture = TransferFixture::new();
+        let path = fixture.0.join("not-text.bin");
+        fs::write(&path, [0, 255, 0]).unwrap();
+        let mut fingerprint = stat_selected_file(&path).unwrap();
+        let plain = serde_json::to_value(&fingerprint).unwrap();
+        assert_eq!(plain["size"], 3);
+        assert!(plain.get("downloadRequired").is_none());
+        assert!(plain.get("source").is_none());
+        fingerprint.download_required = true;
+        assert_eq!(
+            serde_json::to_value(fingerprint).unwrap()["downloadRequired"],
+            true
+        );
+    }
+    #[test]
     fn selected_file_receipt_keeps_revision_and_encoding_guards() {
         let fixture = TransferFixture::new();
         let file = fixture.0.join("selected.txt");
@@ -2322,6 +2344,7 @@ mod tests {
         fs::remove_file(&file).unwrap();
         std::os::unix::fs::symlink(&other, &file).unwrap();
         assert!(read_selected_file(&file).is_err());
+        assert!(stat_selected_file(&file).is_err());
         assert!(write_selected_file(&file, "changed", &original.revision, false, "lf").is_err());
         assert_eq!(fs::read_to_string(&other).unwrap(), "private");
     }

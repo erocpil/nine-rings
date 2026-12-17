@@ -35,7 +35,12 @@ function fixture(path: string | null = null) {
     create: vi.fn(),
     discard: vi.fn(),
     read: async () => record,
-    snapshot: async () => snapshot,
+    snapshot: vi.fn(async () => snapshot),
+    stat: vi.fn(async () => ({
+      modifiedMs: 1,
+      size: 3,
+      downloadRequired: true,
+    })),
     checkpoint: async (_id, version, source) => {
       expect(version).toBe(record.version);
       versions.push(version);
@@ -76,6 +81,17 @@ function fixture(path: string | null = null) {
   };
 }
 describe("persistent workbench documents", () => {
+  it("only requests metadata for a saved buffer using the bound session ID", async () => {
+    const untitled = fixture();
+    expect(await untitled.binding.host.stat!("root", "other")).toBeNull();
+    expect(untitled.port.stat).not.toHaveBeenCalled();
+    const saved = fixture("/selected/file.txt");
+    expect(await saved.binding.host.stat!("root", "other")).toMatchObject({
+      downloadRequired: true,
+    });
+    expect(saved.port.stat).toHaveBeenCalledExactlyOnceWith("buffer-1");
+    expect(saved.port.snapshot).not.toHaveBeenCalled();
+  });
   it("serializes checkpoints and explicit save; cancelling preserves the latest text", async () => {
     const value = fixture();
     const first = value.binding.host.drafts.write(value.draft("first"));
