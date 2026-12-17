@@ -125,7 +125,11 @@ export function useEditorNavigation(editor: Editor | null, noteId: string, scrol
       const host = editor.view.nodeDOM(resolved.before(depth));
       if (host instanceof HTMLElement) host.querySelector<HTMLButtonElement>(`button[aria-label="${type === "codeBlock" ? "展开代码块" : "展开引用块"}"]`)?.click();
     }
-    editor.view.dom.focus({ preventScroll: true });
+    // A retained editor may already have the requested selection. In that
+    // case dispatch won't redraw the caret, so focus through ProseMirror
+    // before Firefox can report the native caret at the start of the body.
+    if (editor.view.editable) editor.view.focus();
+    else editor.view.dom.focus({ preventScroll: true });
     const selection = TextSelection.between(editor.state.doc.resolve(from), editor.state.doc.resolve(to));
     editor.view.dispatch(editor.state.tr.setSelection(selection).setMeta("navigation-history", true));
     const frame = requestAnimationFrame(() => {
