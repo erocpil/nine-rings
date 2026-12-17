@@ -46,7 +46,7 @@ import { CopyBlockNotice } from "./CopyBlockNotice";
 import { BlockActionMenu, type BlockMenuAction } from "./BlockActionMenu";
 import { blockEditingActions, blockReadingActions, blockSpecificMenu } from "./block-specific-actions";
 import { copyDocumentBlock } from "../lib/block-clipboard";
-import { clearBlockTextStyles, formatBlockText, type BlockTextFormat, clipboardBlockFragment, clipboardCutBlock, rememberCutBlock } from "../lib/block-editing";
+import { blockDeletionTransaction, clearBlockTextStyles, formatBlockText, type BlockTextFormat, clipboardBlockFragment, clipboardCutBlock, rememberCutBlock } from "../lib/block-editing";
 import { filterQuickSwitcherNotes, rankQuickSwitcherNotes, readRecentNoteIds } from "../lib/quick-switcher";
 import { useEditorToolbarMenus } from "../hooks/useEditorToolbarMenus";
 import { useBlockSelectionGestures } from "../hooks/useBlockSelectionGestures";
@@ -3388,24 +3388,37 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
     }
     return true;
   };
+  const deletionEpoch = blockEditContextRef.current.epoch;
+  const deleteBlocks = (doc: ProseMirrorNode, positions: number[], fromSelection = false) => {
+    const context = blockEditContextRef.current;
+    if (editor.isDestroyed || !context.active || context.readonly || context.epoch !== deletionEpoch
+      || editor.state.doc !== doc || (!fromSelection && !editor.isEditable)) return false;
+    const tr = blockDeletionTransaction(editor.state, positions);
+    if (!tr) return false;
+    if (fromSelection) {
+      setSelectedBlockIndexes(new Set());
+      editor.setEditable(true, false);
+    }
+    editor.view.dispatch(closeHistory(tr));
+    editor.view.dispatch(closeHistory(editor.state.tr));
+    return editor.state.doc !== doc;
+  };
+  const deleteWorkspaceBlock = (doc: ProseMirrorNode, position: number) => {
+    if (!deleteBlocks(doc, [position])) return false;
+    // The source transaction closes the workspace. Flush the deletion now.
+    void onFlush?.().catch(() => {
+      // Both hosts already report save failures and retain pending edits for retry.
+    });
+    return true;
+  };
   const removeSelectedBlocks = async (cut = false) => {
     if (readonlyRef.current || !blockEditContextRef.current.active) return;
     const sourceDoc = editor.state.doc;
     const indexes = selectedIndexes();
-    const epoch = blockEditContextRef.current.epoch;
     if (!indexes.length || (cut && !(await copySelectedBlocks()))) return;
-    if (editor.isDestroyed || readonlyRef.current || !blockEditContextRef.current.active
-      || blockEditContextRef.current.epoch !== epoch || editor.state.doc !== sourceDoc
+    if (editor.isDestroyed || editor.state.doc !== sourceDoc
       || [...selectedBlockIndexesRef.current].sort((a, b) => a - b).join(",") !== indexes.join(",")) return;
-    const tr = closeHistory(editor.state.tr);
-    for (const index of [...indexes].reverse()) {
-      const range = blockRangeAtIndex(index);
-      tr.delete(range.from, range.to);
-    }
-    setSelectedBlockIndexes(new Set());
-    editor.setEditable(true, false);
-    editor.view.dispatch(tr);
-    editor.view.dispatch(closeHistory(editor.state.tr));
+    if (!deleteBlocks(sourceDoc, indexes.map(index => blockRangeAtIndex(index).from), true)) return;
     editor.view.focus();
     setCopyBlockNotice(`已${cut ? "剪切" : "删除"} ${indexes.length} 个块`);
   };
@@ -4277,7 +4290,6 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
         conversions.push({ label: "有序列表", run: () => { target(); editor.chain().focus().toggleOrderedList().run(); } });
         actions.push({ label: "转换类型", run: () => {}, children: conversions });
       }
-      actions.push({ label: "删除此块", danger: true, run: () => { editor.chain().deleteRange({ from: position, to: end }).focus().run(); } });
     }
     const isolate = (action: BlockMenuAction): BlockMenuAction => ({ ...action,
       children: action.children?.map(isolate),
@@ -4288,7 +4300,11 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
         editor.view.dispatch(closeHistory(editor.state.tr));
       },
     });
-    return actions.map((action, index) => index >= editStart ? isolate(action) : action);
+    const menu = actions.map((action, index) => index >= editStart ? isolate(action) : action);
+    if (!readonly) menu.push({ label: "删除此块", danger: true, run: () => {
+      if (deleteBlocks(blockMenu.doc, [position])) editor.view.focus();
+    } });
+    return menu;
   };
   const visibleReadingAnnotations = readonly ? annotations : [];
   const bookmarkPanelItems = sortedPanelItems([
@@ -4999,7 +5015,8 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
         )}
       </EditorStatusBar>
 
-      <BlockWorkspaceHost highlightActiveLine={highlightActiveLine} vimModeEnabled={vimModeEnabled} key={noteId} noteId={noteId} source={editor} readonly={readonly} sensitive={sensitive} embedImages={workspaceHost?.embedImages} manualSave={workspaceHost?.origin === "local"} saveStatus={saveStatus} onFlush={onFlush} />
+      <BlockWorkspaceHost highlightActiveLine={highlightActiveLine} vimModeEnabled={vimModeEnabled} key={noteId} noteId={noteId} source={editor} readonly={readonly} sensitive={sensitive} embedImages={workspaceHost?.embedImages} manualSave={workspaceHost?.origin === "local"} saveStatus={saveStatus} onFlush={onFlush}
+        onDeleteBlock={!readonly && documentActive ? deleteWorkspaceBlock : undefined} />
       <EditorContextMenu
         editor={editor} readonly={readonly} active={documentActive} toolbarRef={toolbarRef}
         contextMenu={contextMenu} contextMenuRef={contextMenuRef}

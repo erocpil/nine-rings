@@ -1,5 +1,5 @@
 import { DOMParser as PMDOMParser, Fragment, type Node, type Schema } from "@tiptap/pm/model";
-import type { Transaction } from "@tiptap/pm/state";
+import { Selection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { normalizePastedHTML } from "../extensions/NormalizeSingleParagraphPaste";
 import { shouldParseClipboardMarkdown } from "./clipboard-content";
 import { deltaToProseMirror } from "./delta-converter";
@@ -10,6 +10,30 @@ import type { DocumentBookmark, DocumentReferenceAnchor } from "../types/models"
 const VISUAL_MARKS = new Set(["bold", "italic", "strike", "underline", "textStyle", "inlineHighlight", "highlight"]);
 
 export type BlockTextFormat = "bold" | "italic" | "fontSize" | "color";
+
+/** Delete exact siblings or nested blocks without expanding a range into its
+ * parent. Keep a valid, editable paragraph in an otherwise empty container. */
+export function blockDeletionTransaction(state: EditorState, positions: readonly number[]): Transaction | null {
+  const tr = state.tr;
+  let first = state.doc.content.size;
+  for (const pos of [...positions].sort((a, b) => b - a)) {
+    if (!Number.isInteger(pos) || pos < 0 || pos >= first) return null;
+    const $pos = tr.doc.resolve(pos);
+    const block = $pos.nodeAfter;
+    if (!block?.isBlock || pos + block.nodeSize > first) return null;
+    const index = $pos.index();
+    const end = pos + block.nodeSize;
+    if ($pos.parent.canReplace(index, index + 1)) {
+      tr.delete(pos, end);
+    } else {
+      const paragraph = state.schema.nodes.paragraph;
+      if (!paragraph || !$pos.parent.canReplaceWith(index, index + 1, paragraph)) return null;
+      tr.replaceWith(pos, end, paragraph.create());
+    }
+    first = pos;
+  }
+  return tr.docChanged ? tr.setSelection(Selection.near(tr.doc.resolve(first))) : null;
+}
 
 /** Format all eligible text in one block, preserving semantic marks and the selection. */
 export function formatBlockText(tr: Transaction, position: number, format: BlockTextFormat, value?: string): Transaction {

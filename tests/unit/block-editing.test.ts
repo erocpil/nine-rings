@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import {
+  blockDeletionTransaction,
   clearBlockTextStyles,
   formatBlockText,
   clipboardBlockFragment,
@@ -40,6 +41,91 @@ const schema = new Schema({
     link: { attrs: { href: {} } },
     code: {},
   },
+});
+
+describe("block deletion", () => {
+  const paragraph = (text: string) =>
+    schema.nodes.paragraph.create(null, schema.text(text));
+  const first = paragraph("before");
+  const last = paragraph("after");
+  const code = schema.nodes.codeBlock.create(null, schema.text("body"));
+  const quote = schema.nodes.blockquote.create(null, [code]);
+  const source = EditorState.create({
+    doc: schema.nodes.doc.create(null, [first, quote, last]),
+  });
+  const middle = first.nodeSize;
+  const end = middle + quote.nodeSize;
+
+  it("removes an entire compound block and selects the next text position", () => {
+    const tr = blockDeletionTransaction(source, [middle])!;
+    expect(tr.doc.childCount).toBe(2);
+    expect(tr.doc.firstChild).toBe(first);
+    expect(tr.doc.lastChild).toBe(last);
+    expect(tr.selection.from).toBe(middle + 1);
+    expect(tr.selection.empty).toBe(true);
+  });
+
+  it("uses the preceding text when the last block is removed", () => {
+    const tr = blockDeletionTransaction(source, [end, middle])!;
+    expect(tr.doc.childCount).toBe(1);
+    expect(tr.doc.firstChild).toBe(first);
+    expect(tr.selection.from).toBe(first.nodeSize - 1);
+  });
+
+  it("deletes disjoint targets once, retaining the unselected siblings", () => {
+    const targets = [0, end];
+    const tr = blockDeletionTransaction(source, targets)!;
+    expect(targets).toEqual([0, end]);
+    expect(tr.doc.childCount).toBe(1);
+    expect(tr.doc.firstChild).toBe(quote);
+    expect(tr.selection.$from.parent).toBe(code);
+  });
+
+  it("keeps a valid paragraph in an emptied document or nested container", () => {
+    const all = blockDeletionTransaction(source, [middle, 0, end])!;
+    const empty = schema.nodes.paragraph.create();
+    all.doc.check();
+    expect(all.doc.childCount).toBe(1);
+    expect(all.doc.firstChild?.eq(empty)).toBe(true);
+    expect(all.selection.from).toBe(1);
+    const nested = blockDeletionTransaction(source, [middle + 1])!;
+    nested.doc.check();
+    expect(nested.doc.child(1).type.name).toBe("blockquote");
+    expect(nested.doc.child(1).firstChild?.eq(empty)).toBe(true);
+    expect(nested.doc.firstChild).toBe(first);
+    expect(nested.doc.lastChild).toBe(last);
+    expect(nested.selection.from).toBe(middle + 2);
+  });
+
+  it("rejects invalid, inline, duplicate and overlapping targets atomically", () => {
+    for (const positions of [
+      [],
+      [-1, end],
+      [1.25],
+      [1],
+      [middle - 1],
+      [source.doc.content.size],
+      [end, end],
+      [middle, middle + 1],
+    ]) {
+      expect(blockDeletionTransaction(source, positions)).toBeNull();
+    }
+    expect(source.doc.childCount).toBe(3);
+  });
+
+  it("does not widen the range to remove a parent that requires a specific child", () => {
+    const strict = new Schema({
+      nodes: {
+        doc: { content: "section+" },
+        section: { content: "title" },
+        title: { content: "text*" },
+        paragraph: { content: "text*" },
+        text: {},
+      },
+    });
+    const state = EditorState.create({ schema: strict });
+    expect(blockDeletionTransaction(state, [1])).toBeNull();
+  });
 });
 
 describe("block editing", () => {

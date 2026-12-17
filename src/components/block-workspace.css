@@ -21,11 +21,12 @@
 .block-workspace[open] { display: flex; flex-direction: column; }
 .block-workspace:focus { outline: none; }
 .block-workspace::backdrop { background: #15202066; }
-.block-workspace-header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px 8px; flex: 0 0 auto; border-bottom: 1px solid var(--border); }
+.block-workspace-header { position: relative; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; padding: 3px 8px; flex: 0 0 auto; border-bottom: 1px solid var(--border); }
 .block-workspace-header strong { font-size: 14px; white-space: nowrap; }
 .block-workspace-vim-mode { padding: 2px 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-secondary); font: 11px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .04em; }
 .block-workspace-header [role="group"] { display: flex; background: var(--hover-bg); border-radius: 6px; }
-.block-workspace-view-controls { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.block-workspace-view-controls, .block-workspace-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.block-workspace-divider { height: 18px; margin-inline: 2px; border-inline-start: 1px solid var(--border); }
 .block-workspace button { color: var(--text-secondary); border: 0; background: transparent; cursor: pointer; border-radius: 6px; }
 .block-workspace-header button, .block-workspace-tools button { min-width: 32px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; padding: 4px 6px; flex-shrink: 0; }
 .block-workspace button:hover { background: var(--hover-bg); }
@@ -33,6 +34,31 @@
 .block-workspace button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .block-workspace .toolbar-icon { width: 18px; height: 18px; }
 .block-workspace-header-spacer { margin-left: auto; }
+.block-workspace-header .block-workspace-delete-confirm {
+  position: absolute;
+  z-index: 5;
+  inset-block-start: calc(100% + 5px);
+  inset-inline-end: 6px;
+  max-width: calc(100% - 12px);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 6px 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: 0 4px 16px #0002;
+  font: 13px/1.4 var(--font);
+}
+.block-workspace-delete-confirm button { font: inherit; padding-inline: 10px; }
+.block-workspace-header .block-workspace-delete-accept,
+.block-workspace-delete:is(:hover, :focus-visible, [aria-expanded="true"]):enabled {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+}
+.block-workspace-delete-confirm .block-workspace-delete-accept:hover {
+  background: color-mix(in srgb, var(--danger) 18%, var(--surface));
+}
 .block-workspace-save { font-size: 11px; color: var(--text-secondary); white-space: nowrap; }
 .block-workspace-tools { display: flex; align-items: center; gap: 4px; padding: 2px 8px; flex-shrink: 0; overflow-x: auto; }
 .block-workspace-tools button, .block-workspace-tools select { font-family: inherit; font-size: 13px; line-height: 1.4; }

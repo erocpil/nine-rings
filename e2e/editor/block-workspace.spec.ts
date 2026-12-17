@@ -156,6 +156,195 @@ test("块工作区编辑只同步原块并共享撤销，模式不修改文档�
   expect(JSON.stringify(saved)).toContain("const updated = 100;");
 });
 
+test("块模式删除可取消，编辑与删除分别撤销，删除结果写回原文", async ({ page }) => {
+  const id = await fixture(page);
+  const source = page.locator(".note-editor .ProseMirror");
+  const original = source.locator("pre code");
+  await page.getByRole("button", { name: "放大阅读代码块" }).click();
+  const dialog = page.getByRole("dialog", { name: "代码块工作区" });
+  const remove = dialog.getByRole("button", { name: "删除此块", exact: true });
+  const prompt = dialog.getByRole("group", { name: "确认删除此块？" });
+  const cancel = prompt.getByRole("button", { name: "取消" });
+  await remove.click();
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(prompt).toHaveCount(0);
+  await expect(remove).toBeFocused();
+  await remove.click();
+  await cancel.click();
+  await expect(original).toContainText("const answer = 42;");
+  await remove.press("Enter");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(dialog.getByRole("textbox", { name: "在当前块查找" })).toBeFocused();
+  await expect(prompt).toHaveCount(0);
+  await dialog.getByRole("button", { name: "块内查找", exact: true }).click();
+  await dialog.getByRole("button", { name: "切换到编辑模式" }).click();
+  await replaceCode(page, "change before deletion");
+  await expect(original).toHaveText("change before deletion");
+  await remove.click();
+  await prompt.getByRole("button", { name: "确认删除" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(original).toHaveCount(0);
+  await expect(source).toBeFocused();
+  await expect.poll(() => source.evaluate(element =>
+    (element as HTMLElement & { editor: import("@tiptap/core").Editor }).editor.state.selection.$from.parent.textContent,
+  )).toBe("引用第一段");
+  await expect.poll(() => page.evaluate(async noteId => {
+    const load = (path: string) => import(/* @vite-ignore */ path);
+    const { api } = await load("/src/lib/api.ts") as typeof import("../../src/lib/api");
+    const saved = JSON.stringify((await api.notes.get(noteId))!.content);
+    return /前文.*引用第一段.*后文/.test(saved) && !/change before deletion|const answer/.test(saved);
+  }, id)).toBe(true);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(original).toHaveText("change before deletion");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(original).toContainText("const answer = 42;");
+});
+
+test("删除唯一的嵌套代码块保留引用，再删除唯一的引用可继续编辑和逐步撤销", async ({ page }) => {
+  await fixture(page);
+  const source = page.locator(".note-editor .ProseMirror");
+  await source.evaluate(element => {
+    const editor = (element as HTMLElement & { editor: import("@tiptap/core").Editor }).editor;
+    editor.commands.setContent({ type: "doc", content: [
+      { type: "blockquote", content: [{ type: "codeBlock", content: [{ type: "text", text: "nested code" }] }] },
+    ] }, true);
+  });
+  for (const type of ["代码块", "引用块"]) {
+    await page.getByRole("button", { name: `放大阅读${type}`, exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: `${type}工作区` });
+    await dialog.getByRole("button", { name: "删除此块" }).click();
+    await dialog.getByRole("button", { name: "确认删除" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(source).toBeFocused();
+    await expect(source.locator("pre")).toHaveCount(0);
+    await expect(source.locator("blockquote")).toHaveCount(type === "代码块" ? 1 : 0);
+    await expect(source.locator("p")).toHaveText("");
+  }
+  await page.keyboard.insertText("new text");
+  await expect(source.locator("p")).toHaveText("new text");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(source.locator("p")).toHaveText("");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(source.locator("blockquote p")).toHaveText("");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(source.locator("blockquote pre code")).toHaveText("nested code");
+});
+
+test("从长文中间删除块后保留正文滚动位置和相邻插入点", async ({ page }) => {
+  await fixture(page);
+  const source = page.locator(".note-editor .ProseMirror");
+  await source.evaluate(element => {
+    const editor = (element as HTMLElement & { editor: import("@tiptap/core").Editor }).editor;
+    const paragraphs = (prefix: string) => Array.from({ length: 70 }, (_, i) => ({
+      type: "paragraph", content: [{ type: "text", text: prefix + i }],
+    }));
+    editor.commands.setContent({ type: "doc", content: [
+      ...paragraphs("before"), { type: "codeBlock", content: [{ type: "text", text: "delete me" }] }, ...paragraphs("after"),
+    ] }, true);
+  });
+  const scroller = page.locator(".note-editor-scroll:visible");
+  // Establish a real reading position beside the target after replacing the fixture.
+  await source.getByText("before69", { exact: true }).click();
+  await source.getByRole("button", { name: "放大阅读代码块" }).click();
+  const dialog = page.getByRole("dialog", { name: "代码块工作区" });
+  await dialog.getByRole("button", { name: "删除此块" }).click();
+  const top = await scroller.evaluate(element => element.scrollTop);
+  expect(top).toBeGreaterThan(800);
+  await dialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(source).toBeFocused();
+  await expect(source.getByText("after0", { exact: true })).toBeInViewport();
+  expect(Math.abs(await scroller.evaluate(element => element.scrollTop) - top)).toBeLessThanOrEqual(2);
+  await page.keyboard.insertText("here-");
+  await expect(source.getByText("here-after0", { exact: true })).toBeInViewport();
+});
+
+test("删除提交后保存失败在正文中提示，仍可撤销并恢复原块", async ({ page }) => {
+  await fixture(page);
+  const source = page.locator(".note-editor .ProseMirror");
+  await page.getByRole("button", { name: "放大阅读引用块" }).click();
+  const dialog = page.getByRole("dialog", { name: "引用块工作区" });
+  await page.evaluate(async () => {
+    const load = (path: string) => import(/* @vite-ignore */ path);
+    const { api } = await load("/src/lib/api.ts") as typeof import("../../src/lib/api");
+    const update = api.notes.update;
+    api.notes.update = (id, changes) => {
+      if (changes.content && !JSON.stringify(changes.content).includes("引用第一段")) return Promise.reject(new Error("test: storage unavailable"));
+      return update(id, changes);
+    };
+  });
+  await dialog.getByRole("button", { name: "删除此块" }).click();
+  await dialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(dialog).toHaveCount(0);
+  const failure = page.getByRole("dialog", { name: "错误详情" });
+  await expect(failure.getByRole("alert")).toContainText("storage unavailable");
+  await expect(source.locator("blockquote")).toHaveCount(0);
+  await failure.getByRole("button", { name: "关闭错误详情" }).click();
+  await expect(failure).toHaveCount(0);
+  await source.locator("p").last().click();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(source.locator("blockquote p")).toHaveText(["引用第一段", "引用第二段"]);
+});
+
+test("块模式删除等待保存期间若正文改变则停止，保留新的修改", async ({ page }) => {
+  await fixture(page);
+  const source = page.locator(".note-editor .ProseMirror");
+  await page.getByRole("button", { name: "放大阅读代码块" }).click();
+  const dialog = page.getByRole("dialog", { name: "代码块工作区" });
+  await dialog.getByRole("button", { name: "切换到编辑模式" }).click();
+  await page.evaluate(async () => {
+    const load = (path: string) => import(/* @vite-ignore */ path);
+    const { api } = await load("/src/lib/api.ts") as typeof import("../../src/lib/api");
+    const update = api.notes.update;
+    api.notes.update = async (id, changes) => {
+      if (changes.content) {
+        api.notes.update = update;
+        await new Promise<void>(resolve => { Object.assign(window, { releaseBlockSave: resolve }); });
+      }
+      return update(id, changes);
+    };
+  });
+  await replaceCode(page, "saving");
+  await dialog.getByRole("button", { name: "删除此块" }).click();
+  await dialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(dialog.getByRole("button", { name: "确认删除" })).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => "releaseBlockSave" in window)).toBe(true);
+  await source.evaluate(element => {
+    const editor = (element as HTMLElement & { editor: import("@tiptap/core").Editor }).editor;
+    editor.view.dispatch(editor.state.tr.insertText("new ", editor.state.doc.child(0).nodeSize + 1));
+    (window as Window & { releaseBlockSave?: () => void }).releaseBlockSave!();
+  });
+  await expect(dialog).toContainText("未删除此块");
+  await expect(dialog.locator(".cm-content")).toHaveText("new saving");
+  await expect(source.locator("pre code")).toHaveText("new saving");
+});
+
+test("块模式删除在来源变更时作废，不能误删前后相同类型的块", async ({ page }) => {
+  await fixture(page, false, true);
+  await page.getByRole("button", { name: "放大阅读代码块" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "代码块工作区" });
+  const remove = dialog.getByRole("button", { name: "删除此块" });
+  await remove.click();
+  await expect(dialog.getByRole("button", { name: "确认删除" })).toBeVisible();
+  const source = page.locator(".note-editor .ProseMirror");
+  await source.evaluate(element => {
+    const editor = (element as HTMLElement & { editor: import("@tiptap/core").Editor }).editor;
+    editor.view.dispatch(editor.state.tr.insertText("longer prefix ", 1));
+  });
+  await expect(dialog.getByRole("button", { name: "确认删除" })).toHaveCount(0);
+  await remove.click();
+  await dialog.getByRole("button", { name: "下一个代码块" }).click();
+  await expect(dialog.locator("pre code")).toHaveText("const second = 2;");
+  await expect(dialog.getByRole("button", { name: "确认删除" })).toHaveCount(0);
+  await remove.click();
+  await dialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(source.locator("pre code")).toHaveCount(1);
+  await expect(source.locator("pre code")).toContainText("const answer = 42;");
+  await expect(source).toContainText("longer prefix 前文");
+});
+
 // Control+A is text movement on macOS, covered separately in mac-text-shortcuts.
 for (const readonly of [false, true]) {
   test(`编辑时先选块，只读时直接选正文，只读=${readonly}，本机主快捷键`, async ({ page }) => {
@@ -243,6 +432,7 @@ test("只读引用弹层没有编辑入口且粘贴无效", async ({ page }) => 
   const dialog = page.getByRole("dialog", { name: "引用块工作区" });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("button", { name: "切换到编辑模式", exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "删除此块" })).toHaveCount(0);
   await dialog.locator(".ProseMirror").evaluate(el => {
     const data = new DataTransfer(); data.setData("text/plain", "不允许写入");
     el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
@@ -390,6 +580,10 @@ test("同类块切换保留编辑且保存失败不关闭弹层", async ({ page 
     api.notes.update = (id, changes) => document.documentElement.dataset.failBlockSave === "true" && changes.content ? Promise.reject(new Error("test: storage unavailable")) : update(id, changes);
   });
   await replaceCode(page, "const second = 200;");
+  await dialog.getByRole("button", { name: "删除此块" }).click();
+  await dialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(dialog).toContainText("未删除此块");
+  await expect(dialog.locator(".cm-content")).toHaveText("const second = 200;");
   await dialog.getByRole("button", { name: "关闭块工作区" }).click();
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText("保存失败");
@@ -533,6 +727,58 @@ test("代码块编辑模式保持语法高亮且不显示空闲保存提示", as
 
 test.describe("触屏块工作区", () => {
   test.use({ viewport: { width: 390, height: 760 }, hasTouch: true });
+  test("代码块标题工具换行后删除与关闭仍靠右，取消后继续编辑", async ({ page }) => {
+    await fixture(page);
+    await page.getByRole("button", { name: "放大阅读代码块" }).tap();
+    const dialog = page.getByRole("dialog", { name: "代码块工作区" });
+    await dialog.getByRole("button", { name: "切换到编辑模式" }).tap();
+    await expect(dialog.locator(".cm-content")).toBeVisible();
+    await page.evaluate(() => {
+      document.documentElement.classList.remove("theme-light");
+      document.documentElement.classList.add("theme-dark");
+    });
+    await dialog.getByRole("button", { name: "删除此块" }).tap();
+    const confirmation = dialog.getByRole("button", { name: "确认删除" });
+    await expect(confirmation).toBeInViewport({ ratio: 1 });
+    const box = (await dialog.boundingBox())!;
+    const close = (await dialog.getByRole("button", { name: "关闭块工作区" }).boundingBox())!;
+    expect(box.x + box.width - close.x - close.width).toBeLessThan(16);
+    await dialog.screenshot({ path: test.info().outputPath("delete-dark.png") });
+    await dialog.getByRole("button", { name: "取消" }).tap();
+    await expect(dialog.locator(".cm-content")).toHaveAttribute("contenteditable", "true");
+    await expect(dialog.locator(".cm-content")).toContainText("const answer = 42;");
+  });
+
+  test("块模式删除在窄屏各界面风格下就地确认，不挤压正文或误触关闭", async ({ page }) => {
+    await fixture(page);
+    await page.getByRole("button", { name: "放大阅读引用块" }).tap();
+    const dialog = page.getByRole("dialog", { name: "引用块工作区" });
+    const remove = dialog.getByRole("button", { name: "删除此块", exact: true });
+    const prompt = dialog.getByRole("group", { name: "确认删除此块？" });
+    for (const style of ["classic", "calm", "calm-compact", "paper", "minimal", "nine-rings", "mono-aware", "yugen", "wabi-sabi"]) {
+      await page.locator("html").evaluate((html, style) => html.setAttribute("data-interface-style", style), style);
+      const before = await dialog.locator(".block-workspace-body").boundingBox();
+      await remove.tap();
+      await expect(prompt).toBeVisible();
+      expect(await dialog.locator(".block-workspace-body").boundingBox()).toEqual(before);
+      expect(await dialog.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        const [find, remove, close] = ["块内查找", "删除此块", "关闭块工作区"].map(label =>
+          element.querySelector(`button[aria-label="${label}"]`)!.getBoundingClientRect());
+        const prompt = element.querySelector(".block-workspace-delete-confirm")!.getBoundingClientRect();
+        return find.right <= remove.left && remove.right < close.left && close.right < box.right
+          && remove.width === find.width && remove.height === close.height && close.y === remove.y
+          && prompt.left >= box.left && prompt.right <= box.right && prompt.top > close.bottom && prompt.bottom < box.bottom;
+      }), style).toBe(true);
+      if (style === "classic" || style === "mono-aware") await dialog.screenshot({ path: test.info().outputPath(`delete-${style}.png`) });
+      await prompt.getByRole("button", { name: "取消" }).tap();
+      await expect(prompt).toHaveCount(0);
+    }
+    await remove.tap();
+    await prompt.getByRole("button", { name: "确认删除" }).tap();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator(".note-editor .ProseMirror")).not.toContainText("引用第一段");
+  });
   test("背景和块空白不关闭，行号开关可用且入口不残留焦点", async ({ page }) => {
     await fixture(page);
     for (const name of ["代码块", "引用块"]) {
@@ -619,6 +865,7 @@ test("过期代码草稿保留并阻止覆盖外部更新，重新载入后可�
     cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: "local draft" } });
   });
   await expect(dialog.getByRole("alert")).toContainText("复制草稿");
+  await expect(dialog.getByRole("button", { name: "删除此块" })).toBeDisabled();
   await expect(dialog.locator(".cm-content")).toHaveText("local draft");
   await expect(page.locator(".note-editor pre code")).toHaveText("external content");
   await dialog.getByRole("button", { name: "关闭块工作区" }).click();
@@ -626,4 +873,5 @@ test("过期代码草稿保留并阻止覆盖外部更新，重新载入后可�
   await dialog.getByRole("button", { name: "放弃草稿并重新载入原块" }).click();
   await expect(dialog.locator(".cm-content")).toHaveText("external content");
   await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "删除此块" })).toBeEnabled();
 });

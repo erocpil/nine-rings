@@ -39,6 +39,41 @@ for (const width of [390, 1280]) {
   });
 }
 
+test("多选进入块模式只删除当前块，直接删除所选块仍然一次撤销", async ({ page }) => {
+  await createBlankDocument(page);
+  await closeDocumentSidebar(page);
+  const editor = page.locator(".note-editor .ProseMirror:visible");
+  await editor.evaluate(element => {
+    const instance = (element as HTMLElement & { editor: Editor }).editor;
+    instance.commands.setContent({ type: "doc", content: ["first", "middle", "last"].map(text => ({ type: "paragraph", content: [{ type: "text", text }] })) }, true);
+    instance.commands.setTextSelection(1);
+  });
+  const toolbar = page.getByRole("toolbar", { name: "块级操作" });
+  const selectEnds = async () => {
+    await editor.getByText("first", { exact: true }).click();
+    await page.getByRole("button", { name: "块级操作", exact: true }).first().click();
+    await page.getByRole("menuitem", { name: "选择多个块", exact: true }).click();
+    await editor.getByText("last", { exact: true }).click();
+    await expect(toolbar).toContainText("2 块");
+  };
+  await selectEnds();
+  await toolbar.getByRole("button", { name: "编辑", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "正文块工作区" });
+  await dialog.getByRole("button", { name: "下一个块" }).click();
+  await expect(dialog.locator(".ProseMirror")).toHaveText("last");
+  await dialog.getByRole("button", { name: "删除此块" }).click();
+  await dialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(editor).toBeFocused();
+  await expect(editor.locator("p")).toHaveText(["first", "middle"]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(editor.locator("p")).toHaveText(["first", "middle", "last"]);
+  await selectEnds();
+  await toolbar.getByRole("button", { name: "删除所选块" }).click();
+  await expect(editor.locator("p")).toHaveText(["middle"]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(editor.locator("p")).toHaveText(["first", "middle", "last"]);
+});
+
 test("选中折叠标题明确排除章节正文，文字颜色使用调色盘图标", async ({ page }) => {
   await createBlankDocument(page);
   await closeDocumentSidebar(page);

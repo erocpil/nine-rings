@@ -6,6 +6,7 @@ import { isMacPlatform, isPrimaryShortcutModifier } from "../lib/shortcuts";
 import { createPortal } from "react-dom";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { Extension, type Editor } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, TextSelection } from "@tiptap/pm/state";
 import { workspaceTransaction } from "../lib/block-workspace-sync";
 import { closeHistory } from "@tiptap/pm/history";
@@ -32,7 +33,12 @@ const CodeMirrorBlockEditor = lazy(() => import("./CodeMirrorBlockEditor").then(
 
 type Request = { position: number; trigger: HTMLElement; restoreFocus?: boolean; startInEditMode?: boolean; selectedPositions?: number[] };
 type Navigate = (position: number, selectedPositions: number[] | undefined, startInEditMode: boolean) => void;
-type Props = { source: Editor; vimModeEnabled?: boolean; highlightActiveLine?: boolean; noteId?: string; readonly?: boolean; sensitive?: boolean; embedImages?: boolean; manualSave?: boolean; saveStatus?: string; onFlush?: () => Promise<void> };
+type Props = {
+  source: Editor; vimModeEnabled?: boolean; highlightActiveLine?: boolean; noteId?: string;
+  readonly?: boolean; sensitive?: boolean; embedImages?: boolean; manualSave?: boolean;
+  saveStatus?: string; onFlush?: () => Promise<void>;
+  onDeleteBlock?: (doc: ProseMirrorNode, position: number) => boolean;
+};
 
 export function BlockWorkspaceHost(props: Props) {
   const [request, setRequest] = useState<Request | null>(null);
@@ -77,7 +83,7 @@ export function BlockWorkspaceHost(props: Props) {
 
 /** A scoped view of the original block. Edits are mapped into the source
  * transaction stream; only the source owns undo history and persistence. */
-export function BlockWorkspace({ source, vimModeEnabled = false, highlightActiveLine = true, readonly, sensitive, embedImages = false, manualSave = false, saveStatus, onFlush, request, onClose, onNavigate }: Props & { request: Request; onClose: () => void; onNavigate: Navigate }) {
+export function BlockWorkspace({ source, vimModeEnabled = false, highlightActiveLine = true, readonly, sensitive, embedImages = false, manualSave = false, saveStatus, onFlush, onDeleteBlock, request, onClose, onNavigate }: Props & { request: Request; onClose: () => void; onNavigate: Navigate }) {
   const writeImage = useDocumentImageWriter(Boolean(sensitive || embedImages));
   const initial = useMemo(() => source.state.doc.nodeAt(request.position)!, [source, request]);
   const position = useRef(request.position);
@@ -110,6 +116,13 @@ export function BlockWorkspace({ source, vimModeEnabled = false, highlightActive
     return () => window.clearTimeout(timer);
   }, [copyNotice]);
   const [closing, setClosing] = useState(false);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const deleted = useRef(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ doc: ProseMirrorNode; position: number } | null>(null);
+  const canDelete = !readonly && !!onDeleteBlock && source.isEditable;
+  useEffect(() => {
+    if (!canDelete || codeConflict !== null) setDeleteTarget(null);
+  }, [canDelete, codeConflict]);
   const [color, setColor] = useState("#333333");
   const [whitespace] = useState<WhitespaceMode>(() => blockWorkspacePreferences().whitespace ?? "off");
   const [tabSize, setTabSize] = useState(() => blockWorkspacePreferences().tabSize ?? 4);
@@ -247,6 +260,7 @@ export function BlockWorkspace({ source, vimModeEnabled = false, highlightActive
   useEffect(() => {
     if (!editor) return;
     const onTransaction = ({ transaction }: { transaction: import("@tiptap/pm/state").Transaction }) => {
+      if (transaction.docChanged) setDeleteTarget(null);
       if (transaction.docChanged && selectedPositions.current) {
         selectedPositions.current = selectedPositions.current.flatMap((pos) => {
           const mapped = transaction.mapping.mapResult(pos, 1);
@@ -324,12 +338,42 @@ export function BlockWorkspace({ source, vimModeEnabled = false, highlightActive
       window.removeEventListener("resize", resize);
       window.visualViewport?.removeEventListener("resize", resize);
       window.visualViewport?.removeEventListener("scroll", resize);
-      if (scroller && scrollTop !== undefined) scroller.scrollTop = scrollTop;
-      if (opener.isConnected && request.restoreFocus) opener.focus({ preventScroll: true });
+      if (deleted.current && !source.isDestroyed && source.isEditable && source.view.dom.isConnected) source.view.focus();
+      else if (opener.isConnected && request.restoreFocus) opener.focus({ preventScroll: true });
       else if (document.activeElement === opener) opener.blur();
+      if (scroller && scrollTop !== undefined) scroller.scrollTop = scrollTop;
     };
   }, [source, request, rootType]);
 
+  const cancelDelete = () => {
+    setDeleteTarget(null);
+    deleteButton.current?.focus({ preventScroll: true });
+  };
+  const dismissDeleteOutside = ({ target }: { target: EventTarget }) => {
+    if (deleteTarget && !closing && target instanceof Element && !target.closest(".block-workspace-delete, .block-workspace-delete-confirm"))
+      setDeleteTarget(null);
+  };
+  const confirmDelete = async () => {
+    if (closing || !deleteTarget || !canDelete || conflictRef.current || editor?.view.composing) return;
+    setClosing(true);
+    try {
+      // Preserve edits first. A save can yield to a new document revision,
+      // a permission change or a newly conflicting CodeMirror draft.
+      await onFlush?.();
+      if (!dialog.current?.open || conflictRef.current) return;
+      if (editor?.view.composing || !onDeleteBlock(deleteTarget.doc, deleteTarget.position)) {
+        setNotice("正文或编辑权限已变化，未删除此块。请重新确认。");
+        return;
+      }
+      deleted.current = true;
+      onClose();
+    } catch {
+      setNotice("保存失败，未删除此块。请重试保存。");
+    } finally {
+      setClosing(false);
+      setDeleteTarget(null);
+    }
+  };
   const close = async (exitCode = false) => {
     if (conflictRef.current) { setNotice("请先复制保留的草稿，或重新载入原块后关闭。"); return; }
     if (closing) return;
@@ -397,8 +441,24 @@ export function BlockWorkspace({ source, vimModeEnabled = false, highlightActive
     <button type="button" title={label === "块内换行" ? "块内换行（Shift+Enter）" : label} aria-label={label} onMouseDown={event => event.preventDefault()} onClick={run}><ToolbarIcon name={icon} /></button>;
 
   return createPortal(<dialog ref={dialog} tabIndex={-1} className={`block-workspace${highlightActiveLine ? "" : " no-active-line"}`} data-block-type={rootType} role="dialog" aria-modal="true" aria-label={`${name}工作区`}
-    onCancel={event => { event.preventDefault(); if (!editor?.view.composing) void close(); }}
+    onCancel={event => {
+      event.preventDefault();
+      if (closing || editor?.view.composing) return;
+      if (deleteTarget) cancelDelete();
+      else void close();
+    }}
+    onPointerDownCapture={dismissDeleteOutside}
+    onFocusCapture={event => {
+      // WebKit focuses the dialog itself between pointerdown and click on a button.
+      if (event.target !== event.currentTarget) dismissDeleteOutside(event);
+    }}
     onKeyDownCapture={event => {
+      if (deleteTarget && event.key === "Escape" && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!closing) cancelDelete();
+        return;
+      }
       // Handle block search before editor keymaps; Mac Control+F stays with
       // native text editing or Vim navigation.
       if (!mermaidCodeBlock && !event.nativeEvent.isComposing && !event.altKey && !event.shiftKey
@@ -407,7 +467,8 @@ export function BlockWorkspace({ source, vimModeEnabled = false, highlightActive
         if (sensitive) { setNotice("加密正文不参与查找。"); return; }
         if (mermaidCodeBlock && !editable) setShowMermaidSource(true);
         if (flowCodeBlock && !editable) setShowFlowSource(true);
-        setFindOpen(true); window.requestAnimationFrame(() => searchInput.current?.focus());
+        if (findOpen) searchInput.current?.focus();
+        else setFindOpen(true);
         return;
       }
     }}
@@ -431,12 +492,27 @@ export function BlockWorkspace({ source, vimModeEnabled = false, highlightActive
         </div>}
       </div>
       {(saveStatus === "error" || saveStatus === "saving" || saveStatus === "dirty") && <span className="block-workspace-save" data-error={saveStatus === "error"} role="status" title="本机保存状态，不代表已完成备份">{saveStatus === "error" ? "保存失败" : saveStatus === "dirty" && manualSave ? "未保存" : "保存中…"}</span>}
-      {iconButton("复制块", "copy", () => void copy())}
-      {!sensitive && !mermaidCodeBlock && iconButton("块内查找", "search", () => { if (flowCodeBlock && !editable) setShowFlowSource(true); setFindOpen(!findOpen); window.requestAnimationFrame(() => searchInput.current?.focus()); })}
-      <button type="button" aria-label="关闭块工作区" title="关闭" disabled={closing} onClick={() => void close()}><ToolbarIcon name="close" /></button>
+      <div className="block-workspace-actions">
+        {iconButton("复制块", "copy", () => void copy())}
+        {!sensitive && !mermaidCodeBlock && iconButton("块内查找", "search", () => { if (flowCodeBlock && !editable) setShowFlowSource(true); setFindOpen(!findOpen); })}
+        {canDelete && <>
+          <button ref={deleteButton} className="block-workspace-delete" type="button" title="删除此块" aria-label="删除此块"
+            disabled={closing || codeConflict !== null} aria-expanded={!!deleteTarget}
+            onClick={() => setDeleteTarget(deleteTarget ? null : { doc: source.state.doc, position: position.current })}>
+            <ToolbarIcon name="trash" />
+          </button>
+          <span className="block-workspace-divider" aria-hidden="true" />
+        </>}
+        <button type="button" aria-label="关闭块工作区" title="关闭" disabled={closing} onClick={() => void close()}><ToolbarIcon name="close" /></button>
+      </div>
+      {canDelete && deleteTarget && <div className="block-workspace-delete-confirm" role="group" aria-label="确认删除此块？">
+        <span>确认删除此块？</span>
+        <button type="button" autoFocus disabled={closing} onClick={cancelDelete}>取消</button>
+        <button type="button" className="block-workspace-delete-accept" disabled={closing} onClick={() => void confirmDelete()}>确认删除</button>
+      </div>}
     </header>
     {findOpen && !sensitive && <div className="block-workspace-find" role="search" aria-label="当前块查找">
-      <input ref={searchInput} aria-label="在当前块查找" placeholder="在当前块查找" value={query} onChange={event => { setQuery(event.target.value); setMatchIndex(0); }} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); navigateMatch(event.shiftKey ? -1 : 1); } }} />
+      <input ref={searchInput} autoFocus aria-label="在当前块查找" placeholder="在当前块查找" value={query} onChange={event => { setQuery(event.target.value); setMatchIndex(0); }} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); navigateMatch(event.shiftKey ? -1 : 1); } }} />
       <span>{matches.length ? `${Math.min(matchIndex + 1, matches.length)} / ${matches.length}` : "0 / 0"}</span>
       {iconButton("上一个匹配", "chevronLeft", () => navigateMatch(-1))}
       {iconButton("下一个匹配", "chevronRight", () => navigateMatch(1))}

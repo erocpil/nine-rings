@@ -1,6 +1,6 @@
 import { expectThinScrollbars } from "../helpers/thin-scrollbars";
 import { stallFirstPdfWorker } from "../helpers/pdf-worker";
-import { verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
+import { deletionSource, verifyBlockDeletion, verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
 import { expectWrappedCaret, wrappedItem } from "../helpers/rendered-caret";
 import { expectRenderedTailSelection } from "../helpers/rendered-tail";
 import { expectOfflineEpubResources } from "../helpers/epub-resources";
@@ -4500,6 +4500,7 @@ test("Markdown 块号菜单与代码、引用、Flow、Mermaid 块模式复用�
     await menu.getByRole("menuitem", { name: "打开块模式", exact: true }).click();
     let workspace = page.getByRole("dialog", { name: "代码块工作区", exact: true });
     await expect(workspace).toContainText("int value = 1;");
+    await expect(workspace.getByRole("button", { name: "删除此块", exact: true })).toHaveCount(0);
     await expect(workspace.getByRole("button", { name: "切换到编辑模式", exact: true })).toHaveCount(0);
     const findBlock = workspace.getByRole("button", { name: "块内查找", exact: true });
     await findBlock.hover();
@@ -5472,6 +5473,25 @@ async function setupLibraryEditor(page: Page, draft: string | null = null) {
   await page.reload();
   await expect(page.locator(".workbench-editor-tab[data-library] [role=tab]")).toHaveAttribute("aria-selected", "true");
 }
+
+test("Editor 文档库块模式删除标题不影响章节，撤销后自动保存", async ({ page }) => {
+  await setupLibraryEditor(page);
+  const body = page.locator(".workbench-rendered-session:visible .ProseMirror");
+  await expect(body).toBeEditable();
+  await page.getByRole("button", { name: "第 1 块操作", exact: true }).click();
+  await page.getByRole("menuitem", { name: "打开块模式", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "标题块工作区" });
+  await dialog.getByRole("button", { name: "删除此块" }).click();
+  await dialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(body).toBeFocused();
+  await expect(body.locator("h1")).toHaveCount(0);
+  const saved = () => page.evaluate(() => (window as any).__library.record.source as string);
+  await expect.poll(saved).toMatch(/^original library\n?$/);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(body.locator("h1")).toHaveText("Library");
+  await expect.poll(saved).toBe("# Library\n\noriginal library");
+  expect(await page.evaluate(() => (window as any).__library.diskCalls)).toEqual([]);
+});
 
 test("Editor 文档库与同名磁盘文件分开保存、切换、恢复并隔离文件菜单", async ({ page }) => {
   await setupLibraryEditor(page);
@@ -7193,6 +7213,16 @@ test("已打开 Markdown 迁移后保留只读渲染实例并迁移书签", asyn
   }));
   expect(migrated.old).toBeNull();
   expect(migrated.current).toMatchObject([{ id: "move-test", label: "保存的标题" }]);
+});
+
+test("独立编辑器 Markdown 块模式删除与撤销均需手动保存", async ({ page }) => {
+  await setupIndependentEditor(page, { "quote.md": deletionSource }, "quote.md");
+  const workspace = page.locator(".workbench-rendered-session");
+  await displayWorkbenchPalette(page, "mono-aware");
+  await workspace.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await verifyBlockDeletion(workspace, () => page.evaluate(() => (window as any).__editorFixture.sources["quote.md"] as string));
+  await workspace.getByRole("button", { name: "切换到 Markdown 源码" }).click();
+  await expect.poll(async () => (await sourceInfo(page.locator(".cm-content:visible"))).value).toBe(deletionSource);
 });
 
 test("独立编辑器 Markdown 多块写回保留交错定义、链接和首尾空白，撤销可还原原文", async ({ page }) => {

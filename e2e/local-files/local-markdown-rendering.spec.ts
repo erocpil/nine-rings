@@ -96,6 +96,7 @@ for (const width of [1280, 390]) test(`本地 Markdown 渲染复用目录、脚�
   const workspace = page.getByRole("dialog", { name: "代码块工作区", exact: true });
   await expect(workspace).toBeVisible();
   await expect(workspace).toContainText("int main");
+  await expect(workspace.getByRole("button", { name: "删除此块", exact: true })).toHaveCount(0);
   await expect(workspace.getByRole("button", { name: "切换到编辑模式", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(workspace).toHaveCount(0);
