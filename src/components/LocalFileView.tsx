@@ -119,6 +119,7 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
   const renderedFlush = useRef<LocalRenderedFlush | null>(null);
   const registerRenderedFlush = useCallback((value: LocalRenderedFlush | null) => { renderedFlush.current = value; }, []);
   const [renderEpoch, setRenderEpoch] = useState(0);
+  const [retainedRenderEpoch, setRetainedRenderEpoch] = useState<number>();
   const sessionEpochRef = useRef(localFileSessionEpoch);
   const [editorHandle, setEditorHandle] = useState<SourceEditorHandle | null>(null);
   const restoredScroll = useRef(false);
@@ -745,6 +746,9 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
         },
         persist: () => patchReadingState(`local-file:${identity}`, { view: rendered ? "rendered" : "source" }),
       });
+      // Retain only an already opened editable session, never a virtual
+      // reader or a document from before a disk reload.
+      if (!rendered && editing && renderedEditor.current) setRetainedRenderEpoch(renderEpoch);
       sourceHandoff.current = !rendered;
       setViewSwitchError("");
       setPreview(rendered);
@@ -799,12 +803,15 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
       setReload(value => value + 1);
     }}><ToolbarIcon name="refresh" /></button>
   </EditorTitleMore>;
-  if (preview && isMarkdown && baseSnapshot && !loading) return <section ref={localViewRef} className="local-file-view" data-properties-open={propertiesOpen || undefined} aria-label="本地文件工作区">
-    {fileNotices}
-    <LocalMarkdownWorkspace separateTitle afterTitle={diskNoticeSlot} key={`${identity}:${renderEpoch}`} identity={identity} source={source} title={data.name} active={active}
+  const hasLoadedDocument = !loading && baseSnapshot !== null;
+  const showingMarkdown = preview && isMarkdown && hasLoadedDocument;
+  return <section ref={localViewRef} className="local-file-view" aria-label="本地文件工作区" data-properties-open={propertiesOpen || undefined} data-tools-hidden={(!showingMarkdown && !moreTools) || undefined}>
+    {showingMarkdown && fileNotices}
+    {isMarkdown && hasLoadedDocument && (preview || retainedRenderEpoch === renderEpoch) && <div hidden={!preview} style={preview ? { display: "contents" } : undefined}>
+    <LocalMarkdownWorkspace separateTitle afterTitle={preview && diskNoticeSlot} key={`${identity}:${renderEpoch}`} identity={identity} source={source} title={data.name} active={active && preview}
       allowVirtualReading={accessReadOnly && !locallyChanged} bindVirtualReader={bindVirtualReader}
       toolbarPreference={{ expanded: moreToolsPreference, setExpanded: setMoreTools }}
-      readonly={readOnly} focusMode={focusMode} fontSize={fontSize} vimModeEnabled={vimModeEnabled} useCustomContextMenu={useCustomContextMenu} showStatusBlockNumber={showStatusBlockNumber} highlightActiveLine={highlightActiveLine}
+      readonly={readOnly || !preview || !active} focusMode={focusMode} fontSize={fontSize} vimModeEnabled={vimModeEnabled} useCustomContextMenu={useCustomContextMenu} showStatusBlockNumber={showStatusBlockNumber} highlightActiveLine={highlightActiveLine}
       showLineNumbers={showLineNumbers} showStatusBar={showStatusBar} defaultCodeBlockWrap={defaultCodeBlockWrap}
       cjkLatinSpacing={cjkLatinSpacing} readonlyHeadingFoldInFocusMode={readonlyHeadingFoldInFocusMode}
       onEditorConfigChange={onEditorConfigChange} onRename={canRename && !readOnly ? rename : undefined} onOpenProperties={() => setPropertiesOpen(value => !value)} info={fileInfo} navigationControls={navigationControls} bookmarks={bookmarks} onBookmarksChange={setBookmarks}
@@ -812,7 +819,7 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
       onPending={() => { setSaveState(current => current === "saving" ? "saving" : "dirty"); setLocalFileDirty(identity, true); }}
       onRegisterFlush={registerRenderedFlush} onEditorReady={bindRendered} onClick={openRelative} onOpenLink={href => void openMarkdownLink(href)} canOpenLink={canOpenFileLink} bindHeadingNavigation={bindHeadingNavigation} resolveResource={resolveResource}
       onSelectionChange={selection => {
-        if (restoringHistory.current) return;
+        if (!preview || !active || restoringHistory.current) return;
         const revision = new SourceNavigationDocument(sourceRef.current, [], { sourceLanguage: "markdown" });
         recordHistory(revision.offsetAt(selection.from), revision.offsetAt(selection.to));
       }}
@@ -824,11 +831,8 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
         <button type="button" className="focus-btn" aria-label="返回原视图" title="返回原视图" onClick={onClose}><ToolbarIcon name="chevronLeft" /></button>
       </>}
     />
-    {propertiesPanel}
-  </section>;
-  const hasLoadedDocument = !loading && baseSnapshot !== null;
-  return <section ref={localViewRef} className="local-file-view" aria-label="本地文件工作区" data-properties-open={propertiesOpen || undefined} data-tools-hidden={!moreTools || undefined}>
-    <DocumentNavigationWorkspace key={identity} origin="local" active={active && !preview && hasLoadedDocument} className="local-file-workspace"
+    </div>}
+    {!showingMarkdown && <DocumentNavigationWorkspace key={identity} origin="local" active={active && !preview && hasLoadedDocument} className="local-file-workspace"
       revision={navigationRevision} sourceHandle={preview ? null : editorHandle} currentOffset={activeOffset} bookmarkItems={navigationBookmarks}
       symbolFoldIds={foldedSymbols} onSymbolFoldIdsChange={setFoldedSymbols} onScrollDocument={scrollLocalDocumentTo}
       onJump={jump} onToggleBookmark={toggleBookmark}
@@ -860,7 +864,7 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
       }} renderContent={editor => <DocumentResourceContext.Provider value={resolveResource}><MarkdownSplitPreview enabled={!mobile && previewState.preview && (isMarkdown || isMermaid || isFlow)} sync={previewState.sync} revision={navigationRevision} sourceEditor={editorHandle} fontSize={fontSize} highlightActiveLine={highlightActiveLine}>{editor}</MarkdownSplitPreview></DocumentResourceContext.Provider>} />}</div>
     </>}
     </>}
-    </DocumentNavigationWorkspace>
+    </DocumentNavigationWorkspace>}
     {propertiesPanel}
   </section>;
 }

@@ -1,6 +1,6 @@
 import { expectThinScrollbars } from "../helpers/thin-scrollbars";
 import { stallFirstPdfWorker } from "../helpers/pdf-worker";
-import { deletionSource, verifyBlockDeletion, verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
+import { deletionSource, projectionSource, updatedProjection, verifySourceProjection, verifyBlockDeletion, verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
 import { expectWrappedCaret, wrappedItem } from "../helpers/rendered-caret";
 import { expectRenderedTailSelection } from "../helpers/rendered-tail";
 import { expectOfflineEpubResources } from "../helpers/epub-resources";
@@ -7213,6 +7213,21 @@ test("已打开 Markdown 迁移后保留只读渲染实例并迁移书签", asyn
   }));
   expect(migrated.old).toBeNull();
   expect(migrated.current).toMatchObject([{ id: "move-test", label: "保存的标题" }]);
+});
+
+test("独立编辑器 Markdown 源码重新投影后撤销保留原文并可恢复草稿", async ({ page }) => {
+  await setupIndependentEditor(page, { "draft.md": projectionSource }, "draft.md");
+  const workspace = page.locator(".workbench-rendered-session");
+  await workspace.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await verifySourceProjection(workspace, "切换到 Markdown 源码", "切换到 Markdown 渲染");
+  await page.evaluate(() => (window as any).__editorClose(true));
+  await page.getByRole("button", { name: "保留草稿后继续", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished.length)).toBe(1);
+  await page.reload();
+  await expect(workspace.locator(".ProseMirror:visible").first()).toContainText("Body");
+  await workspace.getByRole("button", { name: "切换到 Markdown 源码" }).click();
+  await expect.poll(async () => (await sourceInfo(page.locator(".cm-content:visible"))).value).toBe(updatedProjection);
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
 });
 
 test("独立编辑器 Markdown 块模式删除与撤销均需手动保存", async ({ page }) => {

@@ -1,5 +1,58 @@
 import { expect, type Locator } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
+import { replaceSource, sourceInfo } from "./source-editor";
+
+export const projectionSource = "---\ntitle: Initial\n---\n\n# Heading\n\nBody\n\n- Item\n";
+export const updatedProjection = "---\ntitle: Current\n---\n\n#   Heading\n\nBody\n\n+ Item\n\n";
+
+export async function verifySourceProjection(workspace: Locator, sourceButton: string, renderButton: string) {
+  const page = workspace.page();
+  const body = workspace.locator(".ProseMirror:visible").first();
+  const source = page.locator(".cm-content:visible");
+  const switchSource = workspace.getByRole("button", { name: sourceButton, exact: true });
+  const switchRender = page.getByRole("button", { name: renderButton, exact: true });
+  await expect(body).toBeEditable();
+  await switchSource.click();
+  await expect(workspace.locator(".ProseMirror[contenteditable=true]")).toHaveCount(0);
+  // The source has changed even though the projected body is identical.
+  await replaceSource(source, updatedProjection);
+  await switchRender.click();
+  const paragraph = body.getByText("Body", { exact: true });
+  await paragraph.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" edited");
+  await expect(body).toContainText("Body edited");
+  await switchSource.click();
+  await expect.poll(async () => (await sourceInfo(source)).value).toBe(updatedProjection.replace("Body", "Body edited"));
+  await switchRender.click();
+  await body.getByText("Body edited", { exact: true }).click();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(paragraph).toBeVisible();
+  await switchSource.click();
+  await expect.poll(async () => (await sourceInfo(source)).value).toBe(updatedProjection);
+  await switchRender.click();
+  await expect(paragraph).toBeVisible();
+  // A second projection changes the model as well. The next history step
+  // must cover only the immediately following rendered edit.
+  await switchSource.click();
+  const revised = updatedProjection.replace("Body", "Revised body");
+  await replaceSource(source, revised);
+  await switchRender.click();
+  const revisedBody = body.getByText("Revised body", { exact: true });
+  await revisedBody.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" temporary");
+  await expect(body).toContainText("Revised body temporary");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(revisedBody).toBeVisible();
+  // Reprojection itself is not a rendered edit that can undo the source.
+  await page.keyboard.press("ControlOrMeta+z");
+  await switchSource.click();
+  await expect.poll(async () => (await sourceInfo(source)).value).toBe(revised);
+  await replaceSource(source, updatedProjection);
+  await switchRender.click();
+  await expect(paragraph).toBeVisible();
+}
 
 export const deletionSource = "#   Keep title\n\n> Remove quote\n>\n> Second paragraph\n\nKeep tail\n";
 

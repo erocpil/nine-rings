@@ -219,7 +219,7 @@ export function LocalMarkdownWorkspace({
   const canonical = useRef<{ source: string; text: string }>();
   const raw = useRef(source);
   raw.current = source;
-  const initialDoc = useRef<PMNode | null>(null);
+  const projection = useRef<{ doc: PMNode; source: string }>();
   const pending = useRef<{ read: () => DeltaOps; doc?: PMNode } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const [error, setError] = useState("");
@@ -261,8 +261,8 @@ export function LocalMarkdownWorkspace({
       // Folding and other presentation attributes must not canonicalize raw text.
       const next = edit.doc && rawByDocument.current.has(edit.doc)
         ? rawByDocument.current.get(edit.doc)!
-        : edit.doc && initialDoc.current && edit.doc.eq(initialDoc.current)
-          ? initial.source
+        : edit.doc && projection.current && edit.doc.eq(projection.current.doc)
+          ? projection.current.source
           : serialized === baseline ? previous : patchLocalMarkdownBlock(previous, baseline, serialized) ?? serialized;
       canonical.current = { source: next, text: serialized };
       callbacks.current.onSourceChange(next);
@@ -346,8 +346,11 @@ export function LocalMarkdownWorkspace({
       const transaction = editor.state.tr;
       if (sourceChanged) {
         const next = editor.schema.nodeFromJSON(deltaToProseMirror(writeDocumentSource(current.source, "markdown")));
+        // Source edits belong to CodeMirror. Reprojecting must not create
+        // a second, full-document undo step in the rendered editor.
+        closeHistory(transaction).setMeta("addToHistory", false);
         if (!editor.state.doc.eq(next)) {
-          closeHistory(transaction).replaceWith(0, editor.state.doc.content.size, next.content).setMeta("preventUpdate", true);
+          transaction.replaceWith(0, editor.state.doc.content.size, next.content).setMeta("preventUpdate", true);
         }
       }
       // Source edits also move or change bookmarks while this editor is parked.
@@ -361,6 +364,9 @@ export function LocalMarkdownWorkspace({
         }),
       });
       editor.view.dispatch(transaction);
+      // Front matter and equivalent spellings can change without a model
+      // transaction. Undo must restore the most recently projected raw text.
+      if (sourceChanged) projection.current = { doc: editor.state.doc, source: current.source };
       rawByDocument.current.set(editor.state.doc, current.source);
       raw.current = current.source;
       lastProjection.current = current.source;
@@ -379,13 +385,12 @@ export function LocalMarkdownWorkspace({
   const bindEditor = useCallback((editor: Editor | null) => {
     instance.current = editor;
     if (editor) mountedFullEditor.current = true;
-    if (editor && initialDoc.current?.type !== editor.state.doc.type) {
-      // A remount creates new ProseMirror node types. Compare undo against
-      // the original content in this schema, even after an intervening save.
-      initialDoc.current = initialDoc.current
-        ? editor.schema.nodeFromJSON(initialDoc.current.toJSON())
-        : editor.state.doc;
-      if (editor.state.doc.eq(initialDoc.current)) rawByDocument.current.set(editor.state.doc, initial.source);
+    if (editor && projection.current?.doc.type !== editor.state.doc.type) {
+      // Remounting creates a new schema even when the source is unchanged.
+      const previous = projection.current;
+      projection.current = previous
+        ? { doc: editor.schema.nodeFromJSON(previous.doc.toJSON()), source: previous.source }
+        : { doc: editor.state.doc, source: initial.source };
     }
     projectSource();
     callbacks.current.onEditorReady?.(editor);
