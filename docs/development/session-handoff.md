@@ -1,6 +1,6 @@
 # 开发会话交接
 
-更新于 2026-12-17。开始任务前以当前分支、工作区和代码核对本页。按当前请求和相关待办确定下一步。
+更新于 2026-12-18。开始任务前以当前分支、工作区和代码核对本页。按当前请求和相关待办确定下一步。
 
 ## 开始顺序
 
@@ -11,13 +11,15 @@
 
 ## 最近交付
 
-后续顺序见 [Cross 下一阶段](../planning/cross-followups.md#下一阶段2026-12-17)。磁盘 Markdown 的局部阅读门槛见 `src/lib/readonly-rendering.ts` 的 `shouldWindowLocalReading` 和[首屏测量](../features/large-document-performance.md)。单个大块仍整块挂载。系统剪贴板、打印和读屏软件保留安装版验收。下一批优先评估原生文件复制的进度与取消，保留云盘、远端挂载、Linux 监听配额和系统异常退出的实机验收。
+后续顺序见 [Cross 下一阶段](../planning/cross-followups.md#下一阶段2026-12-17)。磁盘 Markdown 的局部阅读门槛见 `src/lib/readonly-rendering.ts` 的 `shouldWindowLocalReading` 和[首屏测量](../features/large-document-performance.md)。单个大块仍整块挂载。系统剪贴板、打印和读屏软件保留安装版验收。下一批优先评估 Cross 多窗口分组恢复。保留云盘、远端挂载、Linux 监听配额和系统异常退出的实机验收。[打开文件跨卷移动](../planning/cross-open-file-cross-volume.md)仍是设计稿，当前需先保存并关闭标签。
 
 Cross Editor 在 `src/apps/cross/useEditorDraftCheckpoint.ts` 处理连续输入、窗口隐藏与撤销回原文。恢复仅保证读取最后成功写入的草稿。模拟 Tauri 桥接并读取真实 IndexedDB 的回归覆盖跳过正常关闭流程后重开，尚未实测系统关机或进程崩溃。2026-12-17 本轮三浏览器定向回归中，Cross 生产包 255 项通过，九环开发包 166 项通过，另 2 项因鼠标侧键模拟依赖 Chromium 的 CDP 而跳过。
 
 | 提交 | 已完成内容 |
 | --- | --- |
-| `c6594247` | 修正九环局部阅读的流程编号测试。滚动到底后先核对末行，再定位回第三阶段检查全局编号。此前 GitHub Test 在 `f6df9cd5` 的失败已本地复现，修正后三浏览器通过，待远端复验。 |
+| `1083db2c` | 共享 Windows 覆盖保存核验文件身份、DACL 和命名流。Windows GNU 目标下文件服务及测试通过交叉编译和 Clippy。NTFS 实机未验证。macOS Rust 工作区和九环共 311 项通过，另 1 项私人备份演练按配置跳过。三浏览器保存相关定向回归 Cross 174 项、九环 84 项通过。 |
+| `4e92d45a` | [本地复制](../decisions/010-native-copy.md)支持按传输编号停止和独立的当前文件进度。macOS 原生临时文件核验复制中断与扩展属性，跨卷边界注入错误。三浏览器复制相关定向回归 Cross 123 项、九环 42 项通过。浏览器模拟 Tauri，定向批次存在交集。 |
+| `c6594247` | 修正九环局部阅读的流程编号测试。滚动到底后先核对末行，再定位回第三阶段检查全局编号。此前 GitHub Test 在 `f6df9cd5` 的失败已本地复现，修正后三浏览器通过，[远端 Test](https://github.com/erocpil/nine-rings/actions/runs/50093223814) 在 `7e256930` 复验通过。 |
 | `5f62ba7d`、`69a512d0` | Cross 与九环的共享监听在失联后重试并保留轮询。自动核验遇到系统报告需下载的文件时等其恢复后再读正文。macOS 临时文件实测创建和原子替换，云占位和监听配额用模拟桥接验证。 |
 | `10c122f5`、`31156e1f` | 九环长文档测试复用跨浏览器粘贴。Cross 和九环局部阅读覆盖多张表格及多段代码，修正贴底和章节定位。三浏览器定向回归中 Cross 生产包 198 项通过，九环开发包 220 项通过，另 2 项只在 Chromium 使用 CDP。 |
 | `dde65e00`、`ddd8c54e`、`e0c8c3b5` | Cross 保存、关闭与全选按活动窗口和视图分发。两款编辑器的隐藏 Markdown 视图解除全选监听。三浏览器测试覆盖模拟输入法、非拉丁键盘和剪贴板事件。原生输入法及系统菜单仍需实机验收。 |
