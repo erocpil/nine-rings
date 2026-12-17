@@ -49,6 +49,13 @@ describe("Workbench application menu", () => {
     );
     for (const role of ["browser", "editor"] as const) {
       const specs = workbenchMenuShortcuts(role);
+      expect(
+        specs.filter((item) => item.reserveSinglePress).map((item) => item.id),
+      ).toEqual(
+        role === "editor"
+          ? ["document.save", "workbench.close-file"]
+          : ["workbench.close-file"],
+      );
       expect(new Set(specs.map((spec) => spec.accelerator)).size).toBe(
         specs.length,
       );

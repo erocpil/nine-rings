@@ -18,7 +18,15 @@ export function workbenchMenuCommands(entries = workbenchMenus): WorkbenchMenuEn
 }
 
 const commands = workbenchMenuCommands();
-export const workbenchMenuShortcuts = (role: WorkbenchMenuRole) => commands.filter(entry => entry.accelerator && (!entry.scope || entry.scope === role));
+const shortcuts = (role: WorkbenchMenuRole) => commands
+  .filter(entry => entry.accelerator && (!entry.scope || entry.scope === role))
+  .map(entry => ({
+    ...entry,
+    // Never save the browser page or close successive tabs on key repeat.
+    reserveSinglePress: entry.id === "document.save" || entry.id === "workbench.close-file",
+  }));
+const bindings = { browser: shortcuts("browser"), editor: shortcuts("editor") };
+export const workbenchMenuShortcuts = (role: WorkbenchMenuRole) => bindings[role];
 
 export function menuShortcutLabel(accelerator: string, mac: boolean) {
   const parts = accelerator.split("+");

@@ -8209,6 +8209,48 @@ test("Markdown 源码右键打开标题链接并检查断链", async ({ page }) 
 
 });
 
+for (const platform of ["MacIntel", "Linux x86_64"]) test(`Editor 保存和关闭只由活动标签响应且不截获组合输入 ${platform}`, async ({ page }) => {
+  await page.addInitScript(value => Object.defineProperty(navigator, "platform", { value }), platform);
+  await setupIndependentEditor(page, { "alpha.c": "first", "beta.c": "second" });
+  const edit = async (text: string) => {
+    await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+    await replaceSource(page.locator(".cm-content:visible"), text);
+    await expect(page.getByRole("button", { name: "保存文件", exact: true })).toBeEnabled();
+  };
+  await edit("changed first");
+  await page.getByRole("tab", { name: /beta.c/ }).click();
+  await edit("changed second");
+  const press = (key: string, code: string, flags: { ime?: boolean; composing?: boolean; repeat?: boolean } = {}) =>
+    page.evaluate(({ key, code, flags }) => {
+      const event = new KeyboardEvent("keydown", {
+        key, code, metaKey: navigator.platform === "MacIntel", ctrlKey: navigator.platform !== "MacIntel",
+        cancelable: true, bubbles: true,
+        isComposing: flags.composing, repeat: flags.repeat,
+      });
+      if (flags.ime) Object.defineProperty(event, "keyCode", { value: 229 });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, { key, code, flags });
+  const writes = () => page.evaluate(() => (window as any).__editorFixture.writes as string[]);
+  expect(await press("s", "KeyS", { composing: true })).toBe(false);
+  expect(await press("w", "KeyW", { ime: true })).toBe(false);
+  expect(await press("s", "KeyS", { ime: true })).toBe(false);
+  expect(await press("s", "KeyS", { repeat: true })).toBe(true);
+  expect(await press("w", "KeyW", { repeat: true })).toBe(true);
+  expect(await press("q", "KeyS")).toBe(false);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await writes()).toEqual([]);
+  expect(await press("ы", "KeyS")).toBe(true);
+  await expect.poll(writes).toEqual(["beta.c"]);
+  await expect(page.getByRole("button", { name: "保存文件", exact: true })).toBeDisabled();
+  expect(await press("s", "KeyS")).toBe(true);
+  expect(await press("ц", "KeyW")).toBe(true);
+  await expect(page.getByRole("tab", { name: /beta.c/ })).toHaveCount(0);
+  await expect(page.locator(".cm-content:visible")).toHaveText("changed first");
+  await expect(page.getByRole("button", { name: "保存文件", exact: true })).toBeEnabled();
+  expect(await writes()).toEqual(["beta.c"]);
+});
+
 test("独立编辑器保留多标签正文与撤销，保存只作用于活动文档，关闭可取消并逐项确认", async ({ page }) => {
   await setupIndependentEditor(page);
   const files = page.getByRole("button", { name: "切换编辑文件", exact: true });

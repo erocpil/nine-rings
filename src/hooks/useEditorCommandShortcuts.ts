@@ -9,7 +9,7 @@ import {
 
 /** One command mapping for browser/Tauri and both editors. The native menu
  * consumes its own accelerators; remaining DOM events execute exactly once. */
-export function useEditorCommandShortcuts(onError: (error: unknown) => void, additional?: ReadonlyArray<{ id?: string; accelerator?: string }>) {
+export function useEditorCommandShortcuts(onError: (error: unknown) => void, additional?: ReadonlyArray<{ id?: string; accelerator?: string; reserveSinglePress?: boolean }>) {
   const error = useRef(onError);
   error.current = onError;
   const shortcutSpecs = useRef(additional);
@@ -24,13 +24,19 @@ export function useEditorCommandShortcuts(onError: (error: unknown) => void, add
       )
         return;
       const snapshot = nativeMenuSnapshot();
+      const binding = shortcutSpecs.current?.find(item => item.accelerator && matchesCommandShortcut(event, item.accelerator));
       const id = snapshot.find(item => /^workspace\.(recent|favorites|today)$/.test(item.id) && item.accelerator && matchesCommandShortcut(event, item.accelerator))?.id
-        ?? shortcutSpecs.current?.find(item => item.accelerator && matchesCommandShortcut(event, item.accelerator))?.id
+        ?? binding?.id
         ?? editorShortcutAction(event)
         ?? (isDocumentFindKeyEvent(event) ? "document.find" : isEditorLineJumpKeyEvent(event) ? "document.jump" : undefined);
       if (!id || (event.repeat && /^(?:workspace\.(?:recent|favorites|today)|document\.source|view\.tools)$/.test(id))) return;
       const action = snapshot.find((item) => item.id === id);
-      if (!action?.enabled || action.shortcut === false) return;
+      if (!action || action.shortcut === false) return;
+      if (binding?.id === id && binding.reserveSinglePress && (!action.enabled || event.repeat)) {
+        event.preventDefault();
+        return;
+      }
+      if (!action.enabled) return;
       const target = event.target instanceof Element ? event.target : null;
       if (id === "document.jump" && (event.repeat || !documentJumpOwnsFocus(target))) return;
       if (shortcutSpecs.current && (target?.closest('[role="menu"]') || (event.repeat && /^(workbench|browser)\./.test(id)))) return;

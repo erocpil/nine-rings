@@ -853,16 +853,6 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
   }, [accessRoot, accessNode, candidate, changeId, changeStore, checkpoint, closeRequest, current,
     draftAvailable, file.rootId, file.node.id, file.node.name, documentPath, diskChangeId, handle, host, leave, loading, planDiscard, relocation, requestClose, save, untitled]);
   useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if (!active || event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey || document.querySelector("dialog[open], [role=dialog]")) return;
-      if (!isPrimaryShortcutModifier(event)) return;
-      if (event.key.toLowerCase() === "s") { event.preventDefault(); void saveCurrent(); }
-      if (event.key.toLowerCase() === "w" && !isTauriRuntime()) { event.preventDefault(); event.stopPropagation(); requestClose(); }
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [saveCurrent, active, requestClose]);
-  useEffect(() => {
     if (!isTauriRuntime() || !active) return;
     let live = true, dispose: (() => void) | undefined;
     void import("@tauri-apps/api/event").then(({ listen }) => listen("workbench:close-file", () => { if (live && activeCurrent.current && !document.querySelector("dialog[open], [role=dialog]")) closeRequest.current?.(); }))

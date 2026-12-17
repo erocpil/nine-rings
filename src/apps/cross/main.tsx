@@ -188,25 +188,13 @@ function Cross() {
   const menuRole = file && !mediaPreview ? "editor" : "browser";
   useEditorCommandShortcuts(cause => setNativeNotice(String(cause)), workbenchMenuShortcuts(menuRole));
   useEffect(() => {
-    if (!mediaPreview) return;
-    const closePreview = () => { if (!hasWorkbenchModal()) closeFile(); };
-    if (isTauriRuntime()) {
-      let live = true, unlisten: (() => void) | undefined;
-      void import("@tauri-apps/api/event").then(({ listen }) => listen("workbench:close-file", () => {
-        if (live) closePreview();
-      })).then(stop => { if (live) unlisten = stop; else stop(); })
-        .catch(cause => { if (live) setNativeNotice(String(cause)); });
-      return () => { live = false; unlisten?.(); };
-    }
-    const closeWithKeyboard = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.repeat || event.keyCode === 229 ||
-        event.altKey || event.shiftKey || event.key.toLowerCase() !== "w" ||
-        !isPrimaryShortcutModifier(event) || hasWorkbenchModal()) return;
-      event.preventDefault();
-      closeFile();
-    };
-    window.addEventListener("keydown", closeWithKeyboard);
-    return () => window.removeEventListener("keydown", closeWithKeyboard);
+    if (!mediaPreview || !isTauriRuntime()) return;
+    let live = true, unlisten: (() => void) | undefined;
+    void import("@tauri-apps/api/event").then(({ listen }) => listen("workbench:close-file", () => {
+      if (live && !hasWorkbenchModal()) closeFile();
+    })).then(stop => { if (live) unlisten = stop; else stop(); })
+      .catch(cause => { if (live) setNativeNotice(String(cause)); });
+    return () => { live = false; unlisten?.(); };
   }, [closeFile, mediaPreview]);
   const { surfaces, count, openDrafts } = useWorkbenchProtection(host, nativeRole);
   const [markdownMoves, setMarkdownMoves] = useState<MarkdownMoveBatch>();
