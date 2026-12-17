@@ -69,6 +69,7 @@ import { FileEncodingDialog, encodingName } from "./FileEncodingDialog";
 import type { LocalSourceHost } from "../../lib/local-files/source-host";
 import { saveLocalSource } from "../../lib/local-files/source-save";
 import { checkpointLocalSource } from "../../lib/local-files/source-checkpoint";
+import { useEditorDraftCheckpoint } from "./useEditorDraftCheckpoint";
 import { exportLocalSource } from "../../lib/local-files/source-download";
 import type { LocalDraftPosition, LocalFileDraft } from "../../lib/local-files/recovery";
 import "../../styles/local-files.css";
@@ -588,11 +589,13 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     onRead() { setDiskIssue(""); },
     onError(cause) { if (active) setDiskIssue(`暂时无法重新读取磁盘文件，当前内容已保留。${String(cause)}`); },
   });
-  useEffect(() => {
-    if (library || !dirty || candidate || saving || leave || error || relocation) return;
-    const timer = window.setTimeout(() => { void checkpoint().catch(cause => setError(`草稿暂存失败：${String(cause)}`)); }, untitled ? 150 : 500);
-    return () => clearTimeout(timer);
-  }, [dirty, source, candidate, saving, checkpoint, untitled, leave, error, relocation, library]);
+  const canFlushEditor = useCallback(() => !busy.current && !reading.current &&
+    !handle.current?.view.composing && !renderedEditor.current?.view.composing, [handle]);
+  useEditorDraftCheckpoint({
+    identity, base, source, dirty, delay: untitled ? 150 : 500,
+    blocked: library || loading || !draftAvailable || saving || discarding || Boolean(candidate || leave || error || relocation),
+    canFlush: canFlushEditor, checkpoint, onError: setError,
+  });
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
       if (busy.current || renderedFlush.current?.pending() || (baseRef.current && sourceRef.current !== baseRef.current.source)) {
@@ -673,12 +676,10 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
       return false;
     } finally { busy.current = false; setSaving(false); }
   }, [accessRoot, accessNode, library, capturePosition, current, host, file.rootId, file.node.id, identity, candidate, untitled, relocation, changeStore, diskChanges, changeId, file.node.name, documentPath, diskChangeId, leave, onCloseCancelled]);
-  const canFlushLibrary = useCallback(() => !busy.current && !reading.current &&
-    !handle.current?.view.composing && !renderedEditor.current?.view.composing, [handle]);
   const { flush: flushLibrary, running: libraryWrite } = useLibraryAutosave({
     enabled: library, edited: libraryEdited, source, pending: renderPending, dirty,
     blocked: loading || saving || Boolean(error || leave || candidate || closingReview || replacementPending),
-    canFlush: canFlushLibrary, save, checkpoint, onFailure: setError,
+    canFlush: canFlushEditor, save, checkpoint, onFailure: setError,
   });
   const saveCurrent = library ? flushLibrary : save;
   const requestClose = useCallback<WorkbenchCloseRequest>((afterLeave, allowDiscard = !afterLeave, reason) => {

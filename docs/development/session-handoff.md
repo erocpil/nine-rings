@@ -11,10 +11,14 @@
 
 ## 最近交付
 
-后续顺序见 [Cross 下一阶段](../planning/cross-followups.md#下一阶段2026-12-17)。磁盘 Markdown 的局部阅读门槛见 `src/lib/readonly-rendering.ts` 的 `shouldWindowLocalReading` 和[首屏测量](../features/large-document-performance.md)。单个大块仍整块挂载。系统剪贴板、打印和读屏软件保留安装版验收。后续优先检查 Cross 外部变化与草稿恢复，涉及共享组件时同时验证 Nine Rings。
+后续顺序见 [Cross 下一阶段](../planning/cross-followups.md#下一阶段2026-12-17)。磁盘 Markdown 的局部阅读门槛见 `src/lib/readonly-rendering.ts` 的 `shouldWindowLocalReading` 和[首屏测量](../features/large-document-performance.md)。单个大块仍整块挂载。系统剪贴板、打印和读屏软件保留安装版验收。下一批优先评估原生文件复制的进度与取消，保留云盘、远端挂载、Linux 监听配额和系统异常退出的实机验收。
+
+Cross Editor 在 `src/apps/cross/useEditorDraftCheckpoint.ts` 处理连续输入、窗口隐藏与撤销回原文。恢复仅保证读取最后成功写入的草稿。模拟 Tauri 桥接并读取真实 IndexedDB 的回归覆盖跳过正常关闭流程后重开，尚未实测系统关机或进程崩溃。2026-12-17 本轮三浏览器定向回归中，Cross 生产包 255 项通过，九环开发包 166 项通过，另 2 项因鼠标侧键模拟依赖 Chromium 的 CDP 而跳过。
 
 | 提交 | 已完成内容 |
 | --- | --- |
+| `c6594247` | 修正九环局部阅读的流程编号测试。滚动到底后先核对末行，再定位回第三阶段检查全局编号。此前 GitHub Test 在 `f6df9cd5` 的失败已本地复现，修正后三浏览器通过，待远端复验。 |
+| `5f62ba7d`、`69a512d0` | Cross 与九环的共享监听在失联后重试并保留轮询。自动核验遇到系统报告需下载的文件时等其恢复后再读正文。macOS 临时文件实测创建和原子替换，云占位和监听配额用模拟桥接验证。 |
 | `10c122f5`、`31156e1f` | 九环长文档测试复用跨浏览器粘贴。Cross 和九环局部阅读覆盖多张表格及多段代码，修正贴底和章节定位。三浏览器定向回归中 Cross 生产包 198 项通过，九环开发包 220 项通过，另 2 项只在 Chromium 使用 CDP。 |
 | `dde65e00`、`ddd8c54e`、`e0c8c3b5` | Cross 保存、关闭与全选按活动窗口和视图分发。两款编辑器的隐藏 Markdown 视图解除全选监听。三浏览器测试覆盖模拟输入法、非拉丁键盘和剪贴板事件。原生输入法及系统菜单仍需实机验收。 |
 | `8adc6860`、`9d23af46` | 两款编辑器撤销到最近投影的 Markdown 源码。新增和批量删除可唯一匹配的顶层块时保留无关原文。两宿主的三浏览器定向测试覆盖模拟磁盘保存，未替代安装版实测。 |

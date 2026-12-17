@@ -13359,6 +13359,74 @@ test("Editor 批量关闭清单可处理单个未保存标签，整体取消时�
   await expect(source).toHaveText("changed beta");
 });
 
+test("Editor 持续输入时定期落盘，异常中断只恢复已完成的草稿", async ({ page, context }) => {
+  const files = { "alpha.c": "disk" };
+  await page.clock.install();
+  await setupIndependentEditor(page, files);
+  const source = page.locator(".cm-content:visible");
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 200)));
+  const drafts = () => readFileRecoveryDrafts(page, "file-workbench-local-recovery");
+  for (let i = 0; i < 10; i++) {
+    await replaceSource(source, `working ${i}`);
+    await page.clock.runFor(200);
+  }
+  await expect.poll(drafts).toEqual([expect.objectContaining({ source: "working 9", baseSource: "disk" })]);
+  await replaceSource(source, "not yet checkpointed");
+  await page.evaluate(() => localStorage.setItem("fixture-editor-session", JSON.stringify((window as any).__editorFixture.state)));
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+  const reopened = await context.newPage();
+  await page.close({ runBeforeUnload: false });
+  await setupIndependentEditor(reopened, files);
+  await expect(reopened.locator(".cm-content:visible")).toHaveText("working 9");
+  await expect(reopened.getByRole("tab", { name: "未保存 alpha.c", exact: true })).toBeVisible();
+});
+
+test("Editor 隐藏时提前暂存，撤销到磁盘原文后不再恢复旧编辑", async ({ page }) => {
+  await page.clock.install();
+  await setupIndependentEditor(page, { "alpha.c": "disk" });
+  const source = page.locator(".cm-content:visible");
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 200)));
+  const drafts = () => readFileRecoveryDrafts(page, "file-workbench-local-recovery");
+  await replaceSource(source, "pending");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(drafts).toEqual([expect.objectContaining({ source: "pending" })]);
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await source.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(source).toHaveText("disk");
+  await expect.poll(drafts).toEqual([]);
+  await replaceSource(source, "last checkpoint");
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await expect.poll(drafts).toEqual([expect.objectContaining({ source: "last checkpoint" })]);
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+});
+
+test("Editor 隐藏时将待处理的 Markdown 渲染编辑写入草稿", async ({ page }) => {
+  await page.clock.install();
+  const original = "# Heading\n\nOriginal paragraph.\n";
+  await setupIndependentEditor(page, { "note.md": original }, "note.md");
+  const rendered = page.locator(".ProseMirror:visible");
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await rendered.getByText("Original paragraph.", { exact: true }).click();
+  await page.keyboard.press("End");
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 200)));
+  await page.keyboard.insertText(" Rendered draft.");
+  await expect(rendered).toContainText("Rendered draft.");
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await expect.poll(() => readFileRecoveryDrafts(page, "file-workbench-local-recovery")).toEqual([
+    expect.objectContaining({ source: expect.stringContaining("Rendered draft."), baseSource: original, position: expect.objectContaining({ rendered: true }) }),
+  ]);
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+});
+
 test("重开 Editor 自动恢复仍打开文件的草稿、渲染模式与源码位置", async ({ page }) => {
   const original = Array.from({ length: 160 }, (_, index) => `// line ${index}`).join("\n");
   await setupIndependentEditor(page, { "alpha.c": original, "note.md": "# Note\n\nOriginal paragraph.\n" });
