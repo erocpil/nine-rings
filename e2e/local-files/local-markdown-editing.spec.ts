@@ -1,3 +1,4 @@
+import { readingSample, verifyReadingEnd, verifyStructuredReading } from "../helpers/structured-reading";
 import { deletionSource, structureSource, verifyStructureWriteback, projectionSource, updatedProjection, verifySourceProjection, verifyBlockDeletion, verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
 import { captureBlockClipboard, expectBlockMenuCopy, expectCompactTable, expectCopiedStructure, expectListBlockCopy, expectNoStandaloneCopyButtons, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 import { readFile } from "node:fs/promises";
@@ -224,6 +225,17 @@ for (const style of ["classic", "calm", "paper"]) test(`磁盘 Markdown 状态�
   }
 });
 
+for (const kind of ["table", "code"] as const) test(`九环磁盘长 Markdown 多个结构块按需挂载、折叠并复制全文 ${kind}`, async ({ page }) => {
+  const raw = readingSample(kind, 12, 36);
+  await createBlankDocument(page);
+  const { workspace } = await openWritableLocalDirectory(page, { "long.md": raw }, "long.md");
+  await workspace.getByRole("button", { name: "设为只读", exact: true }).click();
+  await workspace.getByRole("button", { name: "渲染", exact: true }).click();
+  await verifyStructuredReading(workspace, kind);
+  await workspace.getByRole("button", { name: "显示源码", exact: true }).click();
+  expect((await sourceInfo(workspace.locator(".cm-content"))).value).toBe(raw);
+});
+
 test("九环磁盘长 Markdown 局部只读保留图片、章节跳转和完整渲染回退", async ({ page }, testInfo) => {
   const raw = ["# Long document", "![figure](figure.svg)", "[Jump to end](#last-section)",
     ...Array.from({ length: 430 }, (_, index) => `Reading paragraph ${index}`),
@@ -246,6 +258,7 @@ test("九环磁盘长 Markdown 局部只读保留图片、章节跳转和完整�
   await page.keyboard.press("Escape");
   await expect(imageViewer).toHaveCount(0);
   await expect(virtual.getByText("Reading paragraph 200", { exact: true })).toHaveCount(0);
+  await verifyReadingEnd(workspace, "Last content");
   const htmlDownload = page.waitForEvent("download");
   await workspace.getByRole("button", { name: "导出 HTML", exact: true }).click();
   const html = await readFile((await (await htmlDownload).path())!, "utf8");

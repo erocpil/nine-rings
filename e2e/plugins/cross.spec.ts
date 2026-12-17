@@ -1,3 +1,4 @@
+import { measureReadingOpen, readingSample, verifyReadingEnd, verifyStructuredReading } from "../helpers/structured-reading";
 import { expectThinScrollbars } from "../helpers/thin-scrollbars";
 import { stallFirstPdfWorker } from "../helpers/pdf-worker";
 import { deletionSource, structureSource, verifyStructureWriteback, projectionSource, updatedProjection, verifySourceProjection, verifyBlockDeletion, verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
@@ -7911,6 +7912,29 @@ test("Markdown 相对图片在独立编辑器的只读和可编辑视图中共�
   await expect(viewer).toHaveCount(0);
 });
 
+if (process.env.NR_CROSS_READING_BENCHMARK === "1") {
+  for (const [kind, blocks, lines] of [
+    ["paragraph", 430, 1], ["table", 1, 432], ["code", 1, 432], ["table", 12, 36], ["code", 12, 36],
+  ] as const) test(`Cross reading benchmark ${kind} ${blocks}`, async ({ page, browserName }) => {
+    const source = readingSample(kind, blocks, lines);
+    const result = await measureReadingOpen(page, () => setupIndependentEditor(page, { "bench.md": source }, "bench.md"));
+    console.log("READING_SAMPLE", JSON.stringify({ browserName, kind, blocks, lines, ...result }));
+  });
+}
+
+for (const kind of ["table", "code"] as const) {
+  test(`Cross 长 Markdown 多个结构块按需挂载、折叠并复制全文 ${kind}`, async ({ page }) => {
+    await setupIndependentEditor(page, { "long.md": readingSample(kind, 12, 36) }, "long.md");
+    const workspace = page.locator(".workbench-rendered-session");
+    await verifyStructuredReading(workspace, kind);
+    await workspace.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+    const editor = workspace.locator(".ProseMirror:visible");
+    await expect(editor).toBeEditable();
+    await expect(editor.locator(kind === "table" ? "table" : "pre")).toHaveCount(12);
+    expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+  });
+}
+
 test("Cross 磁盘长 Markdown 局部只读保留链接历史和磁盘变更处理", async ({ page }) => {
   const raw = ["# Long document", "![figure](figure.svg)", "[Jump to end](#last-section)",
     ...Array.from({ length: 430 }, (_, index) => `Reading paragraph ${index}`),
@@ -7924,6 +7948,7 @@ test("Cross 磁盘长 Markdown 局部只读保留链接历史和磁盘变更处�
   await page.keyboard.press("Escape");
   await expect(viewer).toHaveCount(0);
   await expect(virtual.getByText("Reading paragraph 200", { exact: true })).toHaveCount(0);
+  await verifyReadingEnd(page.locator(".workbench-rendered-session"), "Old last content");
   await page.getByRole("button", { name: "导出 PDF", exact: true }).click();
   const printed = () => page.evaluate(() => (window as any).__editorFixture.printedHtml as string | undefined);
   await expect.poll(printed).toContain(">Old last content<");

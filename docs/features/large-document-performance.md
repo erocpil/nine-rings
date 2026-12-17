@@ -1,5 +1,32 @@
 # 大文档浏览与目录性能
 
+## 2026-12-17 Cross 磁盘 Markdown 局部阅读
+
+对照 `e0c8c3b5` 和按行计入表格、代码块的实现。Cross 生产包使用模拟磁盘桥接，视口 1280 × 800。每个浏览器单独运行，每组取三次中位数。计时从页面导航到正文首个标题出现后两次动画帧回调，包含应用启动和解析。元素数量统计首屏挂载的 `.ProseMirror` 后代。没有测量本机文件读取、系统剪贴板或原生 WebView。
+
+| 样本 | Chromium 首屏，毫秒 | WebKit 首屏，毫秒 | 正文元素 |
+| --- | ---: | ---: | ---: |
+| 430 段 | 210 → 209 | 345 → 332 | Chromium 68，WebKit 70，均不变 |
+| 一张表，432 个数据行 | 350 → 355 | 595 → 711 | 3,924 不变 |
+| 一段代码，432 行 | 219 → 219 | 368 → 373 | 918 不变 |
+| 12 张表，每张 36 个数据行 | 381 → 239 | 566 → 355 | 4,177 → 488 |
+| 12 段代码，每段 36 行 | 243 → 180 | 342 → 287 | 1,369 → 130 |
+
+单张表和单段代码无法按顶层块分开显示，保留完整渲染。单张表的 WebKit 新版另测七次，中位数 615 毫秒，范围 590–738 毫秒。时间存在波动，不作为发布门槛。多张表和多段代码的主要收益是减少同时挂载的元素。
+
+将滚动位置直接设到末尾，等最后一段挂载并经过两次动画帧回调。普通段落样本原先在 Chromium 距底部 657 像素，WebKit 距底部 528 像素。按实际尺寸修正后两者均为 0。功能回归还会向上滚动、跳回顶端和跳转章节，验证用户仍可离开末尾。
+
+复测时在同一份测试脚本下分别构建两版，按浏览器串行运行。测试样本和计时方式见 `e2e/helpers/structured-reading.ts`。
+
+```sh
+bash scripts/with-local-tools.sh npm run build:cross
+for browser in chromium webkit; do
+  NR_CROSS_PREVIEW=true NR_CROSS_READING_BENCHMARK=1 \
+    bash scripts/with-local-tools.sh npx playwright test -c playwright.cross.config.ts \
+    -g 'Cross reading benchmark' --browser="$browser" --workers=1 --repeat-each=3 --retries=0
+done
+```
+
 ## 2026-12-17 磁盘 Markdown 增删块
 
 在 macOS arm64、Node 22.23.3 下调用共享的 `patchLocalMarkdownBlock`，输入原文、改前和改后的规范 Markdown。样本含保留多余空格的标题、编号各异且带粗体和强调的段落、末尾未引用的链接定义。分别在中间插入一段及同时删除第二段和倒数第二段。每组预热一次，交替执行五轮，报告中位数。每次核对整份原文，超出预算时核对返回值为空。

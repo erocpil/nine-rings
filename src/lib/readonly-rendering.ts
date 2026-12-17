@@ -93,6 +93,38 @@ export interface ReadingAnchor {
 }
 export const MINIMUM_LOCAL_READING_BLOCKS = 400;
 
+// Top-level windowing cannot split a table or fence. Count its rows, but
+// never let one such block account for more than a quarter of the threshold.
+const codeRows = new WeakMap<PMNode, number>();
+function readingRows(node: PMNode): number {
+  if (node.type.name === "table") return node.childCount;
+  if (node.type.name !== "codeBlock") return 1;
+  const cached = codeRows.get(node);
+  if (cached !== undefined) return cached;
+  const text = node.textContent;
+  let rows = 1;
+  for (let i = 0; i < text.length; i++) if (text[i] === "\n") rows++;
+  codeRows.set(node, rows);
+  return rows;
+}
+
+export function shouldWindowLocalReading(doc: PMNode): boolean {
+  if (doc.childCount >= MINIMUM_LOCAL_READING_BLOCKS) return true;
+  let rows = 0;
+  doc.forEach(node => {
+    rows += Math.min(MINIMUM_LOCAL_READING_BLOCKS / 4, readingRows(node));
+  });
+  return rows >= MINIMUM_LOCAL_READING_BLOCKS;
+}
+
+function estimatedBlockHeight(node: PMNode): number {
+  // Initial estimates only. ResizeObserver supplies the rendered dimensions.
+  if (node.type.name === "heading") return 80;
+  if (node.type.name === "table") return Math.max(180, readingRows(node) * 36);
+  if (node.type.name === "codeBlock") return Math.max(180, 40 + readingRows(node) * 24);
+  return 180;
+}
+
 export interface VirtualReadingHandle {
   capture(): ReadingAnchor;
   reveal(position: number, offset?: number): void;
@@ -128,8 +160,7 @@ export class ReadingLayout {
     for (const block of blocks)
       this.offsets.push(
         this.total +
-          (heights.get(block.pos) ??
-            (block.node.type.name === "heading" ? 80 : 180)),
+          (heights.get(block.pos) ?? estimatedBlockHeight(block.node)),
       );
   }
   get total(): number {

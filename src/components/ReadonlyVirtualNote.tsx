@@ -30,6 +30,7 @@ useCallback,
 useEffect,
 useLayoutEffect,
 useMemo,
+useId,
 useRef,
 useState,
 } from "react";
@@ -124,6 +125,7 @@ export function ReadonlyVirtualNote(
     workspaceHost,
   } = props;
   const local = workspaceHost?.origin === "local";
+  const readingHelpId = useId();
   const documentNavigation = workspaceHost?.navigation !== false;
   const annotationsEnabled = READING_ANNOTATIONS_ENABLED && workspaceHost?.annotations !== false;
   const statusBar = useStatusBarDisplay(props.showStatusBar, props.focusMode);
@@ -316,6 +318,7 @@ export function ReadonlyVirtualNote(
     return () => window.clearTimeout(timer);
   }, [notice]);
   const scrollBusy = useRef(false);
+  const scrolledToEnd = useRef(false);
   const touchDown = useRef(false);
   const savedAnchor = useRef<ReadingAnchor>({ position: 0, offset: 0 });
   const initialContentVersion = useRef(contentVersion);
@@ -379,6 +382,7 @@ export function ReadonlyVirtualNote(
       // Scroll settlement and remeasurement manage the layout anchor only.
       // An explicit destination remains pending until the next layout applies it.
       restoringViewport.current = null;
+      scrolledToEnd.current = false;
       pendingJump.current = { position, offset, requestId };
       scrollBusy.current = false;
       pendingMatch.current = match ?? null;
@@ -403,31 +407,31 @@ export function ReadonlyVirtualNote(
     },
     [sections, doc, states, noteId, documentNavigation],
   );
+  const reveal = useCallback((position: number, offset = 0) => {
+    const target = Math.max(0, Math.min(position, doc.content.size));
+    jump(target, offset);
+    // WebKit can shift the viewport when the destination rows mount.
+    restoringViewport.current = { position: target, offset };
+  }, [doc, jump]);
   const bindVirtualReader = workspaceHost?.bindVirtualReader;
   useLayoutEffect(() => {
     if (!bindVirtualReader) return;
     bindVirtualReader({
       capture: () => rootRef.current?.clientHeight ? capture() : savedAnchor.current,
-      reveal: (position, offset = 0) => {
-        const target = Math.max(0, Math.min(position, doc.content.size));
-        jump(target, offset);
-        // WebKit can shift the scroll offset as a new window of rows mounts.
-        // Keep the requested viewport through the resulting height corrections.
-        restoringViewport.current = { position: target, offset };
-      },
+      reveal,
     });
     return () => bindVirtualReader(null);
-  }, [bindVirtualReader, capture, doc, jump]);
+  }, [bindVirtualReader, capture, reveal]);
   const bindHeadingNavigation = workspaceHost?.bindHeadingNavigation;
   useEffect(() => {
     if (!bindHeadingNavigation || !active) return;
     bindHeadingNavigation(fragment => {
       const heading = resolveHeadingFragment(fragment, [], doc);
-      if (heading) jump(heading.pos);
+      if (heading) reveal(heading.pos);
       return Boolean(heading);
     });
     return () => bindHeadingNavigation(null);
-  }, [active, bindHeadingNavigation, doc, jump]);
+  }, [active, bindHeadingNavigation, doc, reveal]);
   const revealAnnotation = useCallback((annotation: ReadingAnnotation, anchor?: HTMLElement | null) => {
     if (annotationLeaveTimer.current !== null) window.clearTimeout(annotationLeaveTimer.current);
     const rect = anchor?.getBoundingClientRect();
@@ -615,6 +619,8 @@ export function ReadonlyVirtualNote(
       if (!root.isConnected || root.closest("[inert]")) return;
       // Capture before the next frame: a document switch can cancel that frame.
       savedAnchor.current = capture();
+      // Remember the edge before replacing estimated rows with real DOM.
+      scrolledToEnd.current = root.scrollTop > 0 && root.scrollHeight - root.scrollTop - root.clientHeight <= 1;
       if (!frame)
         frame = requestAnimationFrame(() => {
           frame = 0;
@@ -714,6 +720,12 @@ export function ReadonlyVirtualNote(
           changes.push([pos, height]);
       }
       for (const [row, center] of toolbarCenters) row.style.setProperty("--vr-block-toolbar-center", center);
+      const root = rootRef.current;
+      const keepEnd = root && scrolledToEnd.current && end === blocks.length &&
+        !pendingJump.current && !pendingAnchor.current && !restoringViewport.current;
+      // Keep the user's end position through row mounting and subsequent
+      // ResizeObserver passes, even when all rows have cached measurements.
+      if (keepEnd) root.scrollTop = root.scrollHeight;
       if (!changes.length) {
         if (restoringViewport.current) {
           const target = layoutRef.current.atPosition(restoringViewport.current.position);
@@ -725,7 +737,7 @@ export function ReadonlyVirtualNote(
         }
         return;
       }
-      if (!pendingAnchor.current && !scrollBusy.current) preserve();
+      if (!keepEnd && !pendingAnchor.current && !scrollBusy.current) preserve();
       for (const [pos, height] of changes) heights.current.set(pos, height);
       setRevision((value) => value + 1);
     };
@@ -1371,6 +1383,7 @@ export function ReadonlyVirtualNote(
         </div>
       )}
       {workspaceHost?.afterTitle}
+      <span hidden id={readingHelpId}>当前仅显示可见区域附近的内容。连续朗读请用「完整渲染」，复制所有内容请用「复制全文」。</span>
       <div className="vr-actions" aria-label={local ? "长文档阅读工具栏" : "局部阅读实验工具栏"}>
         <span>{local ? "长文档 · 只读" : "局部阅读 · 实验"}</span>
         <button type="button" onClick={() => jump(0)}>
@@ -1441,6 +1454,7 @@ export function ReadonlyVirtualNote(
           tabIndex={0}
           role="document"
           aria-label="只读正文"
+          aria-describedby={readingHelpId}
           onPointerOver={documentHover.onPointerOver}
           onPointerOut={documentHover.onPointerOut}
           onPointerOverCapture={handleAnnotationPointerOver}

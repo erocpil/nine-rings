@@ -11,10 +11,11 @@
 
 ## 最近交付
 
-后续顺序见 [Cross 下一阶段](../planning/cross-followups.md#下一阶段2026-12-17)。磁盘 Markdown 编辑连续性首批已交付。Cross 保存与关闭的键盘事件已收拢到窗口分发，后续检查其它命令的归属、清理及原生输入法。涉及共享组件时同时验证 Nine Rings。
+后续顺序见 [Cross 下一阶段](../planning/cross-followups.md#下一阶段2026-12-17)。磁盘 Markdown 的局部阅读门槛见 `src/lib/readonly-rendering.ts` 的 `shouldWindowLocalReading` 和[首屏测量](../features/large-document-performance.md)。单个大块仍整块挂载。系统剪贴板、打印和读屏软件保留安装版验收。后续优先检查 Cross 外部变化与草稿恢复，涉及共享组件时同时验证 Nine Rings。
 
 | 提交 | 已完成内容 |
 | --- | --- |
+| `dde65e00`、`ddd8c54e`、`e0c8c3b5` | Cross 保存、关闭与全选按活动窗口和视图分发。两款编辑器的隐藏 Markdown 视图解除全选监听。三浏览器测试覆盖模拟输入法、非拉丁键盘和剪贴板事件。原生输入法及系统菜单仍需实机验收。 |
 | `8adc6860`、`9d23af46` | 两款编辑器撤销到最近投影的 Markdown 源码。新增和批量删除可唯一匹配的顶层块时保留无关原文。两宿主的三浏览器定向测试覆盖模拟磁盘保存，未替代安装版实测。 |
 | `10ac1dd7` | 托盘右键可直接显示最近使用的 Cross Editor，没有窗口时恢复标签或打开空窗口。 |
 | `da4a5d03`、`cbb648b4` | 两款编辑器在块模式下可确认删除当前块并单步撤销。磁盘 Markdown 可保留明确定位的单块删除周围的原文。 |

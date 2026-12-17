@@ -174,7 +174,7 @@ import {
 } from "../extensions/CollapsibleBlockquote";
 import { cacheEditorDocument, getCachedEditorDocument } from "../lib/editor-session-cache";
 import { ReadonlyVirtualNote } from "./ReadonlyVirtualNote";
-import { buildReadonlyDocument, handoffReadingAnchor, takeReadingAnchor, readonlyRenderingEnabled, READONLY_RENDERING_EVENT, READONLY_RENDERING_KEY, MINIMUM_LOCAL_READING_BLOCKS, type VirtualReadingHandle } from "../lib/readonly-rendering";
+import { buildReadonlyDocument, handoffReadingAnchor, takeReadingAnchor, readonlyRenderingEnabled, READONLY_RENDERING_EVENT, READONLY_RENDERING_KEY, shouldWindowLocalReading, type VirtualReadingHandle } from "../lib/readonly-rendering";
 import {
   DocumentBookmarks,
   documentBookmarkPluginKey,
@@ -490,7 +490,7 @@ export function RenderedDocumentWorkspace(input: NoteEditorProps) {
     if (!readingSource) return null;
     readonlySchema ??= getSchema(documentRenderingExtensions());
     const doc = buildReadonlyDocument(JSON.parse(readingSource), readonlySchema);
-    return doc && (!localWindowing || doc.childCount >= MINIMUM_LOCAL_READING_BLOCKS) ? { doc, key: ++readonlyDocumentSequence } : null;
+    return doc && (!localWindowing || shouldWindowLocalReading(doc)) ? { doc, key: ++readonlyDocumentSequence } : null;
   }, [readingSource, localWindowing]);
   if (readingDocument && !full && !exportRequested) return <ReadonlyVirtualNote {...props} readingBlockVersion={readingBlockVersion} key={`${props.noteId}:${readingDocument.key}`} doc={readingDocument.doc} onFallback={(selectAll = false) => { setSelectAllOnOpen(selectAll); setFull(true); }} />;
   return <FullDocumentWorkspace {...props} readingBlockVersion={readingBlockVersion} initialPdfExportRequest={exportRequested} selectAllOnOpen={selectAllOnOpen} />;

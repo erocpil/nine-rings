@@ -1,11 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getSchema } from "@tiptap/core";
 import Link from "@tiptap/extension-link";
+import Table from "@tiptap/extension-table";
+import TableRow from "@tiptap/extension-table-row";
+import TableCell from "@tiptap/extension-table-cell";
+import TableHeader from "@tiptap/extension-table-header";
 import { DocumentStarterKit } from "../../src/extensions/DocumentStarterKit";
 import {
   buildReadonlyDocument,
   ReadingLayout,
   readingBlocks,
+  readonlyRenderingEnabled,
+  READONLY_RENDERING_EVENT,
+  setReadonlyRenderingEnabled,
+  shouldWindowLocalReading,
   handoffReadingAnchor,
   takeReadingAnchor,
 } from "../../src/lib/readonly-rendering";
@@ -26,6 +34,79 @@ const heading = (text: string) => ({
 });
 
 describe("readonly window model", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("keeps database windowing opt-in and notifies views when it changes", () => {
+    const values = new Map<string, string>();
+    const changes = vi.fn();
+    const host = new EventTarget();
+    host.addEventListener(READONLY_RENDERING_EVENT, changes);
+    vi.stubGlobal("window", host);
+    vi.stubGlobal("localStorage", {
+      getItem: values.get.bind(values),
+      setItem: values.set.bind(values),
+    });
+    expect(readonlyRenderingEnabled()).toBe(false);
+    setReadonlyRenderingEnabled(true);
+    expect(readonlyRenderingEnabled()).toBe(true);
+    setReadonlyRenderingEnabled(false);
+    expect(readonlyRenderingEnabled()).toBe(false);
+    expect(changes).toHaveBeenCalledTimes(2);
+    vi.stubGlobal("localStorage", undefined);
+    expect(readonlyRenderingEnabled()).toBe(false);
+  });
+  it("keeps the paragraph threshold and discounts isolated giant structures", () => {
+    const reader = getSchema([
+      DocumentStarterKit,
+      Table,
+      TableRow,
+      TableCell,
+      TableHeader,
+    ]);
+    const doc = (content: unknown[]) =>
+      reader.nodeFromJSON({ type: "doc", content });
+    const paragraphs = Array.from({ length: 399 }, () => paragraph("P"));
+    expect(shouldWindowLocalReading(doc(paragraphs))).toBe(false);
+    expect(shouldWindowLocalReading(doc([...paragraphs, heading("End")]))).toBe(
+      true,
+    );
+
+    const code = (lines: number) => ({
+      type: "codeBlock",
+      content: [{ type: "text", text: Array(lines).fill("x").join("\n") }],
+    });
+    const table = (rows: number) => ({
+      type: "table",
+      content: Array.from({ length: rows }, () => ({
+        type: "tableRow",
+        content: [{ type: "tableCell", content: [paragraph("Cell")] }],
+      })),
+    });
+    for (const structure of [table, code]) {
+      expect(
+        shouldWindowLocalReading(doc([heading("Title"), structure(500)])),
+      ).toBe(false);
+      const mixed = [
+        table(120),
+        code(130),
+        structure(150),
+        ...paragraphs.slice(0, 99),
+      ];
+      expect(shouldWindowLocalReading(doc(mixed))).toBe(false);
+      expect(shouldWindowLocalReading(doc([...mixed, heading("End")]))).toBe(
+        true,
+      );
+      const chunks = Array(8).fill(structure(50));
+      const document = doc(chunks);
+      expect(shouldWindowLocalReading(document)).toBe(true);
+      const blocks = readingBlocks(document, new Set());
+      const layout = new ReadingLayout(blocks, new Map());
+      expect(layout.window(0, 700)[1]).toBeLessThan(4);
+      const measured = new ReadingLayout(blocks, new Map([[0, 43]]));
+      expect(measured.offsets[1]).toBe(43);
+      expect(measured.atOffset(43)).toBe(1);
+      expect(shouldWindowLocalReading(doc(chunks.slice(1)))).toBe(false);
+    }
+  });
   it("accepts heading fragments without allowing executable link schemes", () => {
     const linkedSchema = getSchema([DocumentStarterKit, Link]);
     const content = (href: string) => ({
@@ -70,6 +151,12 @@ describe("readonly window model", () => {
     ).toEqual(["bold", "code"]);
   });
   it("rejects unsupported nodes and marks instead of dropping content", () => {
+    expect(
+      buildReadonlyDocument(
+        { type: "doc", content: [{ type: "table" }] },
+        schema,
+      ),
+    ).toBeNull();
     expect(
       buildReadonlyDocument(
         {
