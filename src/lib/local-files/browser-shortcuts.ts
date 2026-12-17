@@ -1,4 +1,5 @@
 import type { BrowserSettingsStore } from "./browser-workspace-contract";
+import { shortcutLetter } from "../shortcuts";
 
 export const BROWSER_SHORTCUTS_KEY = "nr:fileBrowserShortcuts:v1";
 export const BROWSER_SHORTCUTS_EVENT = "nr:file-browser-shortcuts-change";
@@ -46,7 +47,7 @@ function effective(shortcut: string, mac: boolean) {
 }
 export function browserShortcutFromEvent(event: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">, mac: boolean): string | null {
   if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) return null;
-  const key = event.key === " " ? "Space" : /^Key[A-Z]$/.test(event.code) ? event.code.slice(3) : /^Digit\d$/.test(event.code) ? event.code.slice(5) : event.key;
+  const key = shortcutLetter(event) ?? (event.key === " " ? "Space" : /^Digit\d$/.test(event.code) ? event.code.slice(5) : event.key);
   const modifiers = [event.ctrlKey ? mac ? "Ctrl" : "Mod" : "", event.metaKey ? mac ? "Mod" : "Meta" : "", event.altKey ? "Alt" : "", event.shiftKey ? "Shift" : ""].filter(Boolean);
   return normalizeBrowserShortcut([...modifiers, key].join("+"));
 }

@@ -23,6 +23,18 @@ const event = (key: string, extra = {}) => ({
   ...extra,
 });
 describe.each([false, true])("file browser shortcut platform mac=%s", (mac) => {
+  it("records and resolves the same key on Latin and non-Latin layouts", () => {
+    const shortcut = (key: string, code: string) =>
+      event(key, { code, metaKey: mac, ctrlKey: !mac });
+    const config = defaultBrowserShortcuts();
+    for (const input of [shortcut("l", "KeyF"), shortcut("д", "KeyL")]) {
+      expect(browserShortcutFromEvent(input, mac)).toBe("Mod+L");
+      expect(browserShortcutAction(input, config, mac)).toBe("address");
+    }
+    expect(
+      browserShortcutAction(shortcut("x", "KeyL"), config, mac),
+    ).toBeNull();
+  });
   it("keeps platform defaults, modified typing and navigation separate", () => {
     const config = defaultBrowserShortcuts();
     expect(validateBrowserShortcuts(config, mac)).toBeNull();

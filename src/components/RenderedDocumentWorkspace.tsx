@@ -113,7 +113,7 @@ import { openBlockWorkspace } from "../lib/block-workspace";
 import { BLOCK_WORKSPACE_DISPLAY_EVENT, codeLineNumbersEnabled, saveBlockWorkspacePreferences, watchBlockDisplaySettings } from "../lib/block-display-settings";
 import { DocumentPanelDrawer, type DocumentPanelPresentation } from "./DocumentPanelDrawer";
 import { useDocumentPanelPosition } from "../hooks/useDocumentPanelPosition";
-import { BlockSelectAll } from "../extensions/BlockSelectAll";
+import { bindBlockSelectAll } from "../extensions/BlockSelectAll";
 import { DocumentReferenceSearchContext } from "./DocumentReferenceSearchContext";
 import { createReadingAnnotation, deleteReadingAnnotation, deleteReadingAnnotations, listReadingAnnotations, putReadingAnnotation, reanchorReadingAnnotations, READING_ANNOTATIONS_ENABLED, type ReadingAnnotation } from "../lib/reading-annotations";
 import { ReadingAnnotations, setReadingAnnotations } from "../extensions/ReadingAnnotations";
@@ -936,7 +936,6 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       readonlyDocumentGuard(() => readonlyRef.current),
       StructuredBlockExit,
       CodeBlockIndent,
-      BlockSelectAll,
       MarkdownLinkInput,
       CjkLatinSpacing,
       FlowPresentation.configure({ level: flowHeadingLevel(content.metadata) }),
@@ -1104,6 +1103,9 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
       }
     },
   }, [editorSessionId ?? noteId]);
+  useLayoutEffect(() => {
+    if (editor && documentActive) return bindBlockSelectAll(editor);
+  }, [editor, documentActive]);
   useLayoutEffect(() => {
     const scope = noteEditorRef.current;
     const body = scrollRef.current?.querySelector<HTMLElement>(".editor-content-shell");

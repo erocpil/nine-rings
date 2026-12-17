@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isSelectAllShortcut } from "../../src/lib/shortcuts";
 import {
   editorShortcutAction,
   matchesCommandShortcut,
@@ -15,6 +16,25 @@ const key = (code: string, overrides = {}) => ({
   ...overrides,
 });
 describe("shared editor shortcuts", () => {
+  it("reserves select all for the platform chord outside IME input", () => {
+    const input = { ...key("KeyA"), key: "ф", isComposing: false, keyCode: 65 };
+    expect(isSelectAllShortcut(input, "MacIntel")).toBe(true);
+    const ctrl = { ...input, ctrlKey: true, metaKey: false };
+    expect(isSelectAllShortcut(ctrl, "Win32")).toBe(true);
+    expect(isSelectAllShortcut(ctrl, "MacIntel")).toBe(false);
+    for (const extra of [
+      { isComposing: true },
+      { keyCode: 229 },
+      { key: "q" },
+      { shiftKey: true },
+      { altKey: true },
+      { ctrlKey: true },
+    ]) {
+      expect(isSelectAllShortcut({ ...input, ...extra }, "MacIntel")).toBe(
+        false,
+      );
+    }
+  });
   it("has one owner for every accelerator and leaves native responder editing keys alone", () => {
     expect(
       new Set(editorShortcutSpecs.map((spec) => spec.accelerator)).size,

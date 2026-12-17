@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { BROWSER_LIST_FONTS, browserDateText, browserDisplayColumns } from "../lib/local-files/browser-display";
 import { FileBrowserDisplaySettings } from "./FileBrowserDisplaySettings";
 import { useBrowserModifiedWidth } from "../hooks/useBrowserModifiedWidth";
-import { isMacPlatform, isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../lib/shortcuts";
+import { isMacPlatform, isPrimaryShortcutModifier, isSelectAllShortcut, SELECT_FOCUSED_CONTENT_EVENT } from "../lib/shortcuts";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { FileBrowserFileDetails } from "./FileBrowserFileDetails";
 import { browserTabAnchor, browserTabAllows, type BrowserWorkspaceTab } from "../lib/local-files/browser-tabs";
@@ -750,7 +750,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
     }} onKeyDown={event => {
       if (event.target !== event.currentTarget) return;
       if (loading || loadedKey.current !== key) return;
-      if (event.nativeEvent.isComposing || event.altKey) return;
+      if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey) return;
       if (clipboard.enabled && (event.ctrlKey || event.metaKey) && clipboard.keys(event, clipboardSource(selected), clipboardTarget())) return;
       if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) { event.preventDefault(); event.stopPropagation(); const item = nodes.find(item => item.id === cursor.current); if (item) { const rect = document.getElementById(rowId(item.id))?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect(); openMenu(item, rect.left + 20, rect.top + 20); } else if (clipboard.enabled && root) { const rect = event.currentTarget.getBoundingClientRect(); openBackgroundMenu(event.currentTarget, rect.left + 20, rect.top + 20); } return; }
       if (treeView && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
@@ -766,7 +766,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
       }
       if (event.key === "Enter") { const item = nodes.find(value => value.id === (cursor.current ?? selected[selected.length - 1])); if (item) { event.preventDefault(); openItem(item); } }
       else if (event.key === "Backspace" && node) { event.preventDefault(); navigate(pieces.slice(0, -1).join("/")); }
-      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") { event.preventDefault(); selectAll(); }
+      else if (isSelectAllShortcut(event.nativeEvent)) { event.preventDefault(); selectAll(); }
       else if (["ArrowDown", "ArrowUp", "Home", "End", "PageDown", "PageUp"].includes(event.key)) {
         event.preventDefault(); event.stopPropagation();
         const current = nodes.findIndex(item => item.id === (cursor.current ?? selected[selected.length - 1]));

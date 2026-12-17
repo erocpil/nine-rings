@@ -71,7 +71,7 @@ import { deltaToMarkdown } from "../lib/markdown-serializer";
 import { editorGutterWidth } from "../lib/editor-gutter";
 import { bindViewportEdgeSwipe, swipeViewport } from "../lib/edge-swipe";
 import { useMobileViewport } from "../hooks/useEdgeDrawer";
-import { isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../lib/shortcuts";
+import { isSelectAllShortcut, SELECT_FOCUSED_CONTENT_EVENT } from "../lib/shortcuts";
 import { canJumpInDocument } from "../lib/document-jump-focus";
 import { readingBlockSession, type ReadingBlockState as BlockState } from "../lib/reading-block-session";
 import { READING_POSITION_FLUSH_EVENT, patchReadingState, readReadingState } from "../lib/reading-state";
@@ -975,8 +975,9 @@ export function ReadonlyVirtualNote(
     return () => body.removeEventListener(SELECT_FOCUSED_CONTENT_EVENT, selectAll);
   }, [active, selectAll]);
   useEffect(() => {
+    if (!active) return;
     const keydown = (event: KeyboardEvent) => {
-      if (!active || event.defaultPrevented || rootRef.current?.closest("[inert]")) return;
+      if (event.defaultPrevented || rootRef.current?.closest("[inert]")) return;
       if (event.isComposing || event.keyCode === 229) return;
       if (event.target instanceof Element && event.target.closest(".settings-overlay, .block-workspace, .pdf-reader")) return;
       if (event.key === "Escape") {
@@ -995,9 +996,7 @@ export function ReadonlyVirtualNote(
         }
       }
       if (
-        isPrimaryShortcutModifier(event) &&
-        !event.altKey && !event.shiftKey && !event.isComposing &&
-        event.key.toLowerCase() === "a" &&
+        isSelectAllShortcut(event) &&
         !(event.target instanceof Element && event.target.closest("input, textarea, select, [role=menu], dialog")) &&
         (event.target === document.body || bodyRef.current?.contains(event.target as Node)) &&
         (bodyRef.current?.contains(document.activeElement) || bodyRef.current?.contains(window.getSelection()?.anchorNode ?? null) || bodyRef.current?.matches(":hover"))

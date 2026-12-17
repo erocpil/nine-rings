@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-17",
     title: "块模式删除、Cross 多窗口编辑和本地文档库",
     changes: [
+      "Cross 和九环切换 Markdown 标签时，隐藏的正文不再监听全选。Cross 文件列表和 Editor 文件树的剪贴板快捷键支持非拉丁键盘布局。",
       "Cross Editor 的保存和关闭快捷键只作用于当前标签。输入法组字时不会误保存，按住快捷键也不会连续保存或关闭多个标签。",
       "Cross Editor 和九环在渲染模式新增段落、批量删除块时，会尽量保留未改动的 Markdown 原文，包括引用链接和列表标记。",
       "Cross Editor 和九环编辑磁盘 Markdown 时，切换源码和渲染后撤销正文修改，会保留最近一次源码编辑的文档头、空白及列表写法。",

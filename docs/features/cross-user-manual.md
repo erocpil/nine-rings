@@ -300,6 +300,8 @@ SSH 工作区的状态、差异、历史和仓库对比由远端主机的 Git �
 
 「文件浏览快捷键」可以查看、录制、禁用和恢复按键。常见默认值包括 F2 重命名、F5 复制、F6 移动、F7 新建文件夹和 F8 移入回收站。多数文件操作快捷键只在文件列表获得焦点时生效。在当前目录栏按 Command/Ctrl+L 编辑路径，按 Command/Ctrl+F 过滤名称，按 Command/Ctrl+Shift+P 打开命令面板。
 
+录制和使用文件浏览快捷键时，优先识别当前键盘布局输入的英文字母。使用非拉丁布局时可按对应的物理键。全选和文件复制、剪切、粘贴也使用这条规则。macOS 使用 Command 组合键，Control+A 保留给系统文本编辑。
+
 Editor 使用 Command/Ctrl+F 查找、Command/Ctrl+Alt+F 在可编辑文档中查找替换、Command/Ctrl+G 跳转行或块。Markdown 可用 Command/Ctrl+Alt+S 在源码和渲染之间切换。Command/Ctrl+Alt+T 显示或收起更多工具。
 
 查找与替换遮挡匹配时，拖动面板标题行可移开。下一处和上一处匹配会沿用面板的新位置。

@@ -24,7 +24,6 @@ import { SelectionHoverToolbar } from "../../components/SelectionHoverToolbar";
 import { QuickTooltips } from "../../components/QuickTooltips";
 import { WorkbenchMenuBar } from "./WorkbenchMenuBar";
 import { installWorkbenchApplicationMenu, installWorkbenchViewMenu } from "./native-view-menu";
-import { workbenchMenuShortcuts } from "./menu-catalog";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { FileBrowserWorkspace } from "../../components/FileBrowserWorkspace";
@@ -33,11 +32,11 @@ import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import type { BrowserFileOpen } from "../../lib/local-files/browser-contract";
 import { useWorkbenchProtection } from "./WorkbenchProtection";
-import { isMacPlatform, isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../../lib/shortcuts";
+import { isMacPlatform } from "../../lib/shortcuts";
 import { isTauriRuntime } from "../../lib/runtime";
 import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest } from "./native-lifecycle";
 import { createWorkbenchHost } from "./host";
-import { useEditorCommandShortcuts } from "../../hooks/useEditorCommandShortcuts";
+import { selectFocusedContent, useWorkbenchCommandShortcuts } from "./useWorkbenchCommandShortcuts";
 import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
 import { useReopenClosedTab } from "./useReopenClosedTab";
 import { scopeEditorDisplayStorage } from "../../lib/local-files/editor-display-storage";
@@ -186,7 +185,7 @@ function Cross() {
   const previous = Boolean(file?.siblings && nextWorkbenchPreview(file.siblings, file.node.id, -1)), next = Boolean(file?.siblings && nextWorkbenchPreview(file.siblings, file.node.id, 1));
   const mediaPreview = Boolean(file && isWorkbenchMedia(file.node.name));
   const menuRole = file && !mediaPreview ? "editor" : "browser";
-  useEditorCommandShortcuts(cause => setNativeNotice(String(cause)), workbenchMenuShortcuts(menuRole));
+  useWorkbenchCommandShortcuts(menuRole, cause => setNativeNotice(String(cause)));
   useEffect(() => {
     if (!mediaPreview || !isTauriRuntime()) return;
     let live = true, unlisten: (() => void) | undefined;
@@ -276,26 +275,6 @@ function Cross() {
       onClose={() => setReviewMoves(undefined)} onComplete={() => { setMarkdownMoves(value => value === reviewMoves ? undefined : value); }} /></Suspense>}
   </main>;
 }
-function selectFocusedContent() {
-  const focused = document.activeElement;
-  if (!(focused instanceof HTMLElement) || focused.closest("[inert], [hidden]")) return;
-  if (focused instanceof HTMLTextAreaElement ||
-      (focused instanceof HTMLInputElement && ["text", "search", "password", "email", "url", "tel", "number"].includes(focused.type))) {
-    focused.select();
-    return;
-  }
-  focused.dispatchEvent(new Event(SELECT_FOCUSED_CONTENT_EVENT, { bubbles: true }));
-}
-
-function handleSelectAll(event: KeyboardEvent) {
-  if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey ||
-      event.key.toLowerCase() !== "a" || !isPrimaryShortcutModifier(event)) return;
-  event.preventDefault();
-  event.stopPropagation();
-  selectFocusedContent();
-}
-window.addEventListener("keydown", handleSelectAll, true);
-
 async function bootstrap() {
   try { migrateCrossSettings(); }
   catch (cause) { console.error("Could not migrate Cross settings", cause); }

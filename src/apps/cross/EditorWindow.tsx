@@ -23,7 +23,7 @@ import { protectedPathsOverlap } from "../../lib/local-files/workbench-path-prot
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { ParkedDocument } from "../../components/RetainedDocument";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
-import { useEditorCommandShortcuts } from "../../hooks/useEditorCommandShortcuts";
+import { useWorkbenchCommandShortcuts } from "./useWorkbenchCommandShortcuts";
 import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
 import { useReopenClosedTab } from "./useReopenClosedTab";
 import { useWorkbenchAppearance } from "./Palette";
@@ -42,7 +42,6 @@ import { usePanelPreferences } from "../../components/PanelPreferencesContext";
 import { openDockPanel, type DockDrop, type DockSide } from "../../lib/document-dock-layout";
 import { useWorkbenchFileProperties, WorkbenchFileProperties } from "./WorkbenchFileProperties";
 import { WorkbenchMenuBar } from "./WorkbenchMenuBar";
-import { workbenchMenuShortcuts } from "./menu-catalog";
 import { WorkbenchEditorSettingsDialog } from "./EditorSettings";
 import { useWorkbenchTypography } from "./typography";
 const BufferView = lazy(() => import("./BufferSourceView").then(module => ({ default: module.BufferSourceView })));
@@ -175,7 +174,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   const typography = useWorkbenchTypography(preferences);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useWorkbenchAppearance(preferences);
-  useEditorCommandShortcuts(cause => setError(String(cause)), workbenchMenuShortcuts("editor"));
+  useWorkbenchCommandShortcuts("editor", cause => setError(String(cause)));
   const [quitHint, setQuitHint] = useState("");
   useEffect(() => {
     if (!port.listenQuit || !port.quit) return;

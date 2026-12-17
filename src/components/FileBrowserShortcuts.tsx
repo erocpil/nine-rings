@@ -29,10 +29,11 @@ export function FileBrowserShortcuts({ value, mac, compact, reservations, onSave
             <span title={command.scope}>{command.label}</span>
             {recording === command.id ? <input ref={input} className="settings-input" autoFocus readOnly value="请按下组合键…" aria-label={`录制${command.label}快捷键`} onBlur={() => setRecording(null)} onKeyDown={event => {
               event.stopPropagation();
+              if (event.nativeEvent.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph")) return;
               if (event.key === "Tab") { setRecording(null); return; }
               event.preventDefault();
               if (event.key === "Escape") { setRecording(null); setMessage(""); return; }
-              if (event.repeat || event.nativeEvent.isComposing) return;
+              if (event.repeat) return;
               const shortcut = browserShortcutFromEvent(event, mac);
               if (shortcut) apply({ ...draft, [command.id]: [shortcut] });
             }} /> : <button type="button" aria-label={`修改${command.label}快捷键`} onClick={() => { setMessage(""); setRecording(command.id); }}><kbd>{draft[command.id].map(key => displayBrowserShortcut(key, mac)).join(" / ") || "未设置"}</kbd></button>}

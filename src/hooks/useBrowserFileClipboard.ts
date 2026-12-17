@@ -1,5 +1,5 @@
 import { useSyncExternalStore, type ClipboardEvent, type KeyboardEvent } from "react";
-import { isMacPlatform } from "../lib/shortcuts";
+import { isMacPlatform, shortcutLetter } from "../lib/shortcuts";
 import { displayBrowserShortcut } from "../lib/local-files/browser-shortcuts";
 import { isLocalFileTreeReadOnly } from "../lib/local-files/access";
 import { EMPTY_FILE_CLIPBOARD, type FileClipboardMode, type FileClipboardTarget } from "../lib/local-files/browser-file-clipboard";
@@ -32,7 +32,7 @@ export function useBrowserFileClipboard(workspace: BrowserWorkspaceHost, onQueue
     if ("key" in event) {
       if (event.nativeEvent.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey || event.getModifierState("AltGraph")) return false;
       if (isMacPlatform() ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return false;
-      const key = event.key.toLowerCase();
+      const key = shortcutLetter(event);
       action = key === "c" ? "copy" : key === "x" ? "cut" : key === "v" ? "paste" : null;
     }
     if (action !== "copy" && action !== "cut" && action !== "paste") return false;

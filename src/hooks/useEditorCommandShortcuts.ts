@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { editorShortcutAction, matchesCommandShortcut } from "../lib/editor-shortcuts";
 import { documentJumpOwnsFocus } from "../lib/document-jump-focus";
-import { isDocumentFindKeyEvent, isEditorLineJumpKeyEvent } from "../lib/shortcuts";
+import { isDocumentFindKeyEvent, isEditorLineJumpKeyEvent, isSelectAllShortcut } from "../lib/shortcuts";
 import {
   nativeMenuSnapshot,
   runNativeMenuAction,
@@ -9,11 +9,15 @@ import {
 
 /** One command mapping for browser/Tauri and both editors. The native menu
  * consumes its own accelerators; remaining DOM events execute exactly once. */
-export function useEditorCommandShortcuts(onError: (error: unknown) => void, additional?: ReadonlyArray<{ id?: string; accelerator?: string; reserveSinglePress?: boolean }>) {
+export function useEditorCommandShortcuts(
+  onError: (error: unknown) => void,
+  additional?: ReadonlyArray<{ id?: string; accelerator?: string; reserveSinglePress?: boolean }>,
+  selectFocusedContent?: () => void,
+) {
   const error = useRef(onError);
   error.current = onError;
-  const shortcutSpecs = useRef(additional);
-  shortcutSpecs.current = additional;
+  const host = useRef({ additional, selectFocusedContent });
+  host.current = { additional, selectFocusedContent };
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (
@@ -23,8 +27,15 @@ export function useEditorCommandShortcuts(onError: (error: unknown) => void, add
         event.getModifierState("AltGraph")
       )
         return;
+      const { additional, selectFocusedContent } = host.current;
+      if (selectFocusedContent && isSelectAllShortcut(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) selectFocusedContent();
+        return;
+      }
       const snapshot = nativeMenuSnapshot();
-      const binding = shortcutSpecs.current?.find(item => item.accelerator && matchesCommandShortcut(event, item.accelerator));
+      const binding = additional?.find(item => item.accelerator && matchesCommandShortcut(event, item.accelerator));
       const id = snapshot.find(item => /^workspace\.(recent|favorites|today)$/.test(item.id) && item.accelerator && matchesCommandShortcut(event, item.accelerator))?.id
         ?? binding?.id
         ?? editorShortcutAction(event)
@@ -39,7 +50,7 @@ export function useEditorCommandShortcuts(onError: (error: unknown) => void, add
       if (!action.enabled) return;
       const target = event.target instanceof Element ? event.target : null;
       if (id === "document.jump" && (event.repeat || !documentJumpOwnsFocus(target))) return;
-      if (shortcutSpecs.current && (target?.closest('[role="menu"]') || (event.repeat && /^(workbench|browser)\./.test(id)))) return;
+      if (additional && (target?.closest('[role="menu"]') || (event.repeat && /^(workbench|browser)\./.test(id)))) return;
       // Reading surfaces own their editing/search keys, even while a retained
       // Markdown session still contributes enabled native-menu commands.
       if (

@@ -6,6 +6,7 @@ import { FileBrowserShortcuts } from "./FileBrowserShortcuts";
 import { useBrowserShortcuts } from "../hooks/useBrowserShortcuts";
 import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
 import { browserShortcutAction, browserShortcutCommands, displayBrowserShortcut, saveBrowserShortcuts } from "../lib/local-files/browser-shortcuts";
+import { matchesShortcutLetter } from "../lib/shortcuts";
 import { restoreNamedBrowserWorkspace } from "../lib/local-files/browser-named-workspaces";
 import { FileBrowserShelf } from "./FileBrowserShelf";
 import { browserShelfId, type BrowserShelfEntry, type BrowserShelfTarget } from "../lib/local-files/browser-shelf";
@@ -556,7 +557,7 @@ function FileBrowserWorkspaceBody({ workspace, libraryPanel: LibraryPanel, paneE
     take: token => { const value = drag.current; if (!active || !value || token !== value.token) return null; drag.current = null; return value.source; },
   }}><section ref={host} className={`dual-file-browser${compact ? " file-browser-compact" : ""}`} aria-label="双栏文件浏览" data-active-pane={state.active} hidden={!active} {...(!active ? { inert: "", "aria-hidden": true } : {})} onKeyDownCapture={event => {
     if (!active || event.nativeEvent.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph") || event.defaultPrevented || !(event.target instanceof HTMLElement) || !host.current?.contains(event.target)) return;
-    if (compact && !event.repeat && event.code === "KeyP" && event.shiftKey && !event.altKey
+    if (compact && !event.repeat && matchesShortcutLetter(event, "p") && event.shiftKey && !event.altKey
       && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
       && !browserShortcutAction(event, shortcuts, mac, reservations)) {
       event.preventDefault(); event.stopPropagation(); setPaletteOpen(true); return;

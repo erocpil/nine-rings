@@ -601,6 +601,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
         openMenu(event.currentTarget, entry, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
       },
       onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph")) return;
         if (clipboard.enabled && (event.ctrlKey || event.metaKey) && clipboard.keys(event, clipboardSource(entry), clipboardTarget(entry))) return;
         if (event.key === "F2" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
           if (beginRename(entry)) { event.preventDefault(); event.stopPropagation(); }

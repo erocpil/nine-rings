@@ -6769,6 +6769,69 @@ test("Editor 文件树只点击文字收起，各面板可独立停靠正文两�
   await expect(body).toHaveAttribute("data-file-tree-side", "left");
 });
 
+test("保留 Markdown 标签不会累积全局按键监听", async ({ page }) => {
+  await page.addInitScript(() => {
+    const listeners = new Set<EventListenerOrEventListenerObject>();
+    const add = document.addEventListener.bind(document);
+    const remove = document.removeEventListener.bind(document);
+    document.addEventListener = (type, listener, options) => {
+      if (type === "keydown" && listener) listeners.add(listener);
+      add(type, listener, options);
+    };
+    document.removeEventListener = (type, listener, options) => {
+      if (type === "keydown" && listener) listeners.delete(listener);
+      remove(type, listener, options);
+    };
+    (window as any).__keyCount = () => listeners.size;
+  });
+  await setupIndependentEditor(page, { "a.md": "One", "b.md": "Two", "c.md": "Three" }, "a.md");
+  const body = page.locator(".ProseMirror:visible");
+  const count = () => page.evaluate(() => (window as any).__keyCount() as number);
+  await expect(body).toHaveText("One");
+  const first = await count();
+  await page.evaluate(() => {
+    const { state, sources } = (window as any).__editorFixture;
+    for (const name of ["b.md", "c.md"]) {
+      state.files.push({ id: "/root/" + name, file: { rootId: "root", rootName: "Root", node: { id: name, name, size: sources[name].length, directory: false } } });
+    }
+    state.revision++;
+    (window as any).__editorEmit("workbench:editor-changed");
+  });
+  for (const [name, text] of [["b.md", "Two"], ["c.md", "Three"], ["a.md", "One"]]) {
+    await page.getByRole("tab", { name, exact: true }).click();
+    await expect(body).toHaveText(text);
+    await expect.poll(count).toBe(first);
+    await body.focus();
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect.poll(() => page.evaluate(() => getSelection()?.toString().trim())).toBe(text);
+  }
+  await expect(page.getByRole("tablist", { name: "编辑文件标签" }).getByRole("tab")).toHaveCount(3);
+});
+
+test("Cross 全选遵循输入法和键盘布局，文件栏不接管 Mac Control+A", async ({ page, context }) => {
+  const clipboard = await mockFileClipboard(context);
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "from/b.txt": "b" }, "MacIntel");
+  const list = page.getByRole("region", { name: "左侧目录", exact: true }).getByRole("listbox");
+  await list.getByRole("option", { name: /a.txt/ }).click();
+  await list.focus();
+  const selected = list.getByRole("option", { selected: true });
+  await expect(selected).toHaveCount(1);
+  const press = (key: string, ime = false, ctrl = false) => list.evaluate((node, { key, ime, ctrl }) => {
+    const event = new KeyboardEvent("keydown", { key, code: "KeyA", ctrlKey: ctrl, metaKey: !ctrl, bubbles: true, cancelable: true });
+    if (ime) Object.defineProperty(event, "keyCode", { value: 229 });
+    return node.dispatchEvent(event);
+  }, { key, ime, ctrl });
+  expect(await press("a", true)).toBe(true);
+  expect(await press("a", false, true)).toBe(true);
+  expect(await press("q")).toBe(true);
+  await expect(selected).toHaveCount(1);
+  expect(await press("ф")).toBe(false);
+  await expect(selected).toHaveCount(2);
+  await list.dispatchEvent("keydown", { key: "с", code: "KeyC", metaKey: true });
+  await expect.poll(clipboard.nodes).toEqual(["from/a.txt", "from/b.txt"]);
+  expect(clipboard.writes).toEqual(["copy"]);
+});
+
 test("编辑器全选快捷键和原生菜单遵循正文及工具栏焦点", async ({ page }) => {
   await setupIndependentEditor(page, { "alpha.c": "int alpha;\nint beta;" });
   const source = page.locator(".cm-content:visible");

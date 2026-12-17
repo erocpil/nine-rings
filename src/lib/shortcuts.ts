@@ -34,9 +34,23 @@ export function isPrimaryShortcutModifier(e: Pick<ShortcutKeyEvent, "ctrlKey" | 
 }
 
 /** Prefer the layout's Latin letter. Other layouts and Option symbols can use the physical key. */
-export function matchesShortcutLetter(event: Pick<ShortcutKeyEvent, "key" | "code">, letter: string): boolean {
+export function shortcutLetter(event: Pick<ShortcutKeyEvent, "key" | "code">): string | undefined {
   const key = event.key.toLowerCase();
-  return /^[a-z]$/.test(key) ? key === letter : event.code === `Key${letter.toUpperCase()}`;
+  if (/^[a-z]$/.test(key)) return key;
+  return event.code && /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : undefined;
+}
+
+export function matchesShortcutLetter(event: Pick<ShortcutKeyEvent, "key" | "code">, letter: string): boolean {
+  return shortcutLetter(event) === letter;
+}
+
+export function isSelectAllShortcut(
+  event: ShortcutKeyEvent & Pick<KeyboardEvent, "isComposing" | "keyCode">,
+  platform?: string,
+): boolean {
+  return !event.isComposing && event.keyCode !== 229 && !event.shiftKey && !event.altKey &&
+    (isMacPlatform(platform) ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+    matchesShortcutLetter(event, "a");
 }
 
 /** Keep Cocoa text commands out of system-wide configurable hotkeys. */
