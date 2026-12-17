@@ -16,16 +16,30 @@ const MAX_SUBSCRIPTIONS: usize = 1024;
 const EVENT_NAME: &str = "nr:local-files-changed";
 const BATCH_DELAY: Duration = Duration::from_millis(150);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Coalescing keeps the strongest signal, including a queue overflow arriving
+// after a directory removal in the same batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Change {
     Refresh,
     Rebind,
+    Rescan,
 }
 
 #[derive(Clone, Serialize)]
 struct Notice {
     id: String,
     reset: bool,
+    rescan: bool,
+}
+
+impl Notice {
+    fn new(id: &str, change: Change) -> Self {
+        Self {
+            id: id.to_owned(),
+            reset: change != Change::Refresh,
+            rescan: change == Change::Rescan,
+        }
+    }
 }
 
 struct Subscription {
@@ -77,7 +91,7 @@ fn classify(
         return Some(Change::Rebind);
     };
     if event.need_rescan() {
-        return Some(Change::Rebind);
+        return Some(Change::Rescan);
     }
     if event.kind.is_access() {
         return None;
@@ -128,7 +142,7 @@ fn collect_events(
     };
     let mut changed = false;
     for route in routes.values_mut() {
-        if route.pending == Some(Change::Rebind) {
+        if route.pending == Some(Change::Rescan) {
             continue;
         }
         let change = match &route.subject {
@@ -137,10 +151,10 @@ fn collect_events(
                 .directories
                 .iter()
                 .filter_map(|dir| classify(dir, false, &route.directories, &event))
-                .max_by_key(|change| *change == Change::Rebind),
+                .max(),
         };
         if let Some(change) = change {
-            route.pending = Some(change);
+            route.pending = route.pending.max(Some(change));
             changed = true;
         }
     }
@@ -168,15 +182,13 @@ fn deliver(routes: &Routes, backend: &WatchBackend, generation: &Weak<()>) {
                 let Some(change) = route.pending.take() else {
                     return true;
                 };
-                let reset = change == Change::Rebind;
+                let notice = Notice::new(id, change);
+                let reset = notice.reset;
                 batches
                     .entry(route.window.label().to_owned())
                     .or_insert_with(|| (route.window.clone(), Vec::new()))
                     .1
-                    .push(Notice {
-                        id: id.clone(),
-                        reset,
-                    });
+                    .push(notice);
                 if reset {
                     released.extend(route.directories.iter().cloned());
                 }
@@ -366,11 +378,14 @@ impl FileWatches {
         if backend.is_none() {
             *backend = Some(Backend::new(&self.routes, &self.backend)?);
         }
-        let backend = backend.as_mut().expect("watcher initialized");
+        let current = backend.as_mut().expect("watcher initialized");
         let mut directories = Vec::with_capacity(paths.len());
         for path in paths {
-            if let Err(error) = backend.retain(&path) {
-                backend.release_paths(directories);
+            if let Err(error) = current.retain(&path) {
+                current.release_paths(directories);
+                if current.directories.is_empty() {
+                    *backend = None;
+                }
                 return Err(error);
             }
             directories.push(path);
@@ -383,7 +398,7 @@ impl FileWatches {
                 .and_then(|dir| dir.parent())
                 .filter(|path| path.starts_with(root_path))
             {
-                if backend.retain(parent).is_ok() {
+                if current.retain(parent).is_ok() {
                     directories.push(parent.to_owned());
                 }
             }
@@ -497,7 +512,7 @@ mod tests {
                 &paths,
                 &Ok(Event::new(EventKind::Any).set_flag(Flag::Rescan))
             ),
-            Some(Change::Rebind)
+            Some(Change::Rescan)
         );
         assert_eq!(
             classify(
@@ -508,6 +523,23 @@ mod tests {
             ),
             Some(Change::Rebind)
         );
+    }
+
+    #[test]
+    fn rescan_wins_over_removal_and_keeps_the_reset_contract() {
+        for events in [
+            [Change::Refresh, Change::Rebind, Change::Rescan],
+            [Change::Rescan, Change::Rebind, Change::Refresh],
+        ] {
+            let notice = Notice::new("opaque", events.into_iter().max().unwrap());
+            assert_eq!(
+                serde_json::to_value(notice).unwrap(),
+                serde_json::json!({"id":"opaque","reset":true,"rescan":true})
+            );
+        }
+        assert!(!Notice::new("id", Change::Refresh).reset);
+        let removed = Notice::new("id", Change::Rebind);
+        assert!(removed.reset && !removed.rescan);
     }
 
     struct Fixture(PathBuf);
@@ -546,21 +578,26 @@ mod tests {
             }
         }).unwrap();
         watcher.watch(dir, RecursiveMode::NonRecursive).unwrap();
-        let created_at = now.elapsed();
-        fs::write(dir.join("added.txt"), "added").unwrap();
-        let (file, created) = output.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(!file);
-        let renamed_at = now.elapsed();
-        fs::rename(&temp, &target).unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        let replaced = loop {
-            let (file, received) = output
-                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-                .unwrap();
-            if file && received >= renamed_at {
-                break received;
+        // FSEvents can still deliver setup writes for notes.txt. Match each
+        // operation by its own path and time, never by queue position.
+        let wait_for = |file, since| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let (target_file, received) = output
+                    .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                    .unwrap();
+                if target_file == file && received >= since {
+                    break received;
+                }
             }
         };
+        let created_at = now.elapsed();
+        fs::write(dir.join("added.txt"), "added").unwrap();
+        let created = wait_for(false, created_at);
+        assert_eq!(fs::read(dir.join("added.txt")).unwrap(), b"added");
+        let renamed_at = now.elapsed();
+        fs::rename(&temp, &target).unwrap();
+        let replaced = wait_for(true, renamed_at);
         assert_eq!(fs::read(target).unwrap(), b"new");
         println!(
             "native create {:?}, atomic replacement {:?}",

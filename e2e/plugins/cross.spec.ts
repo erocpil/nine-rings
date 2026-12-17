@@ -12833,6 +12833,7 @@ test("Editor 文件树的目录只读规则立即锁定已打开文档并保留�
 });
 
 test("Cross 原生通知只重读变化的栏，并在监听失效后重新订阅", async ({ page }) => {
+  await page.clock.install();
   await page.addInitScript(() => {
     const callbacks = new Map<number, (event: unknown) => void>();
     let sequence = 0, handler = 0;
@@ -12841,8 +12842,9 @@ test("Cross 原生通知只重读变化的栏，并在监听失效后重新订�
       watches,
       listed: [] as string[],
       names: ["stable.txt"],
+      atLimit: false,
       change(reset = false) {
-        const notices = [...watches].filter(([, node]) => node === "sub").map(([id]) => ({ id, reset }));
+        const notices = [...watches].filter(([, node]) => node === "sub").map(([id]) => ({ id, reset, rescan: reset }));
         callbacks.get(handler)?.({ payload: notices });
       },
     };
@@ -12857,7 +12859,11 @@ test("Cross 原生通知只重读变化的栏，并在监听失效后重新订�
         }
         if (command === "local_files_roots") return [{ id: "root", name: "Root" }];
         if (command === "local_files_display_path") return "/root";
-        if (command === "local_files_watch") { watches.set(args.watchId, args.node); return; }
+        if (command === "local_files_watch") {
+          if (fixture.atLimit && args.node === "sub") throw new Error("OS file watch limit reached. /private/sub");
+          watches.set(args.watchId, args.node);
+          return;
+        }
         if (command === "local_files_unwatch") { watches.delete(args.watchId); return; }
         if (command === "local_files_list") {
           fixture.listed.push(args.node);
@@ -12902,6 +12908,32 @@ test("Cross 原生通知只重读变化的栏，并在监听失效后重新订�
   });
   await expect(right.getByRole("option", { name: /outside.txt/ })).toHaveCount(0, { timeout: 2000 });
   await expect.poll(watchIds, { timeout: 7000 }).toEqual([expect.not.stringMatching(before)]);
+  await page.evaluate(() => {
+    const fixture = (window as any).__nativeWatchBrowser;
+    fixture.atLimit = true;
+    fixture.change(true);
+  });
+  await expect.poll(watchIds).toHaveLength(0);
+  await page.clock.fastForward(5500);
+  const events = () => page.evaluate(() => sessionStorage.getItem("nr:file-watch-events"));
+  await expect.poll(events).toContain("limit");
+  await page.evaluate(() => (window as any).__nativeWatchBrowser.names.push("during-poll.txt"));
+  await page.clock.fastForward(5500);
+  await expect(right.getByRole("option", { name: /during-poll.txt/ })).toBeVisible();
+  expect(await watchIds()).toHaveLength(0);
+  await page.evaluate(() => { (window as any).__nativeWatchBrowser.atLimit = false; });
+  await page.clock.fastForward(12_000);
+  await expect.poll(watchIds).toHaveLength(1);
+  await expect.poll(events).toContain("restored");
+  expect(await events()).toContain("rescan");
+  expect(await events()).not.toContain("private");
+  await page.evaluate(() => {
+    const fixture = (window as any).__nativeWatchBrowser;
+    fixture.names.push("reconnected.txt");
+    fixture.change();
+  });
+  await expect(right.getByRole("option", { name: /reconnected.txt/ })).toBeVisible({ timeout: 2000 });
+  await expect(selected).toHaveAttribute("aria-selected", "true");
 });
 
 test("Editor 原生通知刷新展开分支并核验同大小文档，保留已有草稿", async ({ page }) => {
