@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-17",
     title: "块模式删除、Cross 多窗口编辑和本地文档库",
     changes: [
+      "Cross Editor 和九环在渲染模式新增段落、批量删除块时，会尽量保留未改动的 Markdown 原文，包括引用链接和列表标记。",
       "Cross Editor 和九环编辑磁盘 Markdown 时，切换源码和渲染后撤销正文修改，会保留最近一次源码编辑的文档头、空白及列表写法。",
       "右键点击 Cross 托盘图标，可直接显示最近使用的 Cross Editor。没有打开的编辑器时会恢复会话或打开空窗口。",
       "九环和 Cross Editor 的块模式可直接删除当前块。确认后返回正文，按 Command+Z 或 Ctrl+Z 可恢复。删除标题时保留章节正文。",

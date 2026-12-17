@@ -104,41 +104,116 @@ function proseEdits(raw: RootContent, before: RootContent, after: RootContent, e
   return patches.length ? patches : null;
 }
 
-// Only splice the original source when there is a single, unambiguous gap.
-// A run of identical rendered blocks can have different Markdown spellings.
-function removeOneBlock(source: string, raw: RootContent[], before: RootContent[], after: RootContent[]) {
-  let gap = 0;
-  while (gap < after.length && structuralValue(before[gap]) === structuralValue(after[gap])) gap++;
-  if (gap && structuralValue(before[gap - 1]) === structuralValue(before[gap])) return null;
-  for (let i = gap; i < after.length; i++) {
-    if (structuralValue(before[i + 1]) !== structuralValue(after[i])) return null;
+// Align unchanged blocks in both directions. A different earliest/latest
+// match means the edit could refer to multiple raw spellings of the same block.
+function uniqueMatches(smaller: RootContent[], larger: RootContent[]): number[] | null {
+  const keys = larger.map(structuralValue);
+  const wanted = smaller.map(structuralValue);
+  const matches: number[] = [];
+  let cursor = 0;
+  for (const key of wanted) {
+    const index = keys.indexOf(key, cursor);
+    if (index < 0) return null;
+    matches.push(index);
+    cursor = index + 1;
   }
-  const node = raw[gap];
-  if (node.type !== before[gap].type || !patchableBlockTypes.has(node.type)) return null;
-  const start = node.position?.start.offset, end = node.position?.end.offset;
-  if (start === undefined || end === undefined) return null;
-  const lineStart = source.lastIndexOf("\n", start - 1) + 1;
-  if (source.slice(lineStart, start).trim()) return null;
-  const head = source.slice(0, lineStart), tail = source.slice(end);
-  if (tail.trim()) return head + tail.replace(/^(?:[ \t]*\r?\n)+/, "");
-  // At EOF keep the original final newline(s) and the preceding line's
-  // trailing spaces. Only discard the separator before the deleted block.
-  const separator = head.indexOf("\n", head.trimEnd().length);
-  return separator < 0 ? null : head.slice(0, separator).replace(/\r$/, "") + tail;
+  cursor = keys.length;
+  for (let i = wanted.length - 1; i >= 0; i--) {
+    cursor = keys.lastIndexOf(wanted[i], cursor - 1);
+    if (cursor !== matches[i]) return null;
+  }
+  return matches;
+}
+
+function lineStart(source: string, node: RootContent) {
+  const offset = node.position?.start.offset;
+  if (offset === undefined) return null;
+  const start = source.lastIndexOf("\n", offset - 1) + 1;
+  return source.slice(start, offset).trim() ? null : start;
+}
+
+function removeBlocks(source: string, raw: RootContent[], before: RootContent[], after: RootContent[]) {
+  const matches = uniqueMatches(after, before);
+  if (!matches) return null;
+  const patches: Patch[] = [];
+  const lastContent = source.trimEnd().length;
+  let kept = 0;
+  for (const [i, node] of raw.entries()) {
+    if (matches[kept] === i) { kept++; continue; }
+    if (node.type !== before[i].type || !patchableBlockTypes.has(node.type)) return null;
+    let start = lineStart(source, node);
+    let end = node.position?.end.offset;
+    if (start === null || end === undefined) return null;
+    // Merge only touching ranges. Definitions between them stay in place.
+    const previous = patches[patches.length - 1];
+    if (previous?.end === start) {
+      start = previous.start;
+      patches.pop();
+    }
+    if (end < lastContent) {
+      end += /^(?:[ \t]*\r?\n)+/.exec(source.slice(end))?.[0].length ?? 0;
+    } else {
+      // Retain the original trailing newlines and preceding hard-break spaces.
+      const head = source.slice(0, start);
+      const separator = head.indexOf("\n", head.trimEnd().length);
+      if (separator < 0) return null;
+      start = head[separator - 1] === "\r" ? separator - 1 : separator;
+    }
+    patches.push({ start, end, value: "" });
+  }
+  return applyPatches(source, patches);
+}
+
+function insertBlocks(source: string, raw: RootContent[], before: RootContent[], after: RootContent[], edited: string) {
+  if (!raw.length) return null;
+  const matches = uniqueMatches(before, after);
+  if (!matches) return null;
+  const patches: Patch[] = [];
+  const newline = source.includes("\r\n") ? "\r\n" : "\n";
+  const separator = newline + newline;
+  let next = 0;
+  for (const [i, index] of [...matches, after.length].entries()) {
+    if (index > next) {
+      const start = after[next].position?.start.offset, end = after[index - 1].position?.end.offset;
+      if (start === undefined || end === undefined ||
+        after.slice(next, index).some(node => !patchableBlockTypes.has(node.type))) return null;
+      const added = edited.slice(start, end).replace(/\r?\n/g, newline);
+      // Append before trailing definitions and EOF whitespace. Otherwise
+      // insert at the next block's line start so its indentation survives.
+      const append = i === raw.length;
+      const at = append ? raw[i - 1].position?.end.offset : lineStart(source, raw[i]);
+      if (at == null) return null;
+      patches.push({ start: at, end: at, value: append ? separator + added : added + separator });
+    }
+    next = index + 1;
+  }
+  return applyPatches(source, patches);
 }
 
 function alignedBlocks(source: string, baseline: string, edited: string): string | null {
   const original = blocks(source), before = blocks(baseline), after = blocks(edited);
   if (before.notes.size !== original.notes.size || after.notes.size !== original.notes.size) return null;
+  // The serializer separates adjacent quotes or lists with an empty comment.
+  // Ignore only synthetic separators when mapping back to source offsets.
+  if (!source.includes("<!---->")) {
+    for (const projection of [before, after]) {
+      projection.body = projection.body.filter((node, i, nodes) => {
+        if (node.type !== "html" || node.value !== "<!---->") return true;
+        const type = nodes[i - 1]?.type;
+        return (type !== "blockquote" && type !== "list") || nodes[i + 1]?.type !== type;
+      });
+    }
+  }
   // The editable model collects footnotes after a generated separator.
   const hasSeparator = original.notes.size > 0 && before.body.length === original.body.length + 1;
   for (const projection of [before, after]) {
     if (hasSeparator && projection.body[projection.body.length - 1]?.type === "thematicBreak") projection.body.pop();
   }
   if (before.body.length !== original.body.length) return null;
-  if (after.body.length === before.body.length - 1 && after.body.length)
-    return removeOneBlock(source, original.body, before.body, after.body);
-  if (after.body.length !== original.body.length) return null;
+  if (after.body.length < before.body.length)
+    return removeBlocks(source, original.body, before.body, after.body);
+  if (after.body.length > before.body.length)
+    return insertBlocks(source, original.body, before.body, after.body, edited);
 
   const patches: Patch[] = [];
   function collect(raw: RootContent, from: RootContent | undefined, to: RootContent | undefined) {
@@ -164,6 +239,10 @@ function alignedBlocks(source: string, baseline: string, edited: string): string
   for (const [id, node] of original.notes) {
     if (!collect(node, before.notes.get(id), after.notes.get(id))) return null;
   }
+  return applyPatches(source, patches);
+}
+
+function applyPatches(source: string, patches: Patch[]) {
   if (!patches.length) return null;
   const pieces: string[] = [];
   let cursor = 0;
@@ -175,14 +254,56 @@ function alignedBlocks(source: string, baseline: string, edited: string): string
   return pieces.join("") + source.slice(cursor);
 }
 
+// An empty editor paragraph adds two newlines between blocks. Markdown
+// parsing collapses this gap, so track it separately from the visible text.
+// Never normalize whitespace inside a fenced block or another node.
+function emptyParagraphs(text: string) {
+  if (!text.includes("\n\n\n\n")) return null;
+  const { body } = blocks(text);
+  const gaps: { index: number; extra: number }[] = [];
+  const patches: Patch[] = [];
+  for (let i = 1; i < body.length; i++) {
+    const start = body[i - 1].position?.end.offset, end = body[i].position?.start.offset;
+    if (start === undefined || end === undefined || end - start < 4 ||
+      !/^(?:\n\n)+$/.test(text.slice(start, end))) continue;
+    gaps.push({ index: i, extra: end - start - 2 });
+    patches.push({ start: start + 2, end, value: "" });
+  }
+  if (!gaps.length) return null;
+  return {
+    text: applyPatches(text, patches)!,
+    adjust(source: string, remove: boolean) {
+      const raw = blocks(source).body;
+      if (raw.length !== body.length) return null;
+      const newline = source.includes("\r\n") ? "\r\n" : "\n";
+      const changes: Patch[] = [];
+      for (const { index, extra } of gaps) {
+        const end = lineStart(source, raw[index]);
+        if (end === null) return null;
+        const value = newline.repeat(extra);
+        const start = remove ? end - value.length : end;
+        if (remove && (start < 0 || source.slice(start, end) !== value)) return null;
+        changes.push({ start, end, value: remove ? "" : value });
+      }
+      return applyPatches(source, changes);
+    },
+  };
+}
+
 /** Accept only candidates which reproduce the entire edited projection.
  * Unknown boundaries or semantic differences use the application serializer. */
 export function patchLocalMarkdownBlock(source: string, baseline: string, edited: string): string | null {
   if (source === baseline || baseline === edited ||
     Math.max(source.length, baseline.length, edited.length) > MAX_LOCAL_MARKDOWN_ROUND_TRIP) return null;
-  const candidate = alignedLines(source, baseline, edited) ?? alignedBlocks(source, baseline, edited);
+  const oldGaps = emptyParagraphs(baseline), newGaps = emptyParagraphs(edited);
+  const raw = oldGaps ? oldGaps.adjust(source, true) : source;
+  if (raw === null) return null;
+  const before = oldGaps?.text ?? baseline, after = newGaps?.text ?? edited;
+  let candidate = before === after ? raw :
+    alignedLines(raw, before, after) ?? alignedBlocks(raw, before, after);
+  if (candidate !== null && newGaps) candidate = newGaps.adjust(candidate, false);
   if (candidate === null || candidate.length > MAX_LOCAL_MARKDOWN_ROUND_TRIP) return null;
-  return deltaToMarkdown(writeDocumentSource(candidate, "markdown"), localMarkdownSerialization) === edited
+  return deltaToMarkdown(writeDocumentSource(candidate, "markdown"), localMarkdownSerialization) === after
     ? candidate
     : null;
 }

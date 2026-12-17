@@ -1,6 +1,6 @@
 import { expectThinScrollbars } from "../helpers/thin-scrollbars";
 import { stallFirstPdfWorker } from "../helpers/pdf-worker";
-import { deletionSource, projectionSource, updatedProjection, verifySourceProjection, verifyBlockDeletion, verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
+import { deletionSource, structureSource, verifyStructureWriteback, projectionSource, updatedProjection, verifySourceProjection, verifyBlockDeletion, verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
 import { expectWrappedCaret, wrappedItem } from "../helpers/rendered-caret";
 import { expectRenderedTailSelection } from "../helpers/rendered-tail";
 import { expectOfflineEpubResources } from "../helpers/epub-resources";
@@ -7213,6 +7213,13 @@ test("已打开 Markdown 迁移后保留只读渲染实例并迁移书签", asyn
   }));
   expect(migrated.old).toBeNull();
   expect(migrated.current).toMatchObject([{ id: "move-test", label: "保存的标题" }]);
+});
+
+test("独立编辑器 Markdown 新增段落和多选删除保留无关原文", async ({ page }) => {
+  await setupIndependentEditor(page, { "edit.md": structureSource }, "edit.md");
+  const workspace = page.locator(".workbench-rendered-session");
+  await workspace.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await verifyStructureWriteback(workspace, () => page.evaluate(() => (window as any).__editorFixture.sources["edit.md"] as string));
 });
 
 test("独立编辑器 Markdown 源码重新投影后撤销保留原文并可恢复草稿", async ({ page }) => {

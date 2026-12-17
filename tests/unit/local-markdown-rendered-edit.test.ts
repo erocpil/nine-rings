@@ -46,9 +46,9 @@ describe("patchLocalMarkdownBlock", () => {
     expect(
       patchLocalMarkdownBlock(source, format(source), "# Keep\n\nChanged"),
     ).toBeNull();
-    expect(
-      patchLocalMarkdownBlock(source, format(source), "# Keep"),
-    ).toBeNull();
+    expect(patchLocalMarkdownBlock(source, format(source), "# Keep")).toBe(
+      "#   Keep\n",
+    );
     expect(
       patchLocalMarkdownBlock(
         "Different\n\nTail\n",
@@ -61,6 +61,87 @@ describe("patchLocalMarkdownBlock", () => {
     expect(
       patchLocalMarkdownBlock(lists, format(lists), "- Before\n\n- After"),
     ).toBeNull();
+  });
+
+  it.each([
+    ["#   Heading\n\n+ Item\n", "First\n\n#   Heading\n\n+ Item\n"],
+    [
+      "---\ntitle: Test\n---\n\n#   Heading\n\n  > Keep\n\n[ref]: url\n",
+      "---\ntitle: Test\n---\n\n#   Heading\n\nFirst\n\n## Second\n\n  > Keep\n\n[ref]: url\n",
+    ],
+    [
+      "#   Heading\r\n\r\n+ Item\r\n",
+      "#   Heading\r\n\r\nBefore\r\n\r\n+ Item\r\n\r\nAfter\r\n",
+    ],
+    [
+      "Read [doc].\n\n[doc]: ./source.md\n",
+      "Read [doc].\n\nAdded\n\n[doc]: ./source.md\n",
+    ],
+    ["#   No newline", "#   No newline\n\nExtra"],
+    [
+      "#   Keep\n\nA\n\n[ref]: ./a.md\n\nB\n\n+ Item\n\nC\n\nD\n",
+      "#   Keep\n\n[ref]: ./a.md\n\n+ Item\n",
+    ],
+    [
+      "Leading\n\n#   Heading\n\nA\n\nB\n\nRead [^n].\n\n[^n]: Keep\n",
+      "#   Heading\n\nRead [^n].\n\n[^n]: Keep\n",
+    ],
+    ["Keep  \r\n\r\n> A\r\n\r\n> B\r\n\r\n", "Keep  \r\n\r\n"],
+  ])(
+    "preserves raw syntax across uniquely aligned block changes in %j",
+    (original, changed) => {
+      expect(
+        patchLocalMarkdownBlock(original, format(original), format(changed)),
+      ).toBe(changed);
+    },
+  );
+
+  it("preserves unrelated raw text for every nonempty subset of distinct blocks", () => {
+    const blocks = [
+      "#   Title",
+      "Read [this][ref].",
+      "> Quote",
+      "+ Item",
+      "Tail",
+    ];
+    const raw = (body: string[]) =>
+      [...body, "[ref]: ./doc.md"].join("\n\n") + "\n";
+    const source = raw(blocks),
+      before = format(source);
+    for (let mask = 1; mask < 2 ** blocks.length - 1; mask++) {
+      const changed = raw(blocks.filter((_, i) => mask & (1 << i)));
+      expect(patchLocalMarkdownBlock(source, before, format(changed))).toBe(
+        changed,
+      );
+    }
+  });
+
+  it("saves and fills empty paragraphs without accumulating blank lines or modifying code", () => {
+    const source =
+      "#   Title\r\n\r\n~~~\r\nA\r\n\r\n\r\n\r\nB\r\n~~~\r\n\r\nTail\r\n";
+    const original = format(source);
+    const spaced = original.replace("Tail", "\n\n\n\nTail");
+    const raw = source.replace("Tail", "\r\n\r\n\r\n\r\nTail");
+    expect(patchLocalMarkdownBlock(source, original, spaced)).toBe(raw);
+    expect(patchLocalMarkdownBlock(raw, spaced, original)).toBe(source);
+    const filled = source.replace("Tail", "One\r\n\r\nTwo\r\n\r\nTail");
+    expect(patchLocalMarkdownBlock(raw, spaced, format(filled))).toBe(filled);
+    expect(
+      patchLocalMarkdownBlock(source, original, original.replace("B", "C")),
+    ).toContain("A\r\n\r\n\r\n\r\nC");
+  });
+
+  it("rejects non-unique insertion and deletion matches even at different offsets", () => {
+    for (const [source, changed] of [
+      ["#   Same\n\nTail\n", "# Same\n\n# Same\n\nTail"],
+      ["A\n\n#   B\n\nA\n\n# B\n", "A\n\n# B"],
+      ["#   Heading\n\nTail\n", "Altered\n\nInserted\n\nTail"],
+      ["#   Heading\n\nTail\n", "# Heading\n\nTail\n\n***"],
+    ]) {
+      expect(
+        patchLocalMarkdownBlock(source, format(source), format(changed)),
+      ).toBeNull();
+    }
   });
 
   it("preserves the original front matter, separators, trailing newline and surrounding block spellings", () => {
@@ -170,11 +251,15 @@ describe("patchLocalMarkdownBlock", () => {
         format(original.replace("this", "other")),
       ),
     ).toBeNull();
+    const appended = original.replace("Before", "Before\n\n# Additional");
+    expect(
+      patchLocalMarkdownBlock(original, format(original), format(appended)),
+    ).toBe(appended);
     expect(
       patchLocalMarkdownBlock(
         original,
         format(original),
-        format(original.replace("Before", "Before\n\n# Additional")),
+        format(original.replace("Before", "Changed\n\n# Additional")),
       ),
     ).toBeNull();
     const different = "What is here?\n\n";

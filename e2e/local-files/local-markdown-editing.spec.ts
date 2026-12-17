@@ -1,4 +1,4 @@
-import { deletionSource, projectionSource, updatedProjection, verifySourceProjection, verifyBlockDeletion, verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
+import { deletionSource, structureSource, verifyStructureWriteback, projectionSource, updatedProjection, verifySourceProjection, verifyBlockDeletion, verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
 import { captureBlockClipboard, expectBlockMenuCopy, expectCompactTable, expectCopiedStructure, expectListBlockCopy, expectNoStandaloneCopyButtons, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 import { readFile } from "node:fs/promises";
 import { test, expect, type Locator } from "@playwright/test";
@@ -518,6 +518,13 @@ test("磁盘 Markdown 共用渲染编辑器，原文往返、撤销、立即保�
   await expect(editor).not.toContainText("禁止写入");
   expect(await disk()).toBe(saved); expect(await writes()).toBe(1);
   await expect(workspace.getByRole("button", { name: "复制块引用", exact: true })).toHaveCount(0);
+});
+
+test("九环磁盘 Markdown 新增段落和多选删除保留无关原文", async ({ page }) => {
+  await createBlankDocument(page);
+  const { workspace } = await openWritableLocalDirectory(page, { "edit.md": structureSource }, "edit.md");
+  await workspace.getByRole("button", { name: "渲染", exact: true }).click();
+  await verifyStructureWriteback(workspace, () => page.evaluate(() => (window as any).__localWorkspaceFixture.nodes.get("edit.md").read() as string));
 });
 
 test("九环磁盘 Markdown 源码重新投影后撤销保留原文并可保存", async ({ page }) => {

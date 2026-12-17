@@ -119,3 +119,49 @@ export async function verifyMarkdownWriteback(workspace: Locator, disk: () => Pr
   await save.click();
   await expect.poll(disk).toBe(writebackSource);
 }
+
+export const structureSource = "First\n\n#   Heading\n\nInsert here\n\n+ Keep [this][doc]\n\nLast\n\n[doc]: ./path.md\n";
+
+export async function verifyStructureWriteback(workspace: Locator, disk: () => Promise<string>) {
+  const page = workspace.page();
+  const body = workspace.locator(".ProseMirror:visible").first();
+  const save = workspace.getByRole("button", { name: "保存文件", exact: true });
+  await expect(body).toBeEditable();
+  const placeAtEnd = async (text: string) => {
+    const target = body.getByText(text, { exact: true });
+    await expect(target).toBeVisible();
+    await target.evaluate(element => {
+      const { editor } = element.closest(".ProseMirror") as HTMLElement & { editor: Editor };
+      editor.commands.setTextSelection(editor.view.posAtDOM(element, element.childNodes.length));
+      editor.view.focus();
+    });
+    await expect.poll(() => body.evaluate(element => {
+      const { $from } = (element as HTMLElement & { editor: Editor }).editor.state.selection;
+      return $from.parent.textContent.slice(0, $from.parentOffset);
+    })).toBe(text);
+  };
+  await placeAtEnd("Insert here");
+  await page.keyboard.press("Enter");
+  await save.click();
+  await expect.poll(disk).toBe(structureSource.replace("Insert here", "Insert here\n\n"));
+  await body.focus();
+  await page.keyboard.insertText("Added");
+  const added = structureSource.replace("Insert here", "Insert here\n\nAdded");
+  await save.click();
+  await expect.poll(disk).toBe(added);
+  await placeAtEnd("First");
+  await workspace.getByRole("button", { name: /^(第 1 块操作|块级操作)$/ }).first().click();
+  await page.getByRole("menuitem", { name: "选择多个块", exact: true }).click();
+  await body.getByText("Last", { exact: true }).click();
+  const selection = page.getByRole("toolbar", { name: "块级操作" });
+  await expect(selection).toContainText("2 块");
+  await selection.getByRole("button", { name: "删除所选块" }).click();
+  await expect(body).not.toContainText(/First|Last/);
+  await save.click();
+  await expect.poll(disk).toBe(added.replace("First\n\n", "").replace("Last\n\n", ""));
+  await placeAtEnd("Added");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(body).toContainText("Last");
+  await save.click();
+  await expect.poll(disk).toBe(added);
+}
