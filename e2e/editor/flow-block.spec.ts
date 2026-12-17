@@ -99,7 +99,9 @@ test("工具栏插入与粘贴 flow、刷新及局部只读保持源文和折叠
   await expect(editor.locator(".flow-block-wrap")).toHaveCount(0);
   await editor.evaluate((element, text) => {
     const data = new DataTransfer(); data.setData("text/plain", `\`\`\`flow\n${text}\n\`\`\``);
-    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+    const paste = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data });
+    if (paste.clipboardData !== data) Object.defineProperty(paste, "clipboardData", { value: data });
+    element.dispatchEvent(paste);
   }, source);
   await expect(editor.locator(".flow-step")).toHaveCount(2);
   await waitForSavedText(page, "引用说明");

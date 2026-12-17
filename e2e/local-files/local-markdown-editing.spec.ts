@@ -19,6 +19,8 @@ test("磁盘标题在窄栏收起次要操作，源码和渲染均可打开", as
       await page.evaluate(style => { document.documentElement.dataset.interfaceStyle = style; }, style);
       const unlock = workspace.getByRole("button", { name: /^(允许编辑|点击设为可编辑)$/ });
       const lock = workspace.getByRole("button", { name: /^(设为只读|点击设为只读)$/ });
+      // The rendered title bar mounts after the source title bar is parked.
+      await expect(unlock.or(lock)).toBeVisible();
       if (editable && await unlock.isVisible()) await unlock.click();
       if (!editable && await lock.isVisible()) await lock.click();
       await expect(editable ? lock : unlock).toBeVisible();

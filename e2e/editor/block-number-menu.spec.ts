@@ -130,8 +130,18 @@ test("块号菜单针对点击块操作，复制副本、删除、转换可撤�
   await root.evaluate(element => (element as any).editor.commands.undo());
   await open(page);
   await menu(page).getByRole("menuitem", { name: "选择多个块", exact: true }).click();
-  await page.getByRole("button", { name: "选择第 2 块", exact: true }).click();
-  await expect(page.getByRole("toolbar", { name: "块级操作" })).toContainText("2 块");
+  const toolbar = page.getByRole("toolbar", { name: "块级操作" });
+  await expect(toolbar).toContainText("1 块");
+  const second = page.getByRole("button", { name: "选择第 2 块", exact: true });
+  // The new selection toolbar moves the gutter and the document down one row.
+  await expect.poll(() => second.evaluate(button => {
+    const text = document.querySelector(".note-editor .ProseMirror > p:nth-of-type(2)")!.getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    return box.top + box.height / 2 >= text.top && box.top + box.height / 2 <= text.bottom;
+  })).toBe(true);
+  await second.click();
+  await expect(second).toHaveAttribute("aria-pressed", "true");
+  await expect(toolbar).toContainText("2 块");
 });
 
 for (const virtual of [false, true]) test(`只读块号菜单可复制和添加书签，不显示正文修改，局部=${virtual}`, async ({ page }) => {

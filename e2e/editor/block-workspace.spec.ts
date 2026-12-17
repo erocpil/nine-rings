@@ -13,7 +13,9 @@ async function replaceCode(page: Page, text: string) {
   await expect(code).toHaveAttribute("contenteditable", "true");
   await code.click();
   await page.keyboard.type("ggVGc");
-  await page.keyboard.insertText(text);
+  // Vim's change command has already emptied the block. Firefox cannot
+  // commit a zero-length synthetic composition.
+  if (text) await page.keyboard.insertText(text);
 }
 
 async function displayPreferences(page: Page, values: { whitespace?: "all"; tabSize?: number; fontSize?: number; height?: number }) {

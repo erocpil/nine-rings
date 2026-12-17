@@ -149,7 +149,10 @@ test("自动目录普通复制不暴露levels，内部富文本粘贴仍保留�
     const instance = (element as HTMLElement & {editor: import("@tiptap/core").Editor}).editor;
     instance.commands.setNodeSelection(0); instance.view.focus();
     const clipboardData = new DataTransfer();
-    instance.view.dom.dispatchEvent(new ClipboardEvent("copy",{clipboardData,bubbles:true,cancelable:true}));
+    const copy = new ClipboardEvent("copy",{clipboardData,bubbles:true,cancelable:true});
+    // Firefox allocates a different, empty transfer for synthetic events.
+    if (copy.clipboardData !== clipboardData) Object.defineProperty(copy, "clipboardData", { value: clipboardData });
+    instance.view.dom.dispatchEvent(copy);
     const html = clipboardData.getData("text/html");
     const container=document.createElement("div"); container.innerHTML=html;
     return {text:clipboardData.getData("text/plain"),html,visibleHTML:container.textContent};
