@@ -717,3 +717,92 @@ it("EPUB preview preserves archive bytes, rejects oversize files and never decod
     localFileService.readEpubPreview("root", "book.epub", abort.signal),
   ).rejects.toThrow();
 });
+
+it("routes abort only to its transfer, validates partial bytes and awaits the native receipt", async () => {
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  pluginRuntime.setEnabled(true);
+  const owner = pluginRuntime.activate("test.files.stop", [
+    "panels.present",
+    "filesystem.files.read",
+    "filesystem.files.write",
+  ]);
+  workspacePanels.register(owner, panel);
+  vi.spyOn(environment, "isTauriRuntime").mockReturnValue(true);
+  const aborted = new AbortController();
+  aborted.abort();
+  await expect(
+    localFileService.transfer(
+      "left",
+      "src/a",
+      "right",
+      "",
+      "a",
+      false,
+      undefined,
+      aborted.signal,
+    ),
+  ).rejects.toThrow("TRANSFER_CANCELLED:");
+  expect(invoke).not.toHaveBeenCalled();
+  const abort = new AbortController();
+  const report = vi.fn();
+  let finish!: () => void;
+  invoke
+    .mockImplementationOnce(async (_, args) => {
+      const partial = {
+        current: "src/a",
+        phase: "copying",
+        processedBytes: 0,
+        processedFiles: 0,
+        elapsedMs: 10,
+        currentBytes: 5,
+        currentSize: 10,
+      };
+      args.onProgress.onmessage(partial);
+      for (const currentBytes of [-1, 4, 11, NaN, 0.5, undefined]) {
+        args.onProgress.onmessage({ ...partial, currentBytes });
+      }
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return "a";
+    })
+    .mockResolvedValueOnce(true);
+  const pending = localFileService.transfer(
+    "left",
+    "src/a",
+    "right",
+    "",
+    "a",
+    false,
+    report,
+    abort.signal,
+  );
+  await vi.waitFor(() => expect(report).toHaveBeenCalledOnce());
+  expect(report.mock.calls[0][0]).toMatchObject({
+    currentBytes: 5,
+    processedBytes: 0,
+  });
+  const id = invoke.mock.calls[0][1].transferId;
+  expect(id).toBeTruthy();
+  abort.abort();
+  expect(invoke).toHaveBeenLastCalledWith("local_files_cancel_transfer", {
+    transferId: id,
+  });
+  finish();
+  await expect(pending).resolves.toBe("a");
+  const other = new AbortController();
+  invoke.mockResolvedValueOnce("b");
+  await localFileService.transfer(
+    "left",
+    "src/b",
+    "right",
+    "",
+    "b",
+    false,
+    report,
+    other.signal,
+  );
+  expect(invoke.mock.calls[2][1].transferId).not.toEqual(id);
+  other.abort();
+  expect(invoke).toHaveBeenCalledTimes(3);
+});

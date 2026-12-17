@@ -744,7 +744,7 @@ test("桌面目录复制、重命名和移动走确认队列，运行中不退�
       "refs.md": { directory: false, content: '[![题图](folder/figure.svg "图题")](folder/guide.md#part "标题")\n\n![引用图][figure]\n\n[figure]: folder/figure.svg\n\n`[示例](folder/guide.md)`' },
       "stale.md": { directory: false, content: "![旧图片](folder/figure.svg)" },
     };
-    const state = { tree, calls: [] as Array<{ command: string; args: any }>, confirmed: 0, hold: true, report: null as null | ((value: unknown) => void) };
+    const state = { tree, stopId: "", calls: [] as Array<{ command: string; args: any }>, confirmed: 0, hold: true, report: null as null | ((value: unknown) => void) };
     (window as any).__workbenchOps = state;
     (window as any).__workbenchOpsClose = () => callbacks.get(close)?.({ event: "workbench:request-close", payload: null });
     (window as any).__TAURI_INTERNALS__ = {
@@ -766,6 +766,10 @@ test("桌面目录复制、重命名和移动走确认队列，运行中不退�
         if (command === "local_files_list") {
           const prefix = args.node ? args.node + "/" : "";
           return { nodes: Object.entries(tree).filter(([path]) => path.startsWith(prefix) && path !== args.node && !path.slice(prefix.length).includes("/") && (args.options?.showHidden || !path.split("/").pop()!.startsWith("."))).map(([id, value]) => ({ id, name: id.split("/").pop(), directory: value.directory, size: value.content?.length ?? 0, modifiedMs: 10 })), next: null };
+        }
+        if (command === "local_files_cancel_transfer") {
+          state.stopId = args.transferId;
+          return true;
         }
         if (command === "local_files_transfer" || command === "local_files_move") {
           state.calls.push({ command, args });
@@ -844,18 +848,25 @@ test("桌面目录复制、重命名和移动走确认队列，运行中不退�
   expect(await page.evaluate(() => (window as any).__workbenchOps.confirmed)).toBe(0);
   const queue = page.getByRole("dialog", { name: "文件操作队列", exact: true });
   await expect(queue).toContainText("已用时");
-  await page.evaluate(() => (window as any).__workbenchOps.report({ current: "package/a.c", processedBytes: 1048576, processedFiles: 1, elapsedMs: 1000, phase: "copying" }));
+  await page.evaluate(() => (window as any).__workbenchOps.report({ current: "package/a.c", currentBytes: 524288, currentSize: 2097152, processedBytes: 1048576, processedFiles: 1, elapsedMs: 1000, phase: "copying" }));
   const transfer = queue.getByLabel("传输进度", { exact: true });
   await expect(transfer).toContainText("package/a.c");
   await expect(transfer).toContainText("1 个文件 · 1.00 MiB");
   await expect(transfer).toContainText("平均 1.00 MiB/s");
-  await queue.getByRole("button", { name: "停止后续项", exact: true }).click();
+  await expect(transfer.getByRole("progressbar", { name: "当前文件复制进度" })).toHaveAttribute("value", "524288");
+  await expect(transfer).toContainText("25% · 0.50 / 2.00 MiB");
+  await queue.getByRole("button", { name: "停止传输", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => {
+    const state = (window as any).__workbenchOps;
+    return Boolean(state.stopId && state.stopId === state.calls.at(-1).args.transferId);
+  })).toBe(true);
   await expect(queue).toContainText("已请求停止，正在等待当前项目确认结果");
   await expect(queue.getByRole("button", { name: "等待当前项结束…", exact: true })).toBeDisabled();
   expect(await page.evaluate(() => Boolean((window as any).__workbenchOps.tree["target/package"]))).toBe(false);
   await page.evaluate(() => (window as any).__workbenchOpsRelease());
   await expect.poll(() => page.evaluate(() => Boolean((window as any).__workbenchOps.tree["target/package/.hidden"]))).toBe(true);
   await expect(transfer).toContainText("2 个文件 · 2.00 MiB");
+  await expect(transfer.getByRole("progressbar")).toHaveCount(0);
   await page.getByRole("button", { name: "收起操作队列", exact: true }).click();
   await expect(right.getByRole("option", { name: /^package/ })).toBeVisible();
   await expect(left.getByRole("option", { name: /^a.c/ })).toBeVisible();

@@ -16,6 +16,8 @@ use std::{
 };
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
+mod native_copy;
+use native_copy::Update;
 mod new_documents;
 mod relocation;
 pub use new_documents::NewDocumentFolder;
@@ -126,6 +128,7 @@ pub async fn local_files_digest(
 #[derive(Default)]
 pub struct LocalFiles {
     watches: crate::file_watch::FileWatches,
+    transfers: native_copy::Registry,
     roots: Arc<Mutex<HashMap<String, PathBuf>>>,
     grants_path: Option<PathBuf>,
 }
@@ -242,6 +245,7 @@ impl LocalFiles {
         Self {
             grants_path: Some(dir.join("local-file-roots.json")),
             watches: Default::default(),
+            transfers: Default::default(),
             roots: Arc::new(Mutex::new(
                 grants.into_iter().map(|g| (g.id, g.path)).collect(),
             )),
@@ -704,20 +708,22 @@ fn copy_tree(
     depth: usize,
     remaining: &mut usize,
 ) -> Result<(), String> {
-    copy_tree_reporting(source, target, depth, remaining, &mut |_, _| {})
+    copy_tree_reporting(source, target, depth, remaining, &|| Ok(()), &mut |_, _| {})
 }
 fn copy_tree_reporting(
     source: &Path,
     target: &Path,
     depth: usize,
     remaining: &mut usize,
-    report: &mut impl FnMut(&Path, Option<u64>),
+    check: &dyn Fn() -> Result<(), String>,
+    report: &mut impl FnMut(&Path, Update),
 ) -> Result<(), String> {
     if depth > 64 || *remaining == 0 {
         return Err("复制超过目录深度或 10000 项预算".into());
     }
     *remaining -= 1;
-    report(source, None);
+    check()?;
+    report(source, Update::Started);
     let meta = fs::symlink_metadata(source).map_err(|e| e.to_string())?;
     if is_link(&meta) {
         return Err("不复制符号链接或重解析点".into());
@@ -731,27 +737,28 @@ fn copy_tree_reporting(
                 &target.join(entry.file_name()),
                 depth + 1,
                 remaining,
+                check,
                 report,
             )?;
         }
         fs::set_permissions(target, meta.permissions()).map_err(|e| e.to_string())?;
         super::local_file_transfer::sync_directory(target)?;
     } else if meta.is_file() {
-        // Keep platform copy semantics (including Windows named streams),
-        // rather than replacing the existing native copy with a text buffer.
-        let copied = fs::copy(source, target).map_err(|e| e.to_string())?;
+        let copied = native_copy::copy(source, target, &meta, |bytes| {
+            check()?;
+            report(source, Update::Current(bytes.min(meta.len()), meta.len()));
+            Ok(())
+        })?;
+        check()?;
         if copied != meta.len() {
             return Err("复制期间源文件长度发生变化".into());
         }
         super::local_file_transfer::sync_copied_file(target, meta.permissions())?;
         let after = fs::symlink_metadata(source).map_err(|e| e.to_string())?;
-        if is_link(&after)
-            || meta.len() != after.len()
-            || meta.modified().ok() != after.modified().ok()
-        {
+        if !same_digest_identity(&meta, &after) {
             return Err("复制期间源文件发生变化，请刷新后重试".into());
         }
-        report(source, Some(copied));
+        report(source, Update::Verified(copied));
     } else {
         return Err("不复制设备、管道或其它特殊文件".into());
     }
@@ -788,6 +795,7 @@ fn guarded_transfer_entry(
         name,
         moving,
         access,
+        &|| Ok(()),
         &mut |_, _| {},
     )
 }
@@ -800,9 +808,11 @@ fn guarded_transfer_entry_reporting(
     name: &str,
     moving: bool,
     access: impl Fn() -> Result<(), String>,
-    report: &mut impl FnMut(&Path, Option<u64>),
+    check: &dyn Fn() -> Result<(), String>,
+    report: &mut impl FnMut(&Path, Update),
 ) -> Result<String, String> {
     access()?;
+    check()?;
     if node.is_empty() {
         return Err("不能传输授权根目录".into());
     }
@@ -817,7 +827,7 @@ fn guarded_transfer_entry_reporting(
         return Err("TARGET_EXISTS: 目标名称已存在，未覆盖".into());
     }
     if moving {
-        super::local_file_transfer::move_with_fallback(
+        super::local_file_transfer::move_checked(
             &source,
             &target,
             || {
@@ -830,32 +840,38 @@ fn guarded_transfer_entry_reporting(
                 Ok(())
             },
             move_exclusive,
-            |from, to| copy_tree_reporting(from, to, 0, &mut 10000, report),
+            |from, to| copy_tree_reporting(from, to, 0, &mut 10000, check, report),
             |path| {
                 super::local_file_transfer::recycle_verified_source(path)
                     .map_err(|e| format!("移入系统回收站失败（不执行永久删除）：{e}"))
             },
+            check,
         )?;
     } else {
         let staging = destination.join(format!(".nine-rings-copy-{}", uuid::Uuid::new_v4()));
         super::local_file_transfer::create_private_directory(&staging)
             .map_err(|e| e.to_string())?;
         let item = staging.join("item");
-        let result = copy_tree_reporting(&source, &item, 0, &mut 10000, report).and_then(|()| {
-            access()?;
-            if checked_path(source_root, node)? != source
-                || checked_path(target_root, parent)? != destination
-            {
-                return Err("复制期间授权路径发生变化，未发布目标".into());
-            }
-            if fs::symlink_metadata(&target).is_ok() {
-                return Err("TARGET_EXISTS: 目标名称已存在，未覆盖".into());
-            }
-            move_exclusive(&item, &target).map_err(|e| e.to_string())
-        });
+        let result =
+            copy_tree_reporting(&source, &item, 0, &mut 10000, check, report).and_then(|()| {
+                access()?;
+                if checked_path(source_root, node)? != source
+                    || checked_path(target_root, parent)? != destination
+                {
+                    return Err("复制期间授权路径发生变化，未发布目标".into());
+                }
+                if fs::symlink_metadata(&target).is_ok() {
+                    return Err("TARGET_EXISTS: 目标名称已存在，未覆盖".into());
+                }
+                check()?;
+                move_exclusive(&item, &target).map_err(|e| e.to_string())
+            });
         // Only our newly-created staging directory is ever permanently removed.
         let cleanup = fs::remove_dir_all(&staging);
-        result?;
+        result.map_err(|error| match &cleanup {
+            Ok(()) => error,
+            Err(cause) => format!("临时目录清理失败 {}：{cause}；{error}", staging.display()),
+        })?;
         cleanup.map_err(|e| format!("复制已完成，但临时目录清理失败：{e}"))?;
     }
     Ok(if parent.is_empty() {
@@ -868,6 +884,10 @@ fn guarded_transfer_entry_reporting(
 #[serde(rename_all = "camelCase")]
 pub struct TransferProgress {
     current: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_size: Option<u64>,
     processed_bytes: u64,
     processed_files: u64,
     elapsed_ms: u64,
@@ -882,6 +902,16 @@ pub enum TransferResult {
         progress: TransferProgress,
     },
 }
+#[tauri::command]
+pub fn local_files_cancel_transfer(
+    window: tauri::WebviewWindow,
+    library: State<'_, LocalFiles>,
+    transfer_id: String,
+) -> Result<bool, String> {
+    caller(&window)?;
+    library.transfers.cancel(&transfer_id)
+}
+
 // Keep the scoped IPC fields flat, matching move/create; two are injected context.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -895,6 +925,7 @@ pub async fn local_files_transfer(
     name: String,
     moving: bool,
     on_progress: Option<tauri::ipc::JavaScriptChannelId>,
+    transfer_id: Option<String>,
 ) -> Result<TransferResult, String> {
     let on_progress: Option<tauri::ipc::Channel<TransferProgress>> =
         on_progress.map(|id| id.channel_on(window.as_ref().clone()));
@@ -911,15 +942,24 @@ pub async fn local_files_transfer(
             checked_path(&target_root, &parent)?.join(&name),
         ],
     )?;
+    let ticket = transfer_id
+        .map(|id| {
+            caller(&window)?;
+            library.transfers.start(id)
+        })
+        .transpose()?;
     let grants = library.roots.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _lease = _lease;
+        let check = || ticket.as_ref().map_or(Ok(()), native_copy::Ticket::check);
         // Do not hold the global grant mutex over long copies/hashes: other
         // directories must remain browsable while a confirmed job executes.
         let started = std::time::Instant::now();
         let mut last = None;
         let mut progress = TransferProgress {
             current: node.clone(),
+            current_bytes: None,
+            current_size: None,
             processed_bytes: 0,
             processed_files: 0,
             elapsed_ms: 0,
@@ -941,16 +981,30 @@ pub async fn local_files_transfer(
                 }
                 Ok(())
             },
-            &mut |path, bytes| {
-                progress.current = path
-                    .strip_prefix(&root)
-                    .map(|relative| relative.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_else(|_| node.clone());
-                if let Some(bytes) = bytes {
-                    progress.processed_bytes = progress.processed_bytes.saturating_add(bytes);
-                    progress.processed_files += 1;
+            &check,
+            &mut |path, update| {
+                let due = last.is_none_or(|at: std::time::Instant| at.elapsed().as_millis() >= 100);
+                match update {
+                    Update::Verified(bytes) => {
+                        progress.processed_bytes = progress.processed_bytes.saturating_add(bytes);
+                        progress.processed_files += 1;
+                        progress.current_bytes = None;
+                        progress.current_size = None;
+                    }
+                    Update::Started => {
+                        progress.current = path
+                            .strip_prefix(&root)
+                            .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+                            .unwrap_or_else(|_| node.clone());
+                        progress.current_bytes = None;
+                        progress.current_size = None;
+                    }
+                    Update::Current(bytes, size) => {
+                        progress.current_bytes = Some(bytes);
+                        progress.current_size = Some(size);
+                    }
                 }
-                if last.is_none_or(|at: std::time::Instant| at.elapsed().as_millis() >= 100) {
+                if due {
                     progress.elapsed_ms =
                         started.elapsed().as_millis().min(u64::MAX as u128) as u64;
                     let authorized = grants
@@ -2358,6 +2412,8 @@ mod tests {
             node: "dest/a".into(),
             progress: TransferProgress {
                 current: "src/a".into(),
+                current_bytes: None,
+                current_size: None,
                 processed_bytes: 17,
                 processed_files: 1,
                 elapsed_ms: 9,
@@ -2389,10 +2445,11 @@ mod tests {
             "copied",
             false,
             || Ok(()),
+            &|| Ok(()),
             &mut |path, copied| {
                 assert!(path.starts_with(&source));
                 assert!(!target.join("copied").exists());
-                if let Some(copied) = copied {
+                if let Update::Verified(copied) = copied {
                     bytes.push(copied);
                 }
             },

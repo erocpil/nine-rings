@@ -25,6 +25,8 @@ const QueueJob = memo(function QueueJob({ job, queue, onError }: { job: BrowserJ
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [settled, job.startedAt]);
+  const transfer = job.progress.transfer;
+  const canStopTransfer = job.operation.kind === "copy" || job.operation.kind === "move";
   const elapsed = job.startedAt ? Math.max(0, (job.endedAt ?? now) - job.startedAt) / 1000 : 0;
   return <article className="file-browser-job" aria-label={`任务 ${job.id}`}>
     <header><button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? "▾" : "▸"} #{job.id} {browserOperationTitle(job.operation)}</button><span>{browserJobLabels[job.status]}</span></header>
@@ -33,6 +35,12 @@ const QueueJob = memo(function QueueJob({ job, queue, onError }: { job: BrowserJ
     {job.progress.verification && <p>{job.progress.verification}</p>}
     {job.progress.transfer && <div className="file-browser-transfer-progress" aria-label="传输进度">
       <p title={job.progress.transfer.current}>当前路径：{job.progress.transfer.current}</p>
+      {!settled && transfer?.phase === "copying" && transfer.currentBytes !== undefined && transfer.currentSize !== undefined && transfer.currentSize > 0 && (
+        <div className="file-browser-current-transfer">
+          <progress aria-label="当前文件复制进度" value={transfer.currentBytes} max={transfer.currentSize} />
+          <span>{Math.floor(transfer.currentBytes / transfer.currentSize * 100)}% · {(transfer.currentBytes / 1048576).toFixed(2)} / {(transfer.currentSize / 1048576).toFixed(2)} MiB</span>
+        </div>
+      )}
       {(job.progress.transfer.processedFiles > 0 || job.progress.transfer.phase === "copying") && <p>本项复制统计：{job.progress.transfer.processedFiles} 个文件 · {(job.progress.transfer.processedBytes / 1024 / 1024).toFixed(2)} MiB
         {job.progress.transfer.processedBytes > 0 && job.progress.transfer.elapsedMs > 0 && ` · 平均 ${(job.progress.transfer.processedBytes / 1024 / 1024 / (job.progress.transfer.elapsedMs / 1000)).toFixed(2)} MiB/s`}</p>}
       {!settled && <p>{job.progress.transfer.phase === "copying" ? job.operation.reviewed || job.operation.sync ? "已传输的字节仍需核验，确认后才写入目标。" : "完成文件复制及校验后计入字节；最终写入结果仍待确认。" : "正在确认写入结果…"}</p>}
@@ -43,7 +51,7 @@ const QueueJob = memo(function QueueJob({ job, queue, onError }: { job: BrowserJ
     {job.conflict !== undefined && <FileBrowserConflict key={`${job.progress.current}:${job.conflict}`} job={job} queue={queue} />}
     {expanded && <>{canFilter && <button type="button" aria-pressed={attentionOnly} onClick={() => { setAttentionOnly(value => !value); setLimit(100); }}>只看需处理项（{attention.length}）</button>}
       <ol className="file-browser-job-items">{shown.slice(0, limit).map((item, index) => <li key={item.node || index} data-state={item.status}><span>{browserItemLabels[item.status]}</span><span title={item.node || item.targetName}>{item.syncLabel && <small>{item.syncLabel} </small>}{item.node || item.targetName}{item.node && item.node.split("/").pop() !== item.targetName ? ` → ${item.targetName}` : ""}{item.error && <small>{item.error}</small>}{item.backupPath && <small className="local-operation-path">原目标备份：{item.backupPath}</small>}</span></li>)}</ol>{shown.length > limit && <button type="button" onClick={() => setLimit(value => value + 100)}>再显示 100 项（共 {shown.length} 项）</button>}</>}
-    {!browserJobSettled(job) ? <button type="button" disabled={job.stopRequested} onClick={() => queue.stop(job.id)}>{job.stopRequested ? "等待当前项结束…" : job.operation.reviewed || job.operation.sync ? "停止传输" : "停止后续项"}</button> : job.retryId !== undefined ? <p>未完成项已加入任务 #{job.retryId}</p> : retry.length > 0 && <button type="button" onClick={() => { try { queue.retry(job.id); } catch (error) { onError(String(error)); } }}>重试未完成项（{retry.length}）</button>}
+    {!browserJobSettled(job) ? <button type="button" disabled={job.stopRequested} onClick={() => queue.stop(job.id)}>{job.stopRequested ? "等待当前项结束…" : canStopTransfer ? "停止传输" : "停止后续项"}</button> : job.retryId !== undefined ? <p>未完成项已加入任务 #{job.retryId}</p> : retry.length > 0 && <button type="button" onClick={() => { try { queue.retry(job.id); } catch (error) { onError(String(error)); } }}>重试未完成项（{retry.length}）</button>}
   </article>;
 });
 export function FileBrowserQueueDialog({ queue, onClose, showHistory = true }: { queue: BrowserOperationQueueCore; onClose: () => void; showHistory?: boolean }) {
@@ -56,7 +64,7 @@ export function FileBrowserQueueDialog({ queue, onClose, showHistory = true }: {
   const busy = jobs.some(job => !browserJobSettled(job));
   return createPortal(<dialog ref={dialog} className="plugin-parameter-dialog local-file-operation-dialog file-browser-operation-dialog file-browser-queue-dialog" aria-label="文件操作队列" onCancel={event => { event.preventDefault(); onClose(); }}>
     <header><strong>文件操作队列</strong><button ref={close} type="button" className="btn-icon" aria-label="收起操作队列" onClick={onClose}><ToolbarIcon name="close" /></button></header>
-    <p>按确认顺序逐项执行。收起后继续；停止会等待当前项结束。成功和跳过项不会重复执行。</p>
+    <p>按确认顺序逐项执行。收起后继续。停止传输会尝试中止尚未发布的副本，已写入的项目保留。成功和跳过项不会重复执行。</p>
     {queue.historyIssue() && <p role="alert" className="file-browser-job-warning">{queue.historyIssue()}</p>}
     {showHistory && <FileBrowserQueueHistory current={queue.historyKey()} onError={reportError} />}
     {queue.isPaused() && <p className="file-browser-job-warning">队列因失败暂停。请先核对结果，再继续其余已确认任务。<button type="button" onClick={() => queue.resume()}>继续排队任务</button></p>}

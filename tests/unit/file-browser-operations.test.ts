@@ -97,6 +97,7 @@ it("retries a same-name conflict with a new name without replacing other targets
     "a.c",
     false,
     expect.any(Function),
+    expect.any(AbortSignal),
   ]);
   expect(progress.at(-1)?.completed).toBe(2);
 });

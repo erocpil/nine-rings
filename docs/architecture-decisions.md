@@ -12,6 +12,7 @@
 - [Cross 的 SSH 远程工作区](decisions/007-workbench-ssh-workspace.md)
 - [Cross 多编辑器窗口与单写会话](decisions/008-cross-editor-windows.md)
 - [Cross 本地文档库与目录标签](decisions/009-cross-document-library.md)
+- [本地复制进度和停止边界](decisions/010-native-copy.md)
 - [磁盘 Markdown 跨文件内容嵌入（设计稿）](planning/markdown-transclusion.md)
 
 ## 2026-12-17 PDF 加载和取消
@@ -105,6 +106,8 @@ Editor 将 Git Review 与文档区放在同一个工作区的独立层。Git 会
 交互设计参考了边缘停靠预览、双侧视图和标题右键移动。 [Source Insight](https://www.sourceinsight.com/doc/v4/userguide/Manual/Window_Tour/Docking_Panel_Windows.htm) · [VS Code](https://code.visualstudio.com/docs/configure/custom-layout) · [IntelliJ IDEA](https://www.jetbrains.com/help/idea/manipulating-the-tool-windows.html)
 
 ## 2026-11-15：共享文件传输进度通道
+
+单文件进度、取消边界与兼容计划已由[本地复制决策](decisions/010-native-copy.md)更新。
 
 背景：串行操作队列已有项数、耗时及停止等待状态，但原生复制仅整项结束才返回，目录内部处理不可见。
 

@@ -52,14 +52,20 @@ struct Entry {
     hash: Option<[u8; 32]>,
 }
 type Manifest = BTreeMap<PathBuf, Entry>;
-fn manifest(root: &Path, hash_content: bool) -> Result<Manifest, String> {
+fn manifest(
+    root: &Path,
+    hash_content: bool,
+    check: &dyn Fn() -> Result<(), String>,
+) -> Result<Manifest, String> {
     fn walk(
         root: &Path,
         path: &Path,
         depth: usize,
         entries: &mut Manifest,
         hash_content: bool,
+        check: &dyn Fn() -> Result<(), String>,
     ) -> Result<(), String> {
+        check()?;
         if depth > 64 || entries.len() >= 10000 {
             return Err("校验超过目录深度或 10000 项预算".into());
         }
@@ -76,6 +82,7 @@ fn manifest(root: &Path, hash_content: bool) -> Result<Manifest, String> {
             let mut reader = file.take(before.size);
             let mut total = 0;
             loop {
+                check()?;
                 let read = reader.read(&mut buffer).map_err(|e| e.to_string())?;
                 if read == 0 {
                     break;
@@ -108,6 +115,7 @@ fn manifest(root: &Path, hash_content: bool) -> Result<Manifest, String> {
                     depth + 1,
                     entries,
                     hash_content,
+                    check,
                 )?;
             }
         }
@@ -121,7 +129,7 @@ fn manifest(root: &Path, hash_content: bool) -> Result<Manifest, String> {
         Ok(())
     }
     let mut entries = Manifest::new();
-    walk(root, root, 0, &mut entries, hash_content)?;
+    walk(root, root, 0, &mut entries, hash_content, check)?;
     Ok(entries)
 }
 fn same_content(source: &Manifest, target: &Manifest) -> bool {
@@ -275,6 +283,7 @@ fn windows_recycle(path: &Path) -> Result<(), String> {
     execute().map_err(|e| format!("系统回收站未确认接收来源（不执行永久删除）：{e}"))
 }
 
+#[cfg(test)]
 pub(super) fn move_with_fallback(
     source: &Path,
     target: &Path,
@@ -283,6 +292,21 @@ pub(super) fn move_with_fallback(
     copy: impl FnOnce(&Path, &Path) -> Result<(), String>,
     retire: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
+    move_checked(source, target, validate, rename, copy, retire, &|| Ok(()))
+}
+
+// After publication, reconcile the visible target and the original source
+// even when a stop was requested. Never report an already published item as cancelled.
+pub(super) fn move_checked(
+    source: &Path,
+    target: &Path,
+    validate: impl Fn() -> Result<(), String>,
+    rename: impl Fn(&Path, &Path) -> io::Result<()>,
+    copy: impl FnOnce(&Path, &Path) -> Result<(), String>,
+    retire: impl FnOnce(&Path) -> Result<(), String>,
+    check: &dyn Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    check()?;
     match rename(source, target) {
         Ok(()) => return Ok(()),
         Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {}
@@ -294,16 +318,17 @@ pub(super) fn move_with_fallback(
     create_private_directory(&staging).map_err(|e| e.to_string())?;
     let item = staging.join("item");
     let prepared = (|| {
-        let before = manifest(source, true)?;
+        let before = manifest(source, true, check)?;
         copy(source, &item)?;
-        if manifest(source, true)? != before {
+        if manifest(source, true, check)? != before {
             return Err("复制期间来源内容或目录结构发生变化，源文件保留".into());
         }
-        if !same_content(&before, &manifest(&item, true)?) {
+        if !same_content(&before, &manifest(&item, true, check)?) {
             return Err("目标内容校验失败，源文件保留".into());
         }
         validate()?;
         sync_directory(&staging)?;
+        check()?;
         rename(&item, target).map_err(rename_error)?;
         Ok::<_, String>(before)
     })();
@@ -311,21 +336,22 @@ pub(super) fn move_with_fallback(
     let cleanup = fs::remove_dir_all(&staging);
     let before = prepared.map_err(|error| match &cleanup {
         Ok(()) => error,
-        Err(cause) => format!("{error}；临时目录清理失败 {}：{cause}", staging.display()),
+        Err(cause) => format!("临时目录清理失败 {}：{cause}；{error}", staging.display()),
     })?;
     let finalize = (|| {
+        let finish = &|| Ok(());
         cleanup.map_err(|e| format!("临时目录清理失败：{e}"))?;
         sync_directory(parent)?;
         validate()?;
-        let published = manifest(target, true)?;
+        let published = manifest(target, true, finish)?;
         if !same_content(&before, &published) {
             return Err("已发布目标被修改，未处理来源".into());
         }
-        if manifest(source, true)? != before {
+        if manifest(source, true, finish)? != before {
             return Err("来源在目标发布后发生变化，未处理来源".into());
         }
-        if !same_stamps(&before, &manifest(source, false)?)
-            || !same_stamps(&published, &manifest(target, false)?)
+        if !same_stamps(&before, &manifest(source, false, finish)?)
+            || !same_stamps(&published, &manifest(target, false, finish)?)
         {
             return Err("最终检查发现来源或目标再次变化，未处理来源".into());
         }

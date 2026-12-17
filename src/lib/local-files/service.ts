@@ -154,7 +154,7 @@ export const localFileService = {
   canRename: (rootId: string) => isTauriRuntime() || Boolean(roots.get(rootId)?.handle),
   canTrash: () => isTauriRuntime(),
   canTransfer: () => isTauriRuntime(),
-  async transfer(rootId: string, node: string, targetRootId: string, parent: string, requestedName: string, moving: boolean, onProgress?: (progress: TransferProgress) => void): Promise<string> {
+  async transfer(rootId: string, node: string, targetRootId: string, parent: string, requestedName: string, moving: boolean, onProgress?: (progress: TransferProgress) => void, signal?: AbortSignal): Promise<string> {
     const check = guard();
     pluginRuntime.assert(assert(), "filesystem.files.write");
     const name = requestedName.trim();
@@ -164,17 +164,37 @@ export const localFileService = {
     if (!isTauriRuntime()) throw new Error("双栏复制与跨目录移动需要桌面版；浏览器不提供排他创建保证");
     const { Channel, invoke } = await nativeCore();
     check();
+    const transferId = signal ? crypto.randomUUID() : undefined;
+    const stopped = () => new Error("TRANSFER_CANCELLED: 已停止传输，目标未发布。");
+    if (signal?.aborted) throw stopped();
     let live = true;
+    // An abort may reach the host before it registers the async request.
+    // Retry once on the first progress event, then await the real write receipt.
+    let registered = false;
+    const stop = () => {
+      if (!transferId || !live) return;
+      void invoke<boolean>("local_files_cancel_transfer", { transferId }).catch(() => {});
+    };
     let channel: import("@tauri-apps/api/core").Channel<TransferProgress> | undefined;
     if (onProgress) {
       channel = new Channel<TransferProgress>();
       let previousBytes = 0, previousFiles = 0, previousElapsed = 0;
+      let previousPath = "", inFlight = 0;
       channel.onmessage = value => {
         if (!live || !value || typeof value.current !== "string" || (value.current !== node && !value.current.startsWith(`${node}/`)) || !["copying", "confirming", "failed"].includes(value.phase)
           || ![value.processedBytes, value.processedFiles, value.elapsedMs].every(number => Number.isSafeInteger(number) && number >= 0)
           || value.processedBytes < previousBytes || value.processedFiles < previousFiles || value.elapsedMs < previousElapsed) return;
+        const partial = value.currentBytes !== undefined || value.currentSize !== undefined;
+        const bytes = value.currentBytes ?? 0;
+        if (partial && (!Number.isSafeInteger(value.currentBytes) || !Number.isSafeInteger(value.currentSize)
+          || bytes < 0 || bytes > value.currentSize! || (value.current === previousPath && bytes < inFlight))) return;
+        if (!registered) {
+          registered = true;
+          if (signal?.aborted) stop();
+        }
         try {
           check(); fileSegments(value.current);
+          previousPath = value.current; inFlight = bytes;
           previousBytes = value.processedBytes; previousFiles = value.processedFiles; previousElapsed = value.elapsedMs;
           onProgress(value);
         } catch { /* Presentation must never change the outcome of a disk write. */ }
@@ -182,7 +202,11 @@ export const localFileService = {
     }
     try {
       check();
-      const result = await invoke<string | { node: string; progress: TransferProgress }>("local_files_transfer", { rootId, node, targetRootId, parent, name, moving, ...(channel ? { onProgress: channel } : {}) });
+      signal?.addEventListener("abort", stop, { once: true });
+      const result = await invoke<string | { node: string; progress: TransferProgress }>("local_files_transfer", {
+        rootId, node, targetRootId, parent, name, moving,
+        ...(transferId ? { transferId } : {}), ...(channel ? { onProgress: channel } : {}),
+      });
       check();
       if (typeof result === "string") return result;
       if (!result || typeof result.node !== "string") throw new Error("文件传输返回了无效结果，请核对目标文件。");
@@ -190,6 +214,7 @@ export const localFileService = {
       return result.node;
     } finally {
       live = false;
+      signal?.removeEventListener("abort", stop);
       if (channel) channel.onmessage = () => {};
     }
   },

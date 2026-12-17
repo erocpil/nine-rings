@@ -74,7 +74,7 @@ export function createWorkbenchOperations(host: Pick<BrowserOperationHost<Browse
     checkRenameSource: (rootId, node) => checkDrafts(rootId, node, true),
     lock: lockLocalOperation,
     files: {
-      transfer: (rootId, node, targetRootId, parent, name, moving, onProgress) => destination(targetRootId, path(parent, name), () => host.files.transfer(rootId, node, targetRootId, parent, name, moving, onProgress)),
+      transfer: (rootId, node, targetRootId, parent, name, moving, onProgress, signal) => destination(targetRootId, path(parent, name), () => host.files.transfer(rootId, node, targetRootId, parent, name, moving, onProgress, signal)),
       transferReviewed: host.files.transferReviewed && ((source, target, plan, signal, progress) =>
         destination(target.rootId, target.node, () => host.files.transferReviewed!(source, target, plan, signal, progress))),
       replace: replace && (async (paths, expected, signal) => {

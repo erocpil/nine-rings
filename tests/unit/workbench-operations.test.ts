@@ -133,6 +133,7 @@ it.each([
         "folder",
         kind === "move",
         expect.any(Function),
+        expect.any(AbortSignal),
       );
     host.dispose();
     expect(() => host.queue.enqueue(operation, "name")).toThrow();

@@ -16,6 +16,8 @@ export interface BrowserOperation {
   targetParent: string;
 }
 export interface TransferProgress {
+  /** In-flight primary stream. Never included in processedBytes until verified. */
+  currentBytes?: number; currentSize?: number;
   current: string; processedBytes: number; processedFiles: number; elapsedMs: number;
   phase: "copying" | "confirming" | "failed";
 }
@@ -45,7 +47,7 @@ export interface BrowserOperationHost<Lease extends BrowserOperationLease> {
   lock(rootId: string, node: string): Lease;
   files: {
     transferReviewed?: import("./browser-verified-transfer").VerifiedTransferPort["copy"];
-    transfer(rootId: string, node: string, targetRootId: string, parent: string, name: string, moving: boolean, onProgress?: (progress: TransferProgress) => void): Promise<string>;
+    transfer(rootId: string, node: string, targetRootId: string, parent: string, name: string, moving: boolean, onProgress?: (progress: TransferProgress) => void, signal?: AbortSignal): Promise<string>;
     replace?(paths: ReplacementPaths, expected: ReplacementReview, signal: AbortSignal): Promise<{ backupPath: string }>;
     /** Cross-grant relays must validate both grants at native publication. */
     relocateAcrossRoots?: boolean;

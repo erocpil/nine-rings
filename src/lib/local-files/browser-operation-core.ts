@@ -118,7 +118,7 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
               const transfer = () => (operation.reviewed
                 ? host.files.transferReviewed!({ rootId: operation.rootId, node }, { rootId: operation.targetRootId, node: destination },
                     operation.reviewed[node], signal, report).then(() => destination)
-                : host.files.transfer(operation.rootId, node, operation.targetRootId, operation.targetParent, targetName, operation.kind === "move", report)
+                : host.files.transfer(operation.rootId, node, operation.targetRootId, operation.targetParent, targetName, operation.kind === "move", report, signal)
               ).finally(() => { acceptingProgress = false; });
               const next = operation.kind === "move" ? await moveOpenFallback(transfer, operation.targetRootId, operation.targetParent) : await transfer();
               confirmed = true;
@@ -145,6 +145,13 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
           } catch (error) {
             if (confirmed || /MOVE_(?:COPY|RELOCATION)_PUBLISHED/.test(String(error))) throw error;
             if (/^(?:Error: )?(?:PATH_(?:IN_USE|BUSY)|MOVE_RELOCATION_NOT_WRITTEN|READ_ONLY):/.test(String(error))) { attempted = false; throw error; }
+            if ((operation.kind === "copy" || operation.kind === "move") && !operation.reviewed
+              && signal.aborted && /^(?:Error: )?TRANSFER_CANCELLED:/.test(String(error))) {
+              // Only an explicit pre-publication receipt makes this item retryable.
+              emit({ node, targetName, status: "pending" });
+              delete progress.transfer;
+              return { ...progress, cancelled: true };
+            }
             if (operation.reviewed) {
               if (/TRANSFER_UNKNOWN:/.test(String(error))) {
                 host.notify({ kind: "refresh", rootId: operation.targetRootId, node: operation.targetParent });

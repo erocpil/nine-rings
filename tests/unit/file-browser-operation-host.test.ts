@@ -73,6 +73,7 @@ it("uses the same guarded executor for isolated hosts, including move reconcilia
       "a.c",
       true,
       expect.any(Function),
+      signal,
     );
     expect(instance.port.assertPathClean).toHaveBeenLastCalledWith(
       "left",
@@ -323,4 +324,42 @@ it("forwards transfer counters without marking a staged copy complete and ignore
   });
   expect(progress).toHaveBeenCalledTimes(calls);
   expect(result.transfer?.processedBytes).toBe(123);
+});
+
+it("retries only a confirmed unpublished cancellation and releases both leases", async () => {
+  for (const failure of [
+    "TRANSFER_CANCELLED: stopped",
+    "cleanup failed",
+    "MOVE_COPY_PUBLISHED: verify",
+  ]) {
+    const instance = host();
+    const controller = new AbortController();
+    const outcomes: BrowserItemResult[] = [];
+    instance.port.files.transfer.mockImplementationOnce(async (...args) => {
+      expect(args[7]).toBe(controller.signal);
+      controller.abort();
+      throw new Error(failure);
+    });
+    const run = createBrowserOperationRunner(instance.port)(
+      { ...operation, nodes: ["src/a.c", "src/b.c"] },
+      "",
+      controller.signal,
+      () => {},
+      decide(),
+      (value) => outcomes.push(value),
+    );
+    if (failure.startsWith("TRANSFER_CANCELLED:")) {
+      await expect(run).resolves.toMatchObject({
+        completed: 0,
+        cancelled: true,
+      });
+      expect(outcomes.at(-1)?.status).toBe("pending");
+    } else {
+      await expect(run).rejects.toThrow(failure);
+      expect(outcomes.at(-1)?.status).toBe("uncertain");
+    }
+    expect(instance.port.files.transfer).toHaveBeenCalledOnce();
+    expect(instance.leases[0].release).toHaveBeenCalledOnce();
+    expect(instance.port.reconcileMove).not.toHaveBeenCalled();
+  }
 });

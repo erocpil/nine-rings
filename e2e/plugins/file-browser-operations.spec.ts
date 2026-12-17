@@ -195,7 +195,7 @@ test("停止双栏移动保留已完成项，不启动后续项", async ({ page 
   await dialog.getByRole("button", { name: "确认", exact: true }).click();
   dialog = page.getByRole("dialog", { name: "文件操作队列", exact: true });
   await expect.poll(() => page.evaluate(() => Boolean((window as any).__browserOperations.finish))).toBe(true);
-  await dialog.getByRole("button", { name: "停止后续项", exact: true }).click();
+  await dialog.getByRole("button", { name: "停止传输", exact: true }).click();
   await page.evaluate(() => (window as any).__browserOperations.finish());
   await expect(dialog.getByRole("status").last()).toContainText("已停止：成功 1 项");
   expect(await page.evaluate(() => (window as any).__browserOperations.attempts)).toEqual(["a.c"]);

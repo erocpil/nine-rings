@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-18",
+    title: "双栏复制进度与停止传输",
+    changes: [
+      "Cross 和九环的本地复制可显示当前文件进度。停止传输时会尝试中止尚未发布的副本，已完成的项目保留。",
+    ],
+  },
+  {
     date: "2026-12-17",
     title: "块模式删除、Cross 多窗口编辑和本地文档库",
     changes: [
