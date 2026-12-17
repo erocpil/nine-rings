@@ -118,8 +118,7 @@ test("局部只读流程保留全局阶段编号和深色配色", async ({ page 
     const { useNotesStore } = await import(/* @vite-ignore */ storePath);
     const notes = await api.docs.search({});
     const note = notes.find((item: { title: string }) => item.title === FLOW_SAMPLE_TITLE);
-    // Tables intentionally use the complete reader; exercise the virtual reader
-    // with a separate, supported flow document instead of weakening its guard.
+    // Keep the final heading a full section away from the end of the document.
     const parserPath = "/src/lib/md-parser.ts";
     const { mdToDelta } = await import(/* @vite-ignore */ parserPath);
     const created = await api.notes.create({ date: "2026-10-08", title: "局部流程验证", storagePath: "ideas", content: {
@@ -138,6 +137,21 @@ test("局部只读流程保留全局阶段编号和深色配色", async ({ page 
   }));
   expect(colors.circle).not.toBe("rgb(0, 0, 0)");
   expect(colors.accent).not.toBe("");
-  await page.locator(".vr-scroll").evaluate(element => { element.scrollTop = element.scrollHeight; });
-  await expect(page.locator('.vr-note [data-flow-step="3"]')).toBeAttached();
+  const scroll = page.locator(".vr-scroll");
+  await scroll.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  const last = scroll.locator('[data-reading-row][data-block-number="93"] .flow-body');
+  await expect(last).toBeInViewport();
+  await expect.poll(() => scroll.evaluate(element =>
+    element.scrollHeight - element.clientHeight - element.scrollTop,
+  )).toBeLessThan(3);
+  await expect(first).not.toBeAttached();
+  // The third heading is 30 rows above the end and can have been unmounted.
+  // Visit it explicitly and verify it still carries the global step number.
+  await page.locator(".vr-actions").getByRole("button", { name: "搜索", exact: true }).click();
+  await page.getByLabel("搜索正文").fill("阶段 3");
+  const third = page.locator('.vr-note [data-flow-step="3"]');
+  await expect(third).toBeAttached();
+  await expect(third).toHaveText("阶段 3");
+  await expect(third).toBeInViewport();
+  await expect(first).not.toBeAttached();
 });
