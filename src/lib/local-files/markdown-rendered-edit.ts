@@ -104,15 +104,41 @@ function proseEdits(raw: RootContent, before: RootContent, after: RootContent, e
   return patches.length ? patches : null;
 }
 
+// Only splice the original source when there is a single, unambiguous gap.
+// A run of identical rendered blocks can have different Markdown spellings.
+function removeOneBlock(source: string, raw: RootContent[], before: RootContent[], after: RootContent[]) {
+  let gap = 0;
+  while (gap < after.length && structuralValue(before[gap]) === structuralValue(after[gap])) gap++;
+  if (gap && structuralValue(before[gap - 1]) === structuralValue(before[gap])) return null;
+  for (let i = gap; i < after.length; i++) {
+    if (structuralValue(before[i + 1]) !== structuralValue(after[i])) return null;
+  }
+  const node = raw[gap];
+  if (node.type !== before[gap].type || !patchableBlockTypes.has(node.type)) return null;
+  const start = node.position?.start.offset, end = node.position?.end.offset;
+  if (start === undefined || end === undefined) return null;
+  const lineStart = source.lastIndexOf("\n", start - 1) + 1;
+  if (source.slice(lineStart, start).trim()) return null;
+  const head = source.slice(0, lineStart), tail = source.slice(end);
+  if (tail.trim()) return head + tail.replace(/^(?:[ \t]*\r?\n)+/, "");
+  // At EOF keep the original final newline(s) and the preceding line's
+  // trailing spaces. Only discard the separator before the deleted block.
+  const separator = head.indexOf("\n", head.trimEnd().length);
+  return separator < 0 ? null : head.slice(0, separator).replace(/\r$/, "") + tail;
+}
+
 function alignedBlocks(source: string, baseline: string, edited: string): string | null {
   const original = blocks(source), before = blocks(baseline), after = blocks(edited);
+  if (before.notes.size !== original.notes.size || after.notes.size !== original.notes.size) return null;
+  // The editable model collects footnotes after a generated separator.
+  const hasSeparator = original.notes.size > 0 && before.body.length === original.body.length + 1;
   for (const projection of [before, after]) {
-    if (projection.notes.size !== original.notes.size) return null;
-    // The editable model collects footnotes after a generated separator.
-    if (projection.notes.size && projection.body.length === original.body.length + 1 &&
-      projection.body[projection.body.length - 1]?.type === "thematicBreak") projection.body.pop();
-    if (projection.body.length !== original.body.length) return null;
+    if (hasSeparator && projection.body[projection.body.length - 1]?.type === "thematicBreak") projection.body.pop();
   }
+  if (before.body.length !== original.body.length) return null;
+  if (after.body.length === before.body.length - 1 && after.body.length)
+    return removeOneBlock(source, original.body, before.body, after.body);
+  if (after.body.length !== original.body.length) return null;
 
   const patches: Patch[] = [];
   function collect(raw: RootContent, from: RootContent | undefined, to: RootContent | undefined) {

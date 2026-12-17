@@ -15,6 +15,54 @@ const format = (source: string) =>
   );
 
 describe("patchLocalMarkdownBlock", () => {
+  it.each([
+    ["#   Remove\n\n+ Keep me\n", "+ Keep me\n"],
+    [
+      "---\ntitle: Test\n---\n\n#   Keep\n\n  > Old\n  > More\n\n+ Item\n\n[ref]: url\n",
+      "---\ntitle: Test\n---\n\n#   Keep\n\n+ Item\n\n[ref]: url\n",
+    ],
+    ["#   Keep\r\n\r\n> Old\r\n\r\n", "#   Keep\r\n\r\n"],
+    [
+      "#   Keep\n\n~~~js\nlet x = 42;\n~~~\n\nRead [doc].\n\n[doc]: url\n",
+      "#   Keep\n\nRead [doc].\n\n[doc]: url\n",
+    ],
+    ["Keep  \n\n+ Remove", "Keep  "],
+    [
+      "See [^note].\n\n> Remove\n\n[^note]: footnote\n\n[ref]: url\n",
+      "See [^note].\n\n[^note]: footnote\n\n[ref]: url\n",
+    ],
+  ])("removes just one block and its separator in %j", (source, edited) => {
+    expect(
+      patchLocalMarkdownBlock(source, format(source), format(edited)),
+    ).toBe(edited);
+  });
+
+  it("rejects ambiguous deletions and unrelated changes in the same edit", () => {
+    const repeated = "#   Same\n\n# Same\n\nTail\n";
+    expect(
+      patchLocalMarkdownBlock(repeated, format(repeated), "# Same\n\nTail"),
+    ).toBeNull();
+    const source = "#   Keep\n\n> Remove\n\nTail\n";
+    expect(
+      patchLocalMarkdownBlock(source, format(source), "# Keep\n\nChanged"),
+    ).toBeNull();
+    expect(
+      patchLocalMarkdownBlock(source, format(source), "# Keep"),
+    ).toBeNull();
+    expect(
+      patchLocalMarkdownBlock(
+        "Different\n\nTail\n",
+        "# Heading\n\nTail",
+        "Tail",
+      ),
+    ).toBeNull();
+    // Removing an intervening heading would merge the two source lists.
+    const lists = "+ Before\n\n# Separator\n\n+ After\n";
+    expect(
+      patchLocalMarkdownBlock(lists, format(lists), "- Before\n\n- After"),
+    ).toBeNull();
+  });
+
   it("preserves the original front matter, separators, trailing newline and surrounding block spellings", () => {
     const source =
       "---\ntitle: source\n---\n\n#   Heading\n\n\nFirst paragraph.\n\n+ Item\n\n```c\nint value;\n```\n";

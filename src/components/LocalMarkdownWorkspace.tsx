@@ -379,9 +379,13 @@ export function LocalMarkdownWorkspace({
   const bindEditor = useCallback((editor: Editor | null) => {
     instance.current = editor;
     if (editor) mountedFullEditor.current = true;
-    if (editor && !initialDoc.current) {
-      initialDoc.current = editor.state.doc;
-      rawByDocument.current.set(editor.state.doc, initial.source);
+    if (editor && initialDoc.current?.type !== editor.state.doc.type) {
+      // A remount creates new ProseMirror node types. Compare undo against
+      // the original content in this schema, even after an intervening save.
+      initialDoc.current = initialDoc.current
+        ? editor.schema.nodeFromJSON(initialDoc.current.toJSON())
+        : editor.state.doc;
+      if (editor.state.doc.eq(initialDoc.current)) rawByDocument.current.set(editor.state.doc, initial.source);
     }
     projectSource();
     callbacks.current.onEditorReady?.(editor);
