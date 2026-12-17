@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import type { Editor } from "@tiptap/core";
 import { createBlankDocument } from "../helpers/document";
+import { pasteEditorText } from "../helpers/source-editor";
 
 for (const width of [1280, 390])
   for (const readonly of [false, true])
@@ -21,17 +22,7 @@ for (const width of [1280, 390])
           ).join("\n\n");
       await createBlankDocument(page, "大文档浏览回归");
       const editor = page.locator(".ProseMirror");
-      await editor.evaluate((element, text) => {
-        const data = new DataTransfer();
-        data.setData("text/plain", text);
-        element.dispatchEvent(
-          new ClipboardEvent("paste", {
-            bubbles: true,
-            cancelable: true,
-            clipboardData: data,
-          }),
-        );
-      }, source);
+      await pasteEditorText(editor, source);
       await expect(editor.locator("h2")).not.toHaveCount(0, { timeout: 60000 });
       await expect(page.locator(".save-status-saved")).toBeVisible();
       await page.setViewportSize({ width, height: 844 });

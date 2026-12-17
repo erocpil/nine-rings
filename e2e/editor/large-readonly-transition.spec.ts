@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import type { Editor } from "@tiptap/core";
 import { createBlankDocument } from "../helpers/document";
+import { pasteEditorText } from "../helpers/source-editor";
 
 test("大文档切换只读保留正文、光标、代码控件和撤销记录", async ({ page }) => {
   test.setTimeout(60000);
@@ -14,11 +15,7 @@ test("大文档切换只读保留正文、光标、代码控件和撤销记录",
       `\`\`\`typescript\nconst section = ${index};\nconsole.log(section);\n\`\`\``,
     ].join("\n\n")).join("\n\n");
   const editor = page.locator(".ProseMirror");
-  await editor.evaluate((element, text) => {
-    const data = new DataTransfer();
-    data.setData("text/plain", text);
-    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
-  }, markdown);
+  await pasteEditorText(editor, markdown);
   await expect.poll(() => editor.evaluate(element => (element as HTMLElement & { editor: Editor }).editor.state.doc.childCount)).toBeGreaterThanOrEqual(900);
   await expect(page.locator(".save-status-saved")).toBeVisible();
   // Insert a separate undo event, then exercise real UI mode changes.
@@ -37,11 +34,7 @@ test("大文档切换只读保留正文、光标、代码控件和撤销记录",
   await expect(editor).toHaveAttribute("contenteditable", "false");
   await expect(editor.getByLabel("代码语言").first()).toBeVisible();
   await expect(editor.getByLabel("代码语言").first()).toBeDisabled();
-  await editor.evaluate(element => {
-    const data = new DataTransfer();
-    data.setData("text/plain", "READONLY_MUST_NOT_CHANGE");
-    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
-  });
+  await pasteEditorText(editor, "READONLY_MUST_NOT_CHANGE");
   await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
   await expect(editor).toHaveAttribute("contenteditable", "true");
   await expect(editor.getByLabel("代码语言").first()).toBeVisible();
