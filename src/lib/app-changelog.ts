@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-17",
     title: "Cross 多窗口编辑和本地文档库",
     changes: [
+      "Cross Editor 切换单目录后，文件树的路径提示会显示完整路径。",
       "九环和 Cross 在 PDF 加载过程中关闭或取消时，会释放尚在启动的后台线程。",
       "修复九环 PDF 阅读器用鼠标或触屏添加批注后可能出现的指针异常。",
       "Cross 文档库可从 Nine Rings 导出的 JSON 中选取文档。核对目录和正文后导入新副本，保留现有同名文档。",

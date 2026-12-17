@@ -6298,7 +6298,11 @@ test("Editor 只在单目录视图显示上一级，并可编辑路径进入已�
   await path.press("Enter");
   const docs = tree.getByRole("button", { name: "目录路径：docs，点击编辑", exact: true });
   await expect(docs).toBeFocused();
-  await expect(docs).toHaveAttribute("title", "/root/docs");
+  // QuickTooltips transfers the full path from title to aria-describedby on focus.
+  await expect(docs).toHaveAccessibleDescription("/root/docs");
+  await page.mouse.move(1000, 5);
+  await docs.hover();
+  await expect(page.getByRole("tooltip", { name: "/root/docs", exact: true })).toBeVisible();
   await expect(scoped.getByRole("button", { name: "peer.txt", exact: true })).toBeVisible();
   await docs.click();
   await path.fill("/root/docs/sub");

@@ -68,7 +68,7 @@ export function EditorTreeDirectoryPath({ directory, name, path, roots, navigate
         if (event.key === "Escape") cancel();
         else void submit();
       }} />
-      : <button ref={button} type="button" title={path ?? name} aria-label={`目录路径：${name}，点击编辑`}
+      : <button ref={button} type="button" title={path} aria-label={`目录路径：${name}，点击编辑`}
         onClick={() => setValue(path ?? directory.node)}>{name}</button>}
     {error && <p className="workbench-tree-note" role="alert">{error}</p>}
   </div>;
