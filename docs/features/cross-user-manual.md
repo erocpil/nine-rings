@@ -148,7 +148,9 @@ macOS 使用顶部系统菜单。Windows、Linux 和网页版可在窗口内使�
 
 在 Cross 用 **Command/Ctrl+Shift+P** 打开命令面板，用它搜索自定义工具及固定、最近目录。桌面版可从 **Window** 菜单或按 **Command/Ctrl+Shift+J** 切换 Cross 和 Editor。**Command/Ctrl+,** 打开当前窗口的设置。在 Editor 中，**Command/Ctrl+Shift+O** 显示或隐藏文件树。目录栏可自定义的按键继续按焦点作用于当前栏，例如 Cross 的 Command/Ctrl+F 筛选文件名，Editor 中同一组合查找正文。
 
-在 macOS 上，Cross 和 Editor 都已打开时，左键点击菜单栏的 Cross 图标可在两个窗口之间切换。用 ⌘H 隐藏整个应用后，第一次点击会恢复隐藏前使用的窗口。只隐藏或最小化浏览窗口时，第一次点击会把它带回前台。只有浏览窗口时，左键可显示或隐藏它，右键可打开菜单。
+右键点击桌面版的 Cross 托盘图标，选择「显示 Cross」回到双栏浏览，或选择「显示 Cross Editor」回到最近使用的编辑器。没有打开的编辑器时，Cross 会尝试恢复上次的标签。没有可恢复的标签时，会打开空的 Editor。
+
+在 macOS 上，Cross 和 Editor 都已打开时，左键点击菜单栏的 Cross 图标可在两个窗口之间切换。用 ⌘H 隐藏整个应用后，第一次左键点击会恢复隐藏前使用的窗口。只隐藏或最小化浏览窗口时，第一次左键点击会把它带回前台。只有浏览窗口时，左键可显示或隐藏它。
 
 ## 6. Editor 打开、编辑与保存
 

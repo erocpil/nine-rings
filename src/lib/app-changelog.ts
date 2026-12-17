@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-17",
     title: "块模式删除、Cross 多窗口编辑和本地文档库",
     changes: [
+      "右键点击 Cross 托盘图标，可直接显示最近使用的 Cross Editor。没有打开的编辑器时会恢复会话或打开空窗口。",
       "九环和 Cross Editor 的块模式可直接删除当前块。确认后返回正文，按 Command+Z 或 Ctrl+Z 可恢复。删除标题时保留章节正文。",
       "Cross Editor 切换单目录后，文件树的路径提示会显示完整路径。",
       "九环和 Cross 在 PDF 加载过程中关闭或取消时，会释放尚在启动的后台线程。",

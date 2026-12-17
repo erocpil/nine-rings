@@ -3,15 +3,20 @@ mod macos;
 
 use crate::{close_policy::ClosePolicy, editor_window, window_activation::WindowActivation};
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     App, AppHandle, Emitter, Manager, WebviewWindow,
 };
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+
+const SHOW_EDITOR: &str = "workbench.show-editor";
 
 pub fn install(app: &App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "workbench.show", "显示 Cross", true, None::<&str>)?;
+    let editor = MenuItem::with_id(app, SHOW_EDITOR, "显示 Cross Editor", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "workbench.quit", "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &editor, &separator, &quit])?;
     let tooltip = if cfg!(target_os = "macos") {
         "Cross · 左键切换窗口 · 右键菜单"
     } else {
@@ -27,6 +32,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
                     report(present(&browser));
                 }
             }
+            SHOW_EDITOR => show_editor(app),
             "workbench.quit" => {
                 if let Some(browser) = app.get_webview_window("main") {
                     report(present(&browser));
@@ -66,6 +72,25 @@ fn report(result: tauri::Result<()>) {
     if let Err(error) = result {
         eprintln!("Cross tray action failed: {error}");
     }
+}
+
+fn show_editor(app: &AppHandle) {
+    if let Some(editor) = editor_window::window(app) {
+        report(present(&editor));
+        return;
+    }
+    // Session restore and WebView creation must not block the menu callback.
+    // The toolbar's resolver also rechecks for concurrent window creation.
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || match editor_window::tool_window(&app) {
+        Ok(editor) => report(app.run_on_main_thread(move || report(present(&editor)))),
+        Err(error) => app
+            .dialog()
+            .message(error)
+            .title("Cross · 打开编辑器")
+            .kind(MessageDialogKind::Warning)
+            .show(|_| {}),
+    });
 }
 
 #[derive(Debug, PartialEq, Eq)]
