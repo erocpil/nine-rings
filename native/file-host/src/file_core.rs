@@ -787,7 +787,7 @@ pub(crate) fn stat_version_hint(_path: &Path, meta: &fs::Metadata) -> FileVersio
     #[cfg(windows)]
     {
         let file = open_windows_metadata(_path).ok();
-        return file_version_hint(meta, file.as_ref());
+        file_version_hint(meta, file.as_ref())
     }
     #[cfg(not(windows))]
     file_version_hint(meta, None)
@@ -1107,6 +1107,11 @@ pub(crate) fn publish_save(
     #[cfg(not(target_os = "windows"))]
     let previous = temp.to_owned();
 
+    #[cfg(windows)]
+    let expected_publication = metadata.expected_replacement(temp)?;
+    #[cfg(not(windows))]
+    let expected_publication = metadata;
+
     before_exchange();
     require_single_save_link(target)?;
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -1138,7 +1143,7 @@ pub(crate) fn publish_save(
     save_io::sync_publication(parent).map_err(|error| pending(&error))?;
     require_single_save_link(&previous).map_err(|error| pending(&error))?;
     if SaveMetadata::read(&previous).as_ref() != Ok(metadata)
-        || !metadata.matches_published(target)
+        || !expected_publication.matches_published(target)
         || save_digest_with_limit(&previous, limit).as_deref() != Ok(expected)
         || save_digest_with_limit(target, limit).as_deref() != Ok(incoming)
     {

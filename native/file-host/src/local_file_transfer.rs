@@ -158,14 +158,25 @@ fn rename_error(error: io::Error) -> String {
     }
 }
 pub(crate) use crate::file_core::save_io::sync_directory;
+#[cfg(windows)]
+pub(crate) fn make_staging_writable(
+    path: &Path,
+    mut permissions: fs::Permissions,
+) -> io::Result<()> {
+    #[allow(
+        clippy::permissions_set_readonly_false,
+        reason = "Windows only: clear FILE_ATTRIBUTE_READONLY on our own staged copy"
+    )]
+    permissions.set_readonly(false);
+    fs::set_permissions(path, permissions)
+}
+
 pub(super) fn sync_copied_file(path: &Path, permissions: fs::Permissions) -> Result<(), String> {
     #[cfg(windows)]
     {
         // Open a flush-capable handle even when the copied file is read-only;
         // restore its original flag before flushing, including on open failure.
-        let mut writable = permissions.clone();
-        writable.set_readonly(false);
-        fs::set_permissions(path, writable).map_err(|e| e.to_string())?;
+        make_staging_writable(path, permissions.clone()).map_err(|e| e.to_string())?;
         let file = fs::OpenOptions::new().read(true).write(true).open(path);
         let restore = fs::set_permissions(path, permissions);
         file.map_err(|e| e.to_string())?

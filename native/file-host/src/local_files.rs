@@ -2277,6 +2277,116 @@ mod tests {
             "external edit during save"
         );
     }
+    #[cfg(windows)]
+    fn named_stream(path: &Path) -> PathBuf {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(":cross-测试");
+        PathBuf::from(name)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_ntfs_save_and_overwrite_preserve_named_stream_and_verify_dacl() {
+        let fixture = TransferFixture::new();
+        let target = fixture.target();
+        fs::write(&target, "first").unwrap();
+        let stream = named_stream(&target);
+        fs::write(&stream, [0, 1, 255, 0]).unwrap();
+        let empty = target.with_file_name("target:empty");
+        fs::write(&empty, []).unwrap();
+        let original = SaveMetadata::read(&target).unwrap();
+        let revision = save_digest(&target).unwrap();
+        write_selected_file(&target, "second", &revision, false, "lf").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"second");
+        assert_eq!(fs::read(&stream).unwrap(), [0, 1, 255, 0]);
+        assert_eq!(fs::read(&empty).unwrap().len(), 0);
+        assert_ne!(original, SaveMetadata::read(&target).unwrap());
+        let expected = save_as_revision(&target).unwrap();
+        write_save_as(&target, b"third", expected, || {}).unwrap();
+        assert_eq!(fs::read(&stream).unwrap(), [0, 1, 255, 0]);
+        assert_eq!(fs::read(&target).unwrap(), b"third");
+        assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_ntfs_rechecks_stream_dacl_and_identity_even_when_the_body_is_unchanged() {
+        let fixture = TransferFixture::new();
+        let target = fixture.0.join("doc");
+        fs::write(&target, "original").unwrap();
+        let stream = named_stream(&target);
+        fs::write(&stream, "before").unwrap();
+        let expected = save_as_revision(&target).unwrap();
+        let failed = write_save_as(&target, b"edit", expected, || {
+            fs::write(&stream, "after!").unwrap()
+        });
+        assert!(failed.unwrap_err().contains("已变化"));
+        assert_eq!(fs::read(&stream).unwrap(), b"after!");
+        let expected = save_as_revision(&target).unwrap();
+        let failed = write_save_as(&target, b"edit", expected, || {
+            // Copy inherited entries into explicit entries on the fixture only.
+            let result = std::process::Command::new("icacls.exe")
+                .current_dir(&fixture.0)
+                .args(["doc", "/inheritance:d"])
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+        });
+        assert!(failed.unwrap_err().contains("已变化"));
+        let expected = save_as_revision(&target).unwrap();
+        let failed = write_save_as(&target, b"edit", expected, || {
+            let other = fixture.0.join("other");
+            fs::rename(&target, &other).unwrap();
+            fs::copy(other, &target).unwrap();
+        });
+        assert!(failed.unwrap_err().contains("已变化"));
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_ntfs_stream_changed_at_publication_keeps_the_displaced_file() {
+        let fixture = TransferFixture::new();
+        let target = fixture.target();
+        let staged = target.with_file_name("new.tmp");
+        fs::write(&target, "original").unwrap();
+        fs::write(&staged, "replacement").unwrap();
+        let stream = named_stream(&target);
+        fs::write(&stream, "before").unwrap();
+        let baseline = save_digest(&target).unwrap();
+        let metadata = SaveMetadata::read(&target).unwrap();
+        let incoming = save_digest(&staged).unwrap();
+        fs::write(named_stream(&staged), "unexpected").unwrap();
+        let rejected = publish_save(
+            &staged,
+            &target,
+            &baseline,
+            &metadata,
+            &incoming,
+            MAX_BYTES,
+            || {},
+        );
+        assert!(rejected.unwrap_err().contains("意外的附加数据流"));
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+        fs::remove_file(named_stream(&staged)).unwrap();
+        let changed = publish_save(
+            &staged,
+            &target,
+            &baseline,
+            &metadata,
+            &incoming,
+            MAX_BYTES,
+            || {
+                fs::write(&stream, "after!").unwrap();
+            },
+        );
+        assert!(changed.unwrap_err().starts_with("SAVE_PUBLISHED:"));
+        let previous = staged.with_extension("previous");
+        assert_eq!(fs::read(&previous).unwrap(), b"original");
+        assert_eq!(fs::read(named_stream(&previous)).unwrap(), b"after!");
+        assert_eq!(fs::read(&target).unwrap(), b"replacement");
+    }
+
     #[cfg(unix)]
     #[test]
     fn save_keeps_the_displaced_file_if_its_permissions_changed_at_publication() {

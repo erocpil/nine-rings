@@ -161,11 +161,11 @@ pub(super) fn replace(
         if copied.digest != expected.source.digest || copied.size != expected.source.size {
             return Err("复制期间源内容已变化".into());
         }
-        let mut permissions = fs::metadata(&incoming)
+        let permissions = fs::metadata(&incoming)
             .map_err(|error| error.to_string())?
             .permissions();
-        permissions.set_readonly(false);
-        fs::set_permissions(&incoming, permissions).map_err(|error| error.to_string())?;
+        crate::local_file_transfer::make_staging_writable(&incoming, permissions)
+            .map_err(|error| error.to_string())?;
         fs::OpenOptions::new()
             .write(true)
             .open(&incoming)

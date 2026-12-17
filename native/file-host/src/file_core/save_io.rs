@@ -4,19 +4,24 @@ use std::{
     path::Path,
 };
 
+#[cfg(windows)]
+#[path = "save_io/windows.rs"]
+mod platform;
 #[cfg(target_os = "macos")]
 #[path = "save_io/macos.rs"]
 mod platform;
 #[cfg(target_os = "linux")]
 #[path = "save_io/linux.rs"]
 mod platform;
+#[cfg(any(windows, test))]
+mod streams;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod unix;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SaveMetadata {
     pub(crate) permissions: Permissions,
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     extra: platform::Metadata,
 }
 
@@ -30,7 +35,12 @@ impl SaveMetadata {
                 extra: platform::Metadata::read(&file).map_err(metadata_error)?,
             })
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(windows)]
+        {
+            let (permissions, extra) = platform::read(path).map_err(metadata_error)?;
+            Ok(Self { permissions, extra })
+        }
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         Ok(Self {
             permissions: fs::symlink_metadata(path)
                 .map_err(metadata_error)?
@@ -66,12 +76,30 @@ impl SaveMetadata {
         )
     }
 
+    // ReplaceFileW keeps the incoming file ID, but merges the destination
+    // security descriptor and streams. A pre-existing stream on the staged
+    // file would silently win over the destination stream.
+    #[cfg(windows)]
+    pub(crate) fn expected_replacement(&self, staged: &Path) -> Result<Self, String> {
+        let incoming = Self::read(staged)?;
+        if incoming.extra.has_streams() {
+            return Err("暂存文件包含意外的附加数据流，未覆盖目标".into());
+        }
+        let mut expected = self.clone();
+        expected.extra.id = incoming.extra.id;
+        Ok(expected)
+    }
+
     pub(crate) fn matches_published(&self, _path: &Path) -> bool {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         return unix::open_regular(_path)
             .and_then(|file| self.matches_published_file(&file))
             .unwrap_or(false);
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(windows)]
+        return Self::read(_path).is_ok_and(|saved| {
+            saved.permissions.readonly() == self.permissions.readonly() && saved.extra == self.extra
+        });
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         true
     }
 }
