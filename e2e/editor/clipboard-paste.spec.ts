@@ -1,3 +1,4 @@
+import { pasteEditorText } from "../helpers/source-editor";
 import { toolbarAction } from "../helpers/editor-toolbar";
 import { requireNativeClipboard } from "../helpers/native-clipboard";
 import { pressLineBoundary } from "../helpers/keyboard";
@@ -76,12 +77,7 @@ test.describe("编辑器复制粘贴", () => {
         html: '<p># 保留原文 <strong>加粗</strong> <em>斜体</em> <a href="https://example.com/">链接</a> <span style="color: rgb(200, 0, 0)">红色</span></p><ul><li><p>父项</p><ul><li><p>子项</p></li></ul></li></ul><table><tr><th>名称</th></tr><tr><td>内容</td></tr></table>',
       };
       if (mode === "原生") {
-        await editor.evaluate((element, { text, html }) => {
-          const clipboardData = new DataTransfer();
-          clipboardData.setData("text/plain", text);
-          clipboardData.setData("text/html", html);
-          element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
-        }, content);
+        await pasteEditorText(editor, content.text, content.html);
       } else {
         await page.evaluate(async ({ text, html }) => {
           await navigator.clipboard.write([new ClipboardItem({
@@ -179,15 +175,7 @@ test.describe("编辑器复制粘贴", () => {
     await clickCodeBlock(page);
     await expect(editor.locator("pre code")).toHaveCount(1);
 
-    await editor.evaluate((element, text) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    }, markdownLikeShellSource);
+    await pasteEditorText(editor, markdownLikeShellSource);
 
     const code = editor.locator("pre code");
     await expect(code).toHaveCount(1);
@@ -227,15 +215,7 @@ test.describe("编辑器复制粘贴", () => {
     const editor = page.locator(".ProseMirror");
     await editor.fill("已有代码：");
     await clickCodeBlock(page);
-    await editor.evaluate((element) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", "rg -n \\\n  'pp_init_ctx|ibv_poll_cq' \\\n");
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    });
+    await pasteEditorText(editor, "rg -n \\\n  'pp_init_ctx|ibv_poll_cq' \\\n");
     await editor.pressSequentially("rc_pingpong.c");
 
     await expect.poll(() => editor.locator("pre code").textContent()).toBe(
@@ -249,15 +229,7 @@ test.describe("编辑器复制粘贴", () => {
     const editor = page.locator(".ProseMirror");
     await editor.click();
     await (await toolbarAction(page, "code")).click();
-    await editor.evaluate((element, text) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    }, wrappedRgCommand);
+    await pasteEditorText(editor, wrappedRgCommand);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "隐藏侧栏", exact: true }).click();
 
@@ -414,15 +386,7 @@ test.describe("编辑器复制粘贴", () => {
     const firstCommand = "kubectl patch deployment boson-probe";
     const secondCommand = "kubectl get deployment.apps/boson-probe";
     const editor = page.locator(".ProseMirror");
-    await editor.evaluate((element, markdown) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", markdown);
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    }, `\`\`\`\n${firstCommand}\n\`\`\`\n\n\`\`\`\n${secondCommand}\n\`\`\``);
+    await pasteEditorText(editor, `\`\`\`\n${firstCommand}\n\`\`\`\n\n\`\`\`\n${secondCommand}\n\`\`\``);
     await expect(editor.locator("pre code")).toHaveCount(2);
     const firstCodeBlock = editor.locator(".code-block-wrap").first();
     await firstCodeBlock.getByLabel("代码简介").fill("更新探针部署");
@@ -471,16 +435,7 @@ test.describe("编辑器复制粘贴", () => {
     await createBlankNote(page);
 
     const editor = page.locator(".ProseMirror");
-    await editor.evaluate((element) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", "> 第一段\n>\n> 第二段");
-      clipboardData.setData("text/html", "<blockquote><p>第一段</p><p><br></p><p>第二段</p></blockquote>");
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    });
+    await pasteEditorText(editor, "> 第一段\n>\n> 第二段", "<blockquote><p>第一段</p><p><br></p><p>第二段</p></blockquote>");
 
     const quotes = editor.locator(":scope > blockquote");
     await expect(quotes).toHaveCount(1);
@@ -575,19 +530,7 @@ test.describe("编辑器复制粘贴", () => {
     const editor = page.locator(".ProseMirror");
     await editor.fill("已有内容");
     await pressLineBoundary(editor, "end");
-    await editor.evaluate((element) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData(
-        "text/html",
-        '<p data-pm-slice="1 1 []"><br><br>粘贴正文<br><br></p>',
-      );
-      clipboardData.setData("text/plain", "\r\n\r\n粘贴正文\r\n\r\n");
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    });
+    await pasteEditorText(editor, "\r\n\r\n粘贴正文\r\n\r\n", '<p data-pm-slice="1 1 []"><br><br>粘贴正文<br><br></p>');
 
     await expect(editor.locator("p")).toHaveCount(1);
     await expect(editor.locator("p")).toHaveText("已有内容粘贴正文");
@@ -599,19 +542,7 @@ test.describe("编辑器复制粘贴", () => {
     const editor = page.locator(".ProseMirror");
     await editor.fill("已有内容");
     await pressLineBoundary(editor, "end");
-    await editor.evaluate((element) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData(
-        "text/html",
-        '<br><div><p>&nbsp;</p><p><span><o:p>&nbsp;</o:p></span></p><p>粘贴正文</p><p>&nbsp;</p></div><br class="Apple-interchange-newline">',
-      );
-      clipboardData.setData("text/plain", "\r\n\r\n粘贴正文\r\n\r\n");
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    });
+    await pasteEditorText(editor, "\r\n\r\n粘贴正文\r\n\r\n", '<br><div><p>&nbsp;</p><p><span><o:p>&nbsp;</o:p></span></p><p>粘贴正文</p><p>&nbsp;</p></div><br class="Apple-interchange-newline">');
 
     await expect(editor.locator("p")).toHaveCount(1);
     await expect(editor.locator("p")).toHaveText("已有内容粘贴正文");
@@ -621,22 +552,7 @@ test.describe("编辑器复制粘贴", () => {
     await createBlankNote(page);
 
     const editor = page.locator(".ProseMirror");
-    await editor.evaluate((element) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData(
-        "text/html",
-        "<table><thead><tr><th>能力</th><th>主要证据</th></tr></thead><tbody><tr><td>DPDK</td><td>百度 / Bless / 商汤</td></tr><tr><td>NIC</td><td>CX-5/CX-6 / Bless</td></tr></tbody></table>",
-      );
-      clipboardData.setData(
-        "text/plain",
-        "能力主要证据DPDK百度 / Bless / 商汤NICCX-5/CX-6 / Bless",
-      );
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    });
+    await pasteEditorText(editor, "能力主要证据DPDK百度 / Bless / 商汤NICCX-5/CX-6 / Bless", "<table><thead><tr><th>能力</th><th>主要证据</th></tr></thead><tbody><tr><td>DPDK</td><td>百度 / Bless / 商汤</td></tr><tr><td>NIC</td><td>CX-5/CX-6 / Bless</td></tr></tbody></table>");
 
     const table = editor.locator(":scope > table, :scope > .tableWrapper table");
     await expect(table).toHaveCount(1);
@@ -659,12 +575,7 @@ test.describe("编辑器复制粘贴", () => {
     ].join("\n");
     const html = markdown.split("\n").map((line) => `<p><span style="font-family: Arial">${line}</span></p>`).join("");
     const editor = page.locator(".ProseMirror");
-    await editor.evaluate((element, content) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", content.text);
-      clipboardData.setData("text/html", content.html);
-      element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
-    }, { text: markdown, html });
+    await pasteEditorText(editor, markdown, html);
 
     await expect(editor.locator(":scope > ol > li")).toHaveCount(4);
     await expect(editor.locator(":scope > ol > li").nth(2).locator(":scope > ul > li")).toHaveCount(2);
@@ -677,15 +588,7 @@ test.describe("编辑器复制粘贴", () => {
     await createBlankNote(page);
 
     const editor = page.locator(".ProseMirror");
-    await editor.evaluate((element) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", "# Resume Claim Defense");
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    });
+    await pasteEditorText(editor, "# Resume Claim Defense");
 
     await expect(editor.locator("h1")).toHaveText("Resume Claim Defense");
   });
@@ -701,15 +604,7 @@ test.describe("编辑器复制粘贴", () => {
       "- Sibling",
     ].join("\r\n");
     const editor = page.locator(".ProseMirror");
-    await editor.evaluate((element, text) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    }, markdown);
+    await pasteEditorText(editor, markdown);
 
     const rootList = editor.locator(":scope > ul");
     const rootItems = rootList.locator(":scope > li");
@@ -762,16 +657,7 @@ test.describe("编辑器复制粘贴", () => {
       "概念",
     ].join("\n");
     const editor = page.locator(".ProseMirror");
-    await editor.evaluate((element, text) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      clipboardData.setData("text/html", `<div>${text.replaceAll("\n", "<br>")}</div>`);
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    }, markdown);
+    await pasteEditorText(editor, markdown, `<div>${markdown.replaceAll("\n", "<br>")}</div>`);
 
     await expect(editor.locator("h1")).toHaveCount(2);
     await expect(editor.locator("h1").first()).toHaveText("面试复习材料:DPDK / 内核网络 / SR-IOV & VIRTIO");
@@ -795,15 +681,7 @@ test.describe("编辑器复制粘贴", () => {
       "---",
     ].join("\n");
     const editor = page.locator(".ProseMirror");
-    await editor.evaluate((element, text) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    }, markdown);
+    await pasteEditorText(editor, markdown);
 
     await expect(editor.locator("h1")).toHaveText("Part 0. 内容索引");
     const table = editor.locator(":scope > table, :scope > .tableWrapper table");
@@ -835,12 +713,7 @@ test.describe("编辑器复制粘贴", () => {
       return `<tr>${cells.map(cell => `<${tag}>${cell}</${tag}>`).join("")}</tr>`;
     }).join("")}</table>`;
     const editor = page.locator(".ProseMirror");
-    await editor.evaluate((element, content) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", content.text);
-      clipboardData.setData("text/html", content.html);
-      element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
-    }, { text: markdown, html });
+    await pasteEditorText(editor, markdown, html);
 
     const table = editor.locator(":scope > table, :scope > .tableWrapper table");
     await expect(table.locator("tr")).toHaveCount(9);
@@ -855,11 +728,7 @@ test.describe("编辑器复制粘贴", () => {
 
     const editor = page.locator(".ProseMirror");
     const markdown = "| 名称 | 数值 |\n| :--- | ---: |\n| `a \\| b` | **42** |";
-    await editor.evaluate((element, text) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
-    }, markdown);
+    await pasteEditorText(editor, markdown);
     const table = editor.locator("table");
     await expect(table).toHaveCount(1);
     await table.locator("td").first().click();
@@ -899,15 +768,7 @@ test.describe("编辑器复制粘贴", () => {
       ].join("\n")),
     ].join("\n\n");
     expect(markdown.length).toBeGreaterThan(50_000);
-    await editor.evaluate((element, text) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    }, markdown);
+    await pasteEditorText(editor, markdown);
 
     await expect(editor.locator("h1").first()).toHaveText("长文档粘贴");
     await expect(editor.locator("h2").last()).toHaveText("章节 420");
@@ -984,19 +845,10 @@ test.describe("文档树移动", () => {
 test("中文粗体 Markdown 的展示样式包装可解析，真实富文本样式保持不变", async ({ page }) => {
   const editor = await createBlankNote(page);
   const text = "这句话非常自然，属于英语中常见的**成本—收益（Cost–Benefit）**表达方式。";
-  await editor.evaluate((element, text) => {
-    const data = new DataTransfer(); data.setData("text/plain", text);
-    data.setData("text/html", `<p><span style="font-size:16px; white-space:pre-wrap; color:rgb(40,40,40)">${text}</span></p>`);
-    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
-  }, text);
+  await pasteEditorText(editor, text, `<p><span style="font-size:16px; white-space:pre-wrap; color:rgb(40,40,40)">${text}</span></p>`);
   await expect(editor.locator("strong")).toHaveText("成本—收益（Cost–Benefit）");
   await editor.click(); await page.keyboard.press("ControlOrMeta+A");
-  await editor.evaluate(element => {
-    const data = new DataTransfer();
-    data.setData("text/plain", "# literal styled bold");
-    data.setData("text/html", '<p><span style="font-weight:700"># literal</span> <strong>styled bold</strong></p>');
-    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
-  });
+  await pasteEditorText(editor, "# literal styled bold", '<p><span style="font-weight:700"># literal</span> <strong>styled bold</strong></p>');
   await expect(editor).toContainText("# literal styled bold");
   await expect(editor.getByText("# literal", { exact: true })).toHaveCSS("font-weight", "700");
   await expect(editor.locator("h1")).toHaveCount(0);
@@ -1007,11 +859,7 @@ test("ChatGPT 两段文字经 Control+D 合并和重开后保持字号及粗体�
   await page.addInitScript(()=>Object.defineProperty(navigator,"platform",{get:()=>"MacIntel",configurable:true}));
   const editor=await createBlankNote(page);
   const first="某项投资、努力或决定最终取得预期效果，证明是值得的。",second="还可以表示“还清债务”：";
-  await editor.evaluate((element,{first,second})=>{
-    const data=new DataTransfer();data.setData("text/plain",`${first} \n${second}`);
-    data.setData("text/html",`<p><strong>${first} </strong></p><p><span style="font-size:medium;color:rgb(0,0,0)">${second}</span></p>`);
-    element.dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:data}));
-  },{first,second});
+  await pasteEditorText(editor, `${first} \n${second}`, `<p><strong>${first} </strong></p><p><span style="font-size:medium;color:rgb(0,0,0)">${second}</span></p>`);
   await expect(editor.locator("p")).toHaveCount(2);
   await editor.evaluate(element=>{const range=document.createRange();range.selectNodeContents(element.querySelector("p")!);range.collapse(false);const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range);(element as HTMLElement).focus();});
   await page.keyboard.press("Control+d");await expect(editor.locator("p")).toHaveCount(1);
