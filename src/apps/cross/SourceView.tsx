@@ -1,6 +1,9 @@
 import { createLibrarySource } from "./library/source";
 import { FileSaveSchedule, fileAutosaveMode } from "../../lib/local-files/file-autosave";
 import { useFileAutosave } from "../../lib/local-files/useFileAutosave";
+import { ScreenshotButton } from "./ScreenshotButton";
+import { pictureFolder } from "./screenshot";
+import { preparePictureInsertion } from "./markdown-picture";
 import { isRemoteRoot } from "./remote-files";
 import { useLibraryAutosave } from "./library/useLibraryAutosave";
 import { isLocalFileReadOnly, subscribeLocalFileAccess } from "../../lib/local-files/access";
@@ -1154,7 +1157,26 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     "workbench.link-forward": { run: () => stepLinkHistory(1), enabled: Boolean(onLinkHistory && linkHistory?.forward) },
     "workbench.check-links": { run: checkLinks, enabled: canCheckLinks },
   }, active && Boolean(base) && !loading);
+  const remotePicture = isRemoteRoot(accessRoot) || Boolean(file.remoteHost);
+  const pictureDocument = resourceNode && !library && !untitled && !remotePicture ? { rootId: accessRoot, node: resourceNode } : undefined;
+  const folder = pictureDocument && pictureFolder(pictureDocument.node, editorSettings.screenshot_storage);
+  const allowPicture = markdown && active && isTauriRuntime() && !editorLocked && editable && !leave && !closingReview && !closingTabs;
+  const [remoteInsertion, setRemoteInsertion] = useState<() => Promise<void>>();
+  const prepareImage = () => preparePictureInsertion({
+    rendered: renderMarkdown ? renderedEditor.current : null,
+    source: renderMarkdown ? null : handle.current?.view,
+    current, document: pictureDocument, folder,
+    valid: () => mounted.current && activeCurrent.current && !readonlyCurrent.current && !pendingClose.current &&
+      renderMode.current === renderMarkdown && loadedFile.current?.identity === identity && !composing.current,
+  });
+  const acceptImage = async (png: Blob) => {
+    const insert = prepareImage();
+    if (remotePicture) setRemoteInsertion(() => () => insert(png));
+    else await insert(png);
+  };
   const titleActions = <>
+    {allowPicture && <ScreenshotButton key={identity} accept={acceptImage}
+      destination={folder ? `保存到 ${folder}/ 并插入相对链接` : "内嵌到 Markdown · 文档上限 4 MiB"} />}
     <button className="btn-icon" type="button" aria-label="编辑器设置" title="编辑器设置" onClick={showSettings}><ToolbarIcon name="sliders" /></button>
     {onNavigate && <><button className="btn-icon" type="button" aria-label="上一文件" title="上一文件（←，只读预览）" disabled={!previous} onClick={() => requestClose(() => onNavigate(-1))}><ToolbarIcon name="filePrevious" /></button><button className="btn-icon" type="button" aria-label="下一文件" title="下一文件（→，只读预览）" disabled={!next} onClick={() => requestClose(() => onNavigate(1))}><ToolbarIcon name="fileNext" /></button></>}
     <button className="btn-icon" type="button" aria-label={library ? "保存到文档库" : "保存文件"} title={library ? "保存到 Cross 文档库（⌘/Ctrl+S）" : accessLocked ? "此目录已设置为只读" : diskChangePending ? "保存前处理磁盘变更（⌘/Ctrl+S）" : "保存文件（⌘/Ctrl+S）"} disabled={!canSave} onClick={() => void saveCurrent()}><ToolbarIcon name="save" /></button>
@@ -1189,6 +1211,16 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     event.stopPropagation();
     void followLink(href);
   }} onPasteCapture={event => {
+    if (allowPicture && event.target instanceof Element && event.target.closest(".cm-content, .ProseMirror") &&
+      !event.target.closest("input, textarea, [role=dialog]") && !event.clipboardData.getData("text/html")) {
+      const images = Array.from(event.clipboardData.files);
+      if (images.length === 1 && images[0].type === "image/png") {
+        event.preventDefault();
+        event.stopPropagation();
+        void acceptImage(images[0]).catch(cause => setNotice(String(cause)));
+        return;
+      }
+    }
     if (!isLockedBody(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -1256,6 +1288,16 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     {linkNotice && active && <WorkspaceDialog title="文档链接" onClose={() => setLinkNotice(undefined)}>
       <p role="alert">{linkNotice.message}</p>
       {linkNotice.offerStart && <button type="button" onClick={() => { setLinkNotice(undefined); goToFileStart(); }}>打开文件开头</button>}
+    </WorkspaceDialog>}
+    {remoteInsertion && active && <WorkspaceDialog title="插入远程文档" onClose={() => setRemoteInsertion(undefined)}>
+      <p>截图将内嵌到 {file.node.name}，保存时会发送到 SSH 主机。自动保存也会发送此图片。</p>
+      <div className="workbench-leave-actions">
+        <button type="button" onClick={() => setRemoteInsertion(undefined)}>取消</button>
+        <button type="button" disabled={!allowPicture} onClick={() => {
+          setRemoteInsertion(undefined);
+          void remoteInsertion().catch(cause => setNotice(String(cause)));
+        }}>确认插入</button>
+      </div>
     </WorkspaceDialog>}
     {notice && active && <WorkspaceDialog title="文件提示" onClose={() => setNotice("")}><p role="status">{notice}</p></WorkspaceDialog>}
     {candidate && <div role="status" className="workbench-draft-notice">

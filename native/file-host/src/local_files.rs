@@ -19,6 +19,7 @@ use tauri_plugin_dialog::DialogExt;
 mod native_copy;
 use native_copy::Update;
 mod new_documents;
+mod pictures;
 mod relocation;
 pub use new_documents::NewDocumentFolder;
 pub mod replacement;

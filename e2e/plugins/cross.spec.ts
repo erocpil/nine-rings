@@ -1732,6 +1732,7 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
       if (command === "local_files_list") {
         listings.push(args.node);
         const nodes = Object.entries(tree).filter(([id]) => id.split("/").slice(0, -1).join("/") === args.node)
+          .filter(([id]) => args.options?.showHidden || !id.split("/").pop()!.startsWith("."))
           .map(([id, source]) => ({ id, name: id.split("/").pop(), directory: source === null, size: source?.length ?? 0 }));
         return { nodes, next: null };
       }
@@ -16303,4 +16304,87 @@ test("Editor 原地改名点击正文、工具按钮和另一文件时取消，�
   await expect(file).toBeVisible();
   await expect(page.locator(".cm-content:visible")).toHaveText("other");
   expect(await page.evaluate(() => Object.keys((window as any).__editorFixture.sources))).toEqual(["docs/active.txt", "docs/other.txt"]);
+});
+
+async function installScreenshotFixture(page: Page) {
+  await page.evaluate(() => {
+    const internal = (window as any).__TAURI_INTERNALS__;
+    const original = internal.invoke;
+    const created: any[] = (window as any).__pictures = [];
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 20;
+    canvas.getContext("2d")!.fillRect(0, 0, 10, 10);
+    const png = canvas.toDataURL().split(",")[1];
+    const image = new File([Uint8Array.from(atob(png), ch => ch.charCodeAt(0))], "pasted.png", { type: "image/png" });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read: async () => [{ types: ["image/png"], getType: async () => image }] } });
+    internal.invoke = async (command: string, args: any) => {
+      if (command === "workbench_create_png") {
+        if (args.data !== png) throw new Error("unexpected PNG data");
+        const node = [args.parent, args.folder, args.name].filter(Boolean).join("/");
+        created.push(args);
+        if ((window as any).__roadmapFiles) (window as any).__roadmapFiles[node] = png;
+        return node;
+      }
+      return original(command, args);
+    };
+  });
+}
+
+for (const palette of ["light", "calm"]) test(`Cross 截屏从剪贴板新建 PNG 并定位，保留隐藏文件偏好 ${palette}`, async ({ page }) => {
+  await page.addInitScript(palette => localStorage.setItem("cross:palette", palette), palette);
+  await setupRoadmapFileBrowser(page, { "from/old.txt": "text", "from/.hidden": "secret" });
+  await installScreenshotFixture(page);
+  const trigger = page.getByRole("button", { name: "截屏", exact: true });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "截屏" });
+  await expect(dialog).toContainText("/from");
+  await dialog.getByRole("button", { name: "从剪贴板读取图片" }).click();
+  await expect(page.getByRole("option", { name: /Screenshot-.*\.png/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("option", { name: /.hidden/ })).toHaveCount(0);
+  await page.evaluate(() => localStorage.setItem("nr:local-file-readonly-rules", JSON.stringify({ "root:from": true })));
+  await trigger.click();
+  await dialog.getByRole("button", { name: "从剪贴板读取图片" }).click();
+  await expect(dialog).toContainText("已设为只读");
+  expect(await page.evaluate(() => (window as any).__pictures.length)).toBe(1);
+});
+
+for (const storage of ["document", "shared", "inline"]) test(`Editor 截图附件可在渲染和源码插入，保存和撤销保留原图 ${storage}`, async ({ page }) => {
+  const name = "doc (1).md";
+  await setupIndependentEditor(page, { [name]: "intro\n" }, name);
+  await installScreenshotFixture(page);
+  const button = page.getByRole("button", { name: "截屏", exact: true });
+  await expect(page.getByText("intro", { exact: true }).first()).toBeVisible();
+  await expect(button).toHaveCount(0);
+  const settings = await openWorkbenchEditorSettings(page);
+  const field = settings.getByRole("combobox", { name: "截图存储", exact: true });
+  await expect(field).toHaveValue("document");
+  await field.selectOption(storage);
+  await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  const paragraph = page.locator(".ProseMirror:visible p").first();
+  await paragraph.click();
+  await page.keyboard.press("End");
+  await button.click();
+  await page.getByRole("button", { name: "从剪贴板读取图片" }).click();
+  await expect(page.getByRole("dialog", { name: "截屏" })).toHaveCount(0);
+  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  const expected = storage === "inline" ? "data:image/png;base64," : (storage === "shared" ? "assets/" : "doc%20%281%29.assets/") + "Screenshot-";
+  await expect.poll(() => savedText(page, name)).toContain(expected);
+  const first = await savedText(page, name);
+  expect(first).toContain("intro");
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  const area = page.locator(".cm-content:visible");
+  await area.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await area.evaluate(async el => {
+    const transfer = new DataTransfer();
+    transfer.items.add(await (await navigator.clipboard.read())[0].getType("image/png") as File);
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: transfer });
+    el.dispatchEvent(event);
+  });
+  await expect.poll(() => area.evaluate((el, expected) => (el.textContent ?? "").split(expected).length, expected)).toBe(3);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => area.evaluate((el, expected) => (el.textContent ?? "").split(expected).length, expected)).toBe(2);
+  expect(await page.evaluate(() => (window as any).__pictures.length)).toBe(storage === "inline" ? 0 : 2);
 });

@@ -1,3 +1,4 @@
+import type { PictureStorage } from "./screenshot";
 import { fileSavePreferences, type FileSavePreferences } from "../../lib/local-files/file-autosave";
 import { FILE_TEXT_ENCODINGS, type FileTextEncoding } from "../../lib/local-files/file-model";
 import { useSyncExternalStore } from "react";
@@ -9,8 +10,8 @@ import { DEFAULT_EDITOR_FOLD_ICONS } from "../../lib/editor-fold-icons";
 export const EDITOR_SETTINGS_KEY = "source-editor";
 export const EDITOR_SETTINGS_EVENT = "cross:editor-settings";
 export const WORKBENCH_TAB_WIDTH = { default: 8, min: 6, max: 32 } as const;
-type TabWidthSetting = { tab_width_chars: number; shrink_short_tabs: boolean };
-export type WorkbenchEditorSettings = Pick<AppConfig, "editor_show_line_numbers" | "highlight_active_line" | "editor_show_status_bar" | "editor_show_status_block_number" | "use_custom_context_menu" | "editor_fold_icon_overrides" | "editor_fold_icon_style" | "editor_fold_icon_collapsed" | "editor_fold_icon_expanded"> & TabWidthSetting & FileSavePreferences;
+type EditorPreferences = { screenshot_storage: PictureStorage; tab_width_chars: number; shrink_short_tabs: boolean };
+export type WorkbenchEditorSettings = Pick<AppConfig, "editor_show_line_numbers" | "highlight_active_line" | "editor_show_status_bar" | "editor_show_status_block_number" | "use_custom_context_menu" | "editor_fold_icon_overrides" | "editor_fold_icon_style" | "editor_fold_icon_collapsed" | "editor_fold_icon_expanded"> & EditorPreferences & FileSavePreferences;
 
 function normalize(value: Partial<WorkbenchEditorSettings>): WorkbenchEditorSettings {
   const symbol = (text: unknown, fallback: string) => typeof text === "string" && text.trim() && [...text].length <= 8 ? text : fallback;
@@ -27,6 +28,7 @@ function normalize(value: Partial<WorkbenchEditorSettings>): WorkbenchEditorSett
   }
   return {
     ...fileSavePreferences(value),
+    screenshot_storage: value.screenshot_storage === "inline" || value.screenshot_storage === "shared" ? value.screenshot_storage : "document",
     shrink_short_tabs: value.shrink_short_tabs === true,
     tab_width_chars: typeof value.tab_width_chars === "number" && Number.isInteger(value.tab_width_chars) &&
       value.tab_width_chars >= WORKBENCH_TAB_WIDTH.min && value.tab_width_chars <= WORKBENCH_TAB_WIDTH.max
@@ -92,7 +94,7 @@ export function useWorkbenchEditorSettings(store: BrowserSettingsStore) {
   return useSyncExternalStore(observer.subscribe, observer.read, observer.read);
 }
 /** Persist first: a failed write must not report success or change the live view. */
-export function saveWorkbenchEditorSettings(store: BrowserSettingsStore, current: WorkbenchEditorSettings, patch: Partial<AppConfig & TabWidthSetting & FileSavePreferences>): WorkbenchEditorSettings {
+export function saveWorkbenchEditorSettings(store: BrowserSettingsStore, current: WorkbenchEditorSettings, patch: Partial<AppConfig & EditorPreferences & FileSavePreferences>): WorkbenchEditorSettings {
   const next = normalize({ ...current, ...patch });
   store.setItem(EDITOR_SETTINGS_KEY, JSON.stringify(next));
   if (typeof window !== "undefined") window.dispatchEvent(new Event(EDITOR_SETTINGS_EVENT));

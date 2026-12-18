@@ -245,12 +245,12 @@ export function revokeBrowserRoot(state: BrowserWorkspaceState, rootId: string, 
 
 /** An explicit reveal reuses an existing directory; it is not a request to
  * duplicate the current tab. New tabs remain available through the + control. */
-export function revealBrowserFile(state: BrowserWorkspaceState, rootId: string, file: string): BrowserWorkspaceState {
+export function revealBrowserFile(state: BrowserWorkspaceState, rootId: string, file: string, preserveHidden = false): BrowserWorkspaceState {
   const node = fileSegments(file).slice(0, -1).join("/");
   const matches = (tab: BrowserWorkspaceTab) => { const at = browserLocation(tab); return at?.rootId === rootId && at.node === node; };
   const selectFile = (pane: BrowserPaneState) => ({
     ...updateBrowserLocation(navigateBrowserPane(pane, rootId, node), { selected: [file], scrollTop: 0 }),
-    showHidden: true,
+    showHidden: preserveHidden ? pane.showHidden : true,
   });
   const other = state.active === 0 ? 1 : 0;
   for (const side of [state.active, other] as const) {

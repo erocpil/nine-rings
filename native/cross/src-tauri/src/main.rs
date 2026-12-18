@@ -7,6 +7,7 @@ mod editor_window;
 mod external_open;
 mod file_clipboard;
 mod git_review;
+mod pictures;
 #[cfg(target_os = "macos")]
 mod macos_zoom;
 mod remote;
@@ -377,6 +378,7 @@ fn main() {
             local_files::local_files_remove,
             local_files::local_files_rename,
             local_files::local_files_create,
+            pictures::workbench_create_png,
             local_files::local_files_move,
             local_files::local_files_transfer,
             local_files::local_files_cancel_transfer,

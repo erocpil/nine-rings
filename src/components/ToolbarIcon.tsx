@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 const paths = {
+  camera: <><path d="M3 7h4l2-3h6l2 3h4v13H3Z" /><circle cx="12" cy="13" r="4" /></>,
   addTool: <><path d="M4 4h16v16H4ZM4 9h16M12 12v5m-2.5-2.5h5" /></>,
   arrowLeft: <path d="M20 12H4m6-6-6 6 6 6" />,
   arrowRight: <path d="M4 12h16m-6-6 6 6-6 6" />,

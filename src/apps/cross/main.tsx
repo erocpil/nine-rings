@@ -28,6 +28,8 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { createRoot } from "react-dom/client";
 import { FileBrowserWorkspace } from "../../components/FileBrowserWorkspace";
 import { FileBrowserQuickPreview } from "../../components/FileBrowserQuickPreview";
+import { ScreenshotButton } from "./ScreenshotButton";
+import { savePicture } from "./screenshot";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import type { BrowserFileOpen } from "../../lib/local-files/browser-contract";
@@ -56,7 +58,7 @@ const SourceView = lazy(() => import("./SourceView").then(module => ({ default: 
 let nativeClose: ((confirm: () => void) => void) | null = null;
 let nativeHint: ((message: string) => void) | null = null;
 let nativeError: ((cause: unknown) => void) | null = null;
-type DirectoryReveal = { rootId: string; node: string; directory?: boolean };
+type DirectoryReveal = { rootId: string; node: string; directory?: boolean; created?: boolean };
 let revealFile: ((file: DirectoryReveal) => void) | undefined;
 let nativeViewMenuAvailable = false;
 let removeNativeViewMenu: (() => void) | undefined;
@@ -231,6 +233,15 @@ function Cross() {
     <CustomTools settings={host.workspace.settings} menuActive={!file} tools={customTools} onToolsChange={setCustomTools} context={activeToolContext?.rootId && isRemoteRoot(activeToolContext.rootId) ? null : activeToolContext} onRun={(tool, context, direct) => void execution.request(tool, context, direct)} onShowResult={execution.showLast} hasResult={execution.hasResult} />
     <button type="button" aria-label={`恢复草稿（${count}）`} title={`恢复草稿（${count}）`} onClick={() => openDrafts()}><ToolbarIcon name="draftRecovery" /></button>
     {nativeRole === "browser" && <button type="button" aria-label="显示编辑器窗口" title="显示独立编辑器窗口" onClick={showEditor}><ToolbarIcon name="editorWindow" /></button>}
+    {nativeRole === "browser" && <ScreenshotButton key={JSON.stringify([toolContext?.rootId, toolContext?.node])}
+      destination={`保存为 PNG 到当前目录 · /${toolContext?.node ?? ""}`}
+      disabled={!toolContext || isRemoteRoot(toolContext.rootId) ? "请选择本地目录" : undefined}
+      accept={async png => {
+        if (!toolContext) return;
+        host.operations.assertIdle();
+        const { node } = await savePicture(toolContext, png);
+        setReveal({ rootId: toolContext.rootId, node, created: true });
+      }} />}
     {remoteAvailable && <button type="button" aria-label="远程连接" title="连接 SSH 主机" onClick={showRemote}><ToolbarIcon name="remoteConnection" /></button>}
     {markdownMoves && <button type="button" aria-label="更新 Markdown 引用" title="预览最近改名或移动涉及的 Markdown 引用" onClick={reviewMarkdownLinks}><ToolbarIcon name="link" /></button>}
     <WorkbenchAppearanceButton settings={host.workspace.settings} menuActive={menuRole === "browser"}

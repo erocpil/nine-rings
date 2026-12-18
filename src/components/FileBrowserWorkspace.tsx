@@ -47,7 +47,7 @@ export interface BrowserLibraryPanelProps {
   side: 0 | 1; tabBar: ReactNode; visible: boolean; revision: number;
 }
 
-interface Props { libraryPanel?: ComponentType<BrowserLibraryPanelProps>; paneExtension?: FileBrowserPaneExtension; onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string; directory?: boolean }; openDirectory?: { root: FileRoot; side: 0 | 1 }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void; onOpenCreatedFile?: (file: BrowserFileOpen) => Promise<void>; applicationMenu?: boolean }
+interface Props { libraryPanel?: ComponentType<BrowserLibraryPanelProps>; paneExtension?: FileBrowserPaneExtension; onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string; directory?: boolean; created?: boolean }; openDirectory?: { root: FileRoot; side: 0 | 1 }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void; onOpenCreatedFile?: (file: BrowserFileOpen) => Promise<void>; applicationMenu?: boolean }
 export function FileBrowserWorkspace(props: Props) {
   return <FileBrowserHostContext.Provider value={props.workspace}><DirectoryLayoutProvider><FileBrowserWorkspaceBody {...props} /></DirectoryLayoutProvider></FileBrowserHostContext.Provider>;
 }
@@ -84,7 +84,7 @@ function FileBrowserWorkspaceBody({ workspace, libraryPanel: LibraryPanel, paneE
     if (!revealFile || revealFile.directory || !active || handledReveal.current === revealFile) return;
     handledReveal.current = revealFile;
     tabCause.current = "reveal-file";
-    setState(current => revealBrowserFile(current, revealFile.rootId, revealFile.node));
+    setState(current => revealBrowserFile(current, revealFile.rootId, revealFile.node, revealFile.created));
   }, [revealFile, active]);
   const panes = activeBrowserPanes(state);
   const [roots, setRoots] = useState<FileRoot[]>([]);

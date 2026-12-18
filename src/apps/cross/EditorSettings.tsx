@@ -86,6 +86,14 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, works
         </Field>
       </> },
       { name: "保存", content: <>
+        <Field label="截图存储" desc="用于本地 Markdown 截屏和粘贴 PNG。独立图片立即写入，撤销正文会保留图片文件。">
+          <select className="settings-input" aria-label="截图存储" value={config.screenshot_storage}
+            onChange={event => setPreference({ screenshot_storage: event.target.value as WorkbenchEditorSettings["screenshot_storage"] })}>
+            <option value="document">文档同名 .assets 目录</option>
+            <option value="shared">共享 assets 目录</option>
+            <option value="inline">内嵌 Base64</option>
+          </select>
+        </Field>
         <Field label="自动保存原文件" desc="从下一次编辑开始写入原文件。已写入的内容无法通过「放弃未保存修改」恢复。">
           <select className="settings-input" aria-label="自动保存原文件" value={config.autosave_mode}
             onChange={event => setPreference({ autosave_mode: event.target.value as WorkbenchEditorSettings["autosave_mode"] })}>

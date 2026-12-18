@@ -566,3 +566,9 @@ button.workbench-autosave-warning { border: none; background: transparent; curso
 .workbench-encoding-error { padding: 8px var(--document-edge-inset, 12px); overflow-wrap: anywhere; }
 .editor-status-host-actions button.workbench-encoding { color: inherit; font: inherit; white-space: nowrap; background: transparent; border: 0; padding: 0 3px; }
 .editor-status-host-actions button.workbench-encoding:hover { background: var(--hover); }
+
+.cross-capture-dialog { width: min(430px, 92vw); overflow-wrap: anywhere; }
+.cross-capture-dialog p { margin: 0; color: var(--text-secondary); }
+.cross-capture-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.cross-capture-actions button { flex: 1 0 auto; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-secondary); color: inherit; font: inherit; cursor: pointer; }
+.cross-capture-actions button:hover { background: var(--bg-hover); }
