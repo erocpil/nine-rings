@@ -39,6 +39,7 @@ import { isTauriRuntime } from "../../lib/runtime";
 import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest } from "./native-lifecycle";
 import { createWorkbenchHost } from "./host";
 import { selectFocusedContent, useWorkbenchCommandShortcuts } from "./useWorkbenchCommandShortcuts";
+import { runNativeMenuAction } from "../../lib/native-menu-registry";
 import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
 import { useReopenClosedTab } from "./useReopenClosedTab";
 import { scopeEditorDisplayStorage } from "../../lib/local-files/editor-display-storage";
@@ -189,14 +190,15 @@ function Cross() {
   const menuRole = file && !mediaPreview ? "editor" : "browser";
   useWorkbenchCommandShortcuts(menuRole, cause => setNativeNotice(String(cause)));
   useEffect(() => {
-    if (!mediaPreview || !isTauriRuntime()) return;
+    if (menuRole !== "browser" || !isTauriRuntime()) return;
     let live = true, unlisten: (() => void) | undefined;
     void import("@tauri-apps/api/event").then(({ listen }) => listen("workbench:close-file", () => {
-      if (live && !hasWorkbenchModal()) closeFile();
+      if (!live || hasWorkbenchModal()) return;
+      void Promise.resolve(runNativeMenuAction("workbench.close-file")).catch(cause => setNativeNotice(String(cause)));
     })).then(stop => { if (live) unlisten = stop; else stop(); })
       .catch(cause => { if (live) setNativeNotice(String(cause)); });
     return () => { live = false; unlisten?.(); };
-  }, [closeFile, mediaPreview]);
+  }, [menuRole]);
   const { surfaces, count, openDrafts } = useWorkbenchProtection(host, nativeRole);
   const [markdownMoves, setMarkdownMoves] = useState<MarkdownMoveBatch>();
   const [reviewMoves, setReviewMoves] = useState<MarkdownMoveBatch>();
@@ -217,10 +219,14 @@ function Cross() {
   const reviewMarkdownLinks = () => {
     try { host.operations.assertIdle(); setReviewMoves(markdownMoves); } catch (cause) { nativeError?.(cause); }
   };
+  const hideBrowser = async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("workbench_hide_browser");
+  };
   const closeActiveFile = () => { if (mediaPreview) closeFile(); else closeSource.current?.(); };
   useNativeMenuActions({
     "workbench.manual": { run: showManual },
-    "workbench.close-file": { run: closeActiveFile, enabled: Boolean(file) },
+    ...(file ? { "workbench.close-file": { run: closeActiveFile } } : {}),
     "workbench.reopen-closed-tab": { run: reopenClosedTab, enabled: isTauriRuntime() },
     ...(nativeRole === "browser" ? { "workbench.new-file": { run: () => bufferDocumentPort.create() } } : {}),
     "workbench.switch-window": { run: showEditor, enabled: nativeRole === "browser" && editorOpen },
@@ -274,7 +280,7 @@ function Cross() {
     {remoteDialog && <RemoteConnectionDialog onClose={() => setRemoteDialog(false)} onConnect={(root, side) => {
       setRemoteDirectory({ root, side }); setRemoteDialog(false);
     }} />}
-    <div className="cross-content"><FileBrowserWorkspace libraryPanel={nativeRole === "browser" ? LibraryPanel : undefined} paneExtension={git} applicationMenu onOpenCreatedFile={nativeRole === "browser" ? openWorkbenchEditor : undefined} onShell={isTauriRuntime() ? shell.show : undefined} workspace={host.workspace} active={!file} revealFile={reveal} openDirectory={remoteDirectory} toolbarExtras={tools} commands={[{ id: "workbench-manual", label: "用户手册", detail: "帮助", run: showManual }, ...customTools.filter(tool => tool.kind !== "separator").map(tool => ({
+    <div className="cross-content"><FileBrowserWorkspace libraryPanel={nativeRole === "browser" ? LibraryPanel : undefined} paneExtension={git} applicationMenu onClose={nativeRole === "browser" ? hideBrowser : undefined} onOpenCreatedFile={nativeRole === "browser" ? openWorkbenchEditor : undefined} onShell={isTauriRuntime() ? shell.show : undefined} workspace={host.workspace} active={!file} revealFile={reveal} openDirectory={remoteDirectory} toolbarExtras={tools} commands={[{ id: "workbench-manual", label: "用户手册", detail: "帮助", run: showManual }, ...customTools.filter(tool => tool.kind !== "separator").map(tool => ({
       id: `tool-${tool.id}`, label: tool.name, detail: `自定义工具${tool.hint ? ` · ${tool.hint}` : ""}`,
       unavailable: !isTauriRuntime() ? "命令仅桌面版可执行" : toolContext?.rootId && isRemoteRoot(toolContext.rootId) ? "此工具仅适用于本地目录" : undefined,
       run: () => void execution.request(tool, toolContext),

@@ -433,8 +433,8 @@ pub fn install(app: &mut tauri::App) -> tauri::Result<()> {
             }
         }
     }
-    // Cmd/Ctrl+W closes one file, never the entire multi-file editor window.
-    let close_file = tauri::menu::MenuItemBuilder::with_id(CLOSE_FILE, "Close Current File")
+    // The focused window decides which preview, tab or browser window owns Close.
+    let close_file = tauri::menu::MenuItemBuilder::with_id(CLOSE_FILE, "Close")
         .accelerator("CmdOrCtrl+W")
         .build(app)?;
     let new_file = tauri::menu::MenuItemBuilder::with_id(NEW_FILE, "New File")

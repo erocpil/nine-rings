@@ -7,7 +7,7 @@
     {"id": "browser.file", "text": "New File in Active Folder…", "scope": "browser"},
     {"id": "browser.directory", "text": "New Folder…", "scope": "browser"},
     {"id": "document.save", "text": "Save", "accelerator": "Command+S", "scope": "editor"},
-    {"id": "workbench.close-file", "text": "Close Current File", "accelerator": "Command+W"},
+    {"id": "workbench.close-file", "text": "Close", "accelerator": "Command+W"},
     {"id": "workbench.close-other-tabs", "text": "Close Other Tabs", "scope": "editor"},
     {"id": "workbench.close-all-tabs", "text": "Close All Tabs", "scope": "editor"},
     {"id": "workbench.reopen-closed-tab", "text": "Reopen Closed Tab", "accelerator": "Command+Shift+T"},

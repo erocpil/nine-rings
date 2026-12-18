@@ -92,6 +92,12 @@ fn workbench_ready(
     Ok(())
 }
 #[tauri::command]
+async fn workbench_hide_browser(window: tauri::WebviewWindow) -> Result<(), String> {
+    main_window(&window)?;
+    hide_workbench(window.app_handle());
+    Ok(())
+}
+#[tauri::command]
 fn workbench_confirm_close(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
@@ -372,6 +378,7 @@ fn main() {
             workbench_set_view_menu,
             view_menu::workbench_set_browser_menu,
             view_menu::workbench_set_editor_menu,
+            workbench_hide_browser,
             workbench_confirm_close,
             local_files::local_files_choose,
             local_files::local_files_roots,

@@ -435,7 +435,8 @@ function FileBrowserWorkspaceBody({ workspace, libraryPanel: LibraryPanel, paneE
     }
   };
   const activeGroup = state.groups[state.active];
-  const activeAnchor = browserTabAnchor(activeGroup.tabs[activeGroup.active]);
+  const activeTab = activeGroup.tabs[activeGroup.active];
+  const activeAnchor = browserTabAnchor(activeTab);
   const showDirectorySize = () => currentLocation && setSizeScope({ rootId: currentLocation.rootId, node: currentLocation.node, name: roots.find(root => root.id === currentLocation.rootId)?.name ?? currentLocation.rootId });
   const showRoots = () => setRootsOpen(true);
   const showShortcuts = () => setShortcutsOpen(true);
@@ -444,6 +445,27 @@ function FileBrowserWorkspaceBody({ workspace, libraryPanel: LibraryPanel, paneE
   const showPalette = () => setPaletteOpen(true);
   const manageRoots = Boolean(workspace.revokeRoot) && !queueBusy && !opening && !operation;
   const commandsBusy = Boolean(operation || tool || opening || queueOpen || rootsOpen || shortcutsOpen || layoutsOpen || shelfOpen || paletteOpen || sizeScope || archive);
+  // A preview owns Close even if its source tab is pinned. Only the host can
+  // hide a window, and only when the active row has no other tab to return to.
+  const closeTarget = () => {
+    if (oppositePane) return () => { oppositePane.close(); focusList(oppositePane.source); };
+    if (quickPreview) return closePreview;
+    if (activeGroup.tabs.length === 1) return onClose;
+    if (activeTab.pinned) return;
+    return () => {
+      const side = state.active;
+      setState(current => {
+        const group = current.groups[side];
+        if (current.active !== side || group.tabs[group.active].tabId !== activeTab.tabId) return current;
+        return selectBrowserTab(current, side, group.active, true);
+      });
+      focusTab(side);
+    };
+  };
+  const close = commandsBusy ? undefined : closeTarget();
+  useNativeMenuActions({
+    "workbench.close-file": { enabled: Boolean(close), run: () => close?.() },
+  }, applicationMenu && active);
   useNativeMenuActions({
     ...Object.fromEntries((["copy", "move", "rename", "batch-rename", "file", "directory", "trash"] as const).map(kind => [
       `browser.${kind}`, { enabled: !operationDisabled(kind), run: () => runListCommand(kind) },

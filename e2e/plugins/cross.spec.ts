@@ -1491,6 +1491,12 @@ test("Cross 应用菜单按任务提供浏览命令，键盘和菜单都作用�
   const left = browser.getByRole("region", { name: "左侧目录", exact: true });
   const right = browser.getByRole("region", { name: "右侧目录", exact: true });
   await expect(left.getByRole("option", { name: /^alpha.c/ })).toBeVisible();
+  await expect(item(await menu("File"), "Close")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await left.getByRole("button", { name: "新建目录标签", exact: true }).click();
+  await expect(left.getByRole("tab")).toHaveCount(2);
+  await item(await menu("File"), "Close").click();
+  await expect(left.getByRole("tab")).toHaveCount(1);
   await chooseGrantedRoot(right);
   await right.getByRole("option", { name: /^sub/ }).dblclick();
   await expect(browser).toHaveAttribute("data-active-pane", "1");
@@ -1723,6 +1729,7 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
       if (command === "local_files_unwatch") return (window as any).__workbenchGitFixture?.(command, args);
       if (command === "plugin:event|listen") { handlers.set(args.event, args.handler); return sequence++; }
       if (["plugin:event|unlisten", "workbench_ready", "workbench_set_view_menu"].includes(command)) return;
+      if (command === "workbench_hide_browser") { (window as any).__browserHides = ((window as any).__browserHides ?? 0) + 1; return; }
       if (command === "workbench_window_role") return "browser";
       if (command === "workbench_editor_presence") return { present: false, revision: 0 };
       if (command === "workbench_file_clipboard") return (window as any).__workbenchTestFileClipboard?.(args.request) ?? { revision: 0, contents: null, busy: false };
@@ -1754,6 +1761,59 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
   }, { entries, platform });
   await page.goto("/cross.html");
 }
+
+test("Cross Command+W 优先关闭快速预览，再关闭活动目录标签，最后只隐藏浏览窗口", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/one.txt": "one", "to/two.txt": "two" }, "MacIntel");
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const right = page.getByRole("region", { name: "右侧目录", exact: true });
+  const tabs = left.getByRole("tab"), list = left.getByRole("listbox");
+  const nativeClose = () => page.evaluate(() => (window as any).__roadmapEmit("workbench:close-file"));
+  const hides = () => page.evaluate(() => (window as any).__browserHides ?? 0);
+  await tabs.first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "固定标签", exact: true }).click();
+  await left.getByRole("button", { name: "新建目录标签", exact: true }).click();
+  await expect(tabs).toHaveCount(2);
+  await left.getByRole("option", { name: /^one.txt/ }).click();
+  await page.keyboard.press("Space");
+  const preview = page.getByRole("region", { name: "快速预览", exact: true });
+  await expect(preview).toBeVisible();
+  await nativeClose();
+  await expect(preview).toHaveCount(0);
+  await expect(list).toBeFocused();
+  await expect(tabs).toHaveCount(2);
+  await list.dispatchEvent("keydown", { key: "w", metaKey: true, repeat: true });
+  await expect(tabs).toHaveCount(2);
+  await page.keyboard.press("Meta+w");
+  await expect(tabs).toHaveCount(1);
+  await expect(tabs).toHaveAttribute("aria-description", "固定标签");
+  await left.getByRole("button", { name: "恢复关闭的目录标签", exact: true }).click();
+  await expect(tabs).toHaveCount(2);
+  await tabs.first().click();
+  await nativeClose();
+  await page.keyboard.press("Meta+w");
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+  expect(await hides()).toBe(0);
+  await right.getByRole("option", { name: /^two.txt/ }).click();
+  await page.keyboard.press("Meta+w");
+  await expect.poll(hides).toBe(1);
+  await expect(right.getByRole("tab")).toHaveText("to");
+  await expect(tabs).toHaveCount(2);
+  await tabs.last().click();
+  await nativeClose();
+  await expect(tabs).toHaveCount(1);
+  await tabs.dblclick();
+  const dialog = page.getByRole("dialog", { name: "关闭固定目录标签" });
+  await expect(dialog).toBeVisible();
+  await nativeClose();
+  await page.keyboard.press("Meta+w");
+  await expect(dialog).toBeVisible();
+  expect(await hides()).toBe(1);
+  await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  await nativeClose();
+  await expect.poll(hides).toBe(2);
+  await expect(tabs).toHaveAttribute("aria-description", "固定标签");
+});
 
 async function setupLibraryBrowser(page: Page, options: { empty?: boolean; count?: number; theme?: string } = {}) {
   await page.addInitScript(({ empty, count, theme }) => {
@@ -14833,6 +14893,12 @@ test("Cross Git 审阅跟随来源栏并与文件快速预览互斥", async ({ p
   await expect(review).toHaveAttribute("aria-label", "Git Review");
   await expect(review.getByRole("button", { name: "Modified: b.c" })).toBeVisible();
   await expect(right).toBeHidden();
+  await page.keyboard.press("Control+w");
+  await expect(review).toHaveCount(0);
+  await expect(leftList).toBeFocused();
+  await expect(right).toBeVisible();
+  await gitButton.click();
+  await expect(review).toBeVisible();
   opened = undefined;
   await gitButton.click({ modifiers: ["Meta"] });
   await expect.poll(() => opened).toEqual({ node: "from", view: "changes" });
