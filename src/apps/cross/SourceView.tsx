@@ -613,9 +613,11 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
   const composing = useRef(false);
   const canFlushEditor = useCallback(() => !composing.current && !busy.current && !reading.current &&
     !handle.current?.view.composing && !renderedEditor.current?.view.composing, [handle]);
+  // A failed disk write pauses autosave, but must not disable independent
+  // recovery storage while the user is reading the error dialog.
   useEditorDraftCheckpoint({
     identity, base, source, dirty, delay: untitled ? 150 : 500,
-    blocked: library || (!automaticDrafts && dirty) || loading || !draftAvailable || saving || discarding || Boolean(candidate || leave || error || relocation),
+    blocked: library || (!automaticDrafts && dirty) || loading || !draftAvailable || saving || discarding || Boolean(candidate || leave || relocation),
     canFlush: canFlushEditor, checkpoint, onError: setError,
   });
   useEffect(() => {

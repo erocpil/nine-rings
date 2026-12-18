@@ -13484,6 +13484,34 @@ test("Editor 自动保存失败暂停写入并保留草稿，手动重试后继�
   await expect.poll(() => savedText(page)).toBe("continued");
 });
 
+test("Editor 手动保存失败弹层打开时仍暂存最新草稿，重开后不覆盖原文件", async ({ page, context }) => {
+  await page.clock.install();
+  const area = await setupFileAutosave(page, "delay", { "alpha.c": "disk" });
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 200)));
+  await page.evaluate(() => {
+    const internal = (window as any).__TAURI_INTERNALS__;
+    const original = internal.invoke;
+    internal.invoke = (command: string, args: any) => command === "local_files_write"
+      ? Promise.reject(new Error("ENOSPC test")) : original(command, args);
+  });
+  await replaceSource(area, "unsaved after failure");
+  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  const error = page.getByRole("dialog", { name: "文件操作异常" });
+  await expect(error).toContainText("ENOSPC");
+  await page.clock.runFor(2500);
+  await expect.poll(() => readFileRecoveryDrafts(page, "file-workbench-local-recovery")).toEqual([
+    expect.objectContaining({ source: "unsaved after failure", baseSource: "disk" }),
+  ]);
+  await expect(error).toBeVisible();
+  expect(await savedText(page)).toBe("disk");
+  await page.evaluate(() => localStorage.setItem("fixture-editor-session", JSON.stringify((window as any).__editorFixture.state)));
+  const reopened = await context.newPage();
+  await page.close({ runBeforeUnload: false });
+  await setupIndependentEditor(reopened, { "alpha.c": "disk" });
+  await expect(reopened.locator(".cm-content:visible")).toHaveText("unsaved after failure");
+  expect(await fileWrites(reopened)).toEqual([]);
+});
+
 test("Editor 自动保存遇到磁盘修订冲突暂停，不覆盖外部写入", async ({ page }) => {
   const area = await setupFileAutosave(page, "delay");
   await page.evaluate(() => {
