@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-19",
+    title: "Cross 托盘截屏",
+    changes: [
+      "右键点击 Cross 托盘图标，选择「截屏…」即可打开截屏弹层，将图片保存到双栏中当前选定的本地目录。",
+    ],
+  },
+  {
     date: "2026-12-18",
     title: "Cross 自动保存、多窗口恢复、双栏复制进度、停止传输与 Windows 保存核验",
     changes: [

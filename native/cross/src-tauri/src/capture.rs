@@ -25,7 +25,20 @@ pub enum Mode {
 }
 
 static CURRENT: AtomicBool = AtomicBool::new(false);
+pub(crate) fn in_progress() -> bool {
+    CURRENT.load(Ordering::Acquire)
+}
+
 struct CaptureGuard;
+impl CaptureGuard {
+    fn acquire() -> Result<Self, String> {
+        if CURRENT.swap(true, Ordering::AcqRel) {
+            return Err("已有一个截屏任务正在进行。".into());
+        }
+        Ok(Self)
+    }
+}
+
 impl Drop for CaptureGuard {
     fn drop(&mut self) {
         CURRENT.store(false, Ordering::Release);
@@ -199,10 +212,7 @@ pub async fn workbench_capture(
     if !allowed() || !window.is_focused().unwrap_or(false) || ![0, 3, 5, 10].contains(&delay) {
         return Err("请在当前 Cross 窗口中重新发起截屏。".into());
     }
-    if CURRENT.swap(true, Ordering::AcqRel) {
-        return Err("已有一个截屏任务正在进行。".into());
-    }
-    let _guard = CaptureGuard;
+    let _guard = CaptureGuard::acquire()?;
     if hide {
         window.hide().map_err(|e| e.to_string())?;
     }
@@ -230,6 +240,16 @@ pub async fn workbench_capture(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tray_sees_capture_until_the_owner_releases_it() {
+        let capture = CaptureGuard::acquire().unwrap();
+        assert!(in_progress());
+        assert!(CaptureGuard::acquire().is_err());
+        assert!(in_progress());
+        drop(capture);
+        assert!(!in_progress());
+    }
+
     #[test]
     fn modes_are_closed() {
         assert_eq!(

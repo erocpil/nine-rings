@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
+import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
 import { CaptureRegion } from "./CaptureRegion";
 import { capturePng, readClipboardPng, type CaptureMode } from "./screenshot";
 
@@ -9,7 +10,8 @@ const methods = [
 ] as const;
 
 type Receiver = (png: Blob) => Promise<void>;
-export function ScreenshotButton({ destination, disabled, prepare }: {
+export function ScreenshotButton({ destination, disabled, prepare, tray = false }: {
+  tray?: boolean;
   destination: string;
   disabled?: string;
   prepare: () => Receiver;
@@ -25,6 +27,8 @@ export function ScreenshotButton({ destination, disabled, prepare }: {
   const running = useRef(false);
   const windows = /^Win/.test(navigator.platform);
   const timedWindow = windows || /Linux/.test(navigator.platform);
+  const openDialog = () => { setError(""); setOpen(true); };
+  useNativeMenuActions({ "browser.screenshot": { run: openDialog, enabled: !open && !busy } }, tray);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const run = async (get: () => Promise<Blob>, mode?: CaptureMode, receive?: Receiver) => {
     if (running.current || disabled) return;
@@ -51,7 +55,7 @@ export function ScreenshotButton({ destination, disabled, prepare }: {
     }
   };
   useEffect(() => {
-    if (!open || crop) return;
+    if (!open || crop || disabled) return;
     const paste = (event: ClipboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
@@ -64,8 +68,10 @@ export function ScreenshotButton({ destination, disabled, prepare }: {
   });
   return <>
     <button type="button" className="btn-icon" aria-label="截屏" title={disabled ?? "截屏与剪贴板图片"} disabled={Boolean(disabled)}
-      onClick={() => { setError(""); setOpen(true); }}><ToolbarIcon name="camera" /></button>
-    {crop ? <CaptureRegion image={crop.image} finish={png => {
+      onClick={openDialog}><ToolbarIcon name="camera" /></button>
+    {open && disabled ? <WorkspaceDialog title="截屏" onClose={() => setOpen(false)}>
+      <p role="status">{disabled}，再打开截屏。截图会保存到所选目录。</p>
+    </WorkspaceDialog> : crop ? <CaptureRegion image={crop.image} finish={png => {
       setCrop(undefined);
       if (png) void run(async () => png, undefined, crop.receive);
     }} /> : open && <WorkspaceDialog title="截屏" className={`cross-capture-dialog${capture ? " is-capturing" : ""}`} onClose={() => { if (!busy) setOpen(false); }}>

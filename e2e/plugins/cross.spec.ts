@@ -16605,6 +16605,48 @@ for (const storage of ["document", "shared", "inline"]) test(`Editor 截图附�
   expect(await page.evaluate(() => (window as any).__pictures.length)).toBe(storage === "inline" ? 0 : 2);
 });
 
+test("Cross 托盘截屏从折叠工具栏打开，确认后仅写入活动栏", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "to/b.txt": "b" }, "MacIntel");
+  await installScreenshotFixture(page);
+  const request = () => page.evaluate(() => (window as any).__roadmapEmit("workbench:request-screenshot"));
+  const dialog = page.getByRole("dialog", { name: "截屏", exact: true });
+  await page.getByRole("option", { name: /^a.txt/ }).click();
+  await request();
+  await expect(dialog).toContainText("/from");
+  await dialog.getByLabel("截屏延时").selectOption("5");
+  await request();
+  await expect(dialog.getByLabel("截屏延时")).toHaveValue("5");
+  await dialog.getByRole("button", { name: "关闭截屏" }).click();
+  await page.getByRole("option", { name: /^b.txt/ }).click();
+  await page.setViewportSize({ width: 390, height: 720 });
+  await expect(page.getByRole("button", { name: "更多工具", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await request();
+  await expect(dialog).toContainText("/to");
+  expect(await page.evaluate(() => (window as any).__captures)).toEqual([]);
+  expect(await page.evaluate(() => (window as any).__pictures)).toEqual([]);
+  await dialog.getByRole("button", { name: "区域截屏" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__pictures.map((item: any) => item.parent))).toEqual(["to"]);
+});
+
+test("Cross 托盘截屏缺少本地目录时只提示，不覆盖其它弹层", async ({ page }) => {
+  await page.addInitScript(() => { (window as any).__libraryBrowser = { empty: true }; });
+  await setupRoadmapFileBrowser(page, {});
+  await installScreenshotFixture(page);
+  await expect(page.getByRole("button", { name: "截屏", exact: true })).toBeDisabled();
+  const request = () => page.evaluate(() => (window as any).__roadmapEmit("workbench:request-screenshot"));
+  const dialog = page.getByRole("dialog", { name: "截屏", exact: true });
+  await request();
+  await expect(dialog).toContainText("请选择本地目录");
+  await expect(dialog.getByRole("button", { name: "区域截屏" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "远程连接", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await request();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__captures)).toEqual([]);
+});
+
 test("Cross 截屏菜单传递范围、延时和隐藏选项，取消时不创建图片", async ({ page }) => {
   await setupRoadmapFileBrowser(page, { "from/old.txt": "text" }, "MacIntel");
   await installScreenshotFixture(page);

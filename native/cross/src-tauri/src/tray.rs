@@ -10,13 +10,15 @@ use tauri::{
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 const SHOW_EDITOR: &str = "workbench.show-editor";
+const SCREENSHOT: &str = "workbench.tray-screenshot";
 
 pub fn install(app: &App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "workbench.show", "显示 Cross", true, None::<&str>)?;
     let editor = MenuItem::with_id(app, SHOW_EDITOR, "显示 Cross Editor", true, None::<&str>)?;
+    let screenshot = MenuItem::with_id(app, SCREENSHOT, "截屏…", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "workbench.quit", "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &editor, &separator, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &editor, &screenshot, &separator, &quit])?;
     let tooltip = if cfg!(target_os = "macos") {
         "Cross · 左键切换窗口 · 右键菜单"
     } else {
@@ -33,6 +35,16 @@ pub fn install(app: &App) -> tauri::Result<()> {
                 }
             }
             SHOW_EDITOR => show_editor(app),
+            // A second click must not reveal a window hidden for a timed capture.
+            SCREENSHOT if !crate::capture::in_progress() => {
+                // The browser owns the destination and asks for a capture mode.
+                // Never broadcast a capture request to open Markdown editors.
+                if let Some(browser) = app.get_webview_window("main") {
+                    report(present(&browser).and_then(|_| {
+                        app.emit_to(browser.label(), "workbench:request-screenshot", ())
+                    }));
+                }
+            }
             "workbench.quit" => {
                 if let Some(browser) = app.get_webview_window("main") {
                     report(present(&browser));

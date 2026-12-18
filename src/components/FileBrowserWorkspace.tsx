@@ -251,8 +251,16 @@ function FileBrowserWorkspaceBody({ workspace, libraryPanel: LibraryPanel, paneE
   };
   const currentLocation = browserLocation(panes[state.active]);
   const targetLocation = browserLocation(panes[state.active === 0 ? 1 : 0]);
-  const contextKey = onToolContext ? JSON.stringify([currentLocation?.rootId, currentLocation?.node, currentLocation?.selected, targetLocation?.rootId, targetLocation?.node]) : "";
-  useEffect(() => { onToolContext?.(currentLocation ? { rootId: currentLocation.rootId, node: currentLocation.node, selected: currentLocation.selected, targetRootId: targetLocation?.rootId, targetNode: targetLocation?.node } : null); }, [contextKey, onToolContext]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Restored tabs may refer to roots that are no longer authorized.
+  const toolSource = !activePanel && roots.some(root => root.id === currentLocation?.rootId) ? currentLocation : undefined;
+  const toolTarget = !targetPanel && roots.some(root => root.id === targetLocation?.rootId) ? targetLocation : undefined;
+  const contextKey = onToolContext ? JSON.stringify([toolSource?.rootId, toolSource?.node, toolSource?.selected, toolTarget?.rootId, toolTarget?.node]) : "";
+  useEffect(() => {
+    onToolContext?.(toolSource ? {
+      rootId: toolSource.rootId, node: toolSource.node, selected: toolSource.selected,
+      targetRootId: toolTarget?.rootId, targetNode: toolTarget?.node,
+    } : null);
+  }, [contextKey, onToolContext]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { workspace.viewMenu?.update({ enabled: active && roots.some(root => root.id === currentLocation?.rootId), showHidden: panes[state.active].showHidden }); }, [workspace, active, currentLocation, panes, state.active, roots]);
 
