@@ -164,4 +164,17 @@ export async function verifyStructureWriteback(workspace: Locator, disk: () => P
   await expect(body).toContainText("Last");
   await save.click();
   await expect.poll(disk).toBe(added);
+
+  // One transaction changes text and appends a paragraph. Verify the
+  // host's persisted bytes, including the untouched link and definition.
+  await body.evaluate(element => {
+    const { editor } = element as HTMLElement & { editor: Editor };
+    const tr = editor.state.tr.insertText(" revised", 6);
+    const { paragraph } = editor.schema.nodes;
+    tr.insert(tr.doc.content.size, paragraph.create(null, editor.schema.text("Appendix")));
+    editor.view.dispatch(tr);
+  });
+  await expect(body).toContainText("First revised");
+  await save.click();
+  await expect.poll(disk).toBe(added.replace("First", "First revised").replace("Last", "Last\n\nAppendix"));
 }

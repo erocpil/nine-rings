@@ -293,6 +293,31 @@ describe("patchLocalMarkdownBlock", () => {
     ).toBe(changed);
   });
 
+  it.each(["\n", "\r\n"])("preserves raw anchors in mixed runs with %j", (eol) => {
+    const document = (blocks: string[]) => blocks.join(eol + eol) + eol;
+    const keep = "#   Title", link = "+ Read [ref]", definition = "[ref]: ./path";
+    const source = document(["Old _word_", keep, "Remove", definition, link, "Tail"]);
+    for (const parts of [
+      ["New _word_", keep, definition, link, "Tail"],
+      ["New _word_", keep, "Remove", definition, link, "Tail", "Added"],
+      ["New _word_", keep, definition, link, "Tail", "Added"],
+      ["New _word_", keep, definition, link, "Tail", "Added", "## More"],
+    ]) {
+      const changed = document(parts);
+      expect(patchLocalMarkdownBlock(source, format(source), format(changed))).toBe(changed);
+    }
+  });
+
+  it("does not guess when mixed edits remove an ambiguous duplicate or reorder anchors", () => {
+    const source = "First\n\n#   Same\n\n# Same\n\n> Keep\n\nTail\n";
+    for (const changed of [
+      "Changed\n\n# Same\n\n> Keep\n\nTail",
+      "Changed\n\n> Keep\n\n# Same\n\n# Same",
+    ]) {
+      expect(patchLocalMarkdownBlock(source, format(source), format(changed))).toBeNull();
+    }
+  });
+
   it("retains the large document budget and skips unmodified projections", () => {
     const max = "A".repeat(MAX_LOCAL_MARKDOWN_ROUND_TRIP + 1);
     expect(patchLocalMarkdownBlock(max, "Small", "Updated")).toBeNull();

@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-18",
     title: "Cross 自动保存、多窗口恢复、双栏复制进度、停止传输与 Windows 保存核验",
     changes: [
+      "Cross Editor 与九环编辑磁盘 Markdown 时，一次操作中改写文字并在其他位置增删段落，可保留无关列表标记、引用定义和空白。",
       "Cross 和 Editor 可使用区域、窗口、全屏截屏和可选的 Flameshot 标注，也支持粘贴 PNG。Windows 框选按原图像素对齐，取消后不会继续保存。双栏保存到当前目录，Markdown 默认使用同名 .assets 目录并插入相对链接。",
       "Cross Editor 可在停止输入、切换文件标签或窗口失焦时自动保存原文件。默认关闭，SSH 文件需单独开启。遇到外部修改时暂停写入。保存失败后仍会尝试暂存恢复草稿。",
       "Cross Editor 重启后按窗口恢复标签分组和选中文档，并尽量还原普通窗口的位置与大小。更换显示器时自动调整窗口位置。",

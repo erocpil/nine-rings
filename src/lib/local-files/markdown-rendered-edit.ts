@@ -106,9 +106,7 @@ function proseEdits(raw: RootContent, before: RootContent, after: RootContent, e
 
 // Align unchanged blocks in both directions. A different earliest/latest
 // match means the edit could refer to multiple raw spellings of the same block.
-function uniqueMatches(smaller: RootContent[], larger: RootContent[]): number[] | null {
-  const keys = larger.map(structuralValue);
-  const wanted = smaller.map(structuralValue);
+function uniqueMatches(wanted: string[], keys: string[]): number[] | null {
   const matches: number[] = [];
   let cursor = 0;
   for (const key of wanted) {
@@ -125,6 +123,32 @@ function uniqueMatches(smaller: RootContent[], larger: RootContent[]): number[] 
   return matches;
 }
 
+// Unchanged blocks divide a mixed transaction into independent gaps. Match
+// edits positionally only in equal-length gaps. If a repeated key loses
+// occurrences or moves across another anchor, its source spelling is unknown.
+function mixedPairs(oldKeys: string[], newKeys: string[]) {
+  const oldSet = new Set(oldKeys), newSet = new Set(newKeys);
+  const from: number[] = [], to: number[] = [];
+  let i = 0, j = 0;
+  while (i < oldKeys.length || j < newKeys.length) {
+    const left = i, right = j;
+    while (i < oldKeys.length && !newSet.has(oldKeys[i])) i++;
+    while (j < newKeys.length && !oldSet.has(newKeys[j])) j++;
+    if (i > left && j > right) {
+      if (i - left !== j - right) return null;
+      for (let k = 0; k < i - left; k++) {
+        from.push(left + k);
+        to.push(right + k);
+      }
+    }
+    if (oldKeys[i] !== newKeys[j]) return null;
+    if (i === oldKeys.length) break;
+    from.push(i++);
+    to.push(j++);
+  }
+  return { from, to };
+}
+
 function lineStart(source: string, node: RootContent) {
   const offset = node.position?.start.offset;
   if (offset === undefined) return null;
@@ -132,9 +156,7 @@ function lineStart(source: string, node: RootContent) {
   return source.slice(start, offset).trim() ? null : start;
 }
 
-function removeBlocks(source: string, raw: RootContent[], before: RootContent[], after: RootContent[]) {
-  const matches = uniqueMatches(after, before);
-  if (!matches) return null;
+function removeBlocks(source: string, raw: RootContent[], before: RootContent[], matches: number[]) {
   const patches: Patch[] = [];
   const lastContent = source.trimEnd().length;
   let kept = 0;
@@ -161,13 +183,11 @@ function removeBlocks(source: string, raw: RootContent[], before: RootContent[],
     }
     patches.push({ start, end, value: "" });
   }
-  return applyPatches(source, patches);
+  return patches;
 }
 
-function insertBlocks(source: string, raw: RootContent[], before: RootContent[], after: RootContent[], edited: string) {
+function insertBlocks(source: string, raw: RootContent[], matches: number[], after: RootContent[], edited: string) {
   if (!raw.length) return null;
-  const matches = uniqueMatches(before, after);
-  if (!matches) return null;
   const patches: Patch[] = [];
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
   const separator = newline + newline;
@@ -187,7 +207,7 @@ function insertBlocks(source: string, raw: RootContent[], before: RootContent[],
     }
     next = index + 1;
   }
-  return applyPatches(source, patches);
+  return patches;
 }
 
 function alignedBlocks(source: string, baseline: string, edited: string): string | null {
@@ -210,12 +230,30 @@ function alignedBlocks(source: string, baseline: string, edited: string): string
     if (hasSeparator && projection.body[projection.body.length - 1]?.type === "thematicBreak") projection.body.pop();
   }
   if (before.body.length !== original.body.length) return null;
-  if (after.body.length < before.body.length)
-    return removeBlocks(source, original.body, before.body, after.body);
-  if (after.body.length > before.body.length)
-    return insertBlocks(source, original.body, before.body, after.body, edited);
-
   const patches: Patch[] = [];
+  const oldIndices = before.body.map((_, i) => i), newIndices = after.body.map((_, i) => i);
+  // Both keys come from the canonical serializer. Comparing its slices
+  // avoids serializing each subtree again just to find stable boundaries.
+  const oldKeys = before.body.map(node => baseline.slice(node.position?.start.offset, node.position?.end.offset));
+  const newKeys = after.body.map(node => edited.slice(node.position?.start.offset, node.position?.end.offset));
+  const removed = newKeys.length < oldKeys.length && uniqueMatches(newKeys, oldKeys);
+  const inserted = newKeys.length > oldKeys.length && uniqueMatches(oldKeys, newKeys);
+  const pairs = removed ? { from: removed, to: newIndices }
+    : inserted ? { from: oldIndices, to: inserted }
+    : mixedPairs(oldKeys, newKeys);
+  // Preserve the existing positional path for equal-size edits to repeated blocks.
+  if (!pairs && oldIndices.length !== newIndices.length) return null;
+  const { from: kept, to: targets } = pairs ?? { from: oldIndices, to: newIndices };
+  if (kept.length < oldIndices.length) {
+    const deleted = removeBlocks(source, original.body, before.body, kept);
+    if (!deleted) return null;
+    patches.push(...deleted);
+  }
+  if (targets.length < newIndices.length) {
+    const added = insertBlocks(source, kept.map(i => original.body[i]), targets, after.body, edited);
+    if (!added) return null;
+    patches.push(...added);
+  }
   function collect(raw: RootContent, from: RootContent | undefined, to: RootContent | undefined) {
     if (!from || !to || raw.type !== from.type || from.type !== to.type) return false;
     const previous = baseline.slice(from.position?.start.offset, from.position?.end.offset);
@@ -232,8 +270,8 @@ function alignedBlocks(source: string, baseline: string, edited: string): string
     patches.push(patch);
     return true;
   }
-  for (const [index, node] of original.body.entries()) {
-    if (!collect(node, before.body[index], after.body[index])) return null;
+  for (const [index, sourceIndex] of kept.entries()) {
+    if (!collect(original.body[sourceIndex], before.body[sourceIndex], after.body[targets[index]])) return null;
   }
   // Notes may be interleaved with paragraphs or projected in citation order.
   for (const [id, node] of original.notes) {
