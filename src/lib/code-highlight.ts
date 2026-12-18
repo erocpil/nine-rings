@@ -1,3 +1,4 @@
+import { MAX_HIGHLIGHT_CODE_LENGTH } from "./code-language-options";
 export {
   CODE_LANGUAGE_OPTIONS,
   type CodeLanguageOption,
@@ -29,7 +30,7 @@ export interface SyntaxToken {
   classes: string[];
 }
 
-export const MAX_HIGHLIGHT_CODE_LENGTH = 20_000;
+export { MAX_HIGHLIGHT_CODE_LENGTH };
 const MAX_HIGHLIGHT_CACHE_ENTRIES = 32;
 const highlightCache = new Map<string, SyntaxToken[]>();
 

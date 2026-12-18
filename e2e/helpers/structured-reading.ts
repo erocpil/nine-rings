@@ -94,3 +94,78 @@ export async function verifySingleStructure(workspace: Locator, kind: "table" | 
   const rows = (await block.textContent())?.match(kind === "table" ? /Entry 0-\d+/g : /Value 0-\d+/g);
   expect(new Set(rows).size).toBe(432);
 }
+
+export async function verifySegmentedStructure(workspace: Locator, kind: "table" | "code") {
+  const body = workspace.locator(".vr-body:visible");
+  const actions = workspace.locator(".vr-actions");
+  const rows = body.locator(kind === "table" ? "tr" : ".vr-code-segment");
+  const sample = (i: number) => kind === "table" ? `Entry 0-${i}` : `Value 0-${i}`;
+  await expect(body).toContainText(sample(0));
+  await expect(body).not.toContainText(sample(1043));
+  expect(await rows.count()).toBeLessThan(kind === "table" ? 200 : 6);
+  // Select across a segment boundary. Scrolling must keep the native range
+  // alive even after the starting segment has moved out of the viewport.
+  const scroller = kind === "table" ? workspace.locator(".vr-scroll:visible") : body.locator(".code-block-inner");
+  const parts = body.locator(kind === "table" ? "tbody[data-reading-row]" : ".vr-code-segment");
+  await expect.poll(async () => {
+    await parts.first().evaluate(el => {
+      const scroller = el.closest(".code-block-inner, .vr-scroll")!;
+      scroller.scrollTop += el.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom + 60;
+    });
+    return parts.count();
+  }).toBeGreaterThan(1);
+  const selected = await parts.evaluateAll(elements => {
+    const text = (el: Element) => el.querySelectorAll("[data-reading-text-start]");
+    const left = text(elements[0]), right = text(elements[1]);
+    const range = document.createRange();
+    range.setStart(left[left.length - 1].firstChild!, 0);
+    range.setEndAfter(right[0]);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return selection.toString();
+  });
+  expect(selected.length).toBeGreaterThan(4);
+  await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(body).toContainText(sample(1199));
+  expect(await body.evaluate(() => window.getSelection()?.toString())).toBe(selected);
+  await body.evaluate(() => window.getSelection()?.removeAllRanges());
+  await scroller.evaluate(el => { el.scrollTop = 0; });
+  await expect(body).toContainText(sample(0));
+  const width = kind === "table" ? (await body.locator("th").first().boundingBox())!.width : 0;
+  await captureBlockClipboard(workspace.page());
+  if (kind === "code") {
+    await body.getByRole("button", { name: "复制代码", exact: true }).click();
+    expect(await copiedBlock(workspace.page())).toContain(sample(1199));
+    await body.getByRole("button", { name: "折叠代码块", exact: true }).click();
+    await expect(body.getByText("End of sample")).toBeInViewport();
+    await body.getByRole("button", { name: "展开代码块", exact: true }).click();
+    await expect(body).toContainText(sample(0));
+    const show = body.getByRole("button", { name: "显示代码行号", exact: true });
+    if (await show.isVisible()) await show.click();
+    await expect(body.locator(".vr-code-line-number").first()).toHaveText("1");
+  }
+  await actions.getByRole("button", { name: "复制全文" }).click();
+  const copied = await copiedBlock(workspace.page());
+  expect(new Set(copied.match(kind === "table" ? /Entry 0-\d+/g : /Value 0-\d+/g)).size).toBe(1200);
+  await actions.getByRole("button", { name: "搜索", exact: true }).click();
+  await workspace.getByLabel("搜索正文", { exact: true }).fill(sample(1043));
+  const mark = body.locator("mark.search-match-active");
+  await expect(mark).toBeInViewport();
+  await expect(mark).toHaveText(sample(1043));
+  if (kind === "code") {
+    await expect(body.locator(".vr-code-line").filter({ has: workspace.page().locator("mark") }).locator(".vr-code-line-number")).toHaveText("1044");
+  } else {
+    const row = body.locator('tr[aria-rowindex="1045"]');
+    await expect(row).toContainText(sample(1043));
+    expect(Math.abs((await row.locator("td").first().boundingBox())!.width - width)).toBeLessThan(2);
+  }
+  await workspace.page().keyboard.press("Escape");
+  if (kind === "table") await verifyReadingEnd(workspace, "End of sample");
+  else {
+    const inner = body.locator(".code-block-inner");
+    await inner.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await expect(inner.locator(".vr-code-line-number").last()).toHaveText("1200");
+    await expect(inner.locator(".vr-code-line-number").last()).toBeInViewport();
+  }
+}

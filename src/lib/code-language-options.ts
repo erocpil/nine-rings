@@ -1,3 +1,5 @@
+export const MAX_HIGHLIGHT_CODE_LENGTH = 20_000;
+
 export interface CodeLanguageOption {
   value: string;
   label: string;

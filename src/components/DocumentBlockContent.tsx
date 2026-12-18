@@ -1,4 +1,5 @@
 import React from "react";
+import { segmentsFor, type ReadingBlock, type ReadingSegment } from "../lib/readonly-rendering";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type { ReadingBlockState as BlockState } from "../lib/reading-block-session";
 import type { SearchMatch } from "../extensions/SearchHighlights";
@@ -31,6 +32,40 @@ function readonlyLink(href: string, title: string | undefined, content: React.Re
   return content;
 }
 
+// A code block has its own height limit and scrollbar. Mount nearby groups
+// once, keeping previously visited lines for native selection and wrapping.
+function CodeSegments({ segments, source, position, match, render }: {
+  segments: Omit<ReadingSegment, "origin">[];
+  source: string;
+  position: number;
+  match?: SearchMatch;
+  render: (text: string, offset: number, first: number, total: number) => React.ReactNode;
+}) {
+  const container = React.useRef<HTMLElement>(null);
+  const [visible, setVisible] = React.useState(() => new Set([0, 1]));
+  React.useLayoutEffect(() => {
+    const root = container.current!.closest(".code-block-inner");
+    const observer = new IntersectionObserver(entries => {
+      const mounted = entries.filter(entry => entry.isIntersecting);
+      if (!mounted.length) return;
+      for (const entry of mounted) observer.unobserve(entry.target);
+      setVisible(previous => {
+        const next = new Set(previous);
+        for (const entry of mounted) next.add(Number((entry.target as HTMLElement).dataset.index));
+        return next.size === previous.size ? previous : next;
+      });
+    }, { root, rootMargin: "500px 0px" });
+    for (const part of container.current!.children) observer.observe(part);
+    return () => observer.disconnect();
+  }, [segments]);
+  return <span ref={container} className="vr-code-segments">{segments.map(({ first, count, offset, limit, total }, index) => {
+    const hit = match && match.from < position + limit && match.to > position + offset;
+    if (!visible.has(index) && !hit) return <span key={index} data-index={index} aria-hidden="true" style={{ display: "block", height: count * 1.5 + "em" }} />;
+    const text = source.slice(offset, first + count < total ? limit - 1 : limit);
+    return <span key={index} data-index={index} className="vr-code-segment">{render(text, offset, first, total)}</span>;
+  })}</span>;
+}
+
 export function renderReadonlyBlock(
   node: PMNode,
   pos: number,
@@ -42,6 +77,8 @@ export function renderReadonlyBlock(
   spaceText = true,
   previousText = "",
   annotations: readonly ReadingAnnotation[] = [],
+  parts?: ReadingBlock[],
+  segmentLocalCode = false,
 ): React.ReactNode {
   if (node.isText) {
     const text = node.text ?? "";
@@ -119,7 +156,8 @@ export function renderReadonlyBlock(
     return rendered;
   }
   const children: React.ReactNode[] = [];
-  node.forEach((child, offset) =>
+  const segments = segmentLocalCode && node.type.name === "codeBlock" ? segmentsFor(node) : null;
+  if (!parts && !segments) node.forEach((child, offset) =>
     children.push(
       <React.Fragment key={offset}>
         {renderReadonlyBlock(
@@ -208,6 +246,20 @@ export function renderReadonlyBlock(
     case "image":
       return <div {...attrs}><ReadonlyImage src={String(node.attrs.src || "")} alt={node.attrs.alt} title={node.attrs.title} width={node.attrs.width} height={node.attrs.height} /></div>;
     case "table":
+      if (parts) return <div {...attrs} className="tableWrapper vr-segment-table">
+        <table aria-rowcount={node.childCount}>{parts.map(part => {
+          const { first, count, offset } = part.segment!;
+          let rowPos = pos + 1 + offset;
+          return <tbody key={part.pos} data-reading-row data-position={part.pos} data-block-number={part.number}>
+            {Array.from({ length: count }, (_, i) => {
+              const row = node.child(first + i);
+              const element = renderReadonlyBlock(row, rowPos, states, update, match, defaultWrap, false, spaceText, "", annotations);
+              rowPos += row.nodeSize;
+              return React.cloneElement(element as React.ReactElement, { key: first + i, "aria-rowindex": first + i + 1 });
+            })}
+          </tbody>;
+        })}</table>
+      </div>;
       return <div {...attrs} className="tableWrapper"><table><tbody>{children}</tbody></table></div>;
     case "tableRow": return <tr>{children}</tr>;
     case "tableHeader": return <th colSpan={node.attrs.colspan} rowSpan={node.attrs.rowspan} style={{ textAlign: node.attrs.textAlign || undefined, backgroundColor: editorBackgroundStyle(node.attrs.backgroundColor) }}>{children}</th>;
@@ -232,8 +284,23 @@ export function renderReadonlyBlock(
       const { collapsed, isMermaid, showDiagram, isFlow, showFlow, wrap } = codeBlockDisplay(node.attrs, state, defaultWrap);
       if (node.attrs.language === "toc") return <div {...attrs} className="toc-block-wrap"><TableOfContentsBlock source={node.textContent} copy={() => copyBlockMarkdown(node)} collapsed={collapsed} onToggleCollapse={() => update(pos, { collapsed: !collapsed })} /></div>;
       const lineNumbers = codeLineNumbersEnabled();
-      const lines = node.textContent.split("\n");
-      let linePosition = pos + 1;
+      const source = node.textContent;
+      const renderLines = (text: string, offset = 0, first = 0, total?: number) => {
+        let linePosition = pos + 1 + offset;
+        if (!lineNumbers) return text
+          ? renderReadonlyBlock(node.type.schema.text(text), linePosition, states, update, match, defaultWrap, false, false, "", annotations)
+          : <br />;
+        const lines = text.split("\n");
+        const width = String(total ?? lines.length).length;
+        return lines.map((line, index) => {
+          const position = linePosition;
+          linePosition += line.length + 1;
+          return <span className="vr-code-line" key={index} style={{ gridTemplateColumns: `calc(${width}ch + var(--code-line-number-padding, 8px)) minmax(0, 1fr)` }}>
+            <span className="vr-code-line-number" aria-hidden="true">{first + index + 1}</span>
+            <span>{line ? renderReadonlyBlock(node.type.schema.text(line), position, states, update, match, defaultWrap, false, false, "", annotations) : "\n"}</span>
+          </span>;
+        });
+      };
       return (
         <div
           {...attrs}
@@ -277,14 +344,9 @@ export function renderReadonlyBlock(
           {!collapsed && !showDiagram && !showFlow && (
             <div className="code-block-inner">
               <pre>
-                <code>{lineNumbers ? lines.map((line, index) => {
-                  const position = linePosition;
-                  linePosition += line.length + 1;
-                  return <span className="vr-code-line" key={index} style={{ gridTemplateColumns: `calc(${String(lines.length).length}ch + var(--code-line-number-padding, 8px)) minmax(0, 1fr)` }}>
-                    <span className="vr-code-line-number" aria-hidden="true">{index + 1}</span>
-                    <span>{line ? renderReadonlyBlock(node.type.schema.text(line), position, states, update, match, defaultWrap, false, false) : "\n"}</span>
-                  </span>;
-                }) : children}</code>
+                <code>{segments
+                  ? <CodeSegments segments={segments} source={source} position={pos + 1} match={match} render={renderLines} />
+                  : lineNumbers ? renderLines(source) : children}</code>
               </pre>
             </div>
           )}

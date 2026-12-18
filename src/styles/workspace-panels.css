@@ -1567,6 +1567,9 @@
 .vr-code-toolbar > .structured-block-caption { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vr-code-toolbar > span[aria-label="代码语言"] { flex: 0 0 auto; }
 .vr-code-toolbar > button { flex-shrink: 0; }
+.vr-code-segment { display: block; }
+.editor-content .tableWrapper.vr-segment-table { width: calc(100% - 4px); }
+.editor-content .tableWrapper.vr-segment-table table { width: 100%; table-layout: fixed; }
 .vr-code-line { display: grid; min-height: 1.5em; }
 .vr-code-line-number { text-align: right; padding-right: var(--code-line-number-padding, 8px); color: var(--text-secondary); user-select: none; -webkit-user-select: none; }
 .vr-status, .vr-notice { padding: 4px 8px; font-size: 12px; color: var(--text-secondary); }

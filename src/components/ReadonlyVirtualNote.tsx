@@ -50,6 +50,7 @@ import { useDocumentPanelPosition } from "../hooks/useDocumentPanelPosition";
 import {
   ReadingLayout,
   readingBlocks,
+  visibleReadingBlocks,
   handoffReadingAnchor,
   takeReadingAnchor,
   type ReadingAnchor,
@@ -250,7 +251,7 @@ export function ReadonlyVirtualNote(
     () => new Map(sections.map((section) => [section.pos, section])),
     [sections],
   );
-  const blocks = useMemo(() => readingBlocks(doc, folds), [doc, folds]);
+  const blocks = useMemo(() => readingBlocks(doc, folds, local), [doc, folds, local]);
   // revision invalidates the mutable measurement cache without rebuilding on scroll.
   const layout = useMemo(
     () => new ReadingLayout(blocks, heights.current),
@@ -309,7 +310,7 @@ export function ReadonlyVirtualNote(
     }
   }, [blocks, currentNumber]);
   const { relativeBlockNumbers, relativeBlockNumberAlignment, renderedFoldGutter } = useRelativeNumbering();
-  const visibleNumbers = useMemo(() => relativeBlockNumbers ? blocks.map(block => block.number) : [], [blocks, relativeBlockNumbers]);
+  const visibleNumbers = useMemo(() => relativeBlockNumbers ? blocks.filter(block => !block.segment?.first).map(block => block.number) : [], [blocks, relativeBlockNumbers]);
   const closeBlockMenu = useCallback(() => setBlockMenu(null), []);
   useEffect(() => { setBlockMenu(null); }, [doc, active]);
   useEffect(() => {
@@ -567,6 +568,11 @@ export function ReadonlyVirtualNote(
     if (!root) return;
     const destination = pendingJump.current;
     const anchor = destination ?? (scrollBusy.current ? null : pendingAnchor.current);
+    // A pinned selection can mount hundreds of rows in one pass. WebKit
+    // clamps scrollTop to the old spacer extent until the new layout commits.
+    if (!anchor && scrolledToEnd.current && !restoringViewport.current) {
+      root.scrollTop = root.scrollHeight;
+    }
     if (anchor) {
       const index = layout.atPosition(anchor.position);
       const inset = bodyRef.current ? Number.parseFloat(getComputedStyle(bodyRef.current).paddingTop) || 0 : 0;
@@ -703,7 +709,13 @@ export function ReadonlyVirtualNote(
       )) {
         const pos = Number(row.dataset.position);
         const rowRect = row.getBoundingClientRect();
-        const height = rowRect.height;
+        let height = rowRect.height;
+        if (row.matches("tbody")) {
+          // Include the table wrapper margins only at the edges.
+          const wrapper = row.closest<HTMLElement>(".vr-row")!;
+          if (!row.previousElementSibling) height += rowRect.top - wrapper.getBoundingClientRect().top;
+          if (!row.nextElementSibling) height += wrapper.getBoundingClientRect().bottom - rowRect.bottom;
+        }
         if (row.dataset.blockType === "codeBlock") {
           const toolbar = row.querySelector<HTMLElement>(".vr-code-toolbar, .document-toc-block > header");
           if (toolbar) {
@@ -803,6 +815,13 @@ export function ReadonlyVirtualNote(
     const row = mark?.closest<HTMLElement>("[data-reading-row]");
     const root = rootRef.current;
     if (!mark || !row || !root) return;
+    const inner = mark.closest<HTMLElement>(".code-block-inner");
+    if (inner) {
+      const hit = mark.getBoundingClientRect(), frame = inner.getBoundingClientRect();
+      inner.scrollTop += hit.top - frame.top - (inner.clientHeight - hit.height) / 2;
+      const pre = mark.closest("pre");
+      if (pre && pre.scrollWidth > pre.clientWidth) pre.scrollLeft += hit.left - pre.getBoundingClientRect().left - (pre.clientWidth - hit.width) / 2;
+    }
     // Resolve text geometry after mounting, including matches deep inside a
     // paragraph or a previously collapsed quote/code block.
     const rect = mark.getClientRects()[0] ?? mark.getBoundingClientRect();
@@ -1065,7 +1084,7 @@ export function ReadonlyVirtualNote(
     ];
     if (sectionByPos.has(pos)) actions.push({ label: "折叠 / 展开本节", run: () => toggleHeading(pos) });
     else if (["codeBlock", "blockquote", "htmlDetails"].includes(node.type.name)) actions.push({ label: "折叠 / 展开此块", run: () => updateBlock(pos, { collapsed: !(states.get(pos)?.collapsed ?? (node.type.name === "htmlDetails" ? node.attrs.open !== true : node.attrs.collapsed === true)) }) });
-    actions.push(...blockSpecificMenu(blockReadingActions(bodyRef.current?.querySelector<HTMLElement>(`[data-reading-row][data-position="${pos}"]`) ?? null, node.type.name)));
+    actions.push(...blockSpecificMenu(blockReadingActions(bodyRef.current?.querySelector<HTMLElement>(`.vr-row[data-position="${pos}"]`) ?? null, node.type.name)));
     return actions;
   };
   const exportDocument = (format: "pdf" | "html") => {
@@ -1606,24 +1625,24 @@ export function ReadonlyVirtualNote(
           }}
         >
           <div aria-hidden="true" style={{ height: layout.offsets[start] }} />
-          {blocks.slice(start, end).map((block, visibleIndex) => {
+          {visibleReadingBlocks(blocks, start, end).map(block => {
             const section = sectionByPos.get(block.pos);
             return (
               <div
                 className="vr-row"
                 key={block.pos}
-                data-reading-row
+                data-reading-row={block.parts ? undefined : true}
                 data-block-type={block.node.type.name}
-                data-next-heading={blocks[start + visibleIndex + 1]?.node.type.name === "heading" || undefined}
-                data-next-heading-level={blocks[start + visibleIndex + 1]?.node.type.name === "heading" ? blocks[start + visibleIndex + 1].node.attrs.level : undefined}
+                data-next-heading={block.next?.type.name === "heading" || undefined}
+                data-next-heading-level={block.next?.type.name === "heading" ? block.next.attrs.level : undefined}
                 data-position={block.pos}
                 data-block-number={block.number}
               >
-                <ReadingBlockGutter node={block.node} number={block.number}
+                {!block.segment?.first && <ReadingBlockGutter node={block.node} number={block.number}
                   displayNumber={relativeBlockNumbers ? relativeNumber(block.number, currentNumber, visibleNumbers) : block.number}
                   active={block.number === currentNumber} showFolds={renderedFoldGutter} showNumbers={props.showLineNumbers} relative={relativeBlockNumbers} alignment={relativeBlockNumberAlignment}
                   section={section} folded={!!section && folds.has(section.key)} onToggleFold={() => toggleHeading(block.pos)}
-                  onOpen={trigger => setBlockMenu(current => current?.position === block.pos && current.doc === doc ? null : { position: block.pos, number: block.number, trigger, doc })} />
+                  onOpen={trigger => setBlockMenu(current => current?.position === block.pos && current.doc === doc ? null : { position: block.pos, number: block.number, trigger, doc })} />}
                 <div className={`ProseMirror vr-block${block.number === currentNumber ? " ProseMirror-activeline" : ""}`} contentEditable={false}>
                   {decorateFlowBlock(renderReadonlyBlock(
                     block.node,
@@ -1636,6 +1655,8 @@ export function ReadonlyVirtualNote(
                     true,
                     "",
                     annotations,
+                    block.parts,
+                    local,
                   ), flowAttributes.get(block.pos))}
                 </div>
               </div>

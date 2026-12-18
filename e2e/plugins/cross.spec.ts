@@ -1,4 +1,4 @@
-import { measureReadingOpen, readingSample, verifyReadingEnd, verifySingleStructure, verifyStructuredReading } from "../helpers/structured-reading";
+import { measureReadingOpen, readingSample, verifyReadingEnd, verifySingleStructure, verifySegmentedStructure, verifyStructuredReading } from "../helpers/structured-reading";
 import { expectThinScrollbars } from "../helpers/thin-scrollbars";
 import { stallFirstPdfWorker } from "../helpers/pdf-worker";
 import { deletionSource, structureSource, verifyStructureWriteback, projectionSource, updatedProjection, verifySourceProjection, verifyBlockDeletion, verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
@@ -8011,13 +8011,22 @@ test("Markdown 相对图片在独立编辑器的只读和可编辑视图中共�
 
 if (process.env.NR_CROSS_READING_BENCHMARK === "1") {
   for (const [kind, blocks, lines] of [
-    ["paragraph", 430, 1], ["table", 1, 432], ["code", 1, 432], ["table", 12, 36], ["code", 12, 36],
-  ] as const) test(`Cross reading benchmark ${kind} ${blocks}`, async ({ page, browserName }) => {
+    ["table", 1, 1200], ["code", 1, 1200], ["paragraph", 430, 1], ["table", 1, 432], ["code", 1, 432], ["table", 12, 36], ["code", 12, 36],
+  ] as const) test(`Cross reading benchmark ${kind} ${blocks} rows ${lines}`, async ({ page, browserName }) => {
     const source = readingSample(kind, blocks, lines);
     const result = await measureReadingOpen(page, () => setupIndependentEditor(page, { "bench.md": source }, "bench.md"));
     console.log("READING_SAMPLE", JSON.stringify({ browserName, kind, blocks, lines, ...result }));
   });
 }
+
+for (const kind of ["table", "code"] as const) test(`Cross 长 Markdown 单个大型块按行分段并支持解锁 ${kind}`, async ({ page }) => {
+  await setupIndependentEditor(page, { "long.md": readingSample(kind, 1, 1200) }, "long.md");
+  const workspace = page.locator(".workbench-rendered-session");
+  await verifySegmentedStructure(workspace, kind);
+  await workspace.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expect(workspace.locator(".ProseMirror:visible").first()).toBeEditable();
+  expect(await fileWrites(page)).toEqual([]);
+});
 
 for (const kind of ["table", "code"] as const) test(`Cross 长 Markdown 单个结构块保留全部行并支持解锁 ${kind}`, async ({ page }) => {
   await setupIndependentEditor(page, { "long.md": readingSample(kind, 1, 432) }, "long.md");

@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-18",
     title: "Cross 自动保存、多窗口恢复、双栏复制进度、停止传输与 Windows 保存核验",
     changes: [
+      "Cross Editor 和九环只读浏览磁盘 Markdown 时，大型规则表格和超长代码块按行分段显示。可搜索到未显示的行，整块复制和编辑仍使用完整内容。",
       "Cross Editor 和九环渲染编辑磁盘 Markdown 时，扩写或缩短段落并在旁边增删段落，可保留无关原文。长文档的简单段落增删减少了重复解析。",
       "Cross 双栏按 Command/Ctrl+W 先关闭预览或 Git Review，再关闭当前未固定的目录标签。当前行只剩一个标签时，桌面版隐藏浏览窗口并保留布局。",
       "修复 macOS 复制隔离属性时可能导致 Cross 与九环无法保存文件的问题。元数据核验失败时显示具体差异。",

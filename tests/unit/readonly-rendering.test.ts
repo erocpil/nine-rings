@@ -11,6 +11,8 @@ import {
   prepareLocalReading,
   ReadingLayout,
   readingBlocks,
+  segmentsFor,
+  visibleReadingBlocks,
   readonlyRenderingEnabled,
   READONLY_RENDERING_EVENT,
   setReadonlyRenderingEnabled,
@@ -130,6 +132,87 @@ describe("readonly window model", () => {
       expect(shouldWindowLocalReading(doc(chunks.slice(1)))).toBe(false);
     }
   });
+  it("keeps one logical table and original positions across a partial window", () => {
+    const reader = getSchema([
+      DocumentStarterKit,
+      Table,
+      TableRow,
+      TableCell,
+      TableHeader,
+    ]);
+    const table = (rows: number, attrs = {}) => ({
+      type: "table",
+      content: Array.from({ length: rows }, (_, i) => ({
+        type: "tableRow",
+        content: [
+          {
+            type: "tableCell",
+            attrs,
+            content: [paragraph("row " + i + "x".repeat(60))],
+          },
+        ],
+      })),
+    });
+    const input = {
+      type: "doc",
+      content: [heading("Start"), table(815), paragraph("Tail")],
+    };
+    const doc = prepareLocalReading(input, () => reader).doc!;
+    expect(doc.childCount).toBe(3);
+    expect(buildReadonlyDocument(input, reader)).toBeNull();
+    expect(readingBlocks(doc, new Set())).toHaveLength(3);
+    const blocks = readingBlocks(doc, new Set(), true);
+    const layout = new ReadingLayout(blocks, new Map());
+    const origin = doc.firstChild!.nodeSize;
+    expect(blocks[1].pos).toBe(origin);
+    expect(blocks[21].segment).toMatchObject({ first: 800, count: 15 });
+    expect(blocks[22].pos).toBe(origin + doc.child(1).nodeSize);
+    doc.child(1).forEach((row, offset, i) => {
+      expect(layout.atPosition(origin + 1 + offset)).toBe(
+        1 + Math.floor(i / 40),
+      );
+      expect(layout.atPosition(origin + offset + row.nodeSize)).toBe(
+        1 + Math.floor(i / 40),
+      );
+    });
+    const groups = visibleReadingBlocks(blocks, 19, 23);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].pos).toBe(origin);
+    expect(groups[0].number).toBe(2);
+    expect(groups[0].parts).toHaveLength(3);
+    expect(groups[1].number).toBe(3);
+    for (const attrs of [{ colspan: 2 }, { rowspan: 2 }, { colwidth: [150] }]) {
+      expect(segmentsFor(reader.nodeFromJSON(table(800, attrs)))).toBeNull();
+    }
+  });
+
+  it("preserves code offsets, skips small or diagram fences and leaves code scrolling inside the block", () => {
+    const code = (value: string, language = "js") =>
+      schema.nodeFromJSON({
+        type: "codeBlock",
+        attrs: { language },
+        content: [{ type: "text", text: value }],
+      });
+    const source =
+      Array.from(
+        { length: 801 },
+        (_, i) => "line with some code and text " + i,
+      ).join("\n") + "\n";
+    const node = code(source);
+    const segments = segmentsFor(node)!;
+    expect(
+      segments.map((part) => source.slice(part.offset, part.limit)).join(""),
+    ).toBe(source);
+    expect(segments.at(-1)).toMatchObject({ first: 800, count: 2, total: 802 });
+    expect(segmentsFor(node)).toBe(segments);
+    expect(segmentsFor(code(source.slice(0, 19000)))).toBeNull();
+    const doc = schema.node("doc", null, node);
+    expect(shouldWindowLocalReading(doc)).toBe(true);
+    expect(readingBlocks(doc, new Set(), true)).toHaveLength(1);
+    for (const language of ["flow", "Mermaid", "toc"])
+      expect(segmentsFor(code(source, language))).toBeNull();
+  });
+
   it("accepts heading fragments without allowing executable link schemes", () => {
     const linkedSchema = getSchema([DocumentStarterKit, Link]);
     const content = (href: string) => ({
