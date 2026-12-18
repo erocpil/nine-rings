@@ -11,6 +11,10 @@ export interface ShortcutKeyEvent {
   altKey: boolean;
 }
 
+export function isInputMethodKey(event: Pick<KeyboardEvent, "isComposing" | "keyCode" | "getModifierState">): boolean {
+  return event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph");
+}
+
 export function isMacPlatform(platform = typeof navigator === "undefined" ? "" : navigator.platform): boolean {
   return /Mac|iPhone|iPad|iPod/i.test(platform);
 }

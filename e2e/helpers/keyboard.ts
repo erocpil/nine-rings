@@ -47,3 +47,19 @@ export async function pressDocumentBoundary(
     : `Control+${edge === "start" ? "Home" : "End"}`;
   await press(target, `${select ? "Shift+" : ""}${key}`);
 }
+
+// WebKit ignores keyCode in KeyboardEventInit. Set the legacy IME signal explicitly.
+export async function dispatchProtectedBackKeys(target: Locator) {
+  return target.evaluate(element => {
+    const dispatch = (flags: KeyboardEventInit, legacyIME = false) => {
+      const event = new KeyboardEvent("keydown", { key: "BrowserBack", cancelable: true, bubbles: true, ...flags });
+      if (legacyIME) Object.defineProperty(event, "keyCode", { value: 229 });
+      return element.dispatchEvent(event);
+    };
+    return {
+      composing: dispatch({ isComposing: true }),
+      legacy: dispatch({}, true),
+      repeat: dispatch({ repeat: true }),
+    };
+  });
+}

@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { api } from "../lib/api";
-import { navigationKey } from "../lib/document-navigation";
+import { bindDocumentHistory, documentNavigationBlocked, requestDocumentNavigation } from "../lib/document-navigation";
 import type { Note } from "../types/models";
-import { DOCUMENT_NAVIGATION_EVENT, useNavigationStore } from "../stores/useNavigationStore";
+import { useNavigationStore } from "../stores/useNavigationStore";
 import { useNotesStore } from "../stores/useNotesStore";
 
 export function useDocumentNavigation({ noteId, enabled, flush, select }: {
@@ -15,8 +15,23 @@ export function useDocumentNavigation({ noteId, enabled, flush, select }: {
   }, [noteId]);
   useEffect(() => { useNavigationStore.setState({ enabled }); }, [enabled]);
   useEffect(() => {
+    // Always suppress browser history, including while a modal blocks the document.
+    const mouse = (event: MouseEvent) => {
+      if (event.button !== 3 && event.button !== 4) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.type === "mouseup") requestDocumentNavigation(event.button === 3 ? -1 : 1);
+    };
+    const phases = ["mousedown", "mouseup", "auxclick"] as const;
+    for (const name of phases) window.addEventListener(name, mouse, true);
+    return () => {
+      for (const name of phases) window.removeEventListener(name, mouse, true);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!enabled) return;
     let alive = true;
-    const blocked = () => !latest.current.enabled || Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], .block-workspace, .settings-overlay'));
+    const blocked = () => !latest.current.enabled || documentNavigationBlocked();
     const navigate = async (direction: -1 | 1) => {
       if (blocked() || useNavigationStore.getState().busy) return;
       let state = useNavigationStore.getState();
@@ -52,33 +67,11 @@ export function useDocumentNavigation({ noteId, enabled, flush, select }: {
         useNotesStore.setState({ error: `无法跳转，当前位置已保留：${error instanceof Error ? error.message : String(error)}` });
       } finally { if (alive) useNavigationStore.setState({ busy: false }); }
     };
-    const request = (event: Event) => {
-      const direction = (event as CustomEvent).detail;
-      if (direction === -1 || direction === 1) void navigate(direction);
-    };
-    const key = (event: KeyboardEvent) => {
-      if (event.isComposing || event.defaultPrevented || blocked()) return;
-      const direction = navigationKey(event);
-      if (direction === null) return;
-      event.preventDefault(); event.stopPropagation();
-      if (!event.repeat) void navigate(direction);
-    };
-    // Cancel both default-action phases; only mouseup navigates, so a browser
-    // emitting pointer + mouse + auxclick events cannot jump several times.
-    const mouse = (event: MouseEvent) => {
-      if (event.button !== 3 && event.button !== 4) return;
-      event.preventDefault(); event.stopPropagation();
-      if (event.type === "mouseup" && !blocked()) void navigate(event.button === 3 ? -1 : 1);
-    };
-    window.addEventListener(DOCUMENT_NAVIGATION_EVENT, request);
-    window.addEventListener("keydown", key, true);
-    for (const name of ["mousedown", "mouseup", "auxclick"] as const) window.addEventListener(name, mouse, true);
+    const unbind = bindDocumentHistory(navigate);
     return () => {
       alive = false;
       useNavigationStore.setState({ busy: false });
-      window.removeEventListener(DOCUMENT_NAVIGATION_EVENT, request);
-      window.removeEventListener("keydown", key, true);
-      for (const name of ["mousedown", "mouseup", "auxclick"] as const) window.removeEventListener(name, mouse, true);
+      unbind();
     };
-  }, []);
+  }, [enabled]);
 }

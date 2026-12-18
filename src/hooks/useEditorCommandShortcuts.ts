@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import { editorShortcutAction, matchesCommandShortcut } from "../lib/editor-shortcuts";
 import { documentJumpOwnsFocus } from "../lib/document-jump-focus";
-import { isDocumentFindKeyEvent, isEditorLineJumpKeyEvent, isSelectAllShortcut } from "../lib/shortcuts";
+import { documentNavigationBlocked, navigationKey, requestDocumentNavigation } from "../lib/document-navigation";
+import { isInputMethodKey, isDocumentFindKeyEvent, isEditorLineJumpKeyEvent, isSelectAllShortcut } from "../lib/shortcuts";
 import {
   nativeMenuSnapshot,
   runNativeMenuAction,
@@ -20,13 +21,7 @@ export function useEditorCommandShortcuts(
   host.current = { additional, selectFocusedContent };
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.isComposing ||
-        event.keyCode === 229 ||
-        event.getModifierState("AltGraph")
-      )
-        return;
+      if (event.defaultPrevented || isInputMethodKey(event)) return;
       const { additional, selectFocusedContent } = host.current;
       if (selectFocusedContent && isSelectAllShortcut(event)) {
         event.preventDefault();
@@ -40,7 +35,21 @@ export function useEditorCommandShortcuts(
       const sourceBookmark = !event.repeat && target?.closest(".cm-content") &&
         documentJumpOwnsFocus(target) && matchesCommandShortcut(event, "CommandOrControl+Shift+M");
       const snapshot = nativeMenuSnapshot();
-      const binding = additional?.find(item => item.accelerator && matchesCommandShortcut(event, item.accelerator));
+      // Tab strips and the file tree keep their own arrow shortcuts.
+      const direction = navigationKey(event);
+      if (direction && !additional) {
+        if (event.repeat || requestDocumentNavigation(direction)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
+      // A link hover preview is non-modal. Only block it when it owns the key.
+      const linkHistory = direction && target?.closest("[data-link-history-active]") &&
+        !target.closest('[role="menu"], [role="dialog"], [inert], [hidden]') && !documentNavigationBlocked();
+      const binding = linkHistory
+        ? { id: direction === -1 ? "workbench.link-back" : "workbench.link-forward", reserveSinglePress: true }
+        : additional?.find(item => item.accelerator && matchesCommandShortcut(event, item.accelerator));
       const id = snapshot.find(item => /^workspace\.(recent|favorites|today)$/.test(item.id) && item.accelerator && matchesCommandShortcut(event, item.accelerator))?.id
         ?? binding?.id
         ?? (sourceBookmark ? "document.toggle-bookmark" : editorShortcutAction(event))

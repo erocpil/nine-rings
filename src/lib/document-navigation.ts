@@ -9,6 +9,28 @@ export function navigationKey(event: Pick<KeyboardEvent, "key" | "altKey" | "met
   return event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : null;
 }
 
+export const DOCUMENT_NAVIGATION_EVENT = "nr:document-history";
+
+export function documentNavigationBlocked() {
+  return Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], .block-workspace, .settings-overlay'));
+}
+
+/** Only the foreground document acknowledges a navigation request. */
+export function requestDocumentNavigation(direction: -1 | 1) {
+  return !window.dispatchEvent(new CustomEvent(DOCUMENT_NAVIGATION_EVENT, { detail: direction, cancelable: true }));
+}
+
+export function bindDocumentHistory(navigate: (direction: -1 | 1) => void) {
+  const request = (event: Event) => {
+    const direction = (event as CustomEvent).detail;
+    if (event.defaultPrevented || (direction !== -1 && direction !== 1) || documentNavigationBlocked()) return;
+    event.preventDefault();
+    navigate(direction);
+  };
+  window.addEventListener(DOCUMENT_NAVIGATION_EVENT, request);
+  return () => window.removeEventListener(DOCUMENT_NAVIGATION_EVENT, request);
+}
+
 /** Reserve navigation combinations from configurable system-wide actions. */
 export function isDocumentNavigationShortcut(shortcut: string, mac = isMacPlatform()): boolean {
   const parts = shortcut.toLowerCase().replace(/\s+/g, "").split("+");

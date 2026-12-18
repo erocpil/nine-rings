@@ -2,7 +2,7 @@ import { create } from "zustand";
 
 export interface NavigationLocation { noteId: string; from: number; to: number }
 export interface NavigationTarget extends NavigationLocation { requestId: number }
-export const DOCUMENT_NAVIGATION_EVENT = "nr:document-history";
+export { DOCUMENT_NAVIGATION_EVENT } from "../lib/document-navigation";
 const LIMIT = 100;
 const equal = (a: NavigationLocation, b: NavigationLocation) => a.noteId === b.noteId && a.from === b.from && a.to === b.to;
 

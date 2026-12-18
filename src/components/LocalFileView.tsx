@@ -32,7 +32,7 @@ import { EditorTitleMore } from "./EditorTitleMore";
 import { NavigationButtons } from "./NavigationButtons";
 import { LocalFilePropertiesPanel } from "./LocalFilePropertiesPanel";
 import { DocumentNavigationWorkspace } from "./DocumentNavigationWorkspace";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { isLocalOperationLocked, subscribeLocalOperationLocks } from "../lib/local-files/operation-lock";
 import type { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -55,7 +55,7 @@ import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
 import { SourceNavigationDocument, type SourceEditRange } from "../lib/markdown-source-navigation";
 import { remapLocalFileBookmarks } from "../lib/local-files/bookmark-positions";
 import { shortcutTitle } from "../lib/editor-shortcuts";
-import { navigationKey } from "../lib/document-navigation";
+import { bindDocumentHistory } from "../lib/document-navigation";
 import "../styles/local-files.css";
 
 function bookmarkStorageKey(identity: string) { return `nr:local-file-bookmarks:${identity}`; }
@@ -244,29 +244,8 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
     availability={{ back: historyIndex.current > 0, forward: historyIndex.current >= 0 && historyIndex.current < history.current.length - 1 }}
     onNavigate={navigateHistory}
   />;
-  useEffect(() => {
-    if (!active) return;
-    const blocked = () => Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], .settings-overlay'));
-    const key = (event: KeyboardEvent) => {
-      if (event.isComposing || event.defaultPrevented || blocked()) return;
-      const direction = navigationKey(event);
-      if (direction === null) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (!event.repeat) navigateHistory(direction);
-    };
-    const mouse = (event: MouseEvent) => {
-      if (event.button !== 3 && event.button !== 4) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.type === "mouseup" && !blocked()) navigateHistory(event.button === 3 ? -1 : 1);
-    };
-    window.addEventListener("keydown", key, true);
-    for (const name of ["mousedown", "mouseup", "auxclick"] as const) window.addEventListener(name, mouse, true);
-    return () => {
-      window.removeEventListener("keydown", key, true);
-      for (const name of ["mousedown", "mouseup", "auxclick"] as const) window.removeEventListener(name, mouse, true);
-    };
+  useLayoutEffect(() => {
+    if (active) return bindDocumentHistory(navigateHistory);
   }, [active, navigateHistory]);
 
   latestDraft.current = { source, base: baseSnapshot };

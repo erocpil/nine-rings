@@ -1,3 +1,4 @@
+import { dispatchProtectedBackKeys } from "../helpers/keyboard";
 import { measureReadingOpen, readingSample, verifyReadingEnd, verifySingleStructure, verifySegmentedStructure, verifyStructuredReading } from "../helpers/structured-reading";
 import { expectThinScrollbars } from "../helpers/thin-scrollbars";
 import { stallFirstPdfWorker } from "../helpers/pdf-worker";
@@ -8373,6 +8374,14 @@ test("Markdown 链接跨标签定位章节，保留未保存正文并支持后�
   await page.getByRole("link", { name: "核心库", exact: true }).click({ modifiers: ["ControlOrMeta"] });
   await expect(page.getByRole("tab", { name: "IELTS_Core_Library.md" })).toHaveAttribute("aria-selected", "true");
   const heading = rendered.getByRole("heading", { name: /5.1 教育/ });
+  await expect(heading).toBeInViewport();
+  expect(await dispatchProtectedBackKeys(rendered)).toEqual({ composing: true, legacy: true, repeat: false });
+  await page.getByRole("tab", { name: "IELTS_Core_Library.md" }).dispatchEvent("keydown", { key: "BrowserBack" });
+  await expect(heading).toBeInViewport();
+  await rendered.dispatchEvent("keydown", { key: "BrowserBack" });
+  await expect(rendered).toContainText("未保存");
+  await expect(page.getByRole("button", { name: "链接前进", exact: true })).toBeEnabled();
+  await rendered.dispatchEvent("keydown", { key: "BrowserForward" });
   await expect(heading).toBeInViewport();
   await page.getByRole("button", { name: "链接后退", exact: true }).click();
   await expect(rendered).toContainText("未保存");

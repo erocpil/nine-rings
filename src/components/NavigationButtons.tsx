@@ -1,4 +1,5 @@
-import { DOCUMENT_NAVIGATION_EVENT, useNavigationStore } from "../stores/useNavigationStore";
+import { requestDocumentNavigation } from "../lib/document-navigation";
+import { useNavigationStore } from "../stores/useNavigationStore";
 import { isMacPlatform } from "../lib/shortcuts";
 import { ToolbarIcon } from "./ToolbarIcon";
 
@@ -18,7 +19,7 @@ export function NavigationButtons({ availability, onNavigate }: {
       onMouseDown={event => event.preventDefault()}
       onClick={() => {
         if (onNavigate) onNavigate(direction);
-        else window.dispatchEvent(new CustomEvent(DOCUMENT_NAVIGATION_EVENT, { detail: direction }));
+        else requestDocumentNavigation(direction);
       }}
     ><ToolbarIcon name={direction < 0 ? "chevronLeft" : "chevronRight"} /></button>)}
   </span>;

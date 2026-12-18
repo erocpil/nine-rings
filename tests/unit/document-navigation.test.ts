@@ -1,6 +1,9 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useNavigationStore as store } from "../../src/stores/useNavigationStore";
 import {
+  bindDocumentHistory,
+  DOCUMENT_NAVIGATION_EVENT,
+  requestDocumentNavigation,
   navigationKey,
   isOrdinaryNavigationJump,
   isDocumentNavigationShortcut,
@@ -121,4 +124,34 @@ it("nearby working areas merge, while substantial mouse jumps are retained", () 
   expect(isOrdinaryNavigationJump(4, 799)).toBe(false);
   expect(isOrdinaryNavigationJump(5, 100)).toBe(true);
   expect(isOrdinaryNavigationJump(0, 800)).toBe(true);
+});
+
+it("routes history to one live listener and leaves blocked requests unclaimed", () => {
+  const events = new EventTarget();
+  let modal = false;
+  vi.stubGlobal("window", events);
+  vi.stubGlobal("document", { querySelector: () => modal });
+  try {
+    const first = vi.fn();
+    const second = vi.fn();
+    expect(requestDocumentNavigation(-1)).toBe(false);
+    const release = bindDocumentHistory(first);
+    const detach = bindDocumentHistory(second);
+    events.dispatchEvent(
+      new CustomEvent(DOCUMENT_NAVIGATION_EVENT, { detail: 0 }),
+    );
+    modal = true;
+    expect(requestDocumentNavigation(-1)).toBe(false);
+    modal = false;
+    expect(requestDocumentNavigation(1)).toBe(true);
+    expect(first.mock.calls).toEqual([[1]]);
+    expect(second).not.toHaveBeenCalled();
+    release();
+    expect(requestDocumentNavigation(-1)).toBe(true);
+    expect(second.mock.calls).toEqual([[-1]]);
+    detach();
+    expect(requestDocumentNavigation(1)).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

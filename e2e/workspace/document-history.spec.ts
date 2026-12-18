@@ -1,4 +1,6 @@
-import { sourceInfo } from "../helpers/source-editor";
+import { dispatchProtectedBackKeys } from "../helpers/keyboard";
+import { openWritableLocalDirectory } from "../helpers/local-files";
+import { selectSource, sourceInfo } from "../helpers/source-editor";
 import { expect, test, type Page } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { createBlankDocument, waitForSavedText } from "../helpers/document";
@@ -69,6 +71,29 @@ async function sideButton(page: Page, button: number) {
   }, button);
 }
 
+test("磁盘文件接管键盘和鼠标侧键，后台数据库位置不变", async ({ page }) => {
+  await fixture(page);
+  await editor(page).locator("p").nth(25).click();
+  await expect.poll(async () => (await history(page)).index).toBeGreaterThan(0);
+  const before = await history(page);
+  const { workspace } = await openWritableLocalDirectory(page, { "trail.md": "line of text\n".repeat(200) }, "trail.md");
+  const area = workspace.locator(".cm-content");
+  await selectSource(area, 1000);
+  await expect(workspace.getByRole("button", { name: "后退", exact: true })).toBeEnabled();
+  await selectSource(area, 2000);
+  const offset = async () => (await sourceInfo(area)).selectionStart;
+  await expect.poll(offset).toBe(2000);
+  await sideButton(page, 3);
+  await expect.poll(offset).toBe(1000);
+  await area.dispatchEvent("keydown", { key: "BrowserBack" });
+  await expect.poll(offset).toBe(0);
+  await area.dispatchEvent("keydown", { key: "BrowserForward" });
+  await expect.poll(offset).toBe(1000);
+  await sideButton(page, 4);
+  await expect.poll(offset).toBe(2000);
+  expect(await history(page)).toEqual(before);
+});
+
 test("同文档后退前进恢复光标，编辑不刷历史，新跳转清除前进分支", async ({ page }) => {
   await fixture(page);
   const initial = await location(page);
@@ -83,6 +108,8 @@ test("同文档后退前进恢复光标，编辑不刷历史，新跳转清除�
   await page.getByRole("button", { name: "前进", exact: true }).click();
   await expect.poll(() => location(page)).toEqual(destination);
   await expect(editor(page)).toContainText("typed");
+  expect(await dispatchProtectedBackKeys(editor(page))).toEqual({ composing: true, legacy: true, repeat: false });
+  expect(await location(page)).toEqual(destination);
   const backKey = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta+Alt+ArrowLeft" : "Alt+ArrowLeft");
   await page.keyboard.press(backKey);
   await expect.poll(() => location(page)).toEqual(initial);

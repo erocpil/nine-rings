@@ -1401,7 +1401,7 @@ function App() {
 
   useDocumentNavigation({
     noteId: selectedNoteId,
-    enabled: !workspaceHomeRequested && !settingsOpen && !readingLibraryOpen && !protectionBusy && !applyingWebUpdate && !syncBusy,
+    enabled: !pluginMainActive && !workspaceHomeRequested && !settingsOpen && !readingLibraryOpen && !protectionBusy && !applyingWebUpdate && !syncBusy,
     flush: flushAutoSave,
     select: note => clearSearchAndSelect(note),
   });

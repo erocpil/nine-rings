@@ -7,7 +7,6 @@ import { preparePictureInsertion } from "./markdown-picture";
 import { isRemoteRoot } from "./remote-files";
 import { useLibraryAutosave } from "./library/useLibraryAutosave";
 import { isLocalFileReadOnly, subscribeLocalFileAccess } from "../../lib/local-files/access";
-import { navigationKey } from "../../lib/document-navigation";
 import { MarkdownLinkCheckDialog } from "./MarkdownLinkCheckDialog";
 import { applyMarkdownLinkEdits } from "../../lib/local-files/markdown-link-repair";
 import { canFollowMarkdownLink, localMarkdownLink, type LocalMarkdownLink } from "../../lib/local-files/markdown-links";
@@ -19,7 +18,7 @@ import { TOOLBAR_PREFERENCES_ERROR } from "./toolbar-preferences";
 import { BufferSaveCancelled, type BufferTarget, type BufferSourceHost } from "./buffer-documents";
 import { MoreToolsButton } from "../../components/MoreToolsButton";
 import { useFocusEditorTools } from "../../stores/useFocusEditorTools";
-import { isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../../lib/shortcuts";
+import { isInputMethodKey, isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../../lib/shortcuts";
 import { isTauriRuntime } from "../../lib/runtime";
 import { WorkbenchEditorSettingsDialog } from "./EditorSettings";
 import { useWorkbenchTypography, workbenchTypographyVariables } from "./typography";
@@ -1195,7 +1194,7 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     </EditorTitleMore>
     <button className="btn-icon workbench-file-close" type="button" aria-label={closeLabel} title={closeLabel === "返回文件浏览" ? "关闭预览，返回文件浏览" : closeLabel} onClick={() => requestClose()}><ToolbarIcon name="close" /></button>
   </>;
-  return <EditorFoldIconContext.Provider value={editorSettings}><section ref={previewRoot} style={workbenchTypographyVariables(typography) as React.CSSProperties} tabIndex={-1} className="local-file-view workbench-source-view" data-library-document={library || undefined} data-remote={file.remoteHost} data-source-tools-hidden={!moreTools || undefined} data-readonly-edit-attempt={active && editorLocked && readonlyFeedback || undefined} aria-label="文件源码工作区"
+  return <EditorFoldIconContext.Provider value={editorSettings}><section ref={previewRoot} style={workbenchTypographyVariables(typography) as React.CSSProperties} tabIndex={-1} className="local-file-view workbench-source-view" data-link-history-active={active && Boolean(onLinkHistory) || undefined} data-library-document={library || undefined} data-remote={file.remoteHost} data-source-tools-hidden={!moreTools || undefined} data-readonly-edit-attempt={active && editorLocked && readonlyFeedback || undefined} aria-label="文件源码工作区"
     onCompositionStartCapture={event => { if ((event.target as Element).closest(".cm-content, .ProseMirror")) composing.current = true; }}
     onCompositionEndCapture={() => { composing.current = false; }}
     onScrollCapture={event => {
@@ -1243,15 +1242,7 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
       const editingKey = unmodified && (text || key === "Delete" || (!vim && (key === "Backspace" || key === "Enter")));
       if (editingKey || (isPrimaryShortcutModifier(event) && key.toLowerCase() === "v")) signalReadonlyEdit();
     }
-    const direction = navigationKey(event);
-    if (direction && onLinkHistory && active && !event.nativeEvent.isComposing && !event.repeat
-      && !document.querySelector("dialog[open], [role=dialog]")) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (direction === -1 ? linkHistory?.back : linkHistory?.forward) onLinkHistory(direction, capturePosition(), requestClose);
-      return;
-    }
-    if (!readonly || !onNavigate || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !["ArrowLeft", "ArrowRight"].includes(event.key) || (event.target as Element).closest("input, textarea, select, dialog, [role=dialog]")) return;
+    if (!active || !readonly || !onNavigate || event.defaultPrevented || isInputMethodKey(event.nativeEvent) || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !["ArrowLeft", "ArrowRight"].includes(event.key) || (event.target as Element).closest("input, textarea, select, dialog, [role=dialog]")) return;
     event.preventDefault(); event.stopPropagation();
     if (event.key === "ArrowLeft" ? previous : next) requestClose(() => onNavigate(event.key === "ArrowLeft" ? -1 : 1));
   }}>
