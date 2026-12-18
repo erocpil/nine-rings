@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
+import { captureAppearance } from "./capture/appearance";
 import { CaptureRegion } from "./CaptureRegion";
 import { capturePng, readClipboardPng, type CaptureMode } from "./screenshot";
 
@@ -35,7 +36,7 @@ export function ScreenshotButton({ destination, disabled, prepare, tray = false 
     setBusy(true);
     try {
       const accept = disabled ? undefined : prepare();
-      const result = await invoke<ArrayBuffer>("workbench_open_capture", { destination: disabled ? null : destination });
+      const result = await invoke<ArrayBuffer>("workbench_open_capture", { destination: disabled ? null : destination, appearance: captureAppearance() });
       if (live.current && result?.byteLength && accept) await accept(new Blob([result], { type: "image/png" }));
     } catch (cause) {
       if (live.current) { setError(String(cause)); setOpen(true); }

@@ -6,9 +6,12 @@ import { nextPart, type Scope } from "./stitch";
 import { Annotator } from "./Annotator";
 import { Region, type RegionAction } from "./Region";
 import { readClipboardPng } from "../screenshot";
+import { applyCaptureAppearance, type CaptureAppearance } from "./appearance";
 import "./studio.css";
+import "../controls.css";
 
 type Info = {
+  appearance?: CaptureAppearance;
   destination: string | null;
   platform: string;
   shortcut: string;
@@ -541,7 +544,10 @@ function Studio({ info }: { info: Info }) {
 }
 const root = createRoot(document.getElementById("root")!);
 invoke<Info>("workbench_capture_info")
-  .then((info) => root.render(<Studio info={info} />))
+  .then((info) => {
+    applyCaptureAppearance(info.appearance);
+    root.render(<Studio info={info} />);
+  })
   .catch((e) => {
     root.render(<button onClick={close}>{message(e)} · 关闭</button>);
     void layout("bar", 0);

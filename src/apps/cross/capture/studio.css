@@ -1,33 +1,30 @@
 :root {
   color-scheme: light dark;
   --bg: #f7f8fb;
-  --fg: #202937;
-  --quiet: #586576;
-  --line: #d8dee7;
-  --hover: #e5e9f0;
-  --blue: #1965c6;
-  --accent: #e0edff;
-  --active: #1559ac;
-  font:
-    13px -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    system-ui,
-    sans-serif;
-  color: var(--fg);
+  --text: #202937;
+  --text-secondary: #586576;
+  --border: #d8dee7;
+  --hover-bg: #e5e9f0;
+  --surface: #fff;
+  --active-bg: #e0edff;
+  --accent: #1559ac;
+  font: clamp(12px, var(--workbench-ui-font-size, 14px), 16px)/1.4
+    var(--workbench-ui-font, system-ui, sans-serif);
+  --ui-radius-medium: 6px;
+  color: var(--text);
   background: var(--bg);
   user-select: none;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #24272e;
-    --fg: #f0f2f4;
-    --quiet: #b4bdcb;
-    --line: #454b55;
-    --hover: #363b43;
-    --blue: #266ac1;
-    --accent: #284666;
-    --active: #b9d7ff;
+    --text: #f0f2f4;
+    --text-secondary: #b4bdcb;
+    --border: #454b55;
+    --hover-bg: #363b43;
+    --surface: #30363f;
+    --active-bg: #284666;
+    --accent: #b9d7ff;
   }
 }
 * {
@@ -43,7 +40,7 @@ main {
   padding: 10px 14px;
   gap: 9px;
   overflow: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
 }
 button,
 select {
@@ -51,7 +48,7 @@ select {
   color: inherit;
   background: none;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--ui-radius-medium);
   min-height: 30px;
   padding: 5px 10px;
   cursor: pointer;
@@ -61,30 +58,30 @@ select {
   align-items: center;
   white-space: nowrap;
 }
-button:hover,
+button:hover:not(:disabled),
 button[aria-expanded="true"] {
-  background: var(--hover);
+  background: var(--hover-bg);
 }
 button[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--active);
+  background: var(--active-bg);
+  color: var(--accent);
   font-weight: 600;
 }
 button.primary {
-  background: var(--blue);
-  color: white;
+  background: var(--accent);
+  color: var(--bg);
   padding-inline: 18px;
   font-weight: 600;
 }
-button.primary:hover {
+button.primary:hover:not(:disabled) {
   filter: brightness(1.12);
 }
 button:disabled {
-  opacity: 0.5;
+  opacity: var(--cross-disabled, .5);
 }
 button:focus-visible,
 select:focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 .bar,
@@ -101,7 +98,7 @@ footer,
   flex: 1 0 60px;
 }
 .bar [role="group"] {
-  border-inline: 1px solid var(--line);
+  border-inline: 1px solid var(--border);
   padding: 0 10px;
 }
 .bar button {
@@ -111,7 +108,7 @@ footer,
 header strong {
   cursor: move;
   flex: 1;
-  color: var(--quiet);
+  color: var(--text-secondary);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -124,14 +121,14 @@ header strong {
 }
 .dismiss {
   padding: 5px;
-  color: var(--quiet);
+  color: var(--text-secondary);
 }
 .options {
   display: grid;
   grid-template-columns: 1.1fr 1fr;
   gap: 10px 16px;
   padding: 6px 5px 12px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   align-items: center;
   flex: 1;
   min-height: 217px;
@@ -154,19 +151,19 @@ select {
 select,
 .options button,
 footer button {
-  border-color: var(--line);
+  border-color: var(--border);
 }
 input {
-  accent-color: var(--blue);
+  accent-color: var(--accent);
 }
 [role="status"] {
   font-size: 12px;
-  color: var(--quiet);
+  color: var(--text-secondary);
   max-height: 44px;
   overflow: auto;
 }
 [role="alert"] {
-  color: var(--active);
+  color: var(--accent);
   text-align: center;
 }
 .image {
@@ -256,14 +253,14 @@ footer {
 }
 .mark-tools {
   padding-bottom: 6px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 .mark-tools button {
   padding-inline: 9px;
 }
 .mark-style {
   gap: 8px;
-  color: var(--quiet);
+  color: var(--text-secondary);
 }
 .mark-style label {
   display: flex;
@@ -288,7 +285,7 @@ footer {
   flex: 1;
   padding: 8px;
   border-radius: 6px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
 }
 .mark-scroll {
   min-height: 80px;
@@ -296,7 +293,7 @@ footer {
   overflow: auto;
   display: flex;
   background: #141820;
-  border-radius: 7px;
+  border-radius: var(--ui-radius-medium);
 }
 .mark-scroll canvas {
   display: block;
@@ -333,8 +330,8 @@ footer {
 }
 .region-actions .region-size {
   font-variant-numeric: tabular-nums;
-  color: var(--active);
-  border: 1px solid var(--line);
+  color: var(--accent);
+  border: 1px solid var(--border);
 }
 .region-actions form {
   display: flex;
@@ -346,8 +343,8 @@ footer {
   width: 86px;
   font: inherit;
   color: inherit;
-  background: var(--hover);
-  border: 1px solid var(--line);
+  background: var(--hover-bg);
+  border: 1px solid var(--border);
   padding: 5px;
   border-radius: 5px;
 }
@@ -400,28 +397,28 @@ footer {
   width: 13px;
   height: 13px;
   background: var(--sample);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 3px;
 }
 .loupe kbd {
   padding: 1px 4px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 3px;
 }
 .discard-shot {
-  color: var(--fg);
+  color: var(--text);
   background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--cross-dialog-radius);
   padding: 20px;
-  box-shadow: 0 10px 36px #0004;
+  box-shadow: var(--cross-dialog-shadow);
 }
 .discard-shot h2 {
   font-size: 16px;
   margin: 0 0 8px;
 }
 .discard-shot p {
-  color: var(--quiet);
+  color: var(--text-secondary);
   margin: 0 0 18px;
 }
 .discard-shot footer {

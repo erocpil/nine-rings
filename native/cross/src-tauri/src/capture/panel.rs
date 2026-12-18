@@ -20,6 +20,7 @@ struct Session {
     label: String,
     owner: String,
     destination: Option<String>,
+    appearance: Option<std::collections::BTreeMap<String, String>>,
     drag: Option<(String, Vec<u8>)>,
     reply: tokio::sync::oneshot::Sender<Vec<u8>>,
 }
@@ -89,6 +90,7 @@ pub fn request(app: &AppHandle) {
 pub async fn workbench_open_capture(
     window: WebviewWindow,
     destination: Option<String>,
+    appearance: Option<std::collections::BTreeMap<String, String>>,
 ) -> Result<Response, String> {
     if !window.state::<FileWindowAccess>().allows(window.label()) {
         return Err("无权打开截屏".into());
@@ -109,6 +111,7 @@ pub async fn workbench_open_capture(
             label: label.clone(),
             owner: window.label().into(),
             destination,
+            appearance,
             drag: None,
             reply: tx,
         });
@@ -158,7 +161,7 @@ pub(super) fn monitor(w: &WebviewWindow, index: usize) -> Result<tauri::Monitor,
 
 #[tauri::command]
 pub async fn workbench_capture_info(window: WebviewWindow) -> Result<serde_json::Value, String> {
-    let dest = session(&window, |s| s.destination.clone())?;
+    let (dest, appearance) = session(&window, |s| (s.destination.clone(), s.appearance.clone()))?;
     let screens = monitors(&window)?;
     let shortcut = window
         .state::<Studio>()
@@ -166,9 +169,10 @@ pub async fn workbench_capture_info(window: WebviewWindow) -> Result<serde_json:
         .lock()
         .map_err(err)?
         .clone();
-    Ok(
-        serde_json::json!({"destination":dest,"screens":screens,"shortcut":shortcut,"platform":std::env::consts::OS}),
-    )
+    Ok(serde_json::json!({
+        "destination":dest, "appearance":appearance,
+        "screens":screens, "shortcut":shortcut,"platform":std::env::consts::OS
+    }))
 }
 
 #[tauri::command]

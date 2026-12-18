@@ -52,6 +52,7 @@ import { EDITOR_SETTINGS_KEY } from "./editor-settings";
 import { TYPOGRAPHY_KEY } from "./typography";
 import "../../styles.css";
 import "./workbench.css";
+import "./controls.css";
 
 const LibraryPanel = lazy(() => import("./library/LibraryPanel").then(module => ({ default: module.LibraryPanel })));
 const SourceView = lazy(() => import("./SourceView").then(module => ({ default: module.WorkbenchSourceView })));

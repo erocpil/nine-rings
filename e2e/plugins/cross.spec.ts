@@ -16532,6 +16532,7 @@ async function installScreenshotFixture(page: Page) {
       if (command === "workbench_capture_receive" && args.ticket === "test-shot") return image.arrayBuffer();
       if (command === "workbench_open_capture") {
         const w = window as any;
+        w.__studioAppearance = args.appearance;
         (w.__studioRequests ??= []).push(args.destination);
         return new Promise(resolve => { w.__finishShot = async (save: boolean) => resolve(save ? await image.arrayBuffer() : new ArrayBuffer(0)); });
       }
@@ -16841,7 +16842,7 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
     w.__TAURI_INTERNALS__ = { async invoke(op: string, args: any) {
       const shot = w.__studio;
       switch (op) {
-        case "workbench_capture_info": return { destination, platform: "macos", shortcut: "", screens: [1,2].map(n=>({name:"Display "+n, size:{width:1200,height:800},scaleFactor:2})) };
+        case "workbench_capture_info": return { destination, appearance: w.__captureAppearance, platform: "macos", shortcut: "", screens: [1,2].map(n=>({name:"Display "+n, size:{width:1200,height:800},scaleFactor:2})) };
         case "workbench_capture_layout": shot.layout.push(args); return;
         case "workbench_capture_shortcut": shot.shortcut=args.key;return;
         case "workbench_capture_stage": shot.ticket=args.ticket;return;
@@ -17114,4 +17115,164 @@ test("独立截屏标注创建副本，旋转后按可见方向微调，放弃�
   await btn("放弃并重截").click();
   await expect(btn("截屏")).toBeVisible();
   expect(await page.evaluate(()=>(window as any).__studio.outputs)).toHaveLength(0);
+});
+
+async function crossControlStyle(control: Locator) {
+  return control.evaluate((el) => {
+    const css = getComputedStyle(el);
+    return {
+      font: css.fontFamily,
+      size: css.fontSize,
+      radius: css.borderTopLeftRadius,
+      color: css.color,
+      fill: css.backgroundColor,
+      edge: css.borderTopColor,
+      height: css.height,
+    };
+  });
+}
+test("Cross 统一控件：八种界面风格、两种配色下输入与选择控件沿用主题", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/doc.md": "# Test", "to/f": null });
+  const settings = await openBrowserAppearance(page);
+  const style = settings.getByRole("combobox", { name: "界面风格", exact: true });
+  const color = settings.getByRole("combobox", { name: "配色", exact: true });
+  for (const name of ["classic", "calm", "paper", "minimal", "nine-rings", "mono-aware", "yugen", "wabi-sabi"]) {
+    await style.selectOption(name);
+    for (const scheme of ["light", "dark"]) {
+      await color.selectOption(scheme);
+      await expect(page.locator("html")).toHaveCSS("color-scheme", scheme);
+      await settings.focus();
+      await expect
+        .poll(async () => (await crossControlStyle(style)).edge)
+        .toEqual(
+          await style.evaluate((e) => {
+            const probe = document.createElement("span");
+            probe.style.color = "var(--border)";
+            e.parentElement!.append(probe);
+            const color = getComputedStyle(probe).color;
+            probe.remove();
+            return color;
+          }),
+        );
+      const sample = await crossControlStyle(style);
+      await expect.poll(() => crossControlStyle(color)).toEqual(sample);
+      expect(parseFloat(sample.height)).toBeGreaterThanOrEqual(30);
+      expect(sample.fill).not.toBe(sample.color);
+      await expect(style).toHaveCSS("appearance", "none");
+      await expect(style).not.toHaveCSS("background-image", "none");
+    }
+  }
+  await settings.getByRole("combobox", { name: "界面字号", exact: true }).selectOption("20");
+  await settings.getByRole("button", { name: "关闭外观设置", exact: true }).click();
+  await directoryTool(page.getByRole("region", { name: "左侧目录", exact: true }), "文件列表展示");
+  const dialog = page.getByRole("dialog", { name: "文件列表展示", exact: true });
+  const view = dialog.getByLabel("当前标签视图");
+  const number = dialog.getByLabel("列表字号", { exact: true });
+  await dialog.focus();
+  await page.mouse.move(0, 0);
+  await dialog.evaluate(async (el) => {
+    // Wait for the initial focus ring to settle before comparing idle states.
+    el.getBoundingClientRect();
+    await Promise.allSettled(
+      el
+        .getAnimations({ subtree: true })
+        .filter((a) => a instanceof CSSTransition)
+        .map((a) => a.finished),
+    );
+  });
+  const normal = await crossControlStyle(view);
+  expect(normal.size).toBe("20px");
+  await expect.poll(() => crossControlStyle(number)).toEqual(normal);
+  expect(Math.abs((await number.boundingBox())!.x - (await view.boundingBox())!.x)).toBeLessThan(1);
+  await view.focus();
+  await page.keyboard.press("Tab");
+  // WebKit follows the system keyboard navigation setting and can skip checkboxes.
+  const next = dialog.locator(":is(input[type=checkbox],select):focus");
+  await expect(next).toHaveCSS("outline-style", "solid");
+  await expect(view).not.toBeFocused();
+  for (const width of [600, 390]) {
+    await page.setViewportSize({ width, height: 640 });
+    await expect.poll(() => dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  }
+});
+test("Editor 统一控件：文件树、设置和正文保留各自职责", async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.md": "# Header\n\n正文排版不变。\n" }, "alpha.md");
+  const text = page.locator(".ProseMirror:visible p").first();
+  await expect(text).toBeVisible();
+  const typography = () => text.evaluate((e) => [getComputedStyle(e).font, getComputedStyle(e).lineHeight]);
+  const before = await typography();
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const field = page.locator(".workbench-tree-toolbar input:visible").first();
+  await expect(field).toBeVisible();
+  const settings = await openWorkbenchEditorSettings(page);
+  await settings.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("calm");
+  await settings.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
+  await settings.getByRole("combobox", { name: "界面字号", exact: true }).selectOption("16");
+  await settings.focus();
+  const sample = settings.getByRole("combobox", { name: "界面风格", exact: true });
+  const style = await crossControlStyle(field);
+  await expect.poll(() => crossControlStyle(sample)).toEqual(style);
+  expect(style.size).toBe("16px");
+  expect(await typography()).toEqual(before);
+  await page.setViewportSize({ width: 390, height: 670 });
+  await expect.poll(() => settings.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+  await expect
+    .poll(() => settings.locator(".editor-settings-groups").evaluate((e) => e.scrollWidth - e.clientWidth))
+    .toBeLessThanOrEqual(1);
+});
+test("Cross 统一控件：独立截屏沿用来源配色，窄工具栏不裁切", async ({ page, context }) => {
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "to/b.txt": "b" });
+  const settings = await openBrowserAppearance(page);
+  await settings.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("paper");
+  await settings.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
+  await settings.getByRole("combobox", { name: "界面字号", exact: true }).selectOption("20");
+  const sample = await crossControlStyle(settings.getByRole("combobox", { name: "界面风格", exact: true }));
+  await settings.getByRole("button", { name: "关闭外观设置", exact: true }).click();
+  await installScreenshotFixture(page);
+  await page.evaluate(() => (window as any).__roadmapEmit("workbench:request-screenshot"));
+  await expect.poll(() => page.evaluate(() => (window as any).__studioAppearance?.scheme)).toBe("dark");
+  const appearance = await page.evaluate(() => (window as any).__studioAppearance);
+  const panel = await context.newPage();
+  await panel.addInitScript((data) => {
+    (window as any).__captureAppearance = data;
+  }, appearance);
+  await setupCaptureStudio(panel);
+  await panel.getByRole("button", { name: "选项", exact: true }).click();
+  await expect(panel.locator("html")).toHaveCSS("color-scheme", "dark");
+  const delay = await crossControlStyle(panel.getByRole("combobox", { name: "延时", exact: true }));
+  expect(delay.color).toBe(sample.color);
+  expect(delay.radius).toBe(sample.radius);
+  expect(delay.font).toBe(sample.font);
+  expect(delay.size).toBe("16px");
+  expect(
+    await panel
+      .locator(".studio")
+      .evaluate((e) => [e.scrollWidth - e.clientWidth, e.scrollHeight - e.clientHeight]),
+  ).toEqual([0, 0]);
+  await page.evaluate(() => (window as any).__finishShot(false));
+});
+
+test("Cross 统一控件：截屏忽略无法识别的外观属性与无效尺寸", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as any).__captureAppearance = {
+      bg: "#182022",
+      text: "not-a-color",
+      font: "23px",
+      size: "100px",
+      scheme: "auto",
+      radius: "-1px",
+      arbitrary: "blue",
+    };
+  });
+  await setupCaptureStudio(page);
+  const applied = await page.locator("html").evaluate((el) => {
+    const style = (el as HTMLElement).style;
+    return [
+      style.colorScheme,
+      ...["bg", "text", "workbench-ui-font", "workbench-ui-font-size", "ui-radius-medium", "arbitrary"].map(
+        (name) => style.getPropertyValue("--" + name),
+      ),
+    ];
+  });
+  expect(applied).toEqual(["", "#182022", "", "", "", "", ""]);
 });

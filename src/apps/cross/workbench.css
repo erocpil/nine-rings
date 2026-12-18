@@ -224,44 +224,6 @@ html[data-workbench-palette] .workspace-dialog:has(.workbench-tool-execution) { 
   html[data-workbench-palette] .editor-appearance-panel { border: 1px solid var(--border); border-radius: 14px; }
 }
 
-/* Text actions in the workspace and portaled dialogs share one fallback.
-   Component selectors still own toolbar geometry, menus, tabs and variants. */
-html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialog[open], [role="dialog"]) :where(button:not(.btn-icon, [role="tab"], [role^="menuitem"])) {
-  appearance: none;
-  color: var(--text);
-  background: var(--surface, var(--bg-secondary));
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius-medium, 6px);
-  padding: 5px 10px;
-  font: inherit;
-  line-height: 1.4;
-  cursor: pointer;
-}
-html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialog[open], [role="dialog"]) :where(button:not(.btn-icon, [role="tab"], [role^="menuitem"]):hover:not(:disabled, [aria-disabled="true"])) {
-  background: var(--hover-bg, var(--hover));
-}
-html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialog[open], [role="dialog"], .workbench-tool-notice) :where(button:focus-visible, input[type="file"]:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialog[open], [role="dialog"]) :where(button:disabled) {
-  opacity: .45;
-  cursor: default;
-}
-html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialog[open]) :where(input[type="file"])::file-selector-button {
-  appearance: none;
-  color: var(--text);
-  background: var(--surface, var(--bg-secondary));
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius-medium, 6px);
-  margin-inline-end: 8px;
-  padding: 5px 10px;
-  font: inherit;
-}
-html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialog[open]) :where(input[type="file"]:not(:disabled))::file-selector-button:hover {
-  background: var(--hover-bg, var(--hover));
-  cursor: pointer;
-}
 .workbench-leave-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .workbench-leave-file { overflow-wrap: anywhere; }
 .workspace-dialog.workbench-close-batch { width: min(700px, calc(100vw - 24px)); }

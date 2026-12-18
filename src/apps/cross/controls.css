@@ -1,0 +1,292 @@
+/* Loaded by Cross, Editor and the short-lived capture window only.
+   Dialog and menu portals inherit the same values from the window root. */
+html:is([data-workbench-palette], [data-cross-capture]) {
+  --cross-ui: var(--workbench-ui-font, system-ui, sans-serif);
+  --cross-size: var(--workbench-ui-font-size, 14px);
+  --cross-caption: max(12px, calc(var(--cross-size) - 1px));
+  --cross-radius: var(--ui-radius-medium, 6px);
+  --cross-dialog-radius: calc(var(--ui-radius-popover, 10px) + 2px);
+  --cross-dialog-shadow: var(--ui-shadow-dialog, 0 14px 44px #0004);
+  --cross-height: max(30px, var(--ui-control-height, 30px), calc(var(--cross-size) + 14px));
+  --cross-focus: var(--ui-focus-ring, color-mix(in srgb, var(--accent) 28%, transparent));
+  --cross-disabled: .5;
+  --cross-field: var(--bg);
+  --cross-selection: var(--active-bg, color-mix(in srgb, var(--accent) 14%, var(--bg)));
+  --cross-hover: var(--hover-bg, color-mix(in srgb, var(--text) 6%, var(--bg)));
+  accent-color: var(--accent);
+}
+
+html[data-cross-capture] {
+  --cross-size: clamp(12px, var(--workbench-ui-font-size, 14px), 16px);
+  --cross-field: var(--surface);
+}
+
+/* Text actions in the workspace and portaled dialogs share one fallback.
+   Component selectors still own toolbar geometry, menus, tabs and variants. */
+html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialog[open], [role="dialog"]) :where(button:not(.btn-icon, [role="tab"], [role^="menuitem"])) {
+  appearance: none;
+  color: var(--text);
+  background: var(--surface, var(--bg-secondary));
+  border: 1px solid var(--border);
+  border-radius: var(--cross-radius);
+  padding: 5px 10px;
+  font: inherit;
+  line-height: 1.4;
+  cursor: pointer;
+}
+html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialog[open], [role="dialog"]) :where(button:not(.btn-icon, [role="tab"], [role^="menuitem"]):hover:not(:disabled, [aria-disabled="true"])) {
+  background: var(--cross-hover);
+}
+html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialog[open], [role="dialog"], .workbench-tool-notice) :where(button:focus-visible, input[type="file"]:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialog[open], [role="dialog"]) :where(button:disabled) {
+  opacity: var(--cross-disabled);
+  cursor: default;
+}
+html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialog[open]) :where(input[type="file"])::file-selector-button {
+  appearance: none;
+  color: var(--text);
+  background: var(--surface, var(--bg-secondary));
+  border: 1px solid var(--border);
+  border-radius: var(--cross-radius);
+  margin-inline-end: 8px;
+  padding: 5px 10px;
+  font: inherit;
+}
+html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialog[open]) :where(input[type="file"]:not(:disabled))::file-selector-button:hover {
+  background: var(--cross-hover);
+  cursor: pointer;
+}
+
+/* Preserve native selection, keyboard handling and assistive technology.
+   Compound controls, rename boxes and document editors own their geometry. */
+html:is([data-workbench-palette], [data-cross-capture])
+  :is(.workspace-dialog, dialog, .editor-appearance-panel, .workbench-tree-toolbar,
+  .workbench-tree-directory-path, .file-browser-path, .file-browser-preview-find,
+  .file-browser-command-palette, .workbench-directory-shell, .mark-text, .region-actions, .options, .mark-style)
+  :is(input:not([type]), input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"], [type="number"]),
+    textarea, select:not([multiple])):not(:where(.settings-stepper *, .file-browser-address > input, .settings-header-search-field *, .cm-editor *, .file-inline-rename, .ProseMirror *)) {
+  box-sizing: border-box;
+  font-family: var(--cross-ui);
+  font-size: var(--cross-size);
+  line-height: 1.4;
+  min-block-size: var(--cross-height);
+  max-inline-size: 100%;
+  padding: 4px 9px;
+  border-radius: var(--cross-radius);
+  border: 1px solid var(--border);
+  background-color: var(--cross-field);
+  color: var(--text);
+  caret-color: var(--accent);
+}
+html:is([data-workbench-palette], [data-cross-capture]) :is(.workspace-dialog, dialog, .editor-appearance-panel, .cross-app, .options, .mark-style)
+  select:not([multiple], [size]) {
+  appearance: none;
+  cursor: pointer;
+  padding-inline-end: 28px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 14px center, right 9px center;
+  background-repeat: no-repeat;
+  background-size: 5px 5px;
+  text-overflow: ellipsis;
+}
+html:is([data-workbench-palette], [data-cross-capture]) :is(.workspace-dialog, dialog, .editor-appearance-panel, .cross-app, .studio, .edit, .region)
+  :is(input, textarea, select):not(:where([type="hidden"], [type="file"], [type="range"], [type="color"], .cm-editor *, .ProseMirror *, .file-inline-rename, .file-browser-address > input, .settings-stepper *)) {
+  &:not(:disabled):hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+  &:focus-visible { border-color: var(--accent); outline: 2px solid var(--cross-focus); outline-offset: 1px; }
+  &:disabled { opacity: var(--cross-disabled); cursor: default; }
+  &[aria-invalid="true"], &.settings-input-err { border-color: var(--danger); }
+  &::placeholder { color: var(--text-secondary); opacity: .86; }
+}
+html:is([data-workbench-palette], [data-cross-capture]) :is(.workspace-dialog, dialog, .editor-appearance-panel, .options)
+  input:where([type="checkbox"], [type="radio"]):not([role="switch"]) {
+  accent-color: var(--accent);
+  flex: none;
+  inline-size: max(15px, 1em);
+  block-size: max(15px, 1em);
+  margin: 0;
+  vertical-align: middle;
+}
+html:is([data-workbench-palette], [data-cross-capture]) :is(.workspace-dialog, dialog, .editor-appearance-panel, .cross-app, .edit, .studio, .region)
+  :is(button, [role="menuitem"], [role="option"]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+html:is([data-workbench-palette], [data-cross-capture]) :is(.workspace-dialog, dialog, .editor-appearance-panel, .cross-app, .edit, .studio, .region)
+  :is(button.btn-icon, .document-toolbar .menu-btn, .file-browser-actions button, .workbench-tree-heading button, .git-review-button, .mark-tools button, .mark-style button) {
+  border-radius: var(--cross-radius);
+}
+html[data-workbench-palette] :is(.file-browser-actions, .file-browser-pane-tools, .file-browser-path, .workbench-tree-heading, .workbench-tree-toolbar, .workbench-editor-tabs, .document-toolbar)
+  :where(button:not(:disabled, [aria-disabled="true"])):hover {
+  background-color: var(--cross-hover);
+}
+html[data-workbench-palette] :is(.file-browser-actions, .file-browser-pane-tools, .file-browser-path, .workbench-tree-heading, .workbench-tree-toolbar, .document-toolbar)
+  button:is([aria-pressed="true"], [aria-expanded="true"]) {
+  background-color: var(--cross-selection);
+  color: var(--accent);
+}
+
+/* Split tools use the wrapper for their shared edge. */
+html[data-workbench-palette] .note-editor .editor-menu.document-toolbar :is(.menu-btn:not(.toolbar-split-button *), .toolbar-split-button) {
+  border-radius: var(--cross-radius);
+}
+html[data-workbench-palette] .note-editor .editor-menu.document-toolbar .menu-btn:not(.active, [aria-pressed="true"], [aria-expanded="true"], :hover, .toolbar-split-button *) {
+  background-color: transparent;
+  border-color: transparent;
+}
+html[data-workbench-palette] :is(.git-review-filter, .git-review-branch-filter select, .git-review-history-search input, .git-review-history-search select) {
+  border-radius: var(--cross-radius);
+  background-color: var(--cross-field);
+  color: var(--text);
+  font-family: var(--cross-ui);
+}
+html[data-workbench-palette] .workbench-directory-shell form input { font-family: var(--font-mono, monospace); }
+
+/* Navigation retains the existing virtual row heights and list typography. */
+html[data-workbench-palette] .file-browser-address {
+  border-radius: var(--cross-radius);
+  min-height: var(--cross-height);
+  background-color: var(--cross-field);
+}
+html[data-workbench-palette] .file-browser-address:focus-within,
+html[data-workbench-palette] .settings-stepper:focus-within {
+  border-color: var(--accent);
+  outline: 2px solid var(--cross-focus);
+}
+html[data-workbench-palette] .file-browser-address > input {
+  min-width: 0;
+  border: none;
+  padding-block: 0;
+  outline: none;
+  color: var(--text);
+  font: var(--cross-caption)/1.4 var(--cross-ui);
+  background: transparent;
+}
+html[data-workbench-palette] .dual-file-browser {
+  --file-browser-active-tab-bg: var(--cross-selection);
+}
+/* Keep the two panes' distinct selection strengths and the document panels'
+   contrast-tested heading backgrounds, including while the pointer stays put. */
+html[data-workbench-palette] :is(.file-browser-row, .workbench-tree-row, .document-outline-item, .document-bookmark-item, .git-review-row, .document-source-match-row, .workbench-tool-config aside button):not(:disabled, [aria-disabled="true"], [aria-selected="true"], [aria-pressed="true"], [aria-current], .current, .is-current):hover {
+  background-color: var(--cross-hover);
+}
+html[data-workbench-palette] :is(.workbench-tree-row[aria-current="true"], .git-review-row[aria-pressed="true"],
+  .document-source-match-row[aria-current="location"], .workbench-tool-config aside button[aria-pressed="true"]) {
+  background-color: var(--cross-selection);
+}
+html[data-workbench-palette] :is(.workbench-tree-row, .document-outline-item, .document-bookmark-item, .git-review-row, .document-source-match-row) {
+  border-radius: var(--ui-radius-small, 4px);
+}
+html[data-workbench-palette] :is(.workbench-view-menu, .doc-context-menu, .file-browser-context-menu, .workbench-document-properties) {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--ui-shadow-popover);
+  border-radius: var(--ui-radius-popover);
+  font-family: var(--cross-ui);
+}
+html[data-workbench-palette] :is(.workbench-view-menu, .doc-context-menu, .file-browser-context-menu) :is(button, [role^="menuitem"]) {
+  border-radius: var(--ui-radius-small);
+  font-family: var(--cross-ui);
+  font-size: var(--cross-caption);
+}
+html[data-workbench-palette] :is(.workbench-view-menu, .doc-context-menu, .file-browser-context-menu) :is(button, [role^="menuitem"]):not(:disabled, [aria-disabled="true"]):is(:hover, :focus-visible) {
+  background-color: var(--cross-hover);
+}
+html[data-workbench-palette] :is(.workspace-dialog, dialog[open], .editor-appearance-panel) {
+  color: var(--text);
+  background-color: var(--surface);
+  font: var(--cross-size)/1.5 var(--cross-ui);
+  border: 1px solid var(--border);
+  border-radius: var(--cross-dialog-radius);
+  box-shadow: var(--cross-dialog-shadow);
+}
+html[data-workbench-palette] .workspace-dialog-heading {
+  min-height: var(--ui-panel-header-height);
+  padding: 8px 16px;
+  gap: 8px;
+  background-color: var(--surface);
+}
+html[data-workbench-palette] .workspace-dialog-heading h2 {
+  font-size: calc(var(--cross-size) + 2px);
+  font-weight: 600;
+  line-height: 1.4;
+}
+html[data-workbench-palette] :is(.workspace-dialog, .editor-appearance-panel) :is(.settings-stepper, .settings-input) {
+  border-radius: var(--cross-radius);
+}
+html[data-workbench-palette] :is(.workspace-dialog, .editor-appearance-panel) :where(.settings-desc, .settings-help) {
+  font-size: var(--cross-caption);
+  color: var(--text-secondary);
+}
+html[data-workbench-palette] .workspace-dialog :is(.settings-label, .settings-control, .file-browser-display-settings) {
+  font-size: var(--cross-size);
+}
+html[data-workbench-palette] .workspace-dialog :is(.editor-settings-navigation nav, footer, .workbench-tool-config form) > button:not(.btn-icon) {
+  min-block-size: var(--cross-height);
+  border-radius: var(--cross-radius);
+  font-family: var(--cross-ui);
+}
+html[data-workbench-palette] .workspace-dialog :is(.settings-field, .file-browser-display-settings) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html[data-workbench-palette] .workspace-dialog .settings-field { margin-bottom: 14px; }
+html[data-workbench-palette] .workspace-dialog .settings-field:last-child { margin-bottom: 0; }
+html[data-workbench-palette] .workspace-dialog .settings-control { min-width: 0; }
+html[data-workbench-palette] .workspace-dialog .settings-control > select { width: 100%; min-width: 0; }
+html[data-workbench-palette] .editor-settings-groups > section:not([hidden]) {
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--bg) 65%, var(--surface));
+  border-radius: var(--ui-radius-large);
+  border: 1px solid var(--border);
+}
+html[data-workbench-palette] .editor-settings-groups > section > h3 { margin-block-end: 12px; }
+html[data-workbench-palette] .file-browser-display-settings {
+  padding: 16px;
+  gap: 12px;
+}
+html[data-workbench-palette] .file-browser-display-settings > p {
+  color: var(--text-secondary);
+  font-size: var(--cross-caption);
+  margin-top: -6px;
+}
+html[data-workbench-palette] .file-browser-display-settings fieldset {
+  border: 1px solid var(--border);
+  border-radius: var(--cross-radius);
+  background: color-mix(in srgb, var(--bg) 65%, var(--surface));
+  padding: 8px 12px 12px;
+  gap: 10px 18px;
+}
+html[data-workbench-palette] .file-browser-display-settings legend { padding-inline: 4px; }
+@media (min-width: 600px) {
+  html[data-workbench-palette] .file-browser-display-settings > label:has(.settings-input) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 72px calc(min(40%, 18em) - 80px);
+  }
+  html[data-workbench-palette] .file-browser-display-settings > label > input[type="number"] { width: 100%; }
+  html[data-workbench-palette] .file-browser-display-settings > label > select { grid-column: 2 / -1; width: 100%; }
+  html[data-workbench-palette] .workspace-dialog .settings-field:has(> .settings-control > select:only-child):not([hidden]) {
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) minmax(12em, 40%);
+    gap: 2px 14px;
+  }
+  html[data-workbench-palette] .workspace-dialog .settings-field:has(> .settings-control > select:only-child) > .settings-control {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+  html[data-workbench-palette] .workspace-dialog .settings-field:has(> .settings-control > select:only-child) > .settings-desc { margin: 0; }
+}
+@media (max-width: 599px) {
+  html[data-workbench-palette] .file-browser-display-settings > label > select { width: 100%; }
+}
+@media (forced-colors: active) {
+  html:is([data-workbench-palette], [data-cross-capture]) select:not([multiple], [size]) {
+    appearance: auto;
+    background-image: none;
+  }
+}
