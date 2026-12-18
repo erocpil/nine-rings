@@ -10,6 +10,7 @@ use std::{
     ptr,
 };
 
+const QUARANTINE: &CStr = c"com.apple.quarantine";
 const ACL_TYPE_EXTENDED: libc::c_int = 0x100;
 
 unsafe extern "C" {
@@ -68,6 +69,14 @@ impl Metadata {
             flags |= libc::COPYFILE_ACL;
         }
         if self.attributes != current.attributes {
+            let key = QUARANTINE.to_bytes();
+            if current.attributes.contains_key(key)
+                && current.attributes.get(key) != self.attributes.get(key)
+            {
+                return Err(io::Error::other(
+                    "暂存文件已有不同的隔离属性 com.apple.quarantine",
+                ));
+            }
             flags |= libc::COPYFILE_XATTR;
         }
         if flags != 0 {
@@ -77,7 +86,64 @@ impl Metadata {
                 libc::fcopyfile(source.as_raw_fd(), fd, ptr::null_mut(), flags)
             })?;
         }
+        if flags & libc::COPYFILE_XATTR != 0 {
+            self.preserve_quarantine(source, destination)?;
+        }
         Ok(())
+    }
+
+    // fcopyfile may parse and re-encode this record, changing even a trailing
+    // NUL. Restore only the original record, never delete a quarantine set
+    // by the system or replace a different one inherited at creation.
+    fn preserve_quarantine(&self, source: &File, destination: &File) -> io::Result<()> {
+        let name = QUARANTINE;
+        let Some(expected) = self.attributes.get(name.to_bytes()) else {
+            return Ok(());
+        };
+        let fd = destination.as_raw_fd();
+        let operation = match attribute(fd, name) {
+            Ok(value) if Sha256::digest(&value).as_slice() == expected => return Ok(()),
+            Ok(_) => libc::XATTR_REPLACE,
+            Err(error) if error.raw_os_error() == Some(libc::ENOATTR) => libc::XATTR_CREATE,
+            Err(error) => return Err(error),
+        };
+        let original = attribute(source.as_raw_fd(), name)?;
+        if Sha256::digest(&original).as_slice() != expected {
+            return Err(io::Error::other(
+                "保存期间隔离属性 com.apple.quarantine 发生变化",
+            ));
+        }
+        libc_result(unsafe {
+            libc::fsetxattr(
+                fd,
+                name.as_ptr(),
+                original.as_ptr().cast(),
+                original.len(),
+                0,
+                operation,
+            )
+        })
+        .map_err(|e| io::Error::other(format!("无法原样保留隔离属性 com.apple.quarantine（{e}）")))
+    }
+
+    pub(super) fn mismatch(&self, actual: &Self) -> String {
+        if self.owner != actual.owner {
+            return "所有者或所属组".into();
+        }
+        if self.acl != actual.acl {
+            return "访问控制列表（ACL）".into();
+        }
+        for name in self.attributes.keys().chain(actual.attributes.keys()) {
+            let difference = match (self.attributes.get(name), actual.attributes.get(name)) {
+                (Some(a), Some(b)) if a == b => continue,
+                (Some(_), None) => "缺少",
+                (None, Some(_)) => "新增",
+                _ => "内容不同",
+            };
+            let label = String::from_utf8_lossy(name);
+            return format!("扩展属性 {label:?} {difference}");
+        }
+        "文件元数据".into()
     }
 }
 
@@ -102,6 +168,19 @@ fn acl(fd: libc::c_int) -> io::Result<Option<Vec<u8>>> {
     result
 }
 
+fn attribute(fd: libc::c_int, name: &CStr) -> io::Result<Vec<u8>> {
+    read_xattr_bytes(|buffer, size| unsafe {
+        libc::fgetxattr(
+            fd,
+            name.as_ptr(),
+            buffer.cast(),
+            size,
+            0,
+            libc::XATTR_SHOWCOMPRESSION,
+        )
+    })
+}
+
 fn attributes(fd: libc::c_int) -> io::Result<BTreeMap<Vec<u8>, [u8; 32]>> {
     let options = libc::XATTR_SHOWCOMPRESSION;
     let names = match read_xattr_bytes(|buffer, size| unsafe {
@@ -116,10 +195,36 @@ fn attributes(fd: libc::c_int) -> io::Result<BTreeMap<Vec<u8>, [u8; 32]>> {
         if name.to_bytes() == b"com.apple.decmpfs" {
             return Err(io::Error::other("无法保留与正文绑定的压缩属性"));
         }
-        let value = read_xattr_bytes(|buffer, size| unsafe {
-            libc::fgetxattr(fd, name.as_ptr(), buffer.cast(), size, 0, options)
-        })?;
+        let value = attribute(fd, name)?;
         attributes.insert(name.to_bytes().to_vec(), Sha256::digest(value).into());
     }
     Ok(attributes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macos_metadata_diagnostics_distinguish_changes_without_disclosing_values() {
+        let name = b"com.ninerings.test".to_vec();
+        let original = Metadata {
+            owner: (501, 20),
+            acl: None,
+            attributes: BTreeMap::from([(name.clone(), [42; 32])]),
+        };
+        let mut changed = original.clone();
+        changed.attributes.clear();
+        assert!(original.mismatch(&changed).contains("缺少"));
+        assert!(changed.mismatch(&original).contains("新增"));
+        changed.attributes.insert(name, [17; 32]);
+        assert_eq!(
+            original.mismatch(&changed),
+            "扩展属性 \"com.ninerings.test\" 内容不同"
+        );
+        changed.acl = Some(b"private ACL".to_vec());
+        assert_eq!(original.mismatch(&changed), "访问控制列表（ACL）");
+        changed.owner.1 = 99;
+        assert_eq!(original.mismatch(&changed), "所有者或所属组");
+    }
 }

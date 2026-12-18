@@ -63,19 +63,25 @@ impl SaveMetadata {
         }
         super::apply_save_permissions(file, &self.permissions).map_err(metadata_error)?;
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if !self.matches_published_file(file).map_err(metadata_error)? {
-            return Err("无法验证暂存文件保留了目标元数据，请另存为新文件".into());
-        }
+        self.verify_file(file).map_err(metadata_error)?;
         Ok(())
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    fn matches_published_file(&self, file: &File) -> io::Result<bool> {
+    fn verify_file(&self, file: &File) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
-        Ok(
-            file.metadata()?.permissions().mode() & 0o7777 == self.permissions.mode() & 0o777
-                && platform::Metadata::read(file)? == self.extra,
-        )
+        if file.metadata()?.permissions().mode() & 0o7777 != self.permissions.mode() & 0o777 {
+            return Err(io::Error::other("文件权限位不同"));
+        }
+        let actual = platform::Metadata::read(file)?;
+        if actual != self.extra {
+            #[cfg(target_os = "macos")]
+            let detail = self.extra.mismatch(&actual);
+            #[cfg(target_os = "linux")]
+            let detail = "所有者、所属组、访问控制列表或扩展属性不同";
+            return Err(io::Error::other(detail));
+        }
+        Ok(())
     }
 
     // ReplaceFileW keeps the incoming file ID, but merges the destination
@@ -95,8 +101,8 @@ impl SaveMetadata {
     pub(crate) fn matches_published(&self, _path: &Path) -> bool {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         return unix::open_regular(_path)
-            .and_then(|file| self.matches_published_file(&file))
-            .unwrap_or(false);
+            .and_then(|file| self.verify_file(&file))
+            .is_ok();
         #[cfg(windows)]
         return Self::read(_path).is_ok_and(|saved| {
             saved.permissions.readonly() == self.permissions.readonly()

@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-18",
     title: "Cross 自动保存、多窗口恢复、双栏复制进度、停止传输与 Windows 保存核验",
     changes: [
+      "修复 macOS 复制隔离属性时可能导致 Cross 与九环无法保存文件的问题。元数据核验失败时显示具体差异。",
       "Cross Editor 与九环编辑磁盘 Markdown 时，一次操作中改写文字并在其他位置增删段落，可保留无关列表标记、引用定义和空白。",
       "Cross Editor 与九环在源码文字区使用 Command/Ctrl+Shift+M 切换书签，忽略组字和长按重复事件。",
       "Cross 和 Editor 可使用区域、窗口、全屏截屏和可选的 Flameshot 标注，也支持粘贴 PNG。Windows 框选按原图像素对齐，取消后不会继续保存。双栏保存到当前目录，Markdown 默认使用同名 .assets 目录并插入相对链接。",

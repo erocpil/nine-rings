@@ -1944,6 +1944,83 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn macos_save_preserves_exact_quarantine_bytes_across_replacements() {
+        use std::os::fd::AsRawFd;
+
+        let fixture = TransferFixture::new();
+        let target = fixture.target();
+        fs::write(&target, b"original").unwrap();
+        set_save_test_attribute(&target, b"keep me");
+        // fcopyfile may reserialize the quarantine record (flags, NUL).
+        for value in [
+            b"0081;66ffbee0;Safari;\0".as_slice(),
+            b"0001;66ffbee0;Safari;".as_slice(),
+        ] {
+            let file = fs::File::open(&target).unwrap();
+            assert_eq!(
+                unsafe {
+                    libc::fsetxattr(
+                        file.as_raw_fd(),
+                        c"com.apple.quarantine".as_ptr(),
+                        value.as_ptr().cast(),
+                        value.len(),
+                        0,
+                        0,
+                    )
+                },
+                0
+            );
+            drop(file);
+            let metadata = SaveMetadata::read(&target).unwrap();
+            let revision = save_digest(&target).unwrap();
+            write_selected_file(&target, "edited", &revision, false, "lf").unwrap();
+            assert_eq!(fs::read(&target).unwrap(), b"edited");
+            assert_eq!(SaveMetadata::read(&target).unwrap(), metadata);
+            let expected = save_as_revision(&target).unwrap();
+            write_save_as(&target, b"overwrite", expected, || {}).unwrap();
+            assert_eq!(fs::read(&target).unwrap(), b"overwrite");
+            assert_eq!(SaveMetadata::read(&target).unwrap(), metadata);
+            assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_save_rejects_a_different_quarantine_on_the_staged_file() {
+        use std::os::fd::AsRawFd;
+        let fixture = TransferFixture::new();
+        let target = fixture.target();
+        fs::write(&target, b"original").unwrap();
+        let metadata = SaveMetadata::read(&target).unwrap();
+        let staged = target.with_extension("part");
+        let mut file = crate::file_core::save_io::open_staged(&staged, true).unwrap();
+        let value = b"0081;66ffbee0;Safari;";
+        assert_eq!(
+            unsafe {
+                libc::fsetxattr(
+                    file.as_raw_fd(),
+                    c"com.apple.quarantine".as_ptr(),
+                    value.as_ptr().cast(),
+                    value.len(),
+                    0,
+                    0,
+                )
+            },
+            0
+        );
+        let initial = SaveMetadata::read(&staged).unwrap();
+        let error =
+            crate::file_core::save_io::write_staged(&mut file, b"edit", Some((&target, &metadata)))
+                .unwrap_err();
+        assert!(error.contains("com.apple.quarantine"), "{error}");
+        assert!(!error.contains("Safari"));
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+        assert_eq!(SaveMetadata::read(&target).unwrap(), metadata);
+        assert_eq!(SaveMetadata::read(&staged).unwrap(), initial);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn macos_metadata_failure_or_change_before_publication_keeps_old_file() {
         use save_io::faults::{injecting, Fault};
 
