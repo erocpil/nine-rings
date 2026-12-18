@@ -552,6 +552,10 @@ html[data-workbench-palette] :is(.workspace-dialog, dialog[open], .doc-context-m
 }
 .workbench-remote-form button[type=submit] { justify-self: end; }
 
+.workbench-autosave-success, .workbench-autosave-warning { flex: none; white-space: nowrap; font: inherit; }
+.workbench-autosave-success { color: var(--accent); }
+.workbench-autosave-warning { color: var(--danger, #b44930); }
+button.workbench-autosave-warning { border: none; background: transparent; cursor: pointer; padding: 0; text-decoration: underline dotted; text-underline-offset: 3px; }
 .workbench-encoding-dialog { width: min(450px, 92vw); overflow-wrap: anywhere; }
 .workbench-encoding-dialog label { display: flex; gap: 12px; align-items: center; }
 .workbench-encoding-dialog select { flex: 1; min-width: 0; color: inherit; background: var(--surface); font: inherit; }

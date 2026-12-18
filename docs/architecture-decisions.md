@@ -8,7 +8,7 @@
 
 - [手机右侧导航与应用设置的手势职责](decisions/004-mobile-edge-navigation.md)
 - [EPUB 章节与宿主的隔离边界](decisions/005-epub-frame-isolation.md)
-- [磁盘文本的保存与恢复协议](decisions/006-disk-text-save.md)，含 [Windows 覆盖时的文件身份、DACL 和附加数据流核验](decisions/006-disk-text-save.md#windows-覆盖核验2026-12-18)
+- [磁盘文本的保存与恢复协议](decisions/006-disk-text-save.md)，含 [Cross Editor 的自动保存时机](decisions/006-disk-text-save.md#cross-editor-的自动保存时机2026-12-18) 和 [Windows 覆盖时的文件身份、DACL 和附加数据流核验](decisions/006-disk-text-save.md#windows-覆盖核验2026-12-18)
 - [Cross 的 SSH 远程工作区](decisions/007-workbench-ssh-workspace.md)
 - [Cross 多编辑器窗口、单写会话与分组恢复](decisions/008-cross-editor-windows.md)
 - [Cross 本地文档库与目录标签](decisions/009-cross-document-library.md)

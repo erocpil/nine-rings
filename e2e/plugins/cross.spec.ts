@@ -5647,6 +5647,22 @@ test("Editor SSH 保留 UTF-16LE 并在回执丢失后按原编码核验，不�
   expect(reads).toEqual(expect.arrayContaining(["auto", "utf-16le"]));
   expect(writes).toEqual([changed]);
   await expect(page.getByRole("tab", { name: "doc.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+  const settings = await openWorkbenchEditorSettings(page);
+  await settings.getByRole("combobox", { name: "自动保存原文件" }).selectOption("blur");
+  await settings.getByRole("button", { name: "关闭编辑器设置" }).click();
+  await replaceSource(editor, "未启用远程保存");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.waitForTimeout(350);
+  expect(writes).toEqual([changed]);
+  await openWorkbenchEditorSettings(page);
+  await settings.getByRole("checkbox", { name: "远程文件自动保存" }).locator("..").click();
+  await settings.getByRole("button", { name: "关闭编辑器设置" }).click();
+  await replaceSource(editor, "远程自动保存");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect.poll(() => writes).toEqual([changed, "远程自动保存"]);
+  await expect.poll(() => digests).toEqual([changed, "远程自动保存"]);
+  await expect(save).toBeDisabled();
+
 });
 
 test("Editor 在解码失败后显式重读 GB18030，阻止有损写入并保留原文和恢复草稿", async ({ page }) => {
@@ -13368,6 +13384,261 @@ test("Editor 批量关闭清单可处理单个未保存标签，整体取消时�
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished)).toEqual([{ token: expect.any(Number), cancelled: true }]);
   await tab("beta").click();
   await expect(source).toHaveText("changed beta");
+});
+
+async function setupFileAutosave(page: Page, mode: "delay" | "tab" | "blur", files = { "alpha.c": "disk", "beta.c": "second" } as Record<string, string>, drafts = true) {
+  await page.addInitScript(({ mode, drafts }) => localStorage.setItem("cross:standalone-editor:cross:source-editor",
+    JSON.stringify({ autosave_mode: mode, autosave_seconds: 1, automatic_drafts: drafts })), { mode, drafts });
+  await setupIndependentEditor(page, files, Object.keys(files)[0]);
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  return page.locator(".cm-content:visible");
+}
+
+const fileWrites = (page: Page) => page.evaluate(() => (window as any).__editorFixture.writes as string[]);
+const savedText = (page: Page, file = "alpha.c") => page.evaluate(file => (window as any).__editorFixture.sources[file] as string, file);
+
+test("Editor 自动保存设置默认关闭，延迟写入、回执与手动保存互不重复", async ({ page }) => {
+  await setupIndependentEditor(page);
+  const settings = await openWorkbenchEditorSettings(page);
+  await settings.getByRole("button", { name: "保存", exact: true }).click();
+  const mode = settings.getByRole("combobox", { name: "自动保存原文件", exact: true });
+  await expect(mode).toHaveValue("off");
+  const seconds = settings.getByLabel("自动保存延迟（秒）", { exact: true });
+  await expect(seconds).toHaveValue("2");
+  await expect(settings.getByRole("checkbox", { name: "自动暂存恢复草稿" })).toBeChecked();
+  await expect(settings.getByRole("checkbox", { name: "远程文件自动保存" })).not.toBeChecked();
+  await mode.selectOption("delay");
+  await seconds.fill("1");
+  await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  const area = page.locator(".cm-content:visible");
+  await replaceSource(area, "version 1");
+  await replaceSource(area, "version 2");
+  expect(await fileWrites(page)).toEqual([]);
+  await expect.poll(() => savedText(page)).toBe("version 2");
+  await expect(page.getByText("已自动保存", { exact: true })).toBeVisible();
+  await expect(page.getByText("已自动保存", { exact: true })).toHaveCount(0);
+  await expect.poll(() => readFileRecoveryDrafts(page, "file-workbench-local-recovery")).toEqual([]);
+  await replaceSource(area, "manual");
+  await area.focus();
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect.poll(() => savedText(page)).toBe("manual");
+  await page.waitForTimeout(1250);
+  expect(await fileWrites(page)).toEqual(["alpha.c", "alpha.c"]);
+});
+
+test("Editor 自动保存只在换文件标签时提交原标签，关闭仍允许丢弃", async ({ page }) => {
+  const area = await setupFileAutosave(page, "tab");
+  await replaceSource(area, "saved in background");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  expect(await fileWrites(page)).toEqual([]);
+  await page.getByRole("tab", { name: "beta.c", exact: true }).click();
+  await expect.poll(() => savedText(page)).toBe("saved in background");
+  await expect(area).toHaveText("second");
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await replaceSource(area, "discard on close");
+  await page.getByRole("button", { name: "关闭当前文件", exact: true }).click();
+  await page.getByRole("button", { name: "放弃未保存修改", exact: true }).click();
+  await expect(area).toHaveText("saved in background");
+  expect(await savedText(page, "beta.c")).toBe("second");
+  expect(await fileWrites(page)).toEqual(["alpha.c"]);
+});
+
+test("Editor 自动保存失焦只响应窗口，关闭定时草稿仍保留显式保存", async ({ page }) => {
+  const area = await setupFileAutosave(page, "blur", { "alpha.c": "disk" }, false);
+  await replaceSource(area, "blurred");
+  await area.evaluate(element => (element as HTMLElement).blur());
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+  await page.waitForTimeout(650);
+  expect(await fileWrites(page)).toEqual([]);
+  expect(await readFileRecoveryDrafts(page, "file-workbench-local-recovery")).toEqual([]);
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect.poll(() => savedText(page)).toBe("blurred");
+  expect(await fileWrites(page)).toEqual(["alpha.c"]);
+});
+
+test("Editor 自动保存失败暂停写入并保留草稿，手动重试后继续", async ({ page }) => {
+  const area = await setupFileAutosave(page, "delay");
+  await page.evaluate(() => {
+    const internal = (window as any).__TAURI_INTERNALS__;
+    const original = internal.invoke;
+    (window as any).__attempts = 0;
+    internal.invoke = (command: string, args: any) => command === "local_files_write" && ++(window as any).__attempts === 1
+      ? Promise.reject(new Error("ENOSPC test")) : original(command, args);
+  });
+  await replaceSource(area, "blocked");
+  const problem = page.getByRole("button", { name: "自动保存异常" });
+  await expect(problem).toBeVisible();
+  await expect(problem).toHaveAttribute("title", /ENOSPC/);
+  await replaceSource(area, "retry me");
+  await page.waitForTimeout(1300);
+  expect(await page.evaluate(() => (window as any).__attempts)).toBe(1);
+  expect(await savedText(page)).toBe("disk");
+  await expect.poll(() => readFileRecoveryDrafts(page, "file-workbench-local-recovery")).toEqual([expect.objectContaining({ source: "retry me" })]);
+  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await expect(problem).toHaveCount(0);
+  await expect.poll(() => savedText(page)).toBe("retry me");
+  await replaceSource(area, "continued");
+  await expect.poll(() => savedText(page)).toBe("continued");
+});
+
+test("Editor 自动保存遇到磁盘修订冲突暂停，不覆盖外部写入", async ({ page }) => {
+  const area = await setupFileAutosave(page, "delay");
+  await page.evaluate(() => {
+    (window as any).__editorFixture.staleWrite = "alpha.c";
+    localStorage.setItem("fixture-change-during-write", "external");
+  });
+  await replaceSource(area, "local edits");
+  await expect(page.getByText("自动保存已暂停", { exact: true })).toBeVisible();
+  expect(await savedText(page)).toBe("external");
+  await expect(area).toHaveText("local edits");
+  await expect.poll(() => readFileRecoveryDrafts(page, "file-workbench-local-recovery")).toEqual([expect.objectContaining({ source: "local edits" })]);
+  expect(await fileWrites(page)).toEqual([]);
+});
+
+test("Editor 自动保存不直接写回重开的草稿，后续编辑才允许写入", async ({ page }) => {
+  const area = await setupFileAutosave(page, "blur");
+  await replaceSource(area, "draft");
+  await expect.poll(() => readFileRecoveryDrafts(page, "file-workbench-local-recovery")).toEqual([expect.objectContaining({ source: "draft" })]);
+  await page.evaluate(() => localStorage.setItem("fixture-editor-session", JSON.stringify((window as any).__editorFixture.state)));
+  await page.reload();
+  await expect(area).toHaveText("draft");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.waitForTimeout(300);
+  expect(await fileWrites(page)).toEqual([]);
+  await replaceSource(area, "draft + changes");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect.poll(() => savedText(page)).toBe("draft + changes");
+});
+
+for (const palette of ["light", "calm"]) test(`Editor 中英文自动间距仅改变渲染宽度，Markdown 自动保存不插入空格 ${palette}`, async ({ page }) => {
+  await page.addInitScript(palette => localStorage.setItem("cross:palette", palette), palette);
+  const sample = "使用Cross和Git编辑第3章";
+  await page.addInitScript(() => localStorage.setItem("cross:standalone-editor:cross:source-editor", JSON.stringify({ autosave_mode: "delay", autosave_seconds: 1 })));
+  await setupIndependentEditor(page, { "note.md": sample + "\n" }, "note.md");
+  const paragraph = page.locator(".ProseMirror:visible p").first();
+  await expect(paragraph).toHaveText(sample);
+  const width = () => paragraph.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect().width;
+  });
+  const before = await width();
+  const settings = await openWorkbenchEditorSettings(page);
+  await settings.getByRole("button", { name: /打开排版设置/ }).click();
+  const toggle = page.getByLabel("中英文自动间距", { exact: true });
+  await expect(toggle).not.toBeChecked();
+  await toggle.locator("..").click();
+  await page.getByRole("button", { name: "应用到编辑器", exact: true }).click();
+  await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
+  await expect.poll(width).toBeGreaterThan(before + 2);
+  expect(await paragraph.textContent()).toBe(sample);
+  expect(await fileWrites(page)).toEqual([]);
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await paragraph.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText("和Linux");
+  await expect.poll(async () => (await savedText(page, "note.md")).trim()).toBe(sample + "和Linux");
+  await expect(page.getByRole("tab", { name: "note.md", exact: true })).toHaveAttribute("aria-selected", "true");
+});
+
+async function holdFirstFileWrite(page: Page) {
+  await page.evaluate(() => {
+    const internal = (window as any).__TAURI_INTERNALS__;
+    const original = internal.invoke;
+    const writes: string[][] = (window as any).__saving = [];
+    internal.invoke = async (command: string, args: any) => {
+      if (command === "local_files_write") {
+        writes.push([args.source, args.expectedRevision]);
+        if (writes.length === 1) await new Promise(resolve => { (window as any).__resumeSave = resolve; });
+      }
+      return original(command, args);
+    };
+  });
+  return () => page.evaluate(() => (window as any).__saving);
+}
+
+test("Editor 自动保存等待组字结束，写入期间的新输入按新修订另存", async ({ page }) => {
+  const area = await setupFileAutosave(page, "delay");
+  const writes = await holdFirstFileWrite(page);
+  await replaceSource(area, "输入中");
+  await area.evaluate(el => el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+  await page.waitForTimeout(1200);
+  expect(await writes()).toEqual([]);
+  await area.evaluate(el => el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })));
+  await expect.poll(writes).toEqual([["输入中", "disk"]]);
+  await replaceSource(area, "追加");
+  await page.evaluate(() => (window as any).__resumeSave());
+  await expect.poll(writes).toEqual([["输入中", "disk"], ["追加", "输入中"]]);
+  await expect.poll(() => savedText(page)).toBe("追加");
+  await expect.poll(() => readFileRecoveryDrafts(page, "file-workbench-local-recovery")).toEqual([]);
+});
+
+test("Editor 自动保存写入期间撤销到旧原文并切换标签，回执后按新版本提交撤销", async ({ page }) => {
+  const area = await setupFileAutosave(page, "tab", undefined, false);
+  const writes = await holdFirstFileWrite(page);
+  const tab = (name: string) => page.getByRole("tab", { name });
+  await replaceSource(area, "sending");
+  await tab("beta.c").click();
+  await expect.poll(writes).toEqual([["sending", "disk"]]);
+  await tab("alpha.c").click();
+  await area.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(area).toHaveText("disk");
+  await tab("beta.c").click();
+  await page.evaluate(() => (window as any).__resumeSave());
+  await expect.poll(writes).toEqual([["sending", "disk"], ["disk", "sending"]]);
+  await expect.poll(() => savedText(page)).toBe("disk");
+  expect(await readFileRecoveryDrafts(page, "file-workbench-local-recovery")).toEqual([]);
+  await expect(tab("beta.c")).toHaveAttribute("aria-selected", "true");
+});
+
+test("Editor 自动保存未完成时关闭标签，等待写入完成且只提交一次", async ({ page }) => {
+  const area = await setupFileAutosave(page, "blur");
+  const writes = await holdFirstFileWrite(page);
+  await replaceSource(area, "closing");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect.poll(writes).toEqual([["closing", "disk"]]);
+  await page.getByRole("button", { name: "关闭当前文件", exact: true }).click();
+  await expect(area).toHaveText("closing");
+  await page.evaluate(() => (window as any).__resumeSave());
+  await expect(area).toHaveText("second");
+  expect(await fileWrites(page)).toEqual(["alpha.c"]);
+  expect(await savedText(page)).toBe("closing");
+});
+
+test("Editor 自动保存不替未命名文件选择路径，首次手动保存后才能写入", async ({ page }) => {
+  await setupFileAutosave(page, "delay", { "alpha.c": "disk" }, false);
+  await page.evaluate(() => { (window as any).__editorFixture.cancelSave = false; });
+  await page.getByRole("button", { name: "新建文件", exact: true }).click();
+  const area = page.locator(".cm-content:visible");
+  await expect(page.getByRole("tab", { name: /未命名/ })).toBeVisible();
+  await replaceSource(area, "new file");
+  await expect.poll(() => page.evaluate(() => Object.values((window as any).__editorFixture.records).map((item: any) => item.source))).toEqual(["new file"]);
+  const saves = () => page.evaluate(() => (window as any).__editorFixture.saves);
+  await page.waitForTimeout(1200);
+  expect(await saves()).toEqual([]);
+  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await expect.poll(saves).toEqual(["/chosen/saved.txt"]);
+  await expect(page.getByRole("tab", { name: "saved.txt", exact: true })).toBeVisible();
+  await replaceSource(area, "automatic");
+  await expect.poll(saves).toEqual(["/chosen/saved.txt", "/chosen/saved.txt"]);
+});
+
+test("Editor 自动保存不因只读切换或撤销而发布尚未提交的编辑", async ({ page }) => {
+  const area = await setupFileAutosave(page, "delay");
+  await replaceSource(area, "temporary");
+  await area.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(area).toHaveText("disk");
+  await page.waitForTimeout(1200);
+  expect(await fileWrites(page)).toEqual([]);
+  await replaceSource(area, "hold");
+  await page.getByRole("button", { name: "设为只读", exact: true }).click();
+  await page.waitForTimeout(1200);
+  expect(await fileWrites(page)).toEqual([]);
+  await expect(area).toHaveText("hold");
 });
 
 test("Editor 持续输入时定期落盘，异常中断只恢复已完成的草稿", async ({ page, context }) => {

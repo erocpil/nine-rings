@@ -37,9 +37,13 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, works
   };
   const closeAppearance = () => setDraft(null);
   const tabWidth = config.tab_width_chars;
-  const changeTabWidth = (width: number) => update(() => {
-    saveWorkbenchEditorSettings(store, readWorkbenchEditorSettings(store), { tab_width_chars: width });
+  const setPreference = (patch: Partial<WorkbenchEditorSettings>) => update(() => {
+    saveWorkbenchEditorSettings(store, readWorkbenchEditorSettings(store), patch);
   });
+
+  const changeTabWidth = (width: number) => setPreference({ tab_width_chars: width });
+  const seconds = config.autosave_seconds;
+  const setDelay = (value: number) => setPreference({ autosave_seconds: value });
 
   if (draft) return createPortal(<EditorAppearancePanel
       config={{ ...editorConfig, ...draft }}
@@ -75,10 +79,44 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, works
         </Field>
         <Field label="短文件名标签" desc="收缩模式下，短文件名可占用更少空间，较长的标签仍以设置的宽度为上限。">
           <select className="settings-input" aria-label="短文件名标签" value={config.shrink_short_tabs ? "shrink" : "fixed"}
-            onChange={event => update(() => { saveWorkbenchEditorSettings(store, readWorkbenchEditorSettings(store), { shrink_short_tabs: event.target.value === "shrink" }); })}>
+            onChange={event => setPreference({ shrink_short_tabs: event.target.value === "shrink" })}>
             <option value="fixed">保持指定宽度</option>
             <option value="shrink">按名称收缩</option>
           </select>
+        </Field>
+      </> },
+      { name: "保存", content: <>
+        <Field label="自动保存原文件" desc="从下一次编辑开始写入原文件。已写入的内容无法通过「放弃未保存修改」恢复。">
+          <select className="settings-input" aria-label="自动保存原文件" value={config.autosave_mode}
+            onChange={event => setPreference({ autosave_mode: event.target.value as WorkbenchEditorSettings["autosave_mode"] })}>
+            <option value="off">关闭</option>
+            <option value="delay">停止输入后</option>
+            <option value="tab">切换文件标签时</option>
+            <option value="blur">窗口失去焦点时</option>
+          </select>
+        </Field>
+        <Field label="自动保存延迟" desc="停止输入后等待 1–60 秒。持续编辑时每 30 秒尝试保存，设置更长延迟时按该延迟执行。">
+          <div className="settings-stepper workbench-tab-width">
+            <button type="button" className="settings-step-btn" aria-label="减小自动保存延迟" disabled={seconds <= 1} onClick={() => setDelay(seconds - 1)}>−</button>
+            <SettingsNumberInput className="workbench-tab-width-input" label="自动保存延迟（秒）" value={seconds} min={1} max={60} onChange={setDelay} />
+            <button type="button" className="settings-step-btn" aria-label="增大自动保存延迟" disabled={seconds >= 60} onClick={() => setDelay(seconds + 1)}>+</button>
+          </div>
+        </Field>
+        <Field label="远程文件自动保存" desc="允许按上方规则写入 SSH 远程文件。连接或保存失败时暂停，需手动保存。">
+          <label className="settings-toggle editor-settings-toggle">
+            <input type="checkbox" aria-label="远程文件自动保存" checked={config.autosave_remote}
+              onChange={event => setPreference({ autosave_remote: event.target.checked })} />
+            <span className="toggle-track" />
+            <span className="toggle-label">{config.autosave_remote ? "开" : "关"}</span>
+          </label>
+        </Field>
+        <Field label="自动暂存恢复草稿" desc="在本机保留未保存的编辑。关闭后意外退出可能丢失修改。未命名文件仍会暂存，文档库仍自动保存。">
+          <label className="settings-toggle editor-settings-toggle">
+            <input type="checkbox" aria-label="自动暂存恢复草稿" checked={config.automatic_drafts}
+              onChange={event => setPreference({ automatic_drafts: event.target.checked })} />
+            <span className="toggle-track" />
+            <span className="toggle-label">{config.automatic_drafts ? "开" : "关"}</span>
+          </label>
         </Field>
       </> },
       { name: "面板与布局", content: <>
