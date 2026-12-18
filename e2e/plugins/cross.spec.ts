@@ -16445,6 +16445,50 @@ test("Cross 截屏 Windows 区域仅保存框选像素，取消不发布", async
   })).toEqual([10, 8]);
 });
 
+test("Cross 截屏缩放桌面按两端像素裁剪，取消后忽略迟到的 PNG", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/initial": "content" }, "Win32");
+  await installScreenshotFixture(page);
+  await page.evaluate(() => {
+    (window as any).__cropTest = true;
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function(callback, ...args) {
+      encode.call(this, blob => { (window as any).__finishCrop = () => callback(blob); }, ...args);
+    };
+  });
+  await page.getByRole("button", { name: "截屏", exact: true }).click();
+  const img = page.getByRole("img", { name: "桌面预览" });
+  const crop = async () => {
+    await page.getByRole("button", { name: "区域截屏" }).click();
+    await expect(img).toBeVisible();
+    await img.evaluate(el => { el.style.width = "100px"; el.style.height = "100px"; });
+    const rect = (await img.boundingBox())!;
+    // Preview x=3..52 maps to pixel boundaries 1..10, width 9.
+    await page.mouse.move(rect.x + 52, rect.y + 50);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + 3, rect.y + 5);
+    await page.mouse.up();
+    await page.waitForFunction(() => !!(window as any).__finishCrop);
+  };
+  const finish = () => page.evaluate(() => {
+    (window as any).__finishCrop();
+    delete (window as any).__finishCrop;
+  });
+  await crop();
+  await page.keyboard.press("Escape");
+  await expect(img).toHaveCount(0);
+  await finish();
+  await crop();
+  await finish();
+  await expect(img).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => (window as any).__pictures.length)).toBe(1);
+  expect(await page.evaluate(async () => Promise.all((window as any).__pictures.map(async ({ data }: { data: string }) => {
+    const image = new Image();
+    image.src = "data:image/png;base64," + data;
+    await image.decode();
+    return [image.naturalWidth, image.naturalHeight];
+  })))).toEqual([[9, 9]]);
+});
+
 test("Editor 截屏直接插入 Markdown，等待期间内容变化不改写正文", async ({ page }) => {
   const name = "intro.md";
   await setupIndependentEditor(page, { [name]: "# Header\n\ncontent\n" }, name);

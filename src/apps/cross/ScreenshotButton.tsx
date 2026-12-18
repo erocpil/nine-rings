@@ -83,7 +83,7 @@ export function ScreenshotButton({ destination, disabled, prepare }: {
       <button type="button" disabled={busy || !!disabled} onClick={() => void run(readClipboardPng)}>从剪贴板读取图片</button>
       <p role="status">{disabled || error || (busy ? "正在处理图片…" : timedWindow
         ? "窗口截屏至少延时 3 秒，请切到目标窗口并将鼠标移到窗口内。也可按 Ctrl+V 粘贴截图。"
-        : "可按 ⌘V 粘贴 PNG 截图。Flameshot 需单独安装。")}</p>
+        : "全屏截屏仅截取主屏幕。首次截屏请按系统提示授权屏幕录制，或按 ⌘V 粘贴 PNG。Flameshot 需单独安装。")}</p>
     </WorkspaceDialog>}
   </>;
 }
