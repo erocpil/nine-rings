@@ -80,3 +80,36 @@ export const toPNG = (canvas: HTMLCanvasElement) =>
       "image/png",
     ),
   );
+
+export function arrowDelta(key: string, fast: boolean): Point | undefined {
+  const n = fast ? 10 : 1;
+  switch (key) {
+    case "ArrowLeft":
+      return { x: -n, y: 0 };
+    case "ArrowRight":
+      return { x: n, y: 0 };
+    case "ArrowUp":
+      return { x: 0, y: -n };
+    case "ArrowDown":
+      return { x: 0, y: n };
+  }
+}
+
+// A numeric size is exact. Slide the box back inside the image when needed.
+export function resizeBox(
+  b: Box,
+  w: number,
+  h: number,
+  size: { w: number; h: number },
+): Box | undefined {
+  if (
+    !Number.isSafeInteger(w) ||
+    !Number.isSafeInteger(h) ||
+    w <= 0 ||
+    h <= 0 ||
+    w > size.w ||
+    h > size.h
+  )
+    return;
+  return { x: Math.min(b.x, size.w - w), y: Math.min(b.y, size.h - h), w, h };
+}

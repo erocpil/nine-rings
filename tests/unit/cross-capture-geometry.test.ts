@@ -1,11 +1,26 @@
 import { describe, it, expect } from "vitest";
 import {
   adjust,
+  resizeBox,
+  arrowDelta,
   frame,
   pixel,
   restoreBox,
 } from "../../src/apps/cross/capture/geometry";
 describe("独立截屏选区", () => {
+  it("尺寸必须是有效的原图整数，靠边扩张将原点推回画面内", () => {
+    const b = { x: 99, y: 78, w: 1, h: 2 };
+    const size = { w: 100, h: 80 };
+    expect(resizeBox(b, 50, 11, size)).toEqual({ x: 50, y: 69, w: 50, h: 11 });
+    for (const invalid of [0, -1, 0.2, 101, NaN])
+      expect(resizeBox(b, invalid, 1, size)).toBeUndefined();
+    expect(resizeBox(b, 1, 81, size)).toBeUndefined();
+    expect(arrowDelta("ArrowUp", true)).toEqual({ x: 0, y: -10 });
+    expect(arrowDelta("ArrowDown", false)).toEqual({ x: 0, y: 1 });
+    expect(arrowDelta("ArrowLeft", true)).toEqual({ x: -10, y: 0 });
+    expect(arrowDelta("ArrowRight", false)).toEqual({ x: 1, y: 0 });
+    expect(arrowDelta("z", false)).toBeUndefined();
+  });
   const box = { x: 10, y: 30, w: 40, h: 20 };
   it("反向选择与越过对角的手柄仍保持正尺寸", () => {
     expect(frame({ x: 50, y: 30 }, { x: 10, y: 50 })).toEqual(box);

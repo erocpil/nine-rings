@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
+  constrain,
+  nextNumber,
+  sourceDelta,
   dimensions,
   hit,
   initial,
@@ -27,6 +30,52 @@ const mark: Mark = {
   color: "#ff0000",
 };
 describe("截图标注原图坐标与历史", () => {
+  it("按原图边界约束图形，并沿可见方向移动标注", () => {
+    const bounds = { x: 10, y: 10, w: 100, h: 80 };
+    const start = { x: 30, y: 30 };
+    for (const tool of ["rect", "ellipse", "lens", "crop"] as const) {
+      expect(constrain(tool, start, { x: 110, y: 40 }, bounds)).toEqual({
+        x: 90,
+        y: 90,
+      });
+      expect(constrain(tool, start, { x: 15, y: 10 }, bounds)).toEqual({
+        x: 10,
+        y: 10,
+      });
+    }
+    expect(constrain("arrow", start, { x: 109, y: 35 }, bounds)).toEqual({
+      x: 109,
+      y: 30,
+    });
+    expect(constrain("line", start, { x: 60, y: 58 }, bounds)).toEqual({
+      x: 59,
+      y: 59,
+    });
+    expect(constrain("pen", start, { x: 60, y: 58 }, bounds)).toEqual({
+      x: 60,
+      y: 58,
+    });
+    expect(constrain("line", start, { x: 31, y: 90 }, bounds)).toEqual({
+      x: 30,
+      y: 90,
+    });
+    expect(nextNumber(h.now)).toBe("1");
+    expect(
+      nextNumber({
+        ...h.now,
+        marks: [mark, { ...mark, kind: "step", text: "4" }],
+      }),
+    ).toBe("5");
+    for (let turn = 0; turn < 4; turn++) {
+      const s = { ...h.now, turn, bounds };
+      const p = toView(s, start);
+      const d = sourceDelta(turn, { x: 10, y: -1 });
+      expect(toView(s, { x: start.x + d.x, y: start.y + d.y })).toEqual({
+        x: p.x + 10,
+        y: p.y - 1,
+      });
+    }
+  });
   it("裁剪和四种旋转角度的指针坐标可逆", () => {
     for (let turn = 0; turn < 4; turn++) {
       const s = { ...h.now, bounds: { x: 100, y: 22, w: 640, h: 480 }, turn };

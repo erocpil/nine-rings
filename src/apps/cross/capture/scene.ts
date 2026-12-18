@@ -157,3 +157,52 @@ export function replace(s: Scene, index: number, m?: Mark): Scene {
   else marks.splice(index, 1);
   return { ...s, marks };
 }
+
+// Input is in source pixels. Restrict the length along the chosen ray,
+// so a screen edge cannot distort the snapped angle or the aspect ratio.
+export function constrain(kind: Tool, start: Point, end: Point, b: Box): Point {
+  const dx = end.x - start.x,
+    dy = end.y - start.y;
+  const roomX = dx < 0 ? start.x - b.x : b.x + b.w - start.x;
+  const roomY = dy < 0 ? start.y - b.y : b.y + b.h - start.y;
+  if (kind === "arrow" || kind === "line") {
+    const step = Math.PI / 12;
+    const angle = Math.round(Math.atan2(dy, dx) / step) * step;
+    const x = Math.cos(angle),
+      y = Math.sin(angle);
+    const length = Math.min(
+      Math.hypot(dx, dy),
+      Math.abs(x) < 1e-8 ? Infinity : roomX / Math.abs(x),
+      Math.abs(y) < 1e-8 ? Infinity : roomY / Math.abs(y),
+    );
+    return {
+      x: start.x + Math.round(length * x),
+      y: start.y + Math.round(length * y),
+    };
+  }
+  if (["rect", "ellipse", "lens", "crop"].includes(kind)) {
+    const size = Math.min(Math.max(Math.abs(dx), Math.abs(dy)), roomX, roomY);
+    return {
+      x: start.x + (dx < 0 ? -size : size),
+      y: start.y + (dy < 0 ? -size : size),
+    };
+  }
+  return end;
+}
+export function sourceDelta(turn: number, { x, y }: Point): Point {
+  return [
+    { x, y },
+    { x: y, y: -x },
+    { x: -x, y: -y },
+    { x: -y, y: x },
+  ][turn];
+}
+export function nextNumber(scene: Scene) {
+  return String(
+    1 +
+      scene.marks.reduce(
+        (n, m) => (m.kind === "step" ? Math.max(n, Number(m.text)) : n),
+        0,
+      ),
+  );
+}

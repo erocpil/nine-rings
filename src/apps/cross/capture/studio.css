@@ -320,3 +320,117 @@ footer {
 .edit footer {
   flex-wrap: wrap;
 }
+.region-actions {
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px;
+}
+.region-actions button {
+  padding: 5px 8px;
+}
+.region-actions .region-size {
+  font-variant-numeric: tabular-nums;
+  color: var(--active);
+  border: 1px solid var(--line);
+}
+.region-actions form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.region-actions input {
+  width: 86px;
+  font: inherit;
+  color: inherit;
+  background: var(--hover);
+  border: 1px solid var(--line);
+  padding: 5px;
+  border-radius: 5px;
+}
+.loupe {
+  pointer-events: none;
+  position: fixed;
+  width: 132px;
+  background: var(--bg);
+  box-shadow: 0 3px 14px #0006;
+  padding: 6px;
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.loupe > div {
+  position: relative;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #858585;
+}
+.loupe canvas {
+  display: block;
+  width: 120px;
+  height: 120px;
+  image-rendering: pixelated;
+}
+.loupe > div:before,
+.loupe > div:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.loupe > div:before {
+  background:
+    linear-gradient(90deg, #7892a455 1px, transparent 1px),
+    linear-gradient(#7892a455 1px, transparent 1px);
+  background-size: 8px 8px;
+}
+.loupe > div:after {
+  inset: 56px;
+  outline: 1px solid #fff;
+  box-shadow: 0 0 0 2px #111;
+}
+.loupe footer {
+  padding-top: 5px;
+  font:
+    12px ui-monospace,
+    monospace;
+}
+.loupe i {
+  width: 13px;
+  height: 13px;
+  background: var(--sample);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.loupe kbd {
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.discard-shot {
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px;
+  box-shadow: 0 10px 36px #0004;
+}
+.discard-shot h2 {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+.discard-shot p {
+  color: var(--quiet);
+  margin: 0 0 18px;
+}
+.discard-shot footer {
+  justify-content: flex-end;
+}
+.discard-shot::backdrop {
+  background: #15192355;
+  backdrop-filter: blur(2px);
+}
+.mark-scroll canvas:focus {
+  outline: none;
+}

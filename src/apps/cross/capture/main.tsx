@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { SCREENSHOT_DRAG_TYPE } from "../../../lib/local-files/browser-drag";
 import { nextPart, type Scope } from "./stitch";
 import { Annotator } from "./Annotator";
-import { Region } from "./Region";
+import { Region, type RegionAction } from "./Region";
 import { readClipboardPng } from "../screenshot";
 import "./studio.css";
 
@@ -81,10 +81,18 @@ function Studio({ info }: { info: Info }) {
   const [cursor, pointer] = useState(pref("cursor", "false") === "true");
   const [shortcut, bind] = useState(info.shortcut);
   const [target, output] = useState(info.destination ? "origin" : "clipboard");
-  const [preview, thumb] = useState(pref("thumbnail", "true") === "true");
+  const [after, chooseAfter] = useState<string>(() => {
+    const saved = pref(
+      "after",
+      pref("thumbnail", "true") === "false" ? "output" : "thumb",
+    );
+    return saved === "edit" || saved === "output" ? saved : "thumb";
+  });
+  const preview = after === "thumb";
   const [paused, pause] = useState(false);
   const [source, setImage] = useState<Blob>(),
-    [url, setUrl] = useState("");
+    [resource, setResource] = useState<{ source: Blob; url: string }>();
+  const url = resource && resource.source === source ? resource.url : "";
   const [busy, working] = useState(false),
     lock = useRef(false);
   const [error, report] = useState("");
@@ -120,11 +128,11 @@ function Studio({ info }: { info: Info }) {
   const linux = info.platform === "linux";
   useEffect(() => {
     if (!source) {
-      setUrl("");
+      setResource(undefined);
       return;
     }
     const u = URL.createObjectURL(source);
-    setUrl(u);
+    setResource({ source, url: u });
     return () => URL.revokeObjectURL(u);
   }, [source]);
   useEffect(() => {
@@ -140,11 +148,11 @@ function Studio({ info }: { info: Info }) {
       hide,
       remember,
       cursor,
-      thumbnail: preview,
+      after,
     }))
       localStorage.setItem(prefs + k, String(v));
-  }, [delay, mode, hide, remember, cursor, preview]);
-  const write = useCallback(async (png: Blob, to: string) => {
+  }, [delay, mode, hide, remember, cursor, after]);
+  const write = useCallback(async (png: Blob, to: string, direct = false) => {
     if (lock.current) return;
     lock.current = true;
     working(true);
@@ -157,6 +165,7 @@ function Studio({ info }: { info: Info }) {
       if (to !== "origin") close();
     } catch (e) {
       report(message(e));
+      if (direct) setImage(png);
       show("edit");
     } finally {
       lock.current = false;
@@ -164,13 +173,15 @@ function Studio({ info }: { info: Info }) {
     }
   }, []);
   const scope = useRef<Scope | true>();
-  const done = (png: Blob, area?: Scope | true) => {
+  const done = (png: Blob, area?: Scope | true, action?: RegionAction) => {
     scope.current = area;
-    setImage(png);
-    count(5);
-    pause(false);
-    show("thumb");
-    if (!preview) void write(png, target);
+    const flow = action ?? after;
+    if (flow === "edit" || flow === "thumb") {
+      setImage(png);
+      count(5);
+      pause(false);
+      show(flow);
+    } else void write(png, flow === "output" ? target : flow, true);
   };
   const screenPNG = async (seconds: number) =>
     new Blob(
@@ -225,7 +236,18 @@ function Studio({ info }: { info: Info }) {
   }, [view, paused, busy, seconds, source, target, write]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (busy || e.isComposing || e.defaultPrevented) return;
+      if (busy || e.isComposing || e.defaultPrevented || view === "edit")
+        return;
+      if (
+        view === "thumb" &&
+        (e.metaKey || e.ctrlKey) &&
+        source &&
+        ["c", "s"].includes(e.key.toLowerCase())
+      ) {
+        e.preventDefault();
+        void write(source, e.key.toLowerCase() === "c" ? "clipboard" : "save");
+        return;
+      }
       if (e.key === "Escape") {
         e.preventDefault();
         if (view === "options") show("bar");
@@ -237,7 +259,7 @@ function Studio({ info }: { info: Info }) {
         e.target.closest("input,textarea,select,button")
       )
         return;
-      if (e.key === "Enter" && view !== "region" && view !== "edit") {
+      if (e.key === "Enter" && view !== "region") {
         if (source) void write(source, target);
         else void capture();
       }
@@ -259,13 +281,13 @@ function Studio({ info }: { info: Info }) {
       window.removeEventListener("paste", paste);
     };
   });
-  const dismiss = (
+  const dismiss = (onClose: () => void = close, disabled = busy) => (
     <button
       aria-label="取消截屏"
       className="dismiss"
       title="取消截屏 (Esc)"
-      disabled={busy}
-      onClick={close}
+      disabled={disabled}
+      onClick={onClose}
     >
       <Icon name="close" />
     </button>
@@ -277,13 +299,16 @@ function Studio({ info }: { info: Info }) {
   if (view === "edit")
     return (
       <main className="edit">
-        <header>
-          <strong onPointerDown={drag}>截图标注</strong>
-          {dismiss}
-        </header>
         {url && (
           <Annotator
             key={url}
+            close={close}
+            header={(onClose, disabled) => (
+              <header>
+                <strong onPointerDown={drag}>截图标注</strong>
+                {dismiss(onClose, disabled)}
+              </header>
+            )}
             url={url}
             target={target}
             busy={busy}
@@ -318,7 +343,7 @@ function Studio({ info }: { info: Info }) {
               ? "点击图片标注 · 拖放送出"
               : seconds + " 秒后 · " + labels[target]}
           </strong>
-          {dismiss}
+          {dismiss()}
         </header>
         <button
           className="image"
@@ -437,12 +462,12 @@ function Studio({ info }: { info: Info }) {
             </select>
           </label>
           <label>
-            <input
-              type="checkbox"
-              checked={preview}
-              onChange={(e) => thumb(e.target.checked)}
-            />
-            显示浮动缩略图
+            截屏后
+            <select value={after} onChange={(e) => chooseAfter(e.target.value)}>
+              <option value="thumb">显示浮动缩略图</option>
+              <option value="edit">直接标注</option>
+              <option value="output">直接输出</option>
+            </select>
           </label>
           <label>
             <input
@@ -487,7 +512,7 @@ function Studio({ info }: { info: Info }) {
         <span className="grip" onPointerDown={drag}>
           ⠿
         </span>
-        {dismiss}
+        {dismiss()}
         <div role="group" aria-label="截屏方式">
           {(Object.keys(modes) as Mode[]).map((m) => (
             <button key={m} aria-pressed={mode === m} onClick={() => choose(m)}>

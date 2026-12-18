@@ -7,6 +7,7 @@
 - [x] 统一截屏会话、独立工具栏、三平台取图和浮动缩略图。见[实现边界](../decisions/011-cross-screenshots.md)。
 - [x] 基础标注、移动、撤销和重做。
 - [x] 高级标注、长截图和高分屏性能优化。
+- [x] 精确框选、取色、快捷输出、Shift 约束绘制、标注副本、方向键微调和未导出修改保护。交互参考 [Greenshot](https://getgreenshot.org/help/)、[Flameshot](https://flameshot.org/docs/guide/key-bindings/) 与 [macOS 截图](https://support.apple.com/en-us/102646)。
 - [ ] 实机检查多屏排列、跨窗口拖放、托盘和隐藏窗口、系统快捷键冲突，覆盖 macOS、Windows、X11 和 Wayland。
 
 Cross 与 Editor 的现有功能审查、Git 可视化设计及验收顺序见[设计审查及 Git 集成方案](cross-editor-design-and-git.md)。

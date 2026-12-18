@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   adjust,
+  arrowDelta,
+  resizeBox,
   frame,
   pixel,
   restoreBox,
@@ -10,6 +12,8 @@ import {
 } from "./geometry";
 
 import type { Scope } from "./stitch";
+import { Loupe } from "./Loupe";
+export type RegionAction = "edit" | "clipboard" | "save";
 export function Region({
   url,
   remember,
@@ -18,10 +22,11 @@ export function Region({
 }: {
   url: string;
   remember: boolean;
-  finish: (png: Blob, scope: Scope) => void;
+  finish: (png: Blob, scope: Scope, action?: RegionAction) => void;
   back: () => void;
 }) {
   const img = useRef<HTMLImageElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
   const drag = useRef<{
     id: number;
     at: Point;
@@ -34,9 +39,17 @@ export function Region({
   const [size, dimensions] = useState({ w: 0, h: 0 });
   const [error, fail] = useState("");
   const busy = useRef(false);
+  const [loupe, toggle] = useState(
+    () => localStorage.getItem("cross:capture:loupe") !== "false",
+  );
+  const [sizing, resize] = useState(false);
+  const switchLoupe = () => {
+    localStorage.setItem("cross:capture:loupe", String(!loupe));
+    toggle(!loupe);
+  };
   const key = (i: HTMLImageElement) =>
     "cross:capture-region:" + i.naturalWidth + "x" + i.naturalHeight;
-  const confirm = async () => {
+  const confirm = async (action?: RegionAction) => {
     const image = img.current;
     if (!box?.w || !box.h || !image || busy.current) return;
     busy.current = true;
@@ -50,11 +63,15 @@ export function Region({
       const blob = await toPNG(canvas);
       if (!img.current) return;
       if (remember) localStorage.setItem(key(image), JSON.stringify(box));
-      finish(blob, {
-        box,
-        screenWidth: image.naturalWidth,
-        screenHeight: image.naturalHeight,
-      });
+      finish(
+        blob,
+        {
+          box,
+          screenWidth: image.naturalWidth,
+          screenHeight: image.naturalHeight,
+        },
+        action,
+      );
     } catch (e) {
       fail(String(e));
       busy.current = false;
@@ -62,30 +79,69 @@ export function Region({
   };
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        void confirm();
+      if (e.isComposing || e.defaultPrevented || busy.current) return;
+      if (sizing) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          resize(false);
+        }
+        return;
       }
-      if (e.code === "Space") {
+      if (e.target instanceof HTMLInputElement || e.altKey) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (!mod && k === "z" && !e.repeat) {
+        e.preventDefault();
+        switchLoupe();
+        return;
+      }
+      if (
+        e.code === "Space" &&
+        !mod &&
+        !(e.target instanceof HTMLButtonElement)
+      ) {
         e.preventDefault();
         space.current = true;
+        return;
       }
-      if (box && e.key.startsWith("Arrow")) {
-        const step = e.shiftKey ? 10 : 1;
-        const x =
-          e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
-        const y =
-          e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
-        set(adjust(box, "move", { x, y }, size.w, size.h));
+      if (drag.current) return;
+      if (mod && k === "a" && size.w) {
+        e.preventDefault();
+        set({ x: 0, y: 0, ...size });
+        return;
+      }
+      if (mod && (k === "c" || k === "s")) {
+        e.preventDefault();
+        void confirm(k === "c" ? "clipboard" : "save");
+        return;
+      }
+      if (!mod && k === "e") {
+        e.preventDefault();
+        void confirm("edit");
+        return;
+      }
+      if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
+        e.preventDefault();
+        void confirm();
+        return;
+      }
+      const delta = arrowDelta(e.key, e.shiftKey);
+      if (box && delta) {
+        e.preventDefault();
+        set(
+          mod
+            ? (resizeBox(box, box.w + delta.x, box.h + delta.y, size) ?? box)
+            : adjust(box, "move", delta, size.w, size.h),
+        );
       }
     };
     const up = (e: KeyboardEvent) => {
       if (e.code === "Space") space.current = false;
     };
-    window.addEventListener("keydown", keydown);
+    window.addEventListener("keydown", keydown, true);
     window.addEventListener("keyup", up);
     return () => {
-      window.removeEventListener("keydown", keydown);
+      window.removeEventListener("keydown", keydown, true);
       window.removeEventListener("keyup", up);
     };
   });
@@ -101,7 +157,9 @@ export function Region({
         size.w,
         size.h,
       );
-      d.at = { x: d.at.x + next.x - box.x, y: d.at.y + next.y - box.y };
+      d.at = d.edge
+        ? p
+        : { x: d.at.x + next.x - box.x, y: d.at.y + next.y - box.y };
       d.original = next;
       set(next);
     } else
@@ -125,6 +183,11 @@ export function Region({
         className="stage"
         onPointerDown={(e) => {
           if (!img.current || !size.w || !e.isPrimary || e.button !== 0) return;
+          if (busy.current) return;
+          resize(false);
+          fail("");
+          if (document.activeElement instanceof HTMLElement)
+            document.activeElement.blur();
           const at = pixel(e, img.current);
           const edge = (e.target as HTMLElement).dataset.edge ?? "";
           const original = edge && box ? box : frame(at, at);
@@ -198,8 +261,10 @@ export function Region({
           </div>
         )}
       </div>
+      {loupe && <Loupe image={img} controls={controls} />}
       <div
         className="region-actions"
+        ref={controls}
         style={{
           top:
             valid && box.y + box.h > size.h * 0.8 && box.y > size.h * 0.2
@@ -207,18 +272,102 @@ export function Region({
               : undefined,
         }}
       >
-        <span>
-          {error ||
-            (valid ? box.w + " × " + box.h + " px" : "拖动选择区域 · 空格移动")}
-        </span>
-        <button onClick={back}>重选屏幕</button>
-        <button
-          className="primary"
-          disabled={!valid}
-          onClick={() => void confirm()}
-        >
-          确认 ↵
-        </button>
+        {error && <span role="alert">{error}</span>}
+        {sizing && valid ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const form = new FormData(e.currentTarget);
+              const next = resizeBox(
+                box,
+                Number(form.get("w")),
+                Number(form.get("h")),
+                size,
+              );
+              if (next) {
+                set(next);
+                resize(false);
+              }
+            }}
+          >
+            <input
+              autoFocus
+              aria-label="选区宽度"
+              name="w"
+              type="number"
+              min={1}
+              max={size.w}
+              required
+              defaultValue={box.w}
+            />
+            ×{" "}
+            <input
+              aria-label="选区高度"
+              name="h"
+              type="number"
+              min={1}
+              max={size.h}
+              required
+              defaultValue={box.h}
+            />
+            <button type="submit">应用</button>
+            <button type="button" onClick={() => resize(false)}>
+              取消
+            </button>
+          </form>
+        ) : (
+          <>
+            {valid ? (
+              <button
+                className="region-size"
+                title="精确设置像素尺寸 · ⌘/Ctrl + 方向键调整"
+                onClick={() => resize(true)}
+              >
+                {box.w + " × " + box.h + " px"}
+              </button>
+            ) : (
+              <span>拖动选择区域 · 空格移动</span>
+            )}
+            <button
+              type="button"
+              aria-pressed={loupe}
+              title="Z 开关像素放大镜 · G 复制颜色"
+              onClick={switchLoupe}
+            >
+              放大镜
+            </button>
+            <button onClick={back}>重选屏幕</button>
+            {valid && (
+              <>
+                <button
+                  title="直接标注 (E)"
+                  onClick={() => void confirm("edit")}
+                >
+                  标注
+                </button>
+                <button
+                  title="复制选区 (⌘/Ctrl + C)"
+                  onClick={() => void confirm("clipboard")}
+                >
+                  复制
+                </button>
+                <button
+                  title="另存为 (⌘/Ctrl + S)"
+                  onClick={() => void confirm("save")}
+                >
+                  另存为
+                </button>
+              </>
+            )}
+            <button
+              className="primary"
+              disabled={!valid}
+              onClick={() => void confirm()}
+            >
+              确认 ↵
+            </button>
+          </>
+        )}
       </div>
     </section>
   );

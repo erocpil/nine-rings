@@ -4,9 +4,13 @@ import {
   useRef,
   useState,
   type PointerEvent,
+  type ReactNode,
 } from "react";
-import { frame, toPNG, type Box, type Point } from "./geometry";
+import { arrowDelta, frame, toPNG, type Box, type Point } from "./geometry";
 import {
+  constrain,
+  nextNumber,
+  sourceDelta,
   dimensions,
   hit,
   initial,
@@ -33,6 +37,8 @@ type Props = {
   error: string;
   save: (png: Blob, to: string) => Promise<void>;
   back: () => void;
+  close: () => void;
+  header: (close: () => void, disabled: boolean) => ReactNode;
   delay: number;
   extend?: (scene: Scene) => Promise<Part>;
 };
@@ -62,7 +68,13 @@ export function Annotator(props: Props) {
       live = false;
     };
   }, [props.url]);
-  if (!history) return <div role="status">{failure || "正在读取截图…"}</div>;
+  if (!history)
+    return (
+      <>
+        {props.header(props.close, false)}
+        <div role="status">{failure || "正在读取截图…"}</div>
+      </>
+    );
   return <Editor {...props} history={history} update={setHistory} />;
 }
 
@@ -76,6 +88,8 @@ function Editor({
   error,
   save,
   back,
+  close,
+  header,
 }: Props & { history: History; update: (h: History) => void }) {
   const [tool, choose] = useState<Tool>("arrow");
   const [color, tint] = useState("#ed4141"),
@@ -95,6 +109,16 @@ function Editor({
   const { w, h } = dimensions(scene);
   const locked = busy || encoding || capturing || !!pending;
   const current = scene.marks[selected];
+  const [exit, requestExit] = useState<"close" | "back">();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const leave = (to: "close" | "back") => {
+    if (history.past.length || text || pending || drag.current) requestExit(to);
+    else if (to === "back") back();
+    else close();
+  };
+  useLayoutEffect(() => {
+    if (exit) dialog.current?.showModal();
+  }, [exit]);
   const commit = (s: Scene) => {
     update(record(history, s));
     fail("");
@@ -130,6 +154,17 @@ function Editor({
       reset();
     }
   };
+  const duplicate = () => {
+    if (!current) return;
+    const copy = moveMark(
+      current,
+      sourceDelta(scene.turn, { x: 14, y: 14 }),
+      scene.bounds,
+    );
+    if (copy.kind === "step") copy.text = nextNumber(scene);
+    commit(replace(scene, scene.marks.length, copy));
+    select(scene.marks.length);
+  };
   const exportImage = async (to: string) => {
     if (locked || text) return;
     encode(true);
@@ -149,15 +184,52 @@ function Editor({
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (e.isComposing || exit || busy) return;
+      if (
+        e.key === "Escape" &&
+        !(e.target instanceof HTMLInputElement) &&
+        !locked
+      ) {
+        e.preventDefault();
+        if (current || drag.current || text) reset();
+        else leave("close");
+        return;
+      }
       if (e.key === "Escape" && (pending || capturing || encoding)) {
         e.preventDefault();
         review(undefined);
         return;
       }
-      if (e.isComposing || locked || e.target instanceof HTMLInputElement)
+      if (
+        locked ||
+        text ||
+        drag.current ||
+        e.altKey ||
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLSelectElement
+      )
         return;
       const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === "z") {
+      const delta = arrowDelta(e.key, e.shiftKey);
+      if (current && delta && !mod) {
+        e.preventDefault();
+        const moved = moveMark(
+          current,
+          sourceDelta(scene.turn, delta),
+          scene.bounds,
+        );
+        if (
+          moved.points[0].x !== current.points[0].x ||
+          moved.points[0].y !== current.points[0].y
+        )
+          commit(replace(scene, selected, moved));
+      } else if (mod && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        void exportImage("clipboard");
+      } else if (mod && e.key.toLowerCase() === "d" && current) {
+        e.preventDefault();
+        if (!e.repeat) duplicate();
+      } else if (mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
         undo(e.shiftKey);
       } else if (mod && e.key.toLowerCase() === "s") {
@@ -166,9 +238,6 @@ function Editor({
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         remove();
-      } else if (e.key === "Escape" && (current || drag.current || text)) {
-        e.preventDefault();
-        reset();
       } else if (
         e.key === "Enter" &&
         !(e.target instanceof HTMLButtonElement)
@@ -241,6 +310,7 @@ function Editor({
   };
   const start = (e: PointerEvent<HTMLCanvasElement>) => {
     if (locked || text || e.button !== 0 || drag.current) return;
+    canvas.current?.focus({ preventScroll: true });
     const at = point(e);
     const index = scene.marks.length;
     fail("");
@@ -273,13 +343,7 @@ function Editor({
         return;
       }
       if (tool === "step") {
-        mark.text = String(
-          1 +
-            scene.marks.reduce(
-              (n, m) => (m.kind === "step" ? Math.max(n, Number(m.text)) : n),
-              0,
-            ),
-        );
+        mark.text = nextNumber(scene);
         commit(replace(scene, index, mark));
         return;
       }
@@ -291,7 +355,10 @@ function Editor({
   const move = (e: PointerEvent<HTMLCanvasElement>) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
-    const end = point(e);
+    const pointer = point(e);
+    const end = e.shiftKey
+      ? constrain(tool, d.at, pointer, scene.bounds)
+      : pointer;
     if (tool === "select") {
       const dx = end.x - d.at.x,
         dy = end.y - d.at.y;
@@ -333,11 +400,42 @@ function Editor({
   };
   return (
     <>
+      {header(() => leave("close"), busy || capturing || encoding)}
+      {exit && (
+        <dialog
+          className="discard-shot"
+          ref={dialog}
+          aria-labelledby="discard-question"
+          onCancel={() => requestExit(undefined)}
+        >
+          <h2 id="discard-question">放弃尚未导出的截图修改？</h2>
+          <p>当前标注、裁剪和拼接将无法恢复。</p>
+          <footer>
+            <button autoFocus onClick={() => requestExit(undefined)}>
+              继续编辑
+            </button>
+            <button onClick={exit === "back" ? back : close}>
+              {exit === "back" ? "放弃并重截" : "放弃并关闭"}
+            </button>
+          </footer>
+        </dialog>
+      )}
       <fieldset className="mark-tools" disabled={locked || !!text}>
         {Object.entries(tools).map(([k, title]) => (
           <button
             key={k}
             aria-pressed={tool === k}
+            title={
+              k === "line" || k === "arrow"
+                ? "按住 Shift 以 15° 为间隔对齐"
+                : k === "ellipse" || k === "lens"
+                  ? "按住 Shift 绘制正圆"
+                  : k === "rect" || k === "crop"
+                    ? "按住 Shift 绘制正方形"
+                    : k === "select"
+                      ? "方向键微调 · 按住 Shift 每次移动 10 像素"
+                      : undefined
+            }
             onClick={() => {
               reset();
               choose(k as Tool);
@@ -399,6 +497,13 @@ function Editor({
           onClick={() => undo(true)}
         >
           重做
+        </button>
+        <button
+          disabled={!current}
+          onClick={duplicate}
+          title="创建标注副本 (⌘/Ctrl + D)"
+        >
+          创建副本
         </button>
         <button disabled={!current} onClick={remove}>
           删除
@@ -490,6 +595,7 @@ function Editor({
       <div className="mark-scroll" ref={stage}>
         <canvas
           ref={canvas}
+          tabIndex={-1}
           aria-label="截图标注画布"
           style={{
             cursor:
@@ -520,11 +626,12 @@ function Editor({
             长截图 · {delay} 秒后接拍
           </button>
         )}
-        <button disabled={locked} onClick={back}>
+        <button disabled={locked} onClick={() => leave("back")}>
           重截
         </button>
         <button
           disabled={locked || !!text}
+          title="复制合成后的截图 (⌘/Ctrl + C)"
           onClick={() => void exportImage("clipboard")}
         >
           复制
