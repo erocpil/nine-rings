@@ -11,7 +11,7 @@
 
 ## 最近交付
 
-后续顺序见 [Cross 下一阶段](../planning/cross-followups.md#下一阶段2026-12-17)。磁盘 Markdown 的局部阅读门槛见 `src/lib/readonly-rendering.ts` 的 `shouldWindowLocalReading` 和[首屏测量](../features/large-document-performance.md)。单个大块仍整块挂载。系统剪贴板、打印和读屏软件保留安装版验收。下一批优先评估 Cross 多窗口分组恢复。保留云盘、远端挂载、Linux 监听配额和系统异常退出的实机验收。[打开文件跨卷移动](../planning/cross-open-file-cross-volume.md)仍是设计稿，当前需先保存并关闭标签。
+后续顺序见 [Cross 下一阶段](../planning/cross-followups.md#下一阶段2026-12-17)。磁盘 Markdown 的局部阅读门槛见 `src/lib/readonly-rendering.ts` 的 `shouldWindowLocalReading` 和[首屏测量](../features/large-document-performance.md)。单个大块仍整块挂载。系统剪贴板、打印和读屏软件保留安装版验收。Cross 已接入[多窗口分组恢复](../decisions/008-cross-editor-windows.md)，外接屏热插拔和其它桌面系统的定位仍需实测。保留云盘、远端挂载、Linux 监听配额和系统异常退出的实机验收。[打开文件跨卷移动](../planning/cross-open-file-cross-volume.md)仍是设计稿，当前需先保存并关闭标签。
 
 Cross Editor 在 `src/apps/cross/useEditorDraftCheckpoint.ts` 处理连续输入、窗口隐藏与撤销回原文。恢复仅保证读取最后成功写入的草稿。模拟 Tauri 桥接并读取真实 IndexedDB 的回归覆盖跳过正常关闭流程后重开，尚未实测系统关机或进程崩溃。2026-12-17 本轮三浏览器定向回归中，Cross 生产包 255 项通过，九环开发包 166 项通过，另 2 项因鼠标侧键模拟依赖 Chromium 的 CDP 而跳过。
 
@@ -52,7 +52,11 @@ Cross Editor 在 `src/apps/cross/useEditorDraftCheckpoint.ts` 处理连续输入
 - 阅读器进度和偏好按文件核对。EPUB 朗读使用本机语音，浏览器测试使用可控的语音接口，macOS WKWebView 静音探针验证控制能力。实际声音、各系统可用语音及辅助功能仍需实机验收。
 - 共享 PDF 加载见 `src/lib/pdf-loading-task.ts`。三浏览器验证握手中取消和重新打开。macOS 14.8.2 隔离 Cross 包实测取消、重开两页 PDF、开始渲染及关闭后线程归零。后台 WebView 暂停动画帧，另用测试专用定时器驱动帧回调核对两页文字，未作前台视觉验收。
 
-## Cross 多窗口与文档库（2026-12-17）
+## Cross 多窗口与文档库（2026-12-18）
+
+- `native/cross/src-tauri/src/editor_session.rs` 保留 v1 打开清单，在可选的 `windows` 中保存分组、活动下标和位置。标签调整、最近关闭和文件移动经过 `editor_window/registry.rs`。启动恢复在 `editor_window/restore.rs`，坐标适配在 `editor_window/geometry.rs`。单独关闭与退出保留标签的语义不同。退出时只更新布局，不能覆盖暂未恢复的标签。
+- macOS 14.8.2 隔离 Tauri 包跑过两窗口四文件退出重启、尺寸与坐标、焦点路由、重复打开、拒绝跨窗写入、单窗关闭后再次重启、旧版清单、取消退出和选择性保留草稿。测试副本注入第一个或第二个窗口创建失败、失效根编号，确认降级恢复后直接退出仍保留原始清单。测试副本将这些警告改为日志。未验证真实多屏插拔。
+- 该批次本机前端单测 2,955 项通过。原生工作区 211 项、九环 108 项通过，私人备份演练按配置跳过。模拟桥接的 Cross 三浏览器定向回归初跑 3 项超时，降低并发后整组 189 项通过。九环定向回归初跑 2 项 Firefox 超时，单独复跑 Firefox 后三个浏览器合计覆盖 130 项通过，另 2 项侧键用例限 Chromium。
 
 - 窗口注册、同一文件的归属和分阶段退出见[多窗口决策](../decisions/008-cross-editor-windows.md)。文档库的身份、版本和草稿见[文档库决策](../decisions/009-cross-document-library.md)。浏览器只在 Cross 桌面主窗口装配文档库目录标签。目录状态的反序列化须明确启用此能力，不接受库标签上的文件路径或固定目录锚点。
 - 标签和目录历史在 `src/lib/local-files/browser-tabs.ts`。文档树及来源适配器在 `src/apps/cross/library/`。桌面命令在 `native/cross/src-tauri/src/document_library.rs`，SQLite 事务在 `native/cross-library/`。Editor 凭已登记文档 ID 访问正文，不获得整库枚举权限。

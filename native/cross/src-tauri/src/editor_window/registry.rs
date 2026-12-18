@@ -25,7 +25,7 @@ impl Registry {
     }
 
     pub(super) fn focus(&mut self, label: &str) {
-        if self.get(label).is_ok() {
+        if !self.quitting() && self.get(label).is_ok() {
             self.focus_order.retain(|key| key != label);
             self.focus_order.push(label.to_owned());
         }
@@ -86,31 +86,49 @@ impl Registry {
 
     /// Compute the complete next snapshot without publishing the changed
     /// session until the durable write (or relocation journal) succeeds.
-    pub(super) fn manifest(
-        &self,
-        label: &str,
-        next: &Session,
-    ) -> Result<(Vec<EditorFile>, Option<String>), String> {
+    pub(super) fn manifest(&self, label: &str, next: &Session) -> Result<Manifest, String> {
         self.get(label)?;
         let mut files = Vec::new();
+        let mut windows = Vec::new();
         for (owner, session) in self.iter() {
-            files.extend_from_slice(if owner == label {
-                &next.files
-            } else {
-                &session.files
+            let group = if owner == label { next } else { session };
+            if group.files.is_empty() {
+                continue;
+            }
+            let active = group
+                .files
+                .iter()
+                .position(|file| Some(&file.id) == group.current.as_ref())
+                .unwrap_or(group.files.len() - 1);
+            windows.push(WindowGroup {
+                count: group.files.len(),
+                active,
+                frame: group.frame.clone(),
             });
+            files.extend_from_slice(&group.files);
         }
         if files.len() > 32 {
             return Err("所有编辑器窗口最多同时保留32个文件，请先关闭部分标签".into());
         }
-        let current = next.current.clone().or_else(|| {
-            self.focus_order
-                .iter()
-                .rev()
-                .filter(|key| key.as_str() != label)
-                .find_map(|key| self.get(key).ok()?.current.clone())
-        });
-        Ok((files, current))
+        // Background discards during quit must not steal restart focus.
+        let current = next
+            .current
+            .clone()
+            .filter(|_| !self.quitting())
+            .or_else(|| {
+                self.focus_order.iter().rev().find_map(|key| {
+                    if key == label {
+                        next.current.clone()
+                    } else {
+                        self.get(key).ok()?.current.clone()
+                    }
+                })
+            });
+        Ok(Manifest {
+            files,
+            current,
+            windows,
+        })
     }
 
     pub(super) fn persist(
@@ -120,13 +138,13 @@ impl Registry {
         mut next: Session,
     ) -> Result<(), String> {
         let store = app.state::<EditorSessionStore>();
-        let (files, current) = self.manifest(label, &next)?;
+        let manifest = self.manifest(label, &next)?;
         if let Some((source, target)) = &next.unsynced_move {
             local_files::sync_relocation_paths(source, target)?;
-            store.finish_relocation(&files, current.as_deref())?;
+            store.finish_relocation(&manifest)?;
             next.unsynced_move = None;
         } else {
-            store.save(&files, current.as_deref())?;
+            store.save(&manifest)?;
         }
         *self.get_mut(label)? = next;
         Ok(())
@@ -176,28 +194,63 @@ mod tests {
         windows.get_mut("b").unwrap().open(file("second")).unwrap();
         let mut proposed = windows.get("a").unwrap().clone();
         proposed.open(file("third")).unwrap();
-        let (files, current) = windows.manifest("a", &proposed).unwrap();
+        let Manifest {
+            files,
+            current,
+            windows: groups,
+        } = windows.manifest("a", &proposed).unwrap();
         assert_eq!(
             files.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(),
             ["first", "third", "second"]
         );
         assert_eq!(current.as_deref(), Some("third"));
+        assert_eq!(
+            groups
+                .iter()
+                .map(|group| (group.count, group.active))
+                .collect::<Vec<_>>(),
+            [(2, 1), (1, 0)]
+        );
         assert_eq!(windows.get("a").unwrap().current.as_deref(), Some("first"));
         assert_eq!(
             windows
                 .manifest("a", &Session::default())
                 .unwrap()
-                .1
+                .current
                 .as_deref(),
             Some("second")
         );
         for index in 0..29 {
             proposed.open(file(&index.to_string())).unwrap();
         }
-        assert_eq!(windows.manifest("a", &proposed).unwrap().0.len(), 32);
+        assert_eq!(windows.manifest("a", &proposed).unwrap().files.len(), 32);
         proposed.open(file("excess")).unwrap();
         assert!(windows.manifest("a", &proposed).is_err());
     }
+    #[test]
+    fn quit_review_and_background_discards_preserve_the_last_real_focus() {
+        let mut windows = Registry::default();
+        for label in ["a", "b"] {
+            windows.register(label).unwrap();
+            let state = windows.get_mut(label).unwrap();
+            state.open(file(label)).unwrap();
+            state.ready = true;
+        }
+        windows.focus("a");
+        windows.start_quit("a").unwrap();
+        windows.focus("b");
+        assert_eq!(windows.recent(), Some("a"));
+        let next = windows.get("b").unwrap();
+        let saved = windows.manifest("b", next).unwrap();
+        assert_eq!(saved.current.as_deref(), Some("a"));
+        let cleared = windows.manifest("a", &Session::default()).unwrap();
+        assert_eq!(cleared.current.as_deref(), Some("b"));
+        assert_eq!(cleared.windows.len(), 1);
+        windows.cancel_quit();
+        windows.focus("b");
+        assert_eq!(windows.recent(), Some("b"));
+    }
+
     #[test]
     fn duplicate_disk_and_saved_buffer_requests_find_the_original_owner() {
         let mut windows = Registry::default();

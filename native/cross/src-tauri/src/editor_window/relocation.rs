@@ -204,8 +204,8 @@ fn relocate_open_file(
             return Err("编辑器迁移请求已失效".into());
         }
         let store = app.state::<crate::editor_session::EditorSessionStore>();
-        let (files, current) = sessions.manifest(&label, state)?;
-        store.prepare_relocation(&files, current.as_deref(), journal.clone())?;
+        let manifest = sessions.manifest(&label, state)?;
+        store.prepare_relocation(&manifest, journal.clone())?;
         let result = lease.publish_editor_relocation(&label, &source, &target, || {
             library.publish_editor_move(
                 (root_id, node),
@@ -219,7 +219,7 @@ fn relocate_open_file(
             if error.starts_with("MOVE_RELOCATION_UNCERTAIN:") {
                 return Err(error);
             }
-            return match store.finish_relocation(&files, current.as_deref()) {
+            return match store.finish_relocation(&manifest) {
                 Ok(()) => Err(error),
                 Err(cleanup) => Err(format!("{error}；迁移记录将在重启后核对（{cleanup}）")),
             };
@@ -235,9 +235,9 @@ fn relocate_open_file(
                 *id = journal.target.id.clone();
             }
         }
-        let (files, current) = sessions.manifest(&label, &next)?;
+        let manifest = sessions.manifest(&label, &next)?;
         let persisted = local_files::sync_relocation_paths(&source, &target)
-            .and_then(|()| store.finish_relocation(&files, current.as_deref()));
+            .and_then(|()| store.finish_relocation(&manifest));
         next.unsynced_move = persisted.is_err().then(|| (source.clone(), target.clone()));
         // The file moved and the native reservation follows its new path even
         // if final session publication failed. Startup replays the prepared record.

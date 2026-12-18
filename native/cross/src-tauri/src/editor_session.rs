@@ -17,11 +17,68 @@ pub struct Snapshot {
     pub version: u8,
     pub files: Vec<EditorFile>,
     pub current: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_windows"
+    )]
+    pub windows: Vec<WindowGroup>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recently_closed: Vec<ClosedTab>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relocation: Option<Relocation>,
 }
+// Window layout is optional metadata. A broken layout must never quarantine
+// the document list, recently closed tabs or a pending move journal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowFrame {
+    pub monitor: (i32, i32),
+    pub offset: (i32, i32),
+    pub size: (u32, u32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowGroup {
+    pub count: usize,
+    pub active: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<WindowFrame>,
+}
+
+fn read_windows<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<WindowGroup>, D::Error> {
+    let raw = serde_json::Value::deserialize(input)?;
+    Ok(serde_json::from_value(raw).unwrap_or_default())
+}
+
+pub struct Manifest {
+    pub files: Vec<EditorFile>,
+    pub current: Option<String>,
+    pub windows: Vec<WindowGroup>,
+}
+
+impl Manifest {
+    pub fn flat(files: &[EditorFile], current: Option<&str>) -> Self {
+        Self {
+            files: files.to_vec(),
+            current: current.map(str::to_owned),
+            windows: vec![],
+        }
+    }
+}
+
+impl Snapshot {
+    fn valid_layout(&self) -> bool {
+        self.windows.is_empty()
+            || self.windows.iter().try_fold(0usize, |offset, group| {
+                if group.active >= group.count {
+                    return None;
+                }
+                offset.checked_add(group.count)
+            }) == Some(self.files.len())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClosedDocument {
     Disk(PathBuf),
@@ -119,7 +176,17 @@ impl EditorSessionStore {
         }
         Ok(serde_json::from_slice::<Snapshot>(&bytes)
             .map_err(|error| format!("编辑器标签记录无法解析（{error}）"))
-            .and_then(|value| {
+            .and_then(|mut value| {
+                let original_count = value.files.len();
+                if value.relocation.is_none() && original_count <= 32 {
+                    // Legacy lists may repeat a tab. Keep one copy. Never guess
+                    // about the source or target of an unfinished relocation.
+                    let mut ids = std::collections::HashSet::new();
+                    value.files.retain(|file| ids.insert(file.id.clone()));
+                }
+                if original_count != value.files.len() || !value.valid_layout() {
+                    value.windows.clear();
+                }
                 Self::validate(&value)?;
                 Ok(Some(value))
             }))
@@ -142,7 +209,8 @@ impl EditorSessionStore {
     }
     fn validate(value: &Snapshot) -> Result<(), String> {
         let mut ids = std::collections::HashSet::new();
-        if value.version != 1
+        if !value.valid_layout()
+            || value.version != 1
             || value.files.len() > 32
             || value
                 .current
@@ -279,6 +347,7 @@ impl EditorSessionStore {
                     }
                 }
                 saved.files.retain(|file| file.id != journal.source);
+                saved.windows.clear();
                 if saved.current.as_deref() == Some(&journal.source) {
                     saved.current = saved.files.last().map(|file| file.id.clone());
                 }
@@ -295,42 +364,61 @@ impl EditorSessionStore {
     }
     pub fn prepare_relocation(
         &self,
-        files: &[EditorFile],
-        current: Option<&str>,
+        manifest: &Manifest,
         relocation: Relocation,
     ) -> Result<(), String> {
         let path = self
             .path
             .as_deref()
             .ok_or("标签清单当前无法持久保存，请关闭此标签后再移动")?;
-        self.commit(files, current, RelocationJournal::Prepare(relocation))?;
+        self.commit(manifest, RelocationJournal::Prepare(relocation))?;
         nine_rings_file_host::local_files::sync_relocation_paths(path, path)
     }
-    pub fn finish_relocation(
-        &self,
-        files: &[EditorFile],
-        current: Option<&str>,
-    ) -> Result<(), String> {
-        self.commit(files, current, RelocationJournal::Finish)
+    pub fn finish_relocation(&self, manifest: &Manifest) -> Result<(), String> {
+        self.commit(manifest, RelocationJournal::Finish)
     }
-    pub fn save(&self, files: &[EditorFile], current: Option<&str>) -> Result<(), String> {
+    pub fn save(&self, manifest: &Manifest) -> Result<(), String> {
         if self.restoring.load(Ordering::SeqCst) {
             return Ok(());
         }
-        self.commit(files, current, RelocationJournal::Preserve)
+        self.commit(manifest, RelocationJournal::Preserve)
     }
+    // Quitting without changing tabs must not make a temporary recovery
+    // failure permanent. Only update layout for the exact same document set
+    // and group boundaries. Normal tab operations still commit a full list.
+    pub fn checkpoint_layout(&self, manifest: Manifest) -> Result<(), String> {
+        let mut state = self.snapshot.lock().map_err(|_| "编辑器标签存储不可用")?;
+        let Some(saved) = state.as_ref() else {
+            return Ok(());
+        };
+        if saved.relocation.is_some()
+            || saved
+                .files
+                .iter()
+                .map(|f| &f.id)
+                .ne(manifest.files.iter().map(|f| &f.id))
+            || (!saved.windows.is_empty()
+                && saved
+                    .windows
+                    .iter()
+                    .map(|w| w.count)
+                    .ne(manifest.windows.iter().map(|w| w.count)))
+            || (saved.windows == manifest.windows && saved.current == manifest.current)
+        {
+            return Ok(());
+        }
+        let mut value = saved.clone();
+        value.windows = manifest.windows;
+        value.current = manifest.current;
+        self.write_snapshot(&mut state, value)
+    }
+
     pub fn save_history(
         &self,
-        files: &[EditorFile],
-        current: Option<&str>,
+        manifest: &Manifest,
         recently_closed: Vec<ClosedTab>,
     ) -> Result<(), String> {
-        self.commit_with_history(
-            files,
-            current,
-            RelocationJournal::Preserve,
-            Some(recently_closed),
-        )
+        self.commit_with_history(manifest, RelocationJournal::Preserve, Some(recently_closed))
     }
     pub fn closed_tabs(&self) -> Result<Vec<ClosedTab>, String> {
         Ok(self
@@ -341,20 +429,14 @@ impl EditorSessionStore {
     // Bootstrap must write the initial (including empty) manifest even while
     // partial UI publications are intentionally excluded from persistence.
     pub fn initialize(&self, files: &[EditorFile], current: Option<&str>) -> Result<(), String> {
-        self.commit(files, current, RelocationJournal::Preserve)
+        self.commit(&Manifest::flat(files, current), RelocationJournal::Preserve)
     }
-    fn commit(
-        &self,
-        files: &[EditorFile],
-        current: Option<&str>,
-        journal: RelocationJournal,
-    ) -> Result<(), String> {
-        self.commit_with_history(files, current, journal, None)
+    fn commit(&self, manifest: &Manifest, journal: RelocationJournal) -> Result<(), String> {
+        self.commit_with_history(manifest, journal, None)
     }
     fn commit_with_history(
         &self,
-        files: &[EditorFile],
-        current: Option<&str>,
+        manifest: &Manifest,
         journal: RelocationJournal,
         recently_closed: Option<Vec<ClosedTab>>,
     ) -> Result<(), String> {
@@ -362,8 +444,9 @@ impl EditorSessionStore {
         let pending = state.as_ref().and_then(|saved| saved.relocation.as_ref());
         let relocation = match journal {
             RelocationJournal::Preserve => {
-                if pending.is_some_and(|record| !files.iter().any(|file| file.id == record.source))
-                {
+                if pending.is_some_and(|record| {
+                    !manifest.files.iter().any(|file| file.id == record.source)
+                }) {
                     return Err("此文件的移动记录仍待核对，请重启 Cross".into());
                 }
                 pending.cloned()
@@ -376,7 +459,7 @@ impl EditorSessionStore {
             }
             RelocationJournal::Finish => None,
         };
-        let mut retained = files.to_vec();
+        let mut retained = manifest.files.clone();
         for file in &mut retained {
             if let Some(value) = file.file.as_object_mut() {
                 value.remove("location");
@@ -386,7 +469,8 @@ impl EditorSessionStore {
         let value = Snapshot {
             version: 1,
             files: retained,
-            current: current.map(str::to_owned),
+            current: manifest.current.clone(),
+            windows: manifest.windows.clone(),
             recently_closed: recently_closed.unwrap_or_else(|| {
                 state
                     .as_ref()
@@ -478,7 +562,10 @@ mod tests {
         let disk = file("same.md");
         let store = fixture.store();
         store
-            .save(&[disk.clone(), note.clone()], Some(&note.id))
+            .save(&Manifest::flat(
+                &[disk.clone(), note.clone()],
+                Some(&note.id),
+            ))
             .unwrap();
         let restored = fixture.store().read().unwrap().unwrap();
         assert_eq!(restored.files[0].id, disk.id);
@@ -493,8 +580,7 @@ mod tests {
         };
         store
             .save_history(
-                std::slice::from_ref(&disk),
-                Some(&disk.id),
+                &Manifest::flat(std::slice::from_ref(&disk), Some(&disk.id)),
                 vec![closed.clone()],
             )
             .unwrap();
@@ -510,19 +596,21 @@ mod tests {
         ] {
             let mut forged = note.clone();
             forged.file[key] = serde_json::json!("unrelated");
-            assert!(store.save(&[forged], None).is_err());
+            assert!(store.save(&Manifest::flat(&[forged], None)).is_err());
         }
         let mut forged = note.clone();
         forged.id = disk.id.clone();
-        assert!(store.save(&[forged], None).is_err());
+        assert!(store.save(&Manifest::flat(&[forged], None)).is_err());
         let mut forged = note.clone();
         forged.file["node"]["id"] = serde_json::json!("other");
-        assert!(store.save(&[forged], None).is_err());
+        assert!(store.save(&Manifest::flat(&[forged], None)).is_err());
         let invalid = ClosedTab {
             document: ClosedDocument::Library(disk.id.clone()),
             position: 1,
         };
-        assert!(store.save_history(&[disk], None, vec![invalid]).is_err());
+        assert!(store
+            .save_history(&Manifest::flat(&[disk], None), vec![invalid])
+            .is_err());
         assert_eq!(fixture.store().read().unwrap().unwrap().files.len(), 1);
     }
     #[test]
@@ -587,16 +675,14 @@ mod tests {
         };
         assert!(store
             .prepare_relocation(
-                std::slice::from_ref(&source),
-                Some(&source.id),
+                &Manifest::flat(std::slice::from_ref(&source), Some(&source.id)),
                 journal(&target)
             )
             .is_err());
         target.file["relocatedFrom"] = serde_json::json!("root:source.c");
         store
             .prepare_relocation(
-                std::slice::from_ref(&source),
-                Some(&source.id),
+                &Manifest::flat(std::slice::from_ref(&source), Some(&source.id)),
                 journal(&target),
             )
             .unwrap();
@@ -676,8 +762,7 @@ mod tests {
             let store = fixture.store();
             store
                 .prepare_relocation(
-                    std::slice::from_ref(&source),
-                    Some(&source.id),
+                    &Manifest::flat(std::slice::from_ref(&source), Some(&source.id)),
                     Relocation {
                         source: source.id.clone(),
                         target: target.clone(),
@@ -686,11 +771,21 @@ mod tests {
                 )
                 .unwrap();
             assert!(store
-                .save(std::slice::from_ref(&other), Some(&other.id))
+                .save(&Manifest::flat(
+                    std::slice::from_ref(&other),
+                    Some(&other.id)
+                ))
                 .is_err());
-            store
-                .save(&[source.clone(), other.clone()], Some(&source.id))
-                .unwrap();
+            let mut tabs = Manifest::flat(&[source.clone(), other.clone()], Some(&source.id));
+            tabs.windows = vec![
+                WindowGroup {
+                    count: 1,
+                    active: 0,
+                    frame: None
+                };
+                2
+            ];
+            store.save(&tabs).unwrap();
             assert!(fixture
                 .store()
                 .read()
@@ -734,6 +829,7 @@ mod tests {
             let restored = fixture.store().read().unwrap().unwrap();
             assert!(restored.relocation.is_none());
             if ambiguous {
+                assert!(restored.windows.is_empty());
                 assert_eq!(restored.files.len(), 1);
                 assert_eq!(restored.files[0].id, other.id);
                 assert_eq!(restored.current.as_deref(), Some(other.id.as_str()));
@@ -744,6 +840,7 @@ mod tests {
                 assert_eq!(fs::read_to_string(&target_path).unwrap(), "my edit");
             } else {
                 assert!(notices.is_empty());
+                assert_eq!(restored.windows, tabs.windows);
                 let expected = if published { target.id } else { source.id };
                 assert_eq!(restored.files[0].id, expected);
                 assert_eq!(restored.files[1].id, other.id);
@@ -752,11 +849,115 @@ mod tests {
         }
     }
     #[test]
+    fn geometry_only_quit_does_not_drop_inaccessible_tabs_or_merged_groups() {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        let files = [file("a"), file("b")];
+        let mut tabs = Manifest::flat(&files, Some(&files[0].id));
+        tabs.windows = vec![
+            WindowGroup {
+                count: 1,
+                active: 0,
+                frame: None
+            };
+            2
+        ];
+        store.save(&tabs).unwrap();
+        let mut merged = Manifest::flat(&files, Some(&files[1].id));
+        merged.windows.push(WindowGroup {
+            count: 2,
+            active: 1,
+            frame: None,
+        });
+        store.checkpoint_layout(merged).unwrap();
+        store
+            .checkpoint_layout(Manifest::flat(&files[..1], None))
+            .unwrap();
+        let saved = fixture.store().read().unwrap().unwrap();
+        assert_eq!(saved.files.len(), 2);
+        assert_eq!(saved.current, tabs.current);
+        assert_eq!(saved.windows, tabs.windows);
+        tabs.current = Some(files[1].id.clone());
+        tabs.windows[1].frame = Some(WindowFrame {
+            monitor: (0, 0),
+            offset: (130, 50),
+            size: (800, 480),
+        });
+        store.checkpoint_layout(tabs).unwrap();
+        let saved = fixture.store().read().unwrap().unwrap();
+        assert_eq!(saved.current.as_deref(), Some(files[1].id.as_str()));
+        assert_eq!(saved.windows[1].frame.as_ref().unwrap().offset, (130, 50));
+    }
+
+    #[test]
+    fn optional_window_layout_survives_history_and_invalid_layout_falls_back_to_flat() {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        let files = [file("a"), file("b"), file("c")];
+        let mut tabs = Manifest::flat(&files, Some(&files[1].id));
+        let closed = ClosedTab {
+            document: ClosedDocument::Disk(PathBuf::from(&files[2].id)),
+            position: 0,
+        };
+        tabs.windows = vec![
+            WindowGroup {
+                count: 2,
+                active: 1,
+                frame: Some(WindowFrame {
+                    monitor: (-1400, 0),
+                    offset: (14, 24),
+                    size: (1100, 700),
+                }),
+            },
+            WindowGroup {
+                count: 1,
+                active: 0,
+                frame: None,
+            },
+        ];
+        store.save_history(&tabs, vec![closed.clone()]).unwrap();
+        let restored = fixture.store().read().unwrap().unwrap();
+        assert_eq!(restored.windows, tabs.windows);
+        assert_eq!(restored.current, tabs.current);
+        assert_eq!(restored.recently_closed, vec![closed]);
+        tabs.windows[1].active = 1;
+        assert!(store.save(&tabs).is_err());
+        let path = fixture.0.join("session.json");
+        let raw = fs::read(&path).unwrap();
+        for layout in [
+            serde_json::json!({"bad": true}),
+            serde_json::json!([{"count":0,"active":0}]),
+            serde_json::json!([{"count":3,"active":3}]),
+            serde_json::json!([{"count":3,"active":1,"frame":"malformed"}]),
+            serde_json::json!([{"count":1,"active":0}]),
+            serde_json::json!([{"count":usize::MAX,"active":0},{"count":4,"active":0}]),
+        ] {
+            let mut value: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+            value["windows"] = layout;
+            fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+            let flat = fixture.store().read().unwrap().unwrap();
+            assert!(flat.windows.is_empty());
+            assert_eq!(flat.files.len(), 3);
+            assert_eq!(flat.current, tabs.current);
+            assert_eq!(flat.recently_closed, restored.recently_closed);
+        }
+        let mut duplicate: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        let first = duplicate["files"][0].clone();
+        duplicate["files"].as_array_mut().unwrap().push(first);
+        fs::write(&path, serde_json::to_vec(&duplicate).unwrap()).unwrap();
+        let flat = fixture.store().read().unwrap().unwrap();
+        assert_eq!(flat.files.len(), 3);
+        assert!(flat.windows.is_empty());
+    }
+
+    #[test]
     fn process_restart_restores_tab_order_and_active_file_without_replaying_search() {
         let fixture = Fixture::new();
         let store = fixture.store();
         let files = vec![file("b.c"), file("a.md")];
-        store.save(&files, Some(&files[0].id)).unwrap();
+        store
+            .save(&Manifest::flat(&files, Some(&files[0].id)))
+            .unwrap();
         drop(store);
         let restored = fixture.store().read().unwrap().unwrap();
         assert_eq!(restored.files.len(), 2);
@@ -769,27 +970,37 @@ mod tests {
         let fixture = Fixture::new();
         let store = fixture.store();
         let a = file("a.c");
-        store.save(std::slice::from_ref(&a), Some(&a.id)).unwrap();
+        store
+            .save(&Manifest::flat(std::slice::from_ref(&a), Some(&a.id)))
+            .unwrap();
         assert!(fixture.store().closed_tabs().unwrap().is_empty());
         let closed = vec![ClosedTab {
             document: ClosedDocument::Disk((&a.id).into()),
             position: 0,
         }];
-        store.save_history(&[], None, closed.clone()).unwrap();
+        store
+            .save_history(&Manifest::flat(&[], None), closed.clone())
+            .unwrap();
         let restarted = fixture.store();
         assert!(restarted.read().unwrap().unwrap().files.is_empty());
         assert_eq!(restarted.closed_tabs().unwrap(), closed);
-        restarted.save(&[], None).unwrap();
+        restarted.save(&Manifest::flat(&[], None)).unwrap();
         assert_eq!(fixture.store().closed_tabs().unwrap(), closed);
         fs::create_dir(fixture.0.join("session.tmp")).unwrap();
         assert!(restarted
-            .save_history(std::slice::from_ref(&a), Some(&a.id), Vec::new())
+            .save_history(
+                &Manifest::flat(std::slice::from_ref(&a), Some(&a.id)),
+                Vec::new()
+            )
             .is_err());
         assert_eq!(fixture.store().closed_tabs().unwrap(), closed);
         assert!(fixture.store().read().unwrap().unwrap().files.is_empty());
         fs::remove_dir(fixture.0.join("session.tmp")).unwrap();
         restarted
-            .save_history(std::slice::from_ref(&a), Some(&a.id), Vec::new())
+            .save_history(
+                &Manifest::flat(std::slice::from_ref(&a), Some(&a.id)),
+                Vec::new(),
+            )
             .unwrap();
         assert!(fixture.store().closed_tabs().unwrap().is_empty());
         assert_eq!(fixture.store().read().unwrap().unwrap().current, Some(a.id));
@@ -800,10 +1011,14 @@ mod tests {
         let store = fixture.store();
         assert!(store.read().unwrap().is_none());
         let files = vec![file("b.c"), file("a.md")];
-        store.save(&files, Some(&files[0].id)).unwrap();
-        store.save(&files[1..], Some(&files[1].id)).unwrap();
+        store
+            .save(&Manifest::flat(&files, Some(&files[0].id)))
+            .unwrap();
+        store
+            .save(&Manifest::flat(&files[1..], Some(&files[1].id)))
+            .unwrap();
         assert_eq!(fixture.store().read().unwrap().unwrap().files.len(), 1);
-        store.save(&[], None).unwrap();
+        store.save(&Manifest::flat(&[], None)).unwrap();
         assert!(fixture.store().read().unwrap().unwrap().files.is_empty());
     }
     #[test]
@@ -812,16 +1027,22 @@ mod tests {
         let store = fixture.store();
         let file = file("a.c");
         store
-            .save(std::slice::from_ref(&file), Some(&file.id))
+            .save(&Manifest::flat(std::slice::from_ref(&file), Some(&file.id)))
             .unwrap();
         assert!(store
-            .save(&[file.clone(), file.clone()], Some(&file.id))
+            .save(&Manifest::flat(
+                &[file.clone(), file.clone()],
+                Some(&file.id)
+            ))
             .is_err());
         assert!(store
-            .save(std::slice::from_ref(&file), Some("missing"))
+            .save(&Manifest::flat(
+                std::slice::from_ref(&file),
+                Some("missing")
+            ))
             .is_err());
         fs::create_dir(fixture.0.join("session.tmp")).unwrap();
-        assert!(store.save(&[], None).is_err());
+        assert!(store.save(&Manifest::flat(&[], None)).is_err());
         assert_eq!(fixture.store().read().unwrap().unwrap().files.len(), 1);
     }
     #[test]
@@ -829,9 +1050,13 @@ mod tests {
         let fixture = Fixture::new();
         let store = fixture.store();
         let files = vec![file("a.c"), file("b.c")];
-        store.save(&files, Some(&files[0].id)).unwrap();
+        store
+            .save(&Manifest::flat(&files, Some(&files[0].id)))
+            .unwrap();
         store.restoring.store(true, Ordering::SeqCst);
-        store.save(&files[..1], Some(&files[0].id)).unwrap();
+        store
+            .save(&Manifest::flat(&files[..1], Some(&files[0].id)))
+            .unwrap();
         assert_eq!(fixture.store().read().unwrap().unwrap().files.len(), 2);
     }
 }

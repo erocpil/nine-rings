@@ -702,7 +702,10 @@ mod tests {
             super::super::editor_session::EditorSessionStore::load(&manifest, &mut notices);
         let tab = first.session();
         sessions
-            .save(std::slice::from_ref(&tab), Some(&tab.id))
+            .save(&crate::editor_session::Manifest::flat(
+                std::slice::from_ref(&tab),
+                Some(&tab.id),
+            ))
             .unwrap();
 
         let path = fixture.0.join("saved.txt");

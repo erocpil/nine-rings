@@ -77,7 +77,7 @@ fn authorized_target(
     Ok((normalized, root_id, node))
 }
 
-fn show_error(app: &tauri::AppHandle, message: String) {
+pub(super) fn show_error(app: &tauri::AppHandle, message: String) {
     app.dialog()
         .message(message)
         .title("Cross · 打开文件")
@@ -106,7 +106,7 @@ pub async fn process(
         .await
     {
         Ok(Ok(())) => {}
-        Ok(Err(error)) => eprintln!("Editor restore: {error}"),
+        Ok(Err(error)) => show_error(&app, format!("编辑器会话恢复失败（{error}）。")),
         Err(error) => eprintln!("Editor restore: {error}"),
     }
     while let Some(paths) = requests.recv().await {

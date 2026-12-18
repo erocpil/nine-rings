@@ -1,10 +1,15 @@
+mod geometry;
 pub mod occupants;
 mod registry;
+mod restore;
 mod shutdown;
 use registry::Registry;
 use shutdown::{notify_windows, QuitPhase};
 pub mod relocation;
-use super::editor_session::{ClosedDocument, ClosedTab, EditorSessionStore, CLOSED_TAB_LIMIT};
+use super::editor_session::{
+    ClosedDocument, ClosedTab, EditorSessionStore, Manifest, WindowFrame, WindowGroup,
+    CLOSED_TAB_LIMIT,
+};
 use nine_rings_file_host::{local_files, window_access::FileWindowAccess};
 use relocation::{PendingRelocation, RelocationRequest};
 use serde::{Deserialize, Serialize};
@@ -69,6 +74,8 @@ pub struct Session {
     relocation: Option<RelocationRequest>,
     #[serde(skip)]
     activation_order: Vec<String>,
+    #[serde(skip)]
+    frame: Option<WindowFrame>,
     #[serde(skip)]
     ready: bool,
     #[serde(skip)]
@@ -920,7 +927,6 @@ pub async fn workbench_editor_reopen_closed_tab(
 
 enum EditorOpenOrigin<'a> {
     External,
-    Restore,
     NewWindow(&'a str),
     Link(&'a str, &'a str, Option<&'a str>),
     Tree(&'a str, Option<&'a TreeTabReplacement>),
@@ -1051,8 +1057,8 @@ fn publish_restored_file(
             let history = remaining_closed_tabs(&snapshot.recently_closed, entry)?;
             let position = entry.position.min(next.files.len());
             next.open_at(file, position)?;
-            let (files, current) = sessions.manifest(label, &next)?;
-            store.save_history(&files, current.as_deref(), history)?;
+            let manifest = sessions.manifest(label, &next)?;
+            store.save_history(&manifest, history)?;
             *sessions.get_mut(label)? = next;
             return Ok(());
         }
@@ -1061,10 +1067,6 @@ fn publish_restored_file(
             next.open_at(file, position)?;
         } else {
             next.open(file)?;
-        }
-        if matches!(origin, EditorOpenOrigin::Restore) && !next.restored_files.contains(&opened_id)
-        {
-            next.restored_files.push(opened_id.clone());
         }
         sessions.persist(app, label, next)
     })();
@@ -1083,7 +1085,7 @@ fn publish_restored_file(
         || redirected
         || matches!(
             origin,
-            EditorOpenOrigin::External | EditorOpenOrigin::Restore | EditorOpenOrigin::NewWindow(_)
+            EditorOpenOrigin::External | EditorOpenOrigin::NewWindow(_)
         )
     {
         present(&target)?;
@@ -1404,8 +1406,8 @@ fn publish_session_removal(
             documents.retain_for_reopen(buffer)?;
         }
     }
-    let (files, current) = sessions.manifest(window.label(), &next)?;
-    store.save_history(&files, current.as_deref(), history)?;
+    let manifest = sessions.manifest(window.label(), &next)?;
+    store.save_history(&manifest, history)?;
     if let Some(buffer) = buffer {
         let discarded = match removal {
             BufferRemoval::Close => Ok(()),
@@ -1516,6 +1518,11 @@ pub fn workbench_editor_saved(
 }
 pub fn request_close(app: &tauri::AppHandle, label: &str, quit: bool) -> Result<(), String> {
     let owner = app.state::<EditorWindows>();
+    let store = app.state::<EditorSessionStore>();
+    if store.restoring.load(Ordering::SeqCst) {
+        return Err("编辑器正在恢复标签，请稍后关闭".into());
+    }
+    let frames = geometry::capture_all(app);
     let mut sessions = owner.registry()?;
     if sessions.quitting() {
         let reviewing = sessions
@@ -1527,6 +1534,27 @@ pub fn request_close(app: &tauri::AppHandle, label: &str, quit: bool) -> Result<
             present(&target)?;
         }
         return Ok(());
+    }
+    // Record geometry and focus before the quit review visits other windows.
+    // Never replace a pending move or an unrestored manifest with an empty tool.
+    sessions.get(label)?;
+    if !sessions.busy()
+        && sessions
+            .iter()
+            .all(|(_, s)| s.ready && s.unsynced_move.is_none())
+    {
+        for (key, frame) in frames {
+            if let Ok(state) = sessions.get_mut(&key) {
+                state.frame = Some(frame);
+            }
+        }
+        if (quit || sessions.iter().count() == 1) && sessions.files().next().is_some() {
+            let active = sessions.recent().unwrap_or(label);
+            let manifest = sessions.manifest(active, sessions.get(active)?)?;
+            if let Err(error) = store.checkpoint_layout(manifest) {
+                eprintln!("Editor layout: {error}");
+            }
+        }
     }
     if quit && sessions.iter().count() > 1 {
         sessions.start_quit(label)?;
@@ -1606,45 +1634,14 @@ fn restore_locked(app: &tauri::AppHandle) -> Result<(), String> {
                 version: 1,
                 files,
                 current,
+                windows: Vec::new(),
                 recently_closed: Vec::new(),
                 relocation: None,
             }
         }
     };
     store.restoring.store(true, Ordering::SeqCst);
-    let result = (|| {
-        for mut file in saved.files {
-            if let Some(id) = file.file["bufferId"].as_str() {
-                let Ok(record) = app.state::<super::buffers::BufferDocuments>().get(id) else {
-                    // Invalid draft records are reported by the loader and left
-                    // intact. Continue restoring the remaining tabs.
-                    continue;
-                };
-                file = record.session();
-            }
-            let protect = file.library_id().is_none()
-                && (file.file["bufferId"].is_null() || file.file["bufferPath"].is_string());
-            publish_restored_file(app, file, protect, EditorOpenOrigin::Restore)?;
-        }
-        let owner = app.state::<EditorWindows>();
-        let mut sessions = owner.registry()?;
-        let Some(label) = sessions.recent().map(str::to_owned) else {
-            return Ok(());
-        };
-        let state = sessions.get_mut(&label)?;
-        if let Some(id) = saved
-            .current
-            .filter(|id| state.files.iter().any(|file| &file.id == id))
-        {
-            state.activate(id);
-            state.revision += 1;
-        }
-        drop(sessions);
-        changed(app, &label);
-        Ok(())
-    })();
-    store.restoring.store(false, Ordering::SeqCst);
-    result
+    restore::open(app, saved)
 }
 #[tauri::command]
 pub fn workbench_editor_finish_close(
