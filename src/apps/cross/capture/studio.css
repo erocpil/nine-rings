@@ -304,3 +304,19 @@ footer {
   margin: auto;
   flex: none;
 }
+.join {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.join input {
+  flex: 1;
+  min-width: 90px;
+}
+.join span {
+  font-variant-numeric: tabular-nums;
+}
+.edit footer {
+  flex-wrap: wrap;
+}

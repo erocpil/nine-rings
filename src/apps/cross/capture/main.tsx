@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { SCREENSHOT_DRAG_TYPE } from "../../../lib/local-files/browser-drag";
+import { nextPart, type Scope } from "./stitch";
 import { Annotator } from "./Annotator";
 import { Region } from "./Region";
 import { readClipboardPng } from "../screenshot";
@@ -162,42 +163,44 @@ function Studio({ info }: { info: Info }) {
       working(false);
     }
   }, []);
-  const done = (png: Blob) => {
+  const scope = useRef<Scope | true>();
+  const done = (png: Blob, area?: Scope | true) => {
+    scope.current = area;
     setImage(png);
     count(5);
     pause(false);
     show("thumb");
     if (!preview) void write(png, target);
   };
+  const screenPNG = async (seconds: number) =>
+    new Blob(
+      [
+        await invoke<ArrayBuffer>("workbench_capture", {
+          mode: mode === "region" ? "full" : mode,
+          screen,
+          cursor,
+          hide,
+          delay:
+            mode === "window" && info.platform !== "macos"
+              ? Math.max(3, seconds)
+              : seconds,
+        }),
+      ],
+      { type: "image/png" },
+    );
   const capture = async (paste = false) => {
     if (lock.current) return;
     working(true);
     lock.current = true;
     report("");
     try {
-      const blob = paste
-        ? await readClipboardPng()
-        : new Blob(
-            [
-              await invoke<ArrayBuffer>("workbench_capture", {
-                mode: mode === "region" ? "full" : mode,
-                screen,
-                cursor,
-                hide,
-                delay:
-                  mode === "window" && info.platform !== "macos"
-                    ? Math.max(3, delay)
-                    : delay,
-              }),
-            ],
-            { type: "image/png" },
-          );
+      const blob = paste ? await readClipboardPng() : await screenPNG(delay);
       if (!blob.size) throw Error("未取得截图");
       lock.current = false;
       if (!paste && mode === "region") {
         setImage(blob);
         show("region");
-      } else done(blob);
+      } else done(blob, paste ? undefined : true);
     } catch (e) {
       lock.current = false;
       report(message(e));
@@ -285,6 +288,17 @@ function Studio({ info }: { info: Info }) {
             target={target}
             busy={busy}
             error={error}
+            delay={Math.max(delay, 3)}
+            extend={
+              scope.current
+                ? async (scene) =>
+                    nextPart(
+                      scene,
+                      await screenPNG(Math.max(delay, 3)),
+                      scope.current === true ? undefined : scope.current,
+                    )
+                : undefined
+            }
             save={write}
             back={back}
           />
@@ -300,13 +314,17 @@ function Studio({ info }: { info: Info }) {
       >
         <header>
           <strong onPointerDown={drag}>
-            {view === "thumb"
-              ? seconds + " 秒后 · " + labels[target]
-              : "截图预览"}
+            {paused
+              ? "点击图片标注 · 拖放送出"
+              : seconds + " 秒后 · " + labels[target]}
           </strong>
           {dismiss}
         </header>
-        <button className="image" title="查看截图" onClick={() => show("edit")}>
+        <button
+          className="image"
+          title="查看和标注截图"
+          onClick={() => show("edit")}
+        >
           {url && (
             <img
               src={url}

@@ -9,6 +9,7 @@ import {
   type Point,
 } from "./geometry";
 
+import type { Scope } from "./stitch";
 export function Region({
   url,
   remember,
@@ -17,7 +18,7 @@ export function Region({
 }: {
   url: string;
   remember: boolean;
-  finish: (png: Blob) => void;
+  finish: (png: Blob, scope: Scope) => void;
   back: () => void;
 }) {
   const img = useRef<HTMLImageElement>(null);
@@ -49,7 +50,11 @@ export function Region({
       const blob = await toPNG(canvas);
       if (!img.current) return;
       if (remember) localStorage.setItem(key(image), JSON.stringify(box));
-      finish(blob);
+      finish(blob, {
+        box,
+        screenWidth: image.naturalWidth,
+        screenHeight: image.naturalHeight,
+      });
     } catch (e) {
       fail(String(e));
       busy.current = false;

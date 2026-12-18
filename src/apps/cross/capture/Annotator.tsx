@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react";
 import { frame, toPNG, type Box, type Point } from "./geometry";
 import {
   dimensions,
@@ -14,8 +20,10 @@ import {
   type History,
   type Mark,
   type Scene,
+  type Part,
   type Tool,
 } from "./scene";
+import { join, uncropped } from "./stitch";
 import { paint } from "./paint";
 
 type Props = {
@@ -25,6 +33,8 @@ type Props = {
   error: string;
   save: (png: Blob, to: string) => Promise<void>;
   back: () => void;
+  delay: number;
+  extend?: (scene: Scene) => Promise<Part>;
 };
 type Gesture = {
   id: number;
@@ -59,6 +69,8 @@ export function Annotator(props: Props) {
 function Editor({
   history,
   update,
+  delay,
+  extend,
   target,
   busy,
   error,
@@ -77,9 +89,11 @@ function Editor({
   const [failure, fail] = useState(""),
     [encoding, encode] = useState(false);
   const [zoom, setZoom] = useState(0);
-  const scene = history.now;
+  const [pending, review] = useState<Part>();
+  const [capturing, capturingNext] = useState(false);
+  const scene = pending ? join(history.now, pending) : history.now;
   const { w, h } = dimensions(scene);
-  const locked = busy || encoding;
+  const locked = busy || encoding || capturing || !!pending;
   const current = scene.marks[selected];
   const commit = (s: Scene) => {
     update(record(history, s));
@@ -90,6 +104,21 @@ function Editor({
     preview(undefined);
     select(-1);
     edit(undefined);
+  };
+  const append = async () => {
+    if (!extend || locked) return;
+    reset();
+    fail("");
+    capturingNext(true);
+    try {
+      const next = await extend(scene);
+      review(next);
+      setZoom(0);
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      capturingNext(false);
+    }
   };
   const undo = (redo = false) => {
     reset();
@@ -120,6 +149,11 @@ function Editor({
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && (pending || capturing || encoding)) {
+        e.preventDefault();
+        review(undefined);
+        return;
+      }
       if (e.isComposing || locked || e.target instanceof HTMLInputElement)
         return;
       const mod = e.metaKey || e.ctrlKey;
@@ -146,45 +180,58 @@ function Editor({
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   });
-  useEffect(() => {
-    const area = stage.current!,
-      surface = canvas.current!;
+  // Keep one observer and one frame request during a continuous pointer drag.
+  const redraw = useRef<() => void>(() => {});
+  const schedule = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    const area = stage.current!;
     let id = 0;
-    const redraw = () => {
-      cancelAnimationFrame(id);
+    schedule.current = () => {
+      if (id) return;
       id = requestAnimationFrame(() => {
-        const css =
-          zoom || Math.min(area.clientWidth / w, area.clientHeight / h, 1);
-        const ratio = Math.min(
-          1,
-          Math.sqrt(3500000 / (w * h)),
-          css * window.devicePixelRatio,
-        );
-        if (!ratio) return;
-        surface.style.width = w * css + "px";
-        surface.style.height = h * css + "px";
-        const screen = draft?.mark
-          ? replace(scene, draft.index, draft.mark)
-          : scene;
-        try {
-          paint(surface, screen, {
-            scale: ratio,
-            crop: draft?.crop,
-            selection: current && !draft ? markBox(current) : undefined,
-          });
-        } catch (e) {
-          fail(String(e));
-        }
+        id = 0;
+        redraw.current();
       });
     };
-    const observer = new ResizeObserver(redraw);
+    const observer = new ResizeObserver(schedule.current);
     observer.observe(area);
-    redraw();
+    window.addEventListener("resize", schedule.current);
     return () => {
       observer.disconnect();
       cancelAnimationFrame(id);
+      window.removeEventListener("resize", schedule.current);
     };
-  }, [scene, draft, current, w, h, zoom]);
+  }, []);
+  useLayoutEffect(() => {
+    redraw.current = () => {
+      const area = stage.current!,
+        surface = canvas.current!;
+      const css =
+        zoom || Math.min(area.clientWidth / w, area.clientHeight / h, 1);
+      const ratio = Math.min(
+        1,
+        Math.sqrt(3500000 / (w * h)),
+        css * window.devicePixelRatio,
+      );
+      if (!ratio) return;
+      surface.style.width = w * css + "px";
+      surface.style.height = h * css + "px";
+      const screen = draft?.mark
+        ? replace(scene, draft.index, draft.mark)
+        : scene;
+      try {
+        paint(surface, screen, {
+          scale: ratio,
+          seam: pending ? history.now.bounds.h : undefined,
+          crop: draft?.crop,
+          selection: current && !draft ? markBox(current) : undefined,
+        });
+      } catch (e) {
+        fail(String(e));
+      }
+    };
+    schedule.current();
+  }, [scene, draft, current, w, h, zoom, pending, history.now.bounds.h]);
   const point = (e: PointerEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     return toSource(scene, {
@@ -214,14 +261,24 @@ function Editor({
       }
       d.index = i;
     } else if (tool !== "crop") {
-      const mark: Mark = { kind: tool, color, width, points: [at] };
+      const mark: Mark = {
+        kind: tool,
+        color,
+        width,
+        points: [at],
+        createdTurn: scene.turn,
+      };
       if (tool === "text") {
         edit({ index, mark });
         return;
       }
       if (tool === "step") {
         mark.text = String(
-          1 + scene.marks.filter((m) => m.kind === "step").length,
+          1 +
+            scene.marks.reduce(
+              (n, m) => (m.kind === "step" ? Math.max(n, Number(m.text)) : n),
+              0,
+            ),
         );
         commit(replace(scene, index, mark));
         return;
@@ -403,6 +460,33 @@ function Editor({
           </button>
         </form>
       )}
+      {pending && (
+        <div className="join">
+          <span>检查接缝 · 重叠高度</span>
+          <input
+            type="range"
+            aria-label="重叠高度"
+            min={Math.max(
+              0,
+              history.now.bounds.h + pending.image.naturalHeight - 16384,
+            )}
+            max={pending.image.naturalHeight - 1}
+            value={pending.skip}
+            onChange={(e) => review({ ...pending, skip: +e.target.value })}
+          />
+          <span>{pending.skip} px</span>
+          <button onClick={() => review(undefined)}>取消拼接</button>
+          <button
+            className="primary"
+            onClick={() => {
+              commit(scene);
+              review(undefined);
+            }}
+          >
+            确认拼接
+          </button>
+        </div>
+      )}
       <div className="mark-scroll" ref={stage}>
         <canvas
           ref={canvas}
@@ -423,6 +507,19 @@ function Editor({
       </div>
       {(failure || error) && <div role="alert">{failure || error}</div>}
       <footer>
+        {extend && (
+          <button
+            disabled={locked || !!text || !uncropped(scene)}
+            title={
+              uncropped(scene)
+                ? "工具栏隐藏后手动向下滚动，保留部分重叠画面"
+                : "请在裁剪和旋转前拼接"
+            }
+            onClick={() => void append()}
+          >
+            长截图 · {delay} 秒后接拍
+          </button>
+        )}
         <button disabled={locked} onClick={back}>
           重截
         </button>

@@ -16853,6 +16853,11 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
           canvas.width=1200;canvas.height=800;
           const ctx=canvas.getContext("2d")!;
           ctx.fillStyle="#658bc9";ctx.fillRect(0,0,1200,800);
+          if(shot.long)for(let i=0;i<800;i++){
+            const y=i+600*(shot.captures.length-1);
+            ctx.fillStyle="rgb("+(y%256)+","+Math.floor(y/256)+",37)";
+            ctx.fillRect(0,i,1200,1);
+          }
           return Uint8Array.from(atob(canvas.toDataURL().split(",")[1]),ch=>ch.charCodeAt(0)).buffer;
         }
         default: throw new Error(op);
@@ -16928,8 +16933,9 @@ test("Cross 截屏拖到非活动栏或可编辑 Markdown 时交给实际接收�
   await expect.poll(() => savedText(page, "intro.md")).toContain("intro.assets/Screenshot-");
 });
 
-async function openShotEditor(page:Page) {
+async function openShotEditor(page:Page,long=false) {
   await setupCaptureStudio(page);
+  if(long)await page.evaluate(()=>{(window as any).__studio.long=true;});
   await page.setViewportSize({ width:1140,height:800 });
   const btn=(name:string)=>page.getByRole("button",{name,exact:true});
   await btn("全屏").click();
@@ -16985,4 +16991,36 @@ test("独立截屏标注工具、裁剪、旋转和复制",async({page})=>{
   expect(Math.abs(w-640)).toBeLessThan(4);
   expect(Math.abs(h-960)).toBeLessThan(4);
   expect(target).toBe("clipboard");
+});
+
+test("独立截屏长截图识别接缝，确认后可撤销并输出原始尺寸",async({page})=>{
+  const {btn}=await openShotEditor(page,true);
+  await btn("长截图 · 3 秒后接拍").click();
+  await expect(page.getByLabel("重叠高度")).toHaveValue("200");
+  expect(await page.evaluate(()=>(window as any).__studio.captures[1].delay)).toBe(3);
+  await expect(btn("送回")).toBeDisabled();
+  await btn("确认拼接").click();
+  await expect(page.getByText("1200 × 1400 px")).toBeVisible();
+  await btn("撤销").click();
+  await expect(page.getByText("1200 × 800 px")).toBeVisible();
+  await btn("重做").click();
+  await btn("复制").click();
+  expect(await shotPixels(page)).toEqual({w:1200,h:1400,first:[24,1,37,255],second:[72,3,37,255],target:"clipboard"});
+});
+test("独立截屏长截图允许手动调整重复行并取消，失败不破坏原图",async({page})=>{
+  const {btn}=await openShotEditor(page);
+  const more=btn("长截图 · 3 秒后接拍");
+  await more.click();
+  const overlap=page.getByLabel("重叠高度");
+  await expect(overlap).toHaveValue("0");
+  await overlap.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByText("1200 × 1599 px")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("1200 × 800 px")).toBeVisible();
+  await page.evaluate(()=>{(window as any).__studio.reject=true;});
+  await more.click();
+  await expect(page.getByRole("alert")).toContainText("截屏已取消");
+  await btn("复制").click();
+  expect((await shotPixels(page)).h).toBe(800);
 });

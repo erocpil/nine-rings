@@ -22,6 +22,7 @@ export type Mark = {
   color: string;
   width: number;
   text?: string;
+  createdTurn?: number;
 };
 export type Part = { image: HTMLImageElement; skip: number };
 export type Scene = { parts: Part[]; bounds: Box; turn: number; marks: Mark[] };
@@ -80,16 +81,20 @@ export function markBox(m: Mark): Box {
   const p = m.points[0];
   if (m.kind === "text") {
     const size = fontSize(m);
-    return {
-      ...p,
-      w: Math.ceil(
-        Array.from(m.text ?? "").reduce(
-          (n, c) => n + (c.charCodeAt(0) > 255 ? 1 : 0.62),
-          0,
-        ) * size,
-      ),
-      h: Math.ceil(size * 1.3),
-    };
+    const w = Math.ceil(
+      Array.from(m.text ?? "").reduce(
+        (n, c) => n + (c.charCodeAt(0) > 255 ? 1 : 0.62),
+        0,
+      ) * size,
+    );
+    const h = Math.ceil(size * 1.3);
+    const { x, y } = p;
+    return [
+      { x, y, w, h },
+      { x, y: y - w, w: h, h: w },
+      { x: x - w, y: y - h, w, h },
+      { x: x - h, y, w: h, h: w },
+    ][m.createdTurn ?? 0];
   }
   if (m.kind === "step") {
     const r = fontSize(m);

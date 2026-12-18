@@ -83,21 +83,25 @@ function mark(ctx: Context, s: Scene, m: Mark, scale: number) {
       ctx.fillRect(x, y, w, h);
       break;
     case "text":
+      ctx.translate(a.x, a.y);
+      ctx.rotate((-(m.createdTurn ?? 0) * Math.PI) / 2);
       ctx.font = "600 " + fontSize(m) + "px system-ui, sans-serif";
       ctx.textBaseline = "top";
-      ctx.fillText(m.text ?? "", x, y);
+      ctx.fillText(m.text ?? "", 0, 0);
       break;
     case "step":
-      ctx.arc(a.x, a.y, fontSize(m), 0, Math.PI * 2);
+      ctx.translate(a.x, a.y);
+      ctx.rotate((-(m.createdTurn ?? 0) * Math.PI) / 2);
+      ctx.arc(0, 0, fontSize(m), 0, Math.PI * 2);
       ctx.fill();
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.font = "bold " + fontSize(m) + "px system-ui";
       ctx.lineWidth = Math.max(2, m.width / 2);
       ctx.strokeStyle = "#0006";
-      ctx.strokeText(m.text ?? "", a.x, a.y);
+      ctx.strokeText(m.text ?? "", 0, 0);
       ctx.fillStyle = "white";
-      ctx.fillText(m.text ?? "", a.x, a.y);
+      ctx.fillText(m.text ?? "", 0, 0);
       break;
     case "mosaic":
     case "lens":
@@ -111,7 +115,7 @@ function mark(ctx: Context, s: Scene, m: Mark, scale: number) {
 export function paint(
   canvas: HTMLCanvasElement,
   s: Scene,
-  preview?: { scale: number; selection?: Box; crop?: Box },
+  preview?: { scale: number; seam?: number; selection?: Box; crop?: Box },
 ) {
   const { w, h } = dimensions(s);
   const scale = preview?.scale ?? 1;
@@ -145,6 +149,11 @@ export function paint(
     top += partHeight;
   }
   for (const m of s.marks) mark(ctx, s, m, scale);
+  if (preview?.seam) {
+    const y = preview.seam;
+    ctx.fillStyle = "#3ddcbd";
+    ctx.fillRect(0, y - 1 / scale, s.bounds.w, 2 / scale);
+  }
   const box = preview?.crop ?? preview?.selection;
   if (box) {
     const { x, y, w: bw, h: bh } = box;
