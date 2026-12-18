@@ -14354,6 +14354,60 @@ test("Editor 上游同步在确认前显示目的分支与提交", async ({ page
   expect(executed).toEqual(["fetchUpstream", "pushUpstream", "pushUpstream"]);
 });
 
+for (const style of ["classic", "yugen"]) test(`Editor Git 行标记留在行号与首字符之间，软换行和水平滚动不移位 ${style}`, async ({ page, context }) => {
+  await page.addInitScript(value => localStorage.setItem("cross:interface-style", value), style);
+  await context.exposeFunction("__workbenchGitFixture", (command, args) => {
+    if (command === "workbench_git_repository") return { key: "/root", name: "Fixture", repoNode: "", scopePath: "alpha.c", directory: false };
+    if (args?.query?.kind === "status") return { kind: "status", value: { branch: "main", head: "a".repeat(40), ahead: 0, behind: 0,
+      changes: [{ path: "alpha.c", index: ".", working: "M", addressable: true, conflict: false }] } };
+    if (args?.query?.kind === "lineChanges") return { kind: "lineChanges", value: ["added", "modified", "removed"].map((kind, i) => ({ start: i + 1, end: i + 1, kind })) };
+    return null;
+  });
+  await page.addInitScript(() => localStorage.setItem("cross:git-review-enabled", "true"));
+  await setupIndependentEditor(page, { "alpha.c": ["int one;", "// " + "word ".repeat(95), "int three;", "int four;"].join("\n") });
+  const area = page.locator(".cm-content:visible");
+  const bars = page.locator(".cm-source-change");
+  await expect(bars).toHaveCount(3);
+  const aligned = () => area.evaluate(element => {
+    const scroller = element.closest(".cm-scroller")!;
+    const gutter = scroller.querySelector(".cm-gutters-before")!.getBoundingClientRect();
+    const lines = [...element.querySelectorAll(".cm-line")];
+    return ["added", "modified", "removed"].every((kind, i) => {
+      const bar = scroller.querySelector(`.cm-source-change[data-change="${kind}"]`)?.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(lines[i]);
+      const start = text.getClientRects()[0].left;
+      const line = lines[i].getBoundingClientRect();
+      return bar && bar.width === 2 && bar.left >= gutter.right && bar.right <= start - 1 &&
+        Math.abs(bar.top - line.top - 2) <= 1 && Math.abs(line.bottom - bar.bottom - 2) <= 1;
+    });
+  });
+  await expect.poll(aligned).toBe(true);
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await selectSource(area, 0);
+  await expect.poll(aligned).toBe(true);
+  const wrap = page.getByRole("button", { name: "软换行", exact: true });
+  await expect(wrap).toHaveAttribute("aria-pressed", "true");
+  await wrap.click();
+  const original = (await bars.first().boundingBox())!.x;
+  await expect.poll(() => area.evaluate(el => {
+    const scroller = el.closest(".cm-scroller")!;
+    scroller.scrollLeft = 120;
+    return scroller.scrollLeft;
+  })).toBeGreaterThan(50);
+  expect(Math.abs((await bars.first().boundingBox())!.x - original)).toBeLessThan(1);
+  await wrap.click();
+  await page.getByRole("button", { name: "行号/折叠", exact: true }).click();
+  for (const name of ["显示行号", "显示折叠图标"]) {
+    await page.getByRole("menuitemcheckbox", { name, exact: true }).click();
+    await expect.poll(aligned).toBe(true);
+  }
+  await expect(page.locator(".cm-lineNumbers, .cm-foldGutter")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await area.evaluate(el => (el.closest(".cm-editor") as HTMLElement).style.setProperty("--editor-source-gutter-divider-right-space", "0px"));
+  await expect.poll(aligned).toBe(true);
+});
+
 test("Editor 源码跳转已保存的 Git 变更并审阅选中片段", async ({ page, context }) => {
   const head = "d".repeat(40), file = { path: "alpha.c", index: ".", working: "M", addressable: true, conflict: false };
   const patch = "@@ -2 +2 @@\n-old second\n+new second\n@@ -4 +4 @@\n-old fourth\n+new fourth\n";

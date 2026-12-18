@@ -309,7 +309,7 @@ SSH 工作区的状态、差异、历史和仓库对比由远端主机的 Git �
 - **Review Conflict** 并排显示基线、本方、对方和已保存的工作副本。在 Editor 中打开并保存修改，回到审阅后点击 **Review Saved Resolution**，核对要暂存的内容，再点击 **Mark Resolved**。该操作只解决当前文件。完成合并、变基和拣选仍由外部 Git 客户端处理。
 - **Stashes** 可浏览 stash 中的文件和差异。创建时可选择包含未跟踪文件。创建或应用前先处理相关草稿并关闭该工作树的文件标签。应用要求工作树与索引干净，并保留原 stash。应用遇到冲突时，**Changes** 会列出涉及的文件并定位首个冲突。
 - **Delete Stash** 会显示待删除记录的说明、对象 ID 和文件。确认时重新核对 Stash 列表及该记录，列表变化后需重新审阅。
-- 源码状态栏的 **Previous Git Change** 和 **Next Git Change** 可跳到磁盘正文相对 HEAD 的变更。正文左侧的绿色短线表示新增，黄褐色表示修改，红色标记删除位置。保存并处理外部变化后会重新计算标记。用差异里的 **Next Hunk** 或 **Previous Hunk** 定位片段，再点 **Stage Selected Hunk** 或 **Unstage Selected Hunk** 查看确认。改名和文件模式变更使用文件级操作。
+- 源码状态栏的 **Previous Git Change** 和 **Next Git Change** 可跳到磁盘正文相对 HEAD 的变更。行号与正文之间的绿色短线表示新增，黄褐色表示修改，红色标记删除位置。横向滚动或隐藏行号时，标记仍留在正文左侧。保存并处理外部变化后会重新计算标记。用差异里的 **Next Hunk** 或 **Previous Hunk** 定位片段，再点 **Stage Selected Hunk** 或 **Unstage Selected Hunk** 查看确认。改名和文件模式变更使用文件级操作。
 - Editor 的 **Branches** 显示本地分支、各工作树的分支和 HEAD。**Create Branch at HEAD** 会创建分支并停留在当前分支。在目录的 Git Review 中可选择未被工作树占用的分支，使用 **Switch Branch** 切换。切换要求工作树和暂存区干净，先处理相关未保存内容、恢复草稿及磁盘变更，已绑定磁盘的草稿标签需先关闭。Editor 会恢复仍然存在的文件标签并报告无法重开的文件。
 - **Create Worktree** 使用同一授权内尚不存在的目录和未被占用的本地分支。输入的路径以授权目录为起点，父目录需已存在，且位置须在当前工作树之外。**Open in Opposite Pane** 将授权内的已有工作树放到浏览窗口对侧。超出当前授权或已不可用的工作树仅显示分支及 HEAD。
 - **Rename Selected Branch** 和 **Delete Branch** 用于未被工作树占用的本地分支。删除要求分支已经合入当前 HEAD。**Remove Worktree** 只接受授权内的干净关联工作树，目录有未跟踪文件、忽略文件、打开标签或恢复草稿时会阻止移除。移除后分支仍可使用。

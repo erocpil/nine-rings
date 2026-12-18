@@ -98,14 +98,28 @@
   --source-eol-gap: 3px;
 }
 .markdown-cm-host .cm-editor .cm-line { padding: 0 var(--source-text-inset); }
-.cm-line[data-source-line-mark] { position: relative; }
-.cm-line[data-source-line-mark]::before {
-  content: ""; position: absolute; inset-block: 2px; inset-inline-start: var(--source-text-inset);
-  inline-size: 2px; background: var(--source-change-color); pointer-events: none;
+/* Paint Git changes within the existing gap between the sticky divider and
+   the caret. The zero-width gutter never changes individual line widths. */
+.markdown-cm-source .cm-scroller:has(> .cm-gutters-before > .cm-source-changes) {
+  --source-text-inset: max(5px, var(--numbering-source-dividerRightSpace, var(--editor-source-gutter-divider-right-space, 6px)));
 }
-.cm-line[data-source-line-mark="added"] { --source-change-color: var(--git-moss, #5c996a); }
-.cm-line[data-source-line-mark="modified"] { --source-change-color: var(--git-amber, #b28853); }
-.cm-line[data-source-line-mark="removed"] { --source-change-color: var(--git-rose, #bd7183); }
+.markdown-cm-source .cm-source-changes { width: 0; pointer-events: none; }
+.markdown-cm-source .cm-gutters-before:has(> .cm-source-changes:only-child) {
+  --source-gutter-divider-width: 0px;
+  border-right-width: 0;
+}
+.markdown-cm-source .cm-source-changes .cm-gutterElement { position: relative; z-index: 2; }
+.markdown-cm-source .cm-source-change {
+  position: absolute;
+  inset-block: 2px;
+  left: calc(var(--source-gutter-divider-width) + (var(--source-text-inset) - 2px) / 2);
+  width: 2px;
+  z-index: 1;
+  pointer-events: none;
+}
+.cm-source-change[data-change="added"] { background: var(--git-moss, #5c996a); }
+.cm-source-change[data-change="modified"] { background: var(--git-amber, #b28853); }
+.cm-source-change[data-change="removed"] { background: var(--git-rose, #bd7183); }
 /* Leave room to paint the line ending without changing soft wrap points. */
 .markdown-cm-source .cm-lineWrapping { min-inline-size: 0; }
 .markdown-cm-source .cm-lineWrapping .cm-line {
