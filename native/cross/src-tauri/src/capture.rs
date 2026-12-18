@@ -12,6 +12,9 @@ use std::{
 };
 use tauri::{ipc::Response, Manager};
 
+#[cfg(target_os = "linux")]
+mod linux;
+pub mod panel;
 #[cfg(windows)]
 mod windows;
 
@@ -86,46 +89,6 @@ fn system_capture(mode: Mode, output: &Path) -> Result<Command, String> {
     Ok(cmd)
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
-fn system_capture(mode: Mode, output: &Path) -> Result<Command, String> {
-    let spectacle = Path::new("/usr/bin/spectacle");
-    let gnome = Path::new("/usr/bin/gnome-screenshot");
-    let kde = std::env::var("XDG_CURRENT_DESKTOP")
-        .is_ok_and(|value| value.to_lowercase().contains("kde"));
-    if spectacle.is_file() && (kde || !gnome.is_file()) {
-        let mut cmd = Command::new(spectacle);
-        cmd.args([
-            "-b",
-            "-n",
-            match mode {
-                Mode::Region => "-r",
-                Mode::Window => "-u",
-                Mode::Full => "-f",
-                Mode::Flameshot => unreachable!(),
-            },
-            "-o",
-        ])
-        .arg(output);
-        return Ok(cmd);
-    }
-    if gnome.is_file() {
-        let mut cmd = Command::new(gnome);
-        match mode {
-            Mode::Region => {
-                cmd.arg("-a");
-            }
-            Mode::Window => {
-                cmd.arg("-w");
-            }
-            Mode::Full => {}
-            Mode::Flameshot => unreachable!(),
-        }
-        cmd.arg("-f").arg(output);
-        return Ok(cmd);
-    }
-    Err("需要安装 Spectacle 或 gnome-screenshot，也可选择 Flameshot 或粘贴截图。".into())
-}
-
 fn execute(mut command: Command, output: PathBuf, raw: bool) -> Result<Vec<u8>, String> {
     let stdout = if raw {
         Stdio::from(fs::File::create_new(&output).map_err(|e| e.to_string())?)
@@ -181,12 +144,18 @@ fn execute(mut command: Command, output: PathBuf, raw: bool) -> Result<Vec<u8>, 
     Ok(bytes)
 }
 
-fn capture(mode: Mode) -> Result<Vec<u8>, String> {
+fn capture(
+    mode: Mode,
+    _display: Option<(usize, tauri::Monitor)>,
+    _cursor: bool,
+) -> Result<Vec<u8>, String> {
     #[cfg(windows)]
     if mode != Mode::Flameshot {
-        return windows::snapshot(mode);
+        return windows::snapshot(mode, _display.map(|(_, m)| m), _cursor);
     }
-    let mut builder = tempfile::Builder::new();
+    let builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    let mut builder = builder;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -194,9 +163,25 @@ fn capture(mode: Mode) -> Result<Vec<u8>, String> {
     }
     let temp = builder.tempdir().map_err(|e| e.to_string())?;
     let output = temp.path().join("capture.png");
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     if mode != Mode::Flameshot {
-        return execute(system_capture(mode, &output)?, output, false);
+        let mut command = system_capture(mode, &output)?;
+        if let Some((index, _)) = _display {
+            if mode == Mode::Full {
+                command = Command::new("/usr/sbin/screencapture");
+                command
+                    .args(["-x", "-t", "png", "-D"])
+                    .arg((index + 1).to_string());
+                if _cursor {
+                    command.arg("-C");
+                }
+                command.arg(&output);
+            }
+        }
+        return execute(command, output, false);
+    }
+    if mode != Mode::Flameshot {
+        return Err("此系统不支持截屏".into());
     }
     execute(flameshot()?, output, true)
 }
@@ -207,34 +192,70 @@ pub async fn workbench_capture(
     mode: Mode,
     delay: u8,
     hide: bool,
+    screen: Option<usize>,
+    cursor: Option<bool>,
 ) -> Result<Response, String> {
-    let allowed = || window.state::<FileWindowAccess>().allows(window.label());
-    if !allowed() || !window.is_focused().unwrap_or(false) || ![0, 3, 5, 10].contains(&delay) {
+    let standalone = window.label().starts_with("cross-capture-");
+    let owner = if standalone {
+        panel::owner(&window)?
+    } else {
+        window.clone()
+    };
+    if !owner.state::<FileWindowAccess>().allows(owner.label())
+        || !window.is_focused().unwrap_or(false)
+        || ![0, 3, 5, 10].contains(&delay)
+    {
         return Err("请在当前 Cross 窗口中重新发起截屏。".into());
     }
+    let display = if standalone {
+        let index = screen.unwrap_or_default();
+        Some((index, panel::monitor(&window, index)?))
+    } else {
+        None
+    };
     let _guard = CaptureGuard::acquire()?;
-    if hide {
+    let hide_owner =
+        hide && owner.is_visible().unwrap_or(false) && !owner.is_minimized().unwrap_or(true);
+    if standalone {
         window.hide().map_err(|e| e.to_string())?;
     }
-    let caller = window.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        std::thread::sleep(Duration::from_millis(250 + u64::from(delay) * 1000));
-        if !caller.state::<FileWindowAccess>().allows(caller.label())
-            || caller.get_webview_window(caller.label()).is_none()
+    let result = async {
+        if hide_owner {
+            owner.hide().map_err(|e| e.to_string())?;
+        }
+        tokio::time::sleep(Duration::from_millis(250 + u64::from(delay) * 1000)).await;
+        if window.get_webview_window(window.label()).is_none()
+            || owner.get_webview_window(owner.label()).is_none()
         {
             return Err("原窗口已关闭".into());
         }
-        capture(mode)
-    })
+        #[cfg(target_os = "linux")]
+        if mode != Mode::Flameshot {
+            return tokio::time::timeout(
+                Duration::from_secs(120),
+                linux::snapshot(mode, display.map(|(_, m)| m)),
+            )
+            .await
+            .map_err(|_| "截屏超时".to_owned())?;
+        }
+        tauri::async_runtime::spawn_blocking(move || {
+            capture(mode, display, cursor.unwrap_or(false))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
     .await;
-    if hide {
-        window.show().map_err(|e| e.to_string())?;
+    if hide_owner {
+        let _ = owner.show();
+    }
+    if standalone || hide_owner {
+        let _ = window.show();
         let _ = window.set_focus();
     }
-    if !allowed() {
+    if !owner.state::<FileWindowAccess>().allows(owner.label()) {
         return Err("原窗口已关闭".into());
     }
-    Ok(Response::new(result.map_err(|e| e.to_string())??))
+    Ok(Response::new(result?))
 }
 
 #[cfg(test)]

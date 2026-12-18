@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
@@ -28,7 +29,22 @@ export function ScreenshotButton({ destination, disabled, prepare, tray = false 
   const windows = /^Win/.test(navigator.platform);
   const timedWindow = windows || /Linux/.test(navigator.platform);
   const openDialog = () => { setError(""); setOpen(true); };
-  useNativeMenuActions({ "browser.screenshot": { run: openDialog, enabled: !open && !busy } }, tray);
+  const studio = async () => {
+    if (running.current || open) return;
+    running.current = true;
+    setBusy(true);
+    try {
+      const accept = disabled ? undefined : prepare();
+      const result = await invoke<ArrayBuffer>("workbench_open_capture", { destination: disabled ? null : destination });
+      if (live.current && result?.byteLength && accept) await accept(new Blob([result], { type: "image/png" }));
+    } catch (cause) {
+      if (live.current) { setError(String(cause)); setOpen(true); }
+    } finally {
+      running.current = false;
+      if (live.current) setBusy(false);
+    }
+  };
+  useNativeMenuActions({ "browser.screenshot": { run: studio, enabled: !open && !busy } }, tray || !disabled);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const run = async (get: () => Promise<Blob>, mode?: CaptureMode, receive?: Receiver) => {
     if (running.current || disabled) return;
@@ -40,7 +56,7 @@ export function ScreenshotButton({ destination, disabled, prepare, tray = false 
       if (mode) setCapture(true);
       const image = await get();
       if (!live.current) return;
-      if (windows && mode === "region") {
+      if (timedWindow && mode === "region") {
         setCrop({ image, receive: accept });
         return;
       }
@@ -67,10 +83,10 @@ export function ScreenshotButton({ destination, disabled, prepare, tray = false 
     return () => window.removeEventListener("paste", paste, true);
   });
   return <>
-    <button type="button" className="btn-icon" aria-label="截屏" title={disabled ?? "截屏与剪贴板图片"} disabled={Boolean(disabled)}
-      onClick={openDialog}><ToolbarIcon name="camera" /></button>
+    <button type="button" className="btn-icon" aria-label="截屏" title={disabled ?? "截屏 · Shift 点击打开快速截屏与粘贴"} disabled={busy}
+      onClick={event => { if (event.shiftKey) openDialog(); else void studio(); }}><ToolbarIcon name="camera" /></button>
     {open && disabled ? <WorkspaceDialog title="截屏" onClose={() => setOpen(false)}>
-      <p role="status">{disabled}，再打开截屏。截图会保存到所选目录。</p>
+      <p role="status">{error || disabled}</p>
     </WorkspaceDialog> : crop ? <CaptureRegion image={crop.image} finish={png => {
       setCrop(undefined);
       if (png) void run(async () => png, undefined, crop.receive);

@@ -61,3 +61,8 @@ export async function capturePng(mode: CaptureMode, delay: number, hide: boolean
   if (!bytes?.byteLength) throw new Error("未取得截图。");
   return new Blob([bytes], { type: "image/png" });
 }
+
+export async function receiveCapture(ticket:string) {
+  const bytes = await invoke<ArrayBuffer>("workbench_capture_receive", {ticket});
+  return new Blob([bytes], {type:"image/png"});
+}

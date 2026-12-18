@@ -2,7 +2,8 @@ import { createLibrarySource } from "./library/source";
 import { FileSaveSchedule, fileAutosaveMode } from "../../lib/local-files/file-autosave";
 import { useFileAutosave } from "../../lib/local-files/useFileAutosave";
 import { ScreenshotButton } from "./ScreenshotButton";
-import { pictureFolder } from "./screenshot";
+import { SCREENSHOT_DRAG_TYPE } from "../../lib/local-files/browser-drag";
+import { receiveCapture, pictureFolder } from "./screenshot";
 import { preparePictureInsertion } from "./markdown-picture";
 import { isRemoteRoot } from "./remote-files";
 import { useLibraryAutosave } from "./library/useLibraryAutosave";
@@ -1195,6 +1196,20 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     <button className="btn-icon workbench-file-close" type="button" aria-label={closeLabel} title={closeLabel === "返回文件浏览" ? "关闭预览，返回文件浏览" : closeLabel} onClick={() => requestClose()}><ToolbarIcon name="close" /></button>
   </>;
   return <EditorFoldIconContext.Provider value={editorSettings}><section ref={previewRoot} style={workbenchTypographyVariables(typography) as React.CSSProperties} tabIndex={-1} className="local-file-view workbench-source-view" data-link-history-active={active && Boolean(onLinkHistory) || undefined} data-library-document={library || undefined} data-remote={file.remoteHost} data-source-tools-hidden={!moreTools || undefined} data-readonly-edit-attempt={active && editorLocked && readonlyFeedback || undefined} aria-label="文件源码工作区"
+    onDragOverCapture={event=>{
+      if (allowPicture && event.dataTransfer.types.includes(SCREENSHOT_DRAG_TYPE)) {
+        event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect="copy";
+      }
+    }}
+    onDropCapture={event=>{
+      const ticket=event.dataTransfer.getData(SCREENSHOT_DRAG_TYPE);
+      if (!ticket) return;
+      event.preventDefault(); event.stopPropagation();
+      if (allowPicture) {
+        const insert=prepareImageReceiver();
+        void receiveCapture(ticket).then(insert).catch(reason=>setNotice(String(reason)));
+      } else signalReadonlyEdit();
+    }}
     onCompositionStartCapture={event => { if ((event.target as Element).closest(".cm-content, .ProseMirror")) composing.current = true; }}
     onCompositionEndCapture={() => { composing.current = false; }}
     onScrollCapture={event => {

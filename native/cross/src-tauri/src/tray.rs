@@ -35,16 +35,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
                 }
             }
             SHOW_EDITOR => show_editor(app),
-            // A second click must not reveal a window hidden for a timed capture.
-            SCREENSHOT if !crate::capture::in_progress() => {
-                // The browser owns the destination and asks for a capture mode.
-                // Never broadcast a capture request to open Markdown editors.
-                if let Some(browser) = app.get_webview_window("main") {
-                    report(present(&browser).and_then(|_| {
-                        app.emit_to(browser.label(), "workbench:request-screenshot", ())
-                    }));
-                }
-            }
+            SCREENSHOT => crate::capture::panel::request(app),
             "workbench.quit" => {
                 if let Some(browser) = app.get_webview_window("main") {
                     report(present(&browser));
@@ -165,7 +156,7 @@ fn switch_window(app: &AppHandle) -> tauri::Result<()> {
     }
 }
 
-fn present(window: &WebviewWindow) -> tauri::Result<()> {
+pub(crate) fn present(window: &WebviewWindow) -> tauri::Result<()> {
     if window.label() == "main" {
         window.state::<ClosePolicy>().take_deferred_hide();
     }

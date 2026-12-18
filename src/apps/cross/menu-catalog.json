@@ -189,6 +189,7 @@
     {"id": "workbench.show-browser", "text": "Reveal in File Browser", "scope": "editor"}
   ]},
   {"text": "Tools", "before": "Window", "items": [
+    {"id": "browser.screenshot", "text": "Screenshot…"},
     {"id": "browser.palette", "text": "Command Palette…", "scope": "browser", "accelerator": "Command+Shift+P"},
     {"id": "browser.queue", "text": "Operation Queue…", "scope": "browser"},
     {"id": "browser.shelf", "text": "File Shelf…", "scope": "browser"},

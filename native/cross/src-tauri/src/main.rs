@@ -204,6 +204,7 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .manage(capture::panel::Studio::default())
         .manage(ClosePolicy::default())
         .manage(window_activation::WindowActivation::default())
         .manage(editor_window::EditorWindows::default())
@@ -220,6 +221,13 @@ fn main() {
                 macos_zoom::install(&window)?;
             }
             tray::install(app)?;
+            match app
+                .handle()
+                .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+            {
+                Ok(()) => capture::panel::restore(app.handle()),
+                Err(error) => eprintln!("Global shortcuts unavailable: {error}"),
+            }
             let directory = app.path().app_data_dir()?;
             std::fs::create_dir_all(&directory)?;
             let library = local_files::LocalFiles::load(&directory);
@@ -274,6 +282,7 @@ fn main() {
                 let _ = window.hide();
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                capture::panel::destroyed(window.app_handle(), window.label());
                 window
                     .state::<file_clipboard::FileClipboard>()
                     .release_window(window.app_handle(), window.label());
@@ -388,6 +397,13 @@ fn main() {
             local_files::local_files_create,
             pictures::workbench_create_png,
             capture::workbench_capture,
+            capture::panel::workbench_open_capture,
+            capture::panel::workbench_capture_layout,
+            capture::panel::workbench_capture_info,
+            capture::panel::workbench_capture_stage,
+            capture::panel::workbench_capture_receive,
+            capture::panel::workbench_capture_output,
+            capture::panel::workbench_capture_shortcut,
             local_files::local_files_move,
             local_files::local_files_transfer,
             local_files::local_files_cancel_transfer,

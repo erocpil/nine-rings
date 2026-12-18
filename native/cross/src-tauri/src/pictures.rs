@@ -4,7 +4,7 @@ use tauri::Manager;
 
 pub const MAX_PNG: usize = 16 * 1024 * 1024;
 
-fn decode(data: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decode(data: &str) -> Result<Vec<u8>, String> {
     if data.len() > MAX_PNG.div_ceil(3) * 4 {
         return Err("截图超过 16 MiB".into());
     }

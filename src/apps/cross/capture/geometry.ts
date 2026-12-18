@@ -1,0 +1,82 @@
+export type Point = { x: number; y: number };
+export type Box = Point & { w: number; h: number };
+export const clamp = (v: number, max: number) => Math.max(0, Math.min(v, max));
+export function frame(a: Point, b: Point): Box {
+  return {
+    x: Math.min(a.x, b.x),
+    y: Math.min(a.y, b.y),
+    w: Math.abs(b.x - a.x),
+    h: Math.abs(b.y - a.y),
+  };
+}
+export function adjust(
+  box: Box,
+  edge: string,
+  delta: Point,
+  width: number,
+  height: number,
+): Box {
+  if (edge === "move")
+    return {
+      ...box,
+      x: clamp(box.x + delta.x, width - box.w),
+      y: clamp(box.y + delta.y, height - box.h),
+    };
+  const right = box.x + box.w,
+    bottom = box.y + box.h;
+  return frame(
+    {
+      x: edge.includes("w") ? clamp(box.x + delta.x, width) : box.x,
+      y: edge.includes("n") ? clamp(box.y + delta.y, height) : box.y,
+    },
+    {
+      x: edge.includes("e") ? clamp(right + delta.x, width) : right,
+      y: edge.includes("s") ? clamp(bottom + delta.y, height) : bottom,
+    },
+  );
+}
+export function pixel(
+  e: { clientX: number; clientY: number },
+  image: HTMLImageElement,
+): Point {
+  const r = image.getBoundingClientRect();
+  return {
+    x: clamp(
+      Math.round(((e.clientX - r.left) * image.naturalWidth) / r.width),
+      image.naturalWidth,
+    ),
+    y: clamp(
+      Math.round(((e.clientY - r.top) * image.naturalHeight) / r.height),
+      image.naturalHeight,
+    ),
+  };
+}
+export function restoreBox(
+  raw: string | null,
+  width: number,
+  height: number,
+): Box | undefined {
+  try {
+    const b = JSON.parse(raw ?? "null");
+    if (
+      b &&
+      [b.x, b.y, b.w, b.h].every(Number.isSafeInteger) &&
+      b.x >= 0 &&
+      b.y >= 0 &&
+      b.w > 0 &&
+      b.h > 0 &&
+      b.x + b.w <= width &&
+      b.y + b.h <= height
+    )
+      return b;
+  } catch {
+    /* corrupt preference */
+  }
+}
+export const toPNG = (canvas: HTMLCanvasElement) =>
+  new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error("无法生成 PNG"))),
+      "image/png",
+    ),
+  );

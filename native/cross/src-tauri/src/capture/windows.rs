@@ -4,7 +4,11 @@ use super::{Mode, MAX_PNG};
 use std::ptr::null_mut;
 use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
 
-pub(super) fn snapshot(mode: Mode) -> Result<Vec<u8>, String> {
+pub(super) fn snapshot(
+    mode: Mode,
+    monitor: Option<tauri::Monitor>,
+    cursor: bool,
+) -> Result<Vec<u8>, String> {
     let mut rect = RECT::default();
     // SAFETY: all functions here return scalar metrics or initialize the supplied RECT.
     unsafe {
@@ -13,6 +17,11 @@ pub(super) fn snapshot(mode: Mode) -> Result<Vec<u8>, String> {
             if hwnd.is_null() || GetWindowRect(hwnd, &mut rect) == 0 {
                 return Err("无法取得前台窗口。".into());
             }
+        } else if let Some(m) = monitor {
+            rect.left = m.position().x;
+            rect.top = m.position().y;
+            rect.right = rect.left + m.size().width as i32;
+            rect.bottom = rect.top + m.size().height as i32;
         } else {
             rect.left = GetSystemMetrics(SM_XVIRTUALSCREEN);
             rect.top = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -57,6 +66,33 @@ pub(super) fn snapshot(mode: Mode) -> Result<Vec<u8>, String> {
                     rect.top,
                     SRCCOPY | CAPTUREBLT,
                 );
+                if cursor {
+                    let mut info = CURSORINFO {
+                        cbSize: size_of::<CURSORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    if GetCursorInfo(&mut info) != 0 && info.flags == CURSOR_SHOWING {
+                        let mut icon = ICONINFO::default();
+                        if GetIconInfo(info.hCursor, &mut icon) != 0 {
+                            DrawIconEx(
+                                memory,
+                                info.ptScreenPos.x - rect.left - icon.xHotspot as i32,
+                                info.ptScreenPos.y - rect.top - icon.yHotspot as i32,
+                                info.hCursor,
+                                0,
+                                0,
+                                0,
+                                null_mut(),
+                                DI_NORMAL,
+                            );
+                            for bitmap in [icon.hbmMask, icon.hbmColor] {
+                                if !bitmap.is_null() {
+                                    DeleteObject(bitmap);
+                                }
+                            }
+                        }
+                    }
+                }
                 SelectObject(memory, old);
                 if copied != 0 {
                     lines = GetDIBits(
@@ -99,7 +135,7 @@ pub(super) fn snapshot(mode: Mode) -> Result<Vec<u8>, String> {
         writer.finish().map_err(|e| e.to_string())?;
     }
     if bytes.len() > MAX_PNG {
-        return Err("截屏超过 16 MiB，请使用 Flameshot 选取较小区域。".into());
+        return Err("截屏超过 16 MiB，请选择较小的显示器或窗口。".into());
     }
     Ok(bytes)
 }

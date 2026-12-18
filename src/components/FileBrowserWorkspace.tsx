@@ -47,11 +47,11 @@ export interface BrowserLibraryPanelProps {
   side: 0 | 1; tabBar: ReactNode; visible: boolean; revision: number;
 }
 
-interface Props { libraryPanel?: ComponentType<BrowserLibraryPanelProps>; paneExtension?: FileBrowserPaneExtension; onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string; directory?: boolean; created?: boolean }; openDirectory?: { root: FileRoot; side: 0 | 1 }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void; onOpenCreatedFile?: (file: BrowserFileOpen) => Promise<void>; applicationMenu?: boolean }
+interface Props { onScreenshot?: (ticket:string,rootId:string,parent:string)=>Promise<void>; libraryPanel?: ComponentType<BrowserLibraryPanelProps>; paneExtension?: FileBrowserPaneExtension; onShell?: (rootId: string, node: string) => void; workspace: BrowserWorkspaceHost; active: boolean; initialRootId?: string; revealFile?: { rootId: string; node: string; directory?: boolean; created?: boolean }; openDirectory?: { root: FileRoot; side: 0 | 1 }; onClose?: () => void; toolbarExtras?: ReactNode; commands?: FileBrowserCommand[]; onToolContext?: (context: BrowserToolContext | null) => void; onOpenCreatedFile?: (file: BrowserFileOpen) => Promise<void>; applicationMenu?: boolean }
 export function FileBrowserWorkspace(props: Props) {
   return <FileBrowserHostContext.Provider value={props.workspace}><DirectoryLayoutProvider><FileBrowserWorkspaceBody {...props} /></DirectoryLayoutProvider></FileBrowserHostContext.Provider>;
 }
-function FileBrowserWorkspaceBody({ workspace, libraryPanel: LibraryPanel, paneExtension, active, initialRootId, revealFile, openDirectory, onClose, toolbarExtras, commands = [], onToolContext, onShell, onOpenCreatedFile, applicationMenu = false }: Props) {
+function FileBrowserWorkspaceBody({ workspace, onScreenshot, libraryPanel: LibraryPanel, paneExtension, active, initialRootId, revealFile, openDirectory, onClose, toolbarExtras, commands = [], onToolContext, onShell, onOpenCreatedFile, applicationMenu = false }: Props) {
   const compact = workspace.presentation === "compact";
   const { shortcuts, mac } = useBrowserShortcuts(workspace.settings, compact);
   const [archive, setArchive] = useState<{ rootId: string; node: string }>();
@@ -674,7 +674,9 @@ function FileBrowserWorkspaceBody({ workspace, libraryPanel: LibraryPanel, paneE
         const token = crypto.randomUUID();
         drag.current = { token, source: { rootId: location.rootId, rootName: roots.find(root => root.id === location.rootId)?.name ?? location.rootId, parent, nodes: [...nodes] } };
         event.dataTransfer.effectAllowed = "copyMove"; event.dataTransfer.setData(BROWSER_DRAG_TYPE, token);
-      }} onDragEnd={() => { drag.current = null; }} canDrop={(parent, moving) => {
+      }} onScreenshot={onScreenshot && active && location && !operation && !tool && !opening && roots.some(root => root.id === location.rootId && !root.remoteHost)
+        ? (ticket,parent) => { void onScreenshot(ticket,location.rootId,parent).then(()=>setListingRevision(value=>value+1)).catch(reason=>setError(String(reason))); } : undefined}
+      onDragEnd={() => { drag.current = null; }} canDrop={(parent, moving) => {
         const target = location;
         if (!drag.current || !target || roots.some(root => root.id === target.rootId && root.remoteHost) || operation || tool || opening || !workspace.canTransfer() || !workspace.supportsDirectoryChanges(target.rootId)) return false;
         try { planBrowserDrop(drag.current.source, { rootId: target.rootId, rootName: "", parent }, moving); return true; } catch { return false; }

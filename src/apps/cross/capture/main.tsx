@@ -1,0 +1,484 @@
+import { createRoot } from "react-dom/client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { SCREENSHOT_DRAG_TYPE } from "../../../lib/local-files/browser-drag";
+import { Region } from "./Region";
+import { readClipboardPng } from "../screenshot";
+import "./studio.css";
+
+type Info = {
+  destination: string | null;
+  platform: string;
+  shortcut: string;
+  screens: {
+    name: string | null;
+    size: { width: number; height: number };
+    scaleFactor: number;
+  }[];
+};
+type Mode = "region" | "window" | "full";
+type View = "bar" | "options" | "region" | "thumb" | "edit";
+const modes: Record<Mode, string> = {
+  full: "全屏",
+  window: "窗口",
+  region: "区域",
+};
+const paths = {
+  full: "M3 4h18v13H3zM8 21h8M12 17v4",
+  window: "M2 5h20v14H2zM2 9h20M5 7h1",
+  region: "M3 9V4h5M16 4h5v5M21 15v5h-5M8 20H3v-5M12 8v8M8 12h8",
+  close: "M6 6l12 12M18 6L6 18",
+  more: "M4 6h16M4 12h16M4 18h16M9 4v4M15 10v4M8 16v4",
+};
+function Icon({ name }: { name: keyof typeof paths }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="21"
+      height="21"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
+}
+const layout = (view: View | "close" | "drag", screen: number) =>
+  invoke("workbench_capture_layout", { view, screen });
+const close = () => void layout("close", 0).catch(() => window.close());
+const drag = (e: React.PointerEvent) => {
+  if (e.button === 0) void layout("drag", 0);
+};
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const encode = (png: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1]);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(png);
+  });
+const prefs = "cross:capture:";
+const pref = (name: string, fallback: string) =>
+  localStorage.getItem(prefs + name) ?? fallback;
+function Studio({ info }: { info: Info }) {
+  const [view, show] = useState<View>("bar"),
+    [screen, display] = useState(0);
+  const [mode, choose] = useState<Mode>(() => {
+    const m = pref("mode", "region");
+    return m === "window" || m === "full" ? m : "region";
+  });
+  const [delay, time] = useState(
+    () => [3, 5, 10].find((n) => n === +pref("delay", "0")) ?? 0,
+  );
+  const [hide, hideOwner] = useState(pref("hide", "false") === "true");
+  const [remember, keep] = useState(pref("remember", "true") === "true");
+  const [cursor, pointer] = useState(pref("cursor", "false") === "true");
+  const [shortcut, bind] = useState(info.shortcut);
+  const [target, output] = useState(info.destination ? "origin" : "clipboard");
+  const [preview, thumb] = useState(pref("thumbnail", "true") === "true");
+  const [paused, pause] = useState(false);
+  const [source, setImage] = useState<Blob>(),
+    [url, setUrl] = useState("");
+  const [busy, working] = useState(false),
+    lock = useRef(false);
+  const [error, report] = useState("");
+  const [seconds, count] = useState(5);
+  const [ticket, setTicket] = useState("");
+  useEffect(() => {
+    setTicket("");
+    if (!source || view !== "thumb" || !preview) return;
+    let live = true;
+    const id = crypto.randomUUID();
+    void encode(source)
+      .then((data) =>
+        live
+          ? invoke("workbench_capture_stage", { ticket: id, data })
+          : undefined,
+      )
+      .then(() => {
+        if (live) setTicket(id);
+      })
+      .catch((e) => {
+        if (live) report(message(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [source, view, preview]);
+  const labels: Record<string, string> = {
+    origin: info.destination ?? "",
+    clipboard: "剪贴板",
+    desktop: "桌面",
+    save: "另存为…",
+  };
+  const linux = info.platform === "linux";
+  useEffect(() => {
+    if (!source) {
+      setUrl("");
+      return;
+    }
+    const u = URL.createObjectURL(source);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [source]);
+  useEffect(() => {
+    void layout(view, screen).catch((e) => {
+      report(message(e));
+      if (screen) display(0);
+    });
+  }, [view, screen]);
+  useEffect(() => {
+    for (const [k, v] of Object.entries({
+      delay,
+      mode,
+      hide,
+      remember,
+      cursor,
+      thumbnail: preview,
+    }))
+      localStorage.setItem(prefs + k, String(v));
+  }, [delay, mode, hide, remember, cursor, preview]);
+  const write = useCallback(async (png: Blob, to: string) => {
+    if (lock.current) return;
+    lock.current = true;
+    working(true);
+    report("");
+    try {
+      if (png.size > 16 * 1024 * 1024)
+        throw Error("截图超过 16 MiB，请裁剪后保存。");
+      const data = await encode(png);
+      await invoke("workbench_capture_output", { target: to, data });
+      if (to !== "origin") close();
+    } catch (e) {
+      report(message(e));
+      show("edit");
+    } finally {
+      lock.current = false;
+      working(false);
+    }
+  }, []);
+  const done = (png: Blob) => {
+    setImage(png);
+    count(5);
+    pause(false);
+    show("thumb");
+    if (!preview) void write(png, target);
+  };
+  const capture = async (paste = false) => {
+    if (lock.current) return;
+    working(true);
+    lock.current = true;
+    report("");
+    try {
+      const blob = paste
+        ? await readClipboardPng()
+        : new Blob(
+            [
+              await invoke<ArrayBuffer>("workbench_capture", {
+                mode: mode === "region" ? "full" : mode,
+                screen,
+                cursor,
+                hide,
+                delay:
+                  mode === "window" && info.platform !== "macos"
+                    ? Math.max(3, delay)
+                    : delay,
+              }),
+            ],
+            { type: "image/png" },
+          );
+      if (!blob.size) throw Error("未取得截图");
+      lock.current = false;
+      if (!paste && mode === "region") {
+        setImage(blob);
+        show("region");
+      } else done(blob);
+    } catch (e) {
+      lock.current = false;
+      report(message(e));
+      show("options");
+    } finally {
+      if (!lock.current) working(false);
+    }
+  };
+  const back = () => {
+    report("");
+    setImage(undefined);
+    show("bar");
+  };
+  useEffect(() => {
+    if (view !== "thumb" || paused || !source || busy) return;
+    if (seconds === 0) {
+      void write(source, target);
+      return;
+    }
+    const id = setTimeout(() => count((n) => n - 1), 1000);
+    return () => clearTimeout(id);
+  }, [view, paused, busy, seconds, source, target, write]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (busy || e.isComposing) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (view === "options") show("bar");
+        else close();
+        return;
+      }
+      if (
+        e.target instanceof HTMLElement &&
+        e.target.closest("input,textarea,select,button")
+      )
+        return;
+      if (e.key === "Enter" && view !== "region") {
+        if (source) void write(source, target);
+        else void capture();
+      }
+    };
+    const paste = (e: ClipboardEvent) => {
+      if (view !== "bar" && view !== "options") return;
+      const png = Array.from(e.clipboardData?.files ?? []).find(
+        (f) => f.type === "image/png",
+      );
+      if (png && !busy) {
+        e.preventDefault();
+        done(png);
+      }
+    };
+    window.addEventListener("keydown", key);
+    window.addEventListener("paste", paste);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("paste", paste);
+    };
+  });
+  const dismiss = (
+    <button
+      aria-label="取消截屏"
+      className="dismiss"
+      title="取消截屏 (Esc)"
+      disabled={busy}
+      onClick={close}
+    >
+      <Icon name="close" />
+    </button>
+  );
+  if (view === "region")
+    return url ? (
+      <Region url={url} remember={remember} finish={done} back={back} />
+    ) : null;
+  if (view === "thumb" || view === "edit")
+    return (
+      <main
+        className={view}
+        onMouseEnter={() => pause(true)}
+        onMouseLeave={() => pause(false)}
+      >
+        <header>
+          <strong onPointerDown={drag}>
+            {view === "thumb"
+              ? seconds + " 秒后 · " + labels[target]
+              : "截图预览"}
+          </strong>
+          {dismiss}
+        </header>
+        <button className="image" title="查看截图" onClick={() => show("edit")}>
+          {url && (
+            <img
+              src={url}
+              alt="截图预览"
+              draggable={Boolean(ticket)}
+              onDragStart={(event) => {
+                if (!ticket) {
+                  event.preventDefault();
+                  return;
+                }
+                pause(true);
+                event.dataTransfer.clearData();
+                event.dataTransfer.setData(SCREENSHOT_DRAG_TYPE, ticket);
+                event.dataTransfer.effectAllowed = "copy";
+              }}
+              onDragEnd={() => {
+                pause(true);
+                show("edit");
+              }}
+            />
+          )}
+        </button>
+        {error && <div role="alert">{error}</div>}
+        <footer>
+          <button onClick={back} disabled={busy}>
+            重截
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => source && void write(source, "clipboard")}
+          >
+            复制
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => source && void write(source, "save")}
+          >
+            另存为
+          </button>
+          <button
+            className="primary"
+            disabled={busy || !source}
+            onClick={() => source && void write(source, target)}
+          >
+            {target === "origin"
+              ? "送回"
+              : target === "clipboard"
+                ? "复制并关闭"
+                : "保存"}
+          </button>
+        </footer>
+      </main>
+    );
+  return (
+    <main className="studio">
+      {view === "options" && (
+        <section className="options">
+          <label>
+            输出到
+            <select value={target} onChange={(e) => output(e.target.value)}>
+              {Object.entries(labels).map(
+                ([id, label]) =>
+                  label && (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ),
+              )}
+            </select>
+          </label>
+          <label>
+            延时
+            <select value={delay} onChange={(e) => time(+e.target.value)}>
+              {[0, 3, 5, 10].map((n) => (
+                <option key={n} value={n}>
+                  {n ? n + " 秒" : "立即"}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            显示器
+            <select value={screen} onChange={(e) => display(+e.target.value)}>
+              {info.screens.map((s, i) => (
+                <option key={i} value={i}>
+                  {i + 1} · {s.name} {s.size.width}×{s.size.height}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            全局快捷键
+            <select
+              value={shortcut}
+              onChange={(e) => {
+                const key = e.target.value;
+                report("");
+                void invoke("workbench_capture_shortcut", { key })
+                  .then(() => bind(key))
+                  .catch((e) => report("快捷键不可用 · " + message(e)));
+              }}
+            >
+              {["", "Alt+Shift+S", "Control+Alt+Shift+S", "Alt+Shift+F8"].map(
+                (key) => (
+                  <option key={key} value={key}>
+                    {key || "不注册"}
+                  </option>
+                ),
+              )}
+            </select>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={preview}
+              onChange={(e) => thumb(e.target.checked)}
+            />
+            显示浮动缩略图
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={hide}
+              onChange={(e) => hideOwner(e.target.checked)}
+            />
+            隐藏来源窗口
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={remember}
+              onChange={(e) => keep(e.target.checked)}
+            />
+            记住选区
+          </label>
+          {!linux && (
+            <label>
+              <input
+                type="checkbox"
+                checked={cursor}
+                onChange={(e) => pointer(e.target.checked)}
+              />
+              包含鼠标指针
+            </label>
+          )}
+          <button onClick={() => void capture(true)} disabled={busy}>
+            读取剪贴板图片
+          </button>
+          <span role="status">
+            {error ||
+              (linux
+                ? "Wayland 下由桌面授权并选择目标"
+                : mode === "window" && info.platform === "windows"
+                  ? "至少延时 3 秒，请切到目标窗口"
+                  : "Esc 取消 · Enter 截屏")}
+          </span>
+        </section>
+      )}
+      <div className="bar">
+        <span className="grip" onPointerDown={drag}>
+          ⠿
+        </span>
+        {dismiss}
+        <div role="group" aria-label="截屏方式">
+          {(Object.keys(modes) as Mode[]).map((m) => (
+            <button key={m} aria-pressed={mode === m} onClick={() => choose(m)}>
+              <Icon name={m} />
+              {modes[m]}
+            </button>
+          ))}
+        </div>
+        <button
+          aria-expanded={view === "options"}
+          onClick={() => show(view === "options" ? "bar" : "options")}
+        >
+          <Icon name="more" />
+          选项
+        </button>
+        <button
+          className="primary"
+          disabled={busy}
+          onClick={() => void capture()}
+        >
+          {busy ? "处理中…" : "截屏"}
+        </button>
+      </div>
+    </main>
+  );
+}
+const root = createRoot(document.getElementById("root")!);
+invoke<Info>("workbench_capture_info")
+  .then((info) => root.render(<Studio info={info} />))
+  .catch((e) => {
+    root.render(<button onClick={close}>{message(e)} · 关闭</button>);
+    void layout("bar", 0);
+  });

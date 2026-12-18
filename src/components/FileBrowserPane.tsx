@@ -32,7 +32,7 @@ import { FileBrowserColumnHeaders } from "./FileBrowserColumnHeaders";
 import { useFileBrowserTree } from "../hooks/useFileBrowserTree";
 import { useFileBrowserRefresh } from "../hooks/useFileBrowserRefresh";
 import { browserRefreshScroll, browserRefreshSelection, readBrowserPage, readBrowserPages } from "../lib/local-files/browser-refresh";
-import { BROWSER_DRAG_TYPE } from "../lib/local-files/browser-drag";
+import { SCREENSHOT_DRAG_TYPE, BROWSER_DRAG_TYPE } from "../lib/local-files/browser-drag";
 import { browserPreviewIndex, browserSelectionSummary, canOpenTextInEditor, type BrowserPreviewNavigation } from "../lib/local-files/browser-preview";
 import { isLocalFileTreeReadOnly } from "../lib/local-files/access";
 import { useInlineFileRename } from "../hooks/useInlineFileRename";
@@ -79,6 +79,7 @@ interface Props {
   onClipboardPasteQueued: () => void;
   onDragStart: (event: DragEvent, nodes: readonly string[], parent: string) => void;
   onDragEnd: () => void;
+  onScreenshot?: (ticket:string,parent:string)=>void;
   canDrop: (parent: string, moving: boolean) => boolean;
   onDrop: (event: DragEvent, parent: string) => void;
 }
@@ -87,7 +88,7 @@ export interface BrowserPaneHandle extends BrowserPreviewNavigation {
   toggleTree(): void;
 }
 
-export function FileBrowserPane({ extension, row = 0, rowControl, target, side, tabId, onCurrentChange, preservePreviewOnContext = false, prioritizeNames = false, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, directorySizes, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, onClipboardPasteQueued, tabBar, onDragStart, onDragEnd, canDrop, onDrop, previewRef, revealNode, onShell, applicationMenu = false }: Props) {
+export function FileBrowserPane({ extension, row = 0, rowControl, target, side, tabId, onCurrentChange, preservePreviewOnContext = false, prioritizeNames = false, active, visible, refreshPaused, onExternalChange, revision, pane, roots, provider, directorySizes, onChange, onActivate, onChoose, onRefreshRoots, onOpen, onShelf, onOperation, operationDisabled, onPreview, onClipboardPasteQueued, tabBar, onDragStart, onDragEnd, canDrop, onDrop, onScreenshot, previewRef, revealNode, onShell, applicationMenu = false }: Props) {
   const workspace = useFileBrowserHost();
   const { display, inherited, change: changeDisplay } = useBrowserDisplay(workspace.settings, side);
   const ROW = display.rowHeight;
@@ -723,19 +724,23 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
         event.preventDefault(); event.stopPropagation();
         openBackgroundMenu(event.currentTarget, event.clientX, event.clientY);
       }} onDragOver={event => {
-      if (loading || loadedKey.current !== key || !event.dataTransfer.types.includes(BROWSER_DRAG_TYPE)) return;
+      const screenshot = Boolean(onScreenshot && event.dataTransfer.types.includes(SCREENSHOT_DRAG_TYPE));
+      if (loading || loadedKey.current !== key || (!screenshot && !event.dataTransfer.types.includes(BROWSER_DRAG_TYPE))) return;
       const row = (event.target as Element).closest<HTMLElement>("[data-node-id]");
       const id = row?.dataset.nodeId;
       const parent = id && row?.dataset.directory === "true" ? id : treeView && id ? browserItemParent(id) : node;
-      if (!canDrop(parent, event.shiftKey)) { setDrop(null); return; }
-      event.preventDefault(); event.dataTransfer.dropEffect = event.shiftKey ? "move" : "copy";
+      if (!screenshot && !canDrop(parent, event.shiftKey)) { setDrop(null); return; }
+      event.preventDefault(); event.dataTransfer.dropEffect = !screenshot && event.shiftKey ? "move" : "copy";
       setDrop(current => current?.parent === parent && current.moving === event.shiftKey ? current : { parent, moving: event.shiftKey });
     }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDrop(null); }} onDrop={event => {
       event.preventDefault(); event.stopPropagation();
       const row = (event.target as Element).closest<HTMLElement>("[data-node-id]");
       const id = row?.dataset.nodeId;
       const parent = id && row?.dataset.directory === "true" ? id : treeView && id ? browserItemParent(id) : node; setDrop(null);
-      if (!loading && loadedKey.current === key && canDrop(parent, event.shiftKey)) onDrop(event, parent);
+      if (loading || loadedKey.current !== key) return;
+      const ticket = event.dataTransfer.getData(SCREENSHOT_DRAG_TYPE);
+      if (ticket && onScreenshot) onScreenshot(ticket,parent);
+      else if (canDrop(parent, event.shiftKey)) onDrop(event, parent);
     }} role={treeView ? "tree" : "listbox"} aria-label={treeView ? "目录树形视图" : "文件列表"} aria-busy={loading} aria-multiselectable="true" aria-activedescendant={focused && nodes.slice(start, end).some(item => item.id === focused) ? rowId(focused) : undefined} tabIndex={0} onFocus={event => {
       if (event.target !== event.currentTarget) return;
       if (loading || loadedKey.current !== key || contextCursor.current) return;

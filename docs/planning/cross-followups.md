@@ -1,6 +1,13 @@
 # Cross 后续产品优化待办
 
-更新：2026-12-18
+更新：2026-12-19
+
+## Cross 独立截屏
+
+- [x] 统一截屏会话、独立工具栏、三平台取图和浮动缩略图。见[实现边界](../decisions/011-cross-screenshots.md)。
+- [ ] 基础标注、移动、撤销和重做。
+- [ ] 高级标注、长截图和高分屏性能优化。
+- [ ] 实机检查多屏排列、跨窗口拖放、托盘和隐藏窗口、系统快捷键冲突，覆盖 macOS、Windows、X11 和 Wayland。
 
 Cross 与 Editor 的现有功能审查、Git 可视化设计及验收顺序见[设计审查及 Git 集成方案](cross-editor-design-and-git.md)。
 

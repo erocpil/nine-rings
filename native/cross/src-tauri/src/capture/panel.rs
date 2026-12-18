@@ -1,0 +1,426 @@
+//! One short-lived webview, no file-host grant. Only the requestor can receive
+//! the confirmed PNG. Dropping either window cancels the pending reply.
+use crate::pictures::decode;
+use nine_rings_file_host::window_access::FileWindowAccess;
+use std::{
+    io::Write,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
+};
+use tauri::{
+    ipc::Response, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+static SERIAL: AtomicU64 = AtomicU64::new(1);
+struct Session {
+    label: String,
+    owner: String,
+    destination: Option<String>,
+    drag: Option<(String, Vec<u8>)>,
+    reply: tokio::sync::oneshot::Sender<Vec<u8>>,
+}
+#[derive(Default)]
+pub(crate) struct Studio {
+    current: Mutex<Option<Session>>,
+    shortcut: Mutex<String>,
+    clipboard: Mutex<Option<arboard::Clipboard>>,
+}
+fn err(e: impl ToString) -> String {
+    e.to_string()
+}
+fn session<R>(w: &WebviewWindow, f: impl FnOnce(&Session) -> R) -> Result<R, String> {
+    let state = w.state::<Studio>();
+    let lock = state.current.lock().map_err(err)?;
+    lock.as_ref()
+        .filter(|s| s.label == w.label())
+        .map(f)
+        .ok_or("截屏会话已结束".into())
+}
+pub(super) fn owner(w: &WebviewWindow) -> Result<WebviewWindow, String> {
+    let label = session(w, |s| s.owner.clone())?;
+    w.get_webview_window(&label).ok_or("来源窗口已关闭".into())
+}
+pub fn destroyed(app: &AppHandle, label: &str) {
+    let state = app.state::<Studio>();
+    let removed = state.current.lock().ok().and_then(|mut lock| {
+        if lock
+            .as_ref()
+            .is_some_and(|s| s.label == label || s.owner == label)
+        {
+            lock.take()
+        } else {
+            None
+        }
+    });
+    if let Some(s) = removed {
+        if s.label != label {
+            if let Some(panel) = app.get_webview_window(&s.label) {
+                let _ = panel.destroy();
+            }
+        }
+    }
+}
+pub fn request(app: &AppHandle) {
+    if super::in_progress() {
+        return;
+    }
+    let label = app
+        .state::<Studio>()
+        .current
+        .lock()
+        .ok()
+        .and_then(|lock| lock.as_ref().map(|s| s.label.clone()));
+    if let Some(label) = label {
+        if let Some(w) = app.get_webview_window(&label) {
+            let panel = w.clone();
+            let _ = w.run_on_main_thread(move || {
+                let _ = crate::tray::present(&panel);
+            });
+        }
+    } else {
+        let _ = app.emit_to("main", "workbench:request-screenshot", ());
+    }
+}
+#[tauri::command]
+pub async fn workbench_open_capture(
+    window: WebviewWindow,
+    destination: Option<String>,
+) -> Result<Response, String> {
+    if !window.state::<FileWindowAccess>().allows(window.label()) {
+        return Err("无权打开截屏".into());
+    }
+    let app = window.app_handle().clone();
+    let origin = window.url().map_err(err)?;
+    let label = format!("cross-capture-{}", SERIAL.fetch_add(1, Ordering::Relaxed));
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    {
+        let state = window.state::<Studio>();
+        let mut current = state.current.lock().map_err(err)?;
+        if current.is_some() {
+            drop(current);
+            request(&app);
+            return Ok(Response::new(Vec::new()));
+        }
+        *current = Some(Session {
+            label: label.clone(),
+            owner: window.label().into(),
+            destination,
+            drag: None,
+            reply: tx,
+        });
+    }
+    let build = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("capture.html".into()))
+        .title("Cross · 截屏")
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .inner_size(580., 88.)
+        .disable_drag_drop_handler()
+        .on_navigation(move |url| {
+            url.scheme() == origin.scheme()
+                && url.host() == origin.host()
+                && url.port() == origin.port()
+                && url.path() == "/capture.html"
+        })
+        .build();
+    let panel = match build {
+        Ok(panel) => panel,
+        Err(e) => {
+            destroyed(&app, &label);
+            return Err(err(e));
+        }
+    };
+    if session(&panel, |_| ()).is_err() {
+        let _ = panel.destroy();
+    }
+    Ok(Response::new(rx.await.unwrap_or_default()))
+}
+
+fn monitors(w: &WebviewWindow) -> Result<Vec<tauri::Monitor>, String> {
+    let mut screens = w.available_monitors().map_err(err)?;
+    if let Ok(Some(primary)) = w.primary_monitor() {
+        screens.sort_by_key(|m| m.position() != primary.position());
+    }
+    Ok(screens)
+}
+pub(super) fn monitor(w: &WebviewWindow, index: usize) -> Result<tauri::Monitor, String> {
+    monitors(w)?
+        .into_iter()
+        .nth(index)
+        .ok_or("显示器已断开，请重新选择".into())
+}
+
+#[tauri::command]
+pub async fn workbench_capture_info(window: WebviewWindow) -> Result<serde_json::Value, String> {
+    let dest = session(&window, |s| s.destination.clone())?;
+    let screens = monitors(&window)?;
+    let shortcut = window
+        .state::<Studio>()
+        .shortcut
+        .lock()
+        .map_err(err)?
+        .clone();
+    Ok(
+        serde_json::json!({"destination":dest,"screens":screens,"shortcut":shortcut,"platform":std::env::consts::OS}),
+    )
+}
+
+#[tauri::command]
+pub async fn workbench_capture_layout(
+    window: WebviewWindow,
+    view: String,
+    screen: usize,
+) -> Result<(), String> {
+    session(&window, |_| ())?;
+    match view.as_str() {
+        "close" => return window.destroy().map_err(err),
+        "drag" => return window.start_dragging().map_err(err),
+        _ => {}
+    }
+    let m = monitor(&window, screen)?;
+    let a = m.work_area();
+    let factor = m.scale_factor();
+    let (w, h) = match view.as_str() {
+        "bar" => (594, 84),
+        "options" => (594, 326),
+        "thumb" => (382, 208),
+        "edit" => (1140, 800),
+        "region" => (i32::MAX, i32::MAX),
+        _ => return Err("无效截屏布局".into()),
+    };
+    let region = view == "region";
+    let area = if region { m.size() } else { &a.size };
+    let pos = if region { m.position() } else { &a.position };
+    let width = ((w as f64 * factor) as u32).min(area.width);
+    let height = ((h as f64 * factor) as u32).min(area.height);
+    let gap = (18. * factor) as u32;
+    let dx = if view == "thumb" {
+        (area.width - width).saturating_sub(gap)
+    } else {
+        (area.width - width) / 2
+    };
+    let dy = if view == "edit" {
+        (area.height - height) / 2
+    } else {
+        (area.height - height).saturating_sub(gap)
+    };
+    window
+        .set_size(tauri::PhysicalSize::new(width, height))
+        .map_err(err)?;
+    window
+        .set_position(tauri::PhysicalPosition::new(
+            pos.x + dx as i32,
+            pos.y + dy as i32,
+        ))
+        .map_err(err)?;
+    let panel = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let _ = crate::tray::present(&panel);
+        })
+        .map_err(err)
+}
+
+// A drag carries a random one-use ticket, never a local path or data URL.
+#[tauri::command]
+pub async fn workbench_capture_stage(
+    window: WebviewWindow,
+    ticket: String,
+    data: String,
+) -> Result<(), String> {
+    session(&window, |_| ())?;
+    if ticket.len() != 36 {
+        return Err("无效截图拖放".into());
+    }
+    let bytes = tauri::async_runtime::spawn_blocking(move || decode(&data))
+        .await
+        .map_err(err)??;
+    let state = window.state::<Studio>();
+    let mut lock = state.current.lock().map_err(err)?;
+    let s = lock
+        .as_mut()
+        .filter(|s| s.label == window.label())
+        .ok_or("截屏已取消")?;
+    s.drag = Some((ticket, bytes));
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn workbench_capture_receive(
+    window: WebviewWindow,
+    ticket: String,
+) -> Result<Response, String> {
+    if !window.state::<FileWindowAccess>().allows(window.label()) {
+        return Err("此窗口无法接收截图".into());
+    }
+    let state = window.state::<Studio>();
+    let (label, bytes) = {
+        let mut lock = state.current.lock().map_err(err)?;
+        let s = lock.as_mut().ok_or("截屏会话已结束")?;
+        let (_, bytes) = s
+            .drag
+            .take_if(|(id, _)| *id == ticket)
+            .ok_or("截图已失效")?;
+        (s.label.clone(), bytes)
+    };
+    if let Some(panel) = window.get_webview_window(&label) {
+        let _ = panel.destroy();
+    }
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn workbench_capture_output(
+    window: WebviewWindow,
+    target: String,
+    data: String,
+) -> Result<(), String> {
+    let allowed = session(&window, |s| s.destination.is_some())?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || decode(&data))
+        .await
+        .map_err(err)??;
+    session(&window, |_| ())?;
+    match target.as_str() {
+        "origin" if allowed => {
+            let state = window.state::<Studio>();
+            let pending = state
+                .current
+                .lock()
+                .map_err(err)?
+                .take_if(|s| s.label == window.label())
+                .ok_or("截屏会话已结束")?;
+            let _ = window.destroy();
+            pending
+                .reply
+                .send(bytes)
+                .map_err(|_| "来源已关闭".to_owned())?;
+        }
+        "clipboard" => {
+            let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+                .map_err(err)?
+                .to_rgba8();
+            let state = window.state::<Studio>();
+            let mut slot = state.clipboard.lock().map_err(err)?;
+            if slot.is_none() {
+                *slot = Some(arboard::Clipboard::new().map_err(err)?);
+            }
+            slot.as_mut()
+                .ok_or("剪贴板不可用")?
+                .set_image(arboard::ImageData {
+                    width: image.width() as usize,
+                    height: image.height() as usize,
+                    bytes: image.into_raw().into(),
+                })
+                .map_err(err)?;
+        }
+        "desktop" | "save" => {
+            let name = format!(
+                "Screenshot-{}.png",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(err)?
+                    .as_millis()
+            );
+            let path = if target == "desktop" {
+                window.path().desktop_dir().map_err(err)?.join(name)
+            } else {
+                let app = window.app_handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    app.dialog()
+                        .file()
+                        .add_filter("PNG", &["png"])
+                        .set_file_name(name)
+                        .blocking_save_file()
+                })
+                .await
+                .map_err(err)?
+                .ok_or("已取消保存")?
+                .into_path()
+                .map_err(err)?
+            };
+            if !path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("png"))
+            {
+                return Err("请选择 .png 文件名".into());
+            }
+            session(&window, |_| ())?;
+            let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or("目标目录不可用")?)
+                .map_err(err)?;
+            file.write_all(&bytes).map_err(err)?;
+            file.as_file().sync_all().map_err(err)?;
+            file.persist_noclobber(&path)
+                .map_err(|e| format!("无法创建新文件，请选择未使用的名称：{e}"))?;
+        }
+        _ => return Err("无效截屏目标".into()),
+    }
+    Ok(())
+}
+
+fn set_shortcut(app: &AppHandle, key: &str) -> Result<(), String> {
+    if !matches!(
+        key,
+        "" | "Alt+Shift+S" | "Control+Alt+Shift+S" | "Alt+Shift+F8"
+    ) {
+        return Err("不支持此快捷键".into());
+    }
+    if app
+        .try_state::<tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>>()
+        .is_none()
+    {
+        return Err("此桌面不支持注册全局快捷键".into());
+    }
+    let state = app.state::<Studio>();
+    let mut old = state.shortcut.lock().map_err(err)?;
+    if old.as_str() == key {
+        return Ok(());
+    }
+    if !key.is_empty() {
+        app.global_shortcut()
+            .on_shortcut(key, |app, _, event| {
+                if event.state == ShortcutState::Pressed {
+                    request(app)
+                }
+            })
+            .map_err(err)?;
+    }
+    if !old.is_empty() {
+        if let Err(error) = app.global_shortcut().unregister(old.as_str()) {
+            if !key.is_empty() {
+                let _ = app.global_shortcut().unregister(key);
+            }
+            return Err(err(error));
+        }
+    }
+    *old = key.to_owned();
+    Ok(())
+}
+pub fn restore(app: &AppHandle) {
+    if let Ok(path) = app.path().app_data_dir() {
+        if let Ok(key) = std::fs::read_to_string(path.join("capture-shortcut")) {
+            if let Err(error) = set_shortcut(app, &key) {
+                eprintln!("Cross capture shortcut: {error}");
+            }
+        }
+    }
+}
+#[tauri::command]
+pub async fn workbench_capture_shortcut(window: WebviewWindow, key: String) -> Result<(), String> {
+    session(&window, |_| ())?;
+    let app = window.app_handle();
+    set_shortcut(app, &key)?;
+    std::fs::write(
+        app.path()
+            .app_data_dir()
+            .map_err(err)?
+            .join("capture-shortcut"),
+        key,
+    )
+    .map_err(err)
+}

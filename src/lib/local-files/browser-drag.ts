@@ -1,3 +1,4 @@
+export const SCREENSHOT_DRAG_TYPE = "application/x-cross-png-ticket";
 import { fileSegments } from "./file-model";
 import type { BrowserOperation } from "./browser-operations";
 
