@@ -202,19 +202,6 @@ export function MarkdownDocumentView({ props, render }: { props: NoteEditorProps
     updateBookmarkCount?.(revision.bookmarks.length);
     forceSourceMetadataUpdate(value => value + 1);
   }, [sourceBookmarkNoteId, saveSourceBookmark, updateBookmarkCount]);
-  useEffect(() => {
-    if (source === null || !active) return;
-    const toggleAtSelection = (event: KeyboardEvent) => {
-      if (event.isComposing || event.repeat || !event.shiftKey || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "m") return;
-      const handle = viewPosition.sourceHandle;
-      if (!handle) return;
-      event.preventDefault();
-      event.stopPropagation();
-      mutateSourceBookmark(session => { session.toggleBookmarkAt(handle.selectionStart); });
-    };
-    window.addEventListener("keydown", toggleAtSelection, true);
-    return () => window.removeEventListener("keydown", toggleAtSelection, true);
-  }, [source, active, viewPosition.sourceHandle, mutateSourceBookmark]);
   const changeView = async (restoreSourceTop?: number) => {
     if (busy || !hasPreview) return;
     setBusy(true); setError("");

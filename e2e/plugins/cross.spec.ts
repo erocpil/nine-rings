@@ -13484,6 +13484,41 @@ test("Editor 自动保存失败暂停写入并保留草稿，手动重试后继�
   await expect.poll(() => savedText(page)).toBe("continued");
 });
 
+test("Editor 源码书签快捷键只作用于聚焦标签，支持非拉丁键盘并避开组字", async ({ page }) => {
+  await setupIndependentEditor(page);
+  const source = page.locator(".cm-content:visible");
+  const marks = (name: string) => page.evaluate(name => JSON.parse(
+    localStorage.getItem("cross:bookmarks:root:" + name) ?? "[]"), name);
+  await source.focus();
+  await page.keyboard.press("ControlOrMeta+Shift+m");
+  await expect.poll(() => marks("alpha.c")).toHaveLength(1);
+  await page.getByRole("tab", { name: "beta.c", exact: true }).click();
+  await expect(source).toContainText("beta");
+  const access = page.getByRole("button", { name: "允许编辑", exact: true });
+  await access.focus();
+  await expect(access).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+Shift+m");
+  expect(await marks("beta.c")).toHaveLength(0);
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await source.focus();
+  const shortcut = (options: KeyboardEventInit) => source.evaluate((el, init) => {
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    return el.dispatchEvent(new KeyboardEvent("keydown", {
+      bubbles: true, cancelable: true, key: "Ь", code: "KeyM", shiftKey: true,
+      metaKey: mac, ctrlKey: !mac, ...init,
+    }));
+  }, options);
+  for (const options of [{ isComposing: true }, { repeat: true }, { altKey: true }, { key: "Q" }]) {
+    expect(await shortcut(options)).toBe(true);
+  }
+  expect(await shortcut({})).toBe(false);
+  await expect.poll(() => marks("beta.c")).toHaveLength(1);
+  await page.keyboard.press("ControlOrMeta+Shift+m");
+  await expect.poll(() => marks("beta.c")).toHaveLength(0);
+  expect(await marks("alpha.c")).toHaveLength(1);
+  expect(await fileWrites(page)).toEqual([]);
+});
+
 test("Editor 手动保存失败弹层打开时仍暂存最新草稿，重开后不覆盖原文件", async ({ page, context }) => {
   await page.clock.install();
   const area = await setupFileAutosave(page, "delay", { "alpha.c": "disk" });

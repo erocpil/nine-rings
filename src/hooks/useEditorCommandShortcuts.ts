@@ -34,11 +34,16 @@ export function useEditorCommandShortcuts(
         if (!event.repeat) selectFocusedContent();
         return;
       }
+      const target = event.target instanceof Element ? event.target : null;
+      // Rendered editors own Mod-Shift-M through their ProseMirror keymap.
+      // Only the focused source surface delegates to the active menu action.
+      const sourceBookmark = !event.repeat && target?.closest(".cm-content") &&
+        documentJumpOwnsFocus(target) && matchesCommandShortcut(event, "CommandOrControl+Shift+M");
       const snapshot = nativeMenuSnapshot();
       const binding = additional?.find(item => item.accelerator && matchesCommandShortcut(event, item.accelerator));
       const id = snapshot.find(item => /^workspace\.(recent|favorites|today)$/.test(item.id) && item.accelerator && matchesCommandShortcut(event, item.accelerator))?.id
         ?? binding?.id
-        ?? editorShortcutAction(event)
+        ?? (sourceBookmark ? "document.toggle-bookmark" : editorShortcutAction(event))
         ?? (isDocumentFindKeyEvent(event) ? "document.find" : isEditorLineJumpKeyEvent(event) ? "document.jump" : undefined);
       if (!id || (event.repeat && /^(?:workspace\.(?:recent|favorites|today)|document\.source|view\.tools)$/.test(id))) return;
       const action = snapshot.find((item) => item.id === id);
@@ -48,7 +53,6 @@ export function useEditorCommandShortcuts(
         return;
       }
       if (!action.enabled) return;
-      const target = event.target instanceof Element ? event.target : null;
       if (id === "document.jump" && (event.repeat || !documentJumpOwnsFocus(target))) return;
       if (additional && (target?.closest('[role="menu"]') || (event.repeat && /^(workbench|browser)\./.test(id)))) return;
       // Reading surfaces own their editing/search keys, even while a retained
