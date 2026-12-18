@@ -2286,6 +2286,25 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn windows_ntfs_checks_displaced_and_published_metadata_independently() {
+        let fixture = TransferFixture::new();
+        let target = fixture.target();
+        let staged = target.with_extension("staged");
+        let previous = target.with_extension("previous");
+        fs::write(&target, "before").unwrap();
+        fs::write(&staged, "after").unwrap();
+        let old = SaveMetadata::read(&target).unwrap();
+        let new = old.expected_replacement(&staged).unwrap();
+        replace_save_with_backup(&staged, &target, &previous).unwrap();
+        let backup = SaveMetadata::read(&previous).unwrap();
+        let published = SaveMetadata::read(&target).unwrap();
+        assert_eq!((&backup, &published), (&old, &new));
+        assert_eq!(fs::read(&previous).unwrap(), b"before");
+        assert_eq!(fs::read(&target).unwrap(), b"after");
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn windows_ntfs_save_and_overwrite_preserve_named_stream_and_verify_dacl() {
         let fixture = TransferFixture::new();
         let target = fixture.target();
