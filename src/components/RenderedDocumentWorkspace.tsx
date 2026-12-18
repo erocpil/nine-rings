@@ -79,7 +79,7 @@ import {
 
 // ── 自定义字体大小扩展 ──
 
-import { Extension, getSchema, type Editor } from "@tiptap/core";
+import { Extension, getSchema, type Editor, type JSONContent } from "@tiptap/core";
 import { Fragment, Slice, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { readClipboardContent, shouldParseClipboardMarkdown } from "../lib/clipboard-content";
 import { TextSelection, Selection, type Transaction } from "@tiptap/pm/state";
@@ -174,7 +174,7 @@ import {
 } from "../extensions/CollapsibleBlockquote";
 import { cacheEditorDocument, getCachedEditorDocument } from "../lib/editor-session-cache";
 import { ReadonlyVirtualNote } from "./ReadonlyVirtualNote";
-import { buildReadonlyDocument, handoffReadingAnchor, takeReadingAnchor, readonlyRenderingEnabled, READONLY_RENDERING_EVENT, READONLY_RENDERING_KEY, shouldWindowLocalReading, type VirtualReadingHandle } from "../lib/readonly-rendering";
+import { buildReadonlyDocument, handoffReadingAnchor, takeReadingAnchor, readonlyRenderingEnabled, READONLY_RENDERING_EVENT, READONLY_RENDERING_KEY, prepareLocalReading, type VirtualReadingHandle } from "../lib/readonly-rendering";
 import {
   DocumentBookmarks,
   documentBookmarkPluginKey,
@@ -481,22 +481,23 @@ export function RenderedDocumentWorkspace(input: NoteEditorProps) {
     // reader with identical text and discard an open panel or native selection.
     return JSON.stringify(isDelta(props.content) ? { ops: props.content.ops, metadata: { sourceFormat: props.content.metadata?.sourceFormat } } : props.content);
   }, [props.content]);
-  const computedReadingVersion = useMemo(() => markdownContentFingerprint(bodySource), [bodySource]);
-  const readingBlockVersion = props.readingBlockVersion ?? computedReadingVersion;
+  const readingBlockVersion = useMemo(() => props.readingBlockVersion ?? markdownContentFingerprint(bodySource), [bodySource, props.readingBlockVersion]);
   const localWindowing = props.workspaceHost?.virtualReading === "large-local-file";
   const readingSource = !full && (localWindowing || (experimental && props.workspaceHost?.virtualReading !== false))
     && props.readonly && !props.pdfExcerptSource && !props.epubExcerptSource ? bodySource : null;
   const readingDocument = useMemo(() => {
     if (!readingSource) return null;
-    readonlySchema ??= getSchema(documentRenderingExtensions());
-    const doc = buildReadonlyDocument(JSON.parse(readingSource), readonlySchema);
-    return doc && (!localWindowing || shouldWindowLocalReading(doc)) ? { doc, key: ++readonlyDocumentSequence } : null;
+    const schema = () => readonlySchema ??= getSchema(documentRenderingExtensions());
+    const content = JSON.parse(readingSource);
+    const result = localWindowing ? prepareLocalReading(content, schema)
+      : { doc: buildReadonlyDocument(content, schema()), fullContent: undefined };
+    return { ...result, key: result.doc ? ++readonlyDocumentSequence : 0 };
   }, [readingSource, localWindowing]);
-  if (readingDocument && !full && !exportRequested) return <ReadonlyVirtualNote {...props} readingBlockVersion={readingBlockVersion} key={`${props.noteId}:${readingDocument.key}`} doc={readingDocument.doc} onFallback={(selectAll = false) => { setSelectAllOnOpen(selectAll); setFull(true); }} />;
-  return <FullDocumentWorkspace {...props} readingBlockVersion={readingBlockVersion} initialPdfExportRequest={exportRequested} selectAllOnOpen={selectAllOnOpen} />;
+  if (readingDocument?.doc && !full && !exportRequested) return <ReadonlyVirtualNote {...props} readingBlockVersion={readingBlockVersion} key={`${props.noteId}:${readingDocument.key}`} doc={readingDocument.doc} onFallback={(selectAll = false) => { setSelectAllOnOpen(selectAll); setFull(true); }} />;
+  return <FullDocumentWorkspace {...props} preparedContent={readingDocument?.fullContent} readingBlockVersion={readingBlockVersion} initialPdfExportRequest={exportRequested} selectAllOnOpen={selectAllOnOpen} />;
 }
 
-function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, workspaceHost, onCreateDocument, onHostEditorReady, onHostSelection, documentViewToggle, unifiedTitleBar = false, mobileTitleBar = false, documentCreatedAt, documentUpdatedAt, documentLastAccessedAt, documentType, documentPath, titleSecurityAction, saveIssue, onOpenSaveIssue, sensitive = false, focusToolbarTarget, onFlush, onOpenProperties, editorSessionId, noteId, title, content, contentVersion = "", readingBlockVersion = contentVersion, pdfDocumentInfo, pdfExportRequestId, initialPdfExportRequest, selectAllOnOpen, focusMode, showLineNumbers, showStatusBlockNumber, showStatusBar, readonlyHeadingFoldInFocusMode, vimModeEnabled, defaultCodeBlockWrap, highlightActiveLine, useCustomContextMenu, cjkLatinSpacing, editorFontSize, onEditorFontSizeChange, onTitleChange, onContentChange, tags, onTagsChange, readonly, onReadonlyChange, onFocusModeChange, onStickyTitleChange, onOutlineAvailabilityChange, onBookmarkCountChange, outlineRequestId, bookmarkRequestId, saveStatus, searchTarget, onSearchTargetConsumed, pdfExcerptSource, onOpenPdfExcerpt, epubExcerptSource, onOpenEpubExcerpt }: NoteEditorProps & { initialPdfExportRequest?: boolean; selectAllOnOpen?: boolean }) {
+function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorConfigChange, workspaceHost, onCreateDocument, onHostEditorReady, onHostSelection, documentViewToggle, unifiedTitleBar = false, mobileTitleBar = false, documentCreatedAt, documentUpdatedAt, documentLastAccessedAt, documentType, documentPath, titleSecurityAction, saveIssue, onOpenSaveIssue, sensitive = false, focusToolbarTarget, onFlush, onOpenProperties, editorSessionId, noteId, title, content, contentVersion = "", readingBlockVersion = contentVersion, pdfDocumentInfo, pdfExportRequestId, initialPdfExportRequest, selectAllOnOpen, focusMode, showLineNumbers, showStatusBlockNumber, showStatusBar, readonlyHeadingFoldInFocusMode, vimModeEnabled, defaultCodeBlockWrap, highlightActiveLine, useCustomContextMenu, cjkLatinSpacing, editorFontSize, onEditorFontSizeChange, onTitleChange, onContentChange, tags, onTagsChange, readonly, onReadonlyChange, onFocusModeChange, onStickyTitleChange, onOutlineAvailabilityChange, onBookmarkCountChange, outlineRequestId, bookmarkRequestId, saveStatus, searchTarget, onSearchTargetConsumed, pdfExcerptSource, onOpenPdfExcerpt, epubExcerptSource, onOpenEpubExcerpt }: NoteEditorProps & { preparedContent?: JSONContent; initialPdfExportRequest?: boolean; selectAllOnOpen?: boolean }) {
   const referenceSearch = React.useContext(DocumentReferenceSearchContext);
   const allowImageLibrary = React.useContext(DocumentImageLibraryContext);
   const resolveExportImage = useDocumentExportImages();
@@ -906,6 +907,7 @@ function FullDocumentWorkspace({ createDocumentLabel, onEditorConfigChange, work
   // readonly flag) return a fresh content object/version, but the live document
   // already owns the latest text, selection and undo history.
   const [tipTapContent] = useState(() => {
+    if (preparedContent) return preparedContent;
     if (isDelta(content)) {
       const cached = workspaceHost?.documentCache === false ? null : getCachedEditorDocument(noteId, contentVersion);
       if (cached) return cached;

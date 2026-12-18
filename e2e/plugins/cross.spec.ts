@@ -1,4 +1,4 @@
-import { measureReadingOpen, readingSample, verifyReadingEnd, verifyStructuredReading } from "../helpers/structured-reading";
+import { measureReadingOpen, readingSample, verifyReadingEnd, verifySingleStructure, verifyStructuredReading } from "../helpers/structured-reading";
 import { expectThinScrollbars } from "../helpers/thin-scrollbars";
 import { stallFirstPdfWorker } from "../helpers/pdf-worker";
 import { deletionSource, structureSource, verifyStructureWriteback, projectionSource, updatedProjection, verifySourceProjection, verifyBlockDeletion, verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
@@ -7958,6 +7958,15 @@ if (process.env.NR_CROSS_READING_BENCHMARK === "1") {
     console.log("READING_SAMPLE", JSON.stringify({ browserName, kind, blocks, lines, ...result }));
   });
 }
+
+for (const kind of ["table", "code"] as const) test(`Cross 长 Markdown 单个结构块保留全部行并支持解锁 ${kind}`, async ({ page }) => {
+  await setupIndependentEditor(page, { "long.md": readingSample(kind, 1, 432) }, "long.md");
+  const workspace = page.locator(".workbench-rendered-session");
+  await verifySingleStructure(workspace, kind);
+  await workspace.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expect(workspace.locator(".ProseMirror:visible").first()).toBeEditable();
+  expect(await fileWrites(page)).toEqual([]);
+});
 
 for (const kind of ["table", "code"] as const) {
   test(`Cross 长 Markdown 多个结构块按需挂载、折叠并复制全文 ${kind}`, async ({ page }) => {

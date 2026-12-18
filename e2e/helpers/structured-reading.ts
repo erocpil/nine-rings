@@ -83,3 +83,14 @@ export async function verifyStructuredReading(workspace: Locator, kind: "table" 
   await fold.click();
   await verifyReadingEnd(workspace, "End of sample");
 }
+
+export async function verifySingleStructure(workspace: Locator, kind: "table" | "code") {
+  const editor = workspace.locator(".ProseMirror:visible").first();
+  await expect(editor).toContainText("End of sample");
+  await expect(editor).toHaveJSProperty("isContentEditable", false);
+  await expect(workspace.locator(".vr-body")).toHaveCount(0);
+  const block = editor.locator(kind === "table" ? "table" : "pre");
+  await expect(block).toHaveCount(1);
+  const rows = (await block.textContent())?.match(kind === "table" ? /Entry 0-\d+/g : /Value 0-\d+/g);
+  expect(new Set(rows).size).toBe(432);
+}

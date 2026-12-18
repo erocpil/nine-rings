@@ -95,6 +95,7 @@ export const MINIMUM_LOCAL_READING_BLOCKS = 400;
 
 // Top-level windowing cannot split a table or fence. Count its rows, but
 // never let one such block account for more than a quarter of the threshold.
+const MAX_ROWS_PER_BLOCK = MINIMUM_LOCAL_READING_BLOCKS / 4;
 const codeRows = new WeakMap<PMNode, number>();
 function readingRows(node: PMNode): number {
   if (node.type.name === "table") return node.childCount;
@@ -112,9 +113,29 @@ export function shouldWindowLocalReading(doc: PMNode): boolean {
   if (doc.childCount >= MINIMUM_LOCAL_READING_BLOCKS) return true;
   let rows = 0;
   doc.forEach(node => {
-    rows += Math.min(MINIMUM_LOCAL_READING_BLOCKS / 4, readingRows(node));
+    rows += Math.min(MAX_ROWS_PER_BLOCK, readingRows(node));
   });
   return rows >= MINIMUM_LOCAL_READING_BLOCKS;
+}
+
+/** A single table or code block can never fill the windowing budget.
+ * Check a cheap upper bound before constructing and validating every PM
+ * node. Reuse the converted content for the full editor on either fallback. */
+export function prepareLocalReading(content: unknown, schema: () => Schema) {
+  const json = editorDocumentFromContent(content);
+  const blocks = json?.content ?? [];
+  let possible = blocks.length;
+  if (possible < MINIMUM_LOCAL_READING_BLOCKS) {
+    for (const block of blocks) {
+      if (block.type === "codeBlock" || block.type === "table") possible += MAX_ROWS_PER_BLOCK - 1;
+      if (possible >= MINIMUM_LOCAL_READING_BLOCKS) break;
+    }
+  }
+  if (possible >= MINIMUM_LOCAL_READING_BLOCKS) {
+    const doc = buildReadonlyDocument(json, schema());
+    if (doc && shouldWindowLocalReading(doc)) return { doc, fullContent: undefined };
+  }
+  return { doc: null, fullContent: json ?? undefined };
 }
 
 function estimatedBlockHeight(node: PMNode): number {

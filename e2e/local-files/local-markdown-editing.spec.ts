@@ -1,4 +1,4 @@
-import { readingSample, verifyReadingEnd, verifyStructuredReading } from "../helpers/structured-reading";
+import { readingSample, verifyReadingEnd, verifySingleStructure, verifyStructuredReading } from "../helpers/structured-reading";
 import { deletionSource, structureSource, verifyStructureWriteback, projectionSource, updatedProjection, verifySourceProjection, verifyBlockDeletion, verifyMarkdownWriteback, writebackSource } from "../helpers/markdown-writeback";
 import { captureBlockClipboard, expectBlockMenuCopy, expectCompactTable, expectCopiedStructure, expectListBlockCopy, expectNoStandaloneCopyButtons, structuredCopyMarkdown } from "../helpers/structured-block-copy";
 import { readFile } from "node:fs/promises";
@@ -223,6 +223,17 @@ for (const style of ["classic", "calm", "paper"]) test(`磁盘 Markdown 状态�
       if (readonly) await workspace.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
     }
   }
+});
+
+for (const kind of ["table", "code"] as const) test(`九环磁盘长 Markdown 单个结构块保留全部行和源码 ${kind}`, async ({ page }) => {
+  const raw = readingSample(kind, 1, 432);
+  await createBlankDocument(page);
+  const { workspace } = await openWritableLocalDirectory(page, { "long.md": raw }, "long.md");
+  await workspace.getByRole("button", { name: "设为只读", exact: true }).click();
+  await workspace.getByRole("button", { name: "渲染", exact: true }).click();
+  await verifySingleStructure(workspace, kind);
+  await workspace.getByRole("button", { name: "显示源码", exact: true }).click();
+  expect((await sourceInfo(workspace.locator(".cm-content"))).value).toBe(raw);
 });
 
 for (const kind of ["table", "code"] as const) test(`九环磁盘长 Markdown 多个结构块按需挂载、折叠并复制全文 ${kind}`, async ({ page }) => {

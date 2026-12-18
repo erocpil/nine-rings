@@ -8,6 +8,7 @@ import TableHeader from "@tiptap/extension-table-header";
 import { DocumentStarterKit } from "../../src/extensions/DocumentStarterKit";
 import {
   buildReadonlyDocument,
+  prepareLocalReading,
   ReadingLayout,
   readingBlocks,
   readonlyRenderingEnabled,
@@ -85,6 +86,28 @@ describe("readonly window model", () => {
       expect(
         shouldWindowLocalReading(doc([heading("Title"), structure(500)])),
       ).toBe(false);
+      const schemaFactory = vi.fn(() => reader);
+      const single = {
+        type: "doc",
+        content: [heading("Title"), structure(500)],
+      };
+      expect(prepareLocalReading(single, schemaFactory).fullContent).toBe(
+        single,
+      );
+      expect(schemaFactory).not.toHaveBeenCalled();
+      const short = { type: "doc", content: Array(4).fill(structure(10)) };
+      expect(prepareLocalReading(short, schemaFactory).fullContent).toBe(short);
+      expect(schemaFactory).toHaveBeenCalledOnce();
+      const large = { type: "doc", content: Array(4).fill(structure(100)) };
+      expect(
+        prepareLocalReading(large, schemaFactory).doc?.eq(doc(large.content)),
+      ).toBe(true);
+      expect(
+        prepareLocalReading(
+          { type: "doc", content: [...large.content, { type: "unknown" }] },
+          schemaFactory,
+        ).doc,
+      ).toBeNull();
       const mixed = [
         table(120),
         code(130),
