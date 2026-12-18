@@ -37,6 +37,12 @@ pub(super) struct Metadata {
 }
 
 impl Metadata {
+    pub(super) fn matches_published(&self, actual: &Self) -> bool {
+        self.id == actual.id
+            && self.streams == actual.streams
+            && super::dacl::matches_published(self.dacl.as_deref(), actual.dacl.as_deref())
+    }
+
     pub(super) fn has_streams(&self) -> bool {
         self.streams
             .as_ref()

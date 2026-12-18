@@ -2298,7 +2298,8 @@ mod tests {
         replace_save_with_backup(&staged, &target, &previous).unwrap();
         let backup = SaveMetadata::read(&previous).unwrap();
         let published = SaveMetadata::read(&target).unwrap();
-        assert_eq!((&backup, &published), (&old, &new));
+        assert_eq!(backup, old);
+        assert!(new.matches_published(&target), "{published:?} vs {new:?}");
         assert_eq!(fs::read(&previous).unwrap(), b"before");
         assert_eq!(fs::read(&target).unwrap(), b"after");
     }

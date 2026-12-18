@@ -4,6 +4,8 @@ use std::{
     path::Path,
 };
 
+#[cfg(any(windows, test))]
+mod dacl;
 #[cfg(windows)]
 #[path = "save_io/windows.rs"]
 mod platform;
@@ -97,7 +99,8 @@ impl SaveMetadata {
             .unwrap_or(false);
         #[cfg(windows)]
         return Self::read(_path).is_ok_and(|saved| {
-            saved.permissions.readonly() == self.permissions.readonly() && saved.extra == self.extra
+            saved.permissions.readonly() == self.permissions.readonly()
+                && self.extra.matches_published(&saved.extra)
         });
         #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         true
