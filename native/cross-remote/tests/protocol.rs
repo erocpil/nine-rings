@@ -66,6 +66,7 @@ fn pages_preview_and_version_checked_saves_use_the_same_scoped_tree() {
     assert_eq!(denied[0]["status"], "error");
     assert_eq!(fs::read(&document).unwrap(), b"\xEF\xBB\xBFone\r\ntwo\r\n");
     let saved = session(root.path(), false, vec![write.clone(), write]);
+    assert_eq!(saved[0]["status"], "ok", "{}", saved[0]["message"]);
     assert_eq!(saved[0]["value"]["source"], "three\nfour\n");
     assert_eq!(saved[1]["status"], "error");
     assert!(saved[1]["message"]
@@ -352,6 +353,7 @@ fn negotiated_text_encodings_validate_remote_content_before_publication() {
     );
     assert_eq!(fs::read(&file).unwrap(), fixture);
     let saved = session(root.path(), false, vec![request.clone(), request]);
+    assert_eq!(saved[0]["status"], "ok", "{}", saved[0]["message"]);
     assert_eq!(saved[0]["value"]["encoding"], "gb18030");
     assert_eq!(
         saved[0]["value"]["revision"],

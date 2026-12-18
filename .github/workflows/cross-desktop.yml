@@ -80,7 +80,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
       - run: npm ci
       - name: Verify replacement and recovery on the runner filesystem
-        run: cargo test --manifest-path native/Cargo.toml --workspace --locked
+        run: cargo test --manifest-path native/Cargo.toml --workspace --locked --no-fail-fast
       - name: Build independent installer
         run: npm run tauri:cross -- build --bundles ${{ matrix.bundle }} -- --locked
       - name: Stage installer and checksum

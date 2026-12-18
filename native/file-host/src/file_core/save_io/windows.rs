@@ -58,13 +58,15 @@ pub(super) fn read(path: &Path) -> io::Result<(Permissions, Metadata)> {
     let handle = HANDLE(file.as_raw_handle());
     let mut flags = 0;
     unsafe { GetVolumeInformationByHandleW(handle, None, None, None, Some(&mut flags), None) }
-        .map_err(io::Error::other)?;
+        .map_err(|error| io::Error::other(format!("读取卷信息失败（{error}）")))?;
     let dacl = (flags & FILE_PERSISTENT_ACLS != 0)
         .then(|| security(handle))
-        .transpose()?;
+        .transpose()
+        .map_err(|error| io::Error::other(format!("读取访问控制表失败（{error}）")))?;
     let streams = (flags & FILE_NAMED_STREAMS != 0)
         .then(|| enumerate(path, id))
-        .transpose()?;
+        .transpose()
+        .map_err(|error| io::Error::other(format!("核验附加数据流失败（{error}）")))?;
     Ok((meta.permissions(), Metadata { id, dacl, streams }))
 }
 
