@@ -239,3 +239,68 @@ footer {
   margin-inline: 6px;
   font-variant-numeric: tabular-nums;
 }
+.edit {
+  gap: 6px;
+}
+.mark-tools,
+.mark-style,
+.mark-text {
+  margin: 0;
+  min-width: 0;
+  border: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+}
+.mark-tools {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.mark-tools button {
+  padding-inline: 9px;
+}
+.mark-style {
+  gap: 8px;
+  color: var(--quiet);
+}
+.mark-style label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.mark-style span {
+  margin-left: auto;
+}
+.mark-style > select {
+  max-width: 105px;
+  margin-left: 0;
+}
+.mark-style input {
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.mark-text input {
+  font: inherit;
+  min-width: 0;
+  flex: 1;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+}
+.mark-scroll {
+  min-height: 80px;
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  background: #141820;
+  border-radius: 7px;
+}
+.mark-scroll canvas {
+  display: block;
+  touch-action: none;
+  margin: auto;
+  flex: none;
+}

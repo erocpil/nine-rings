@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { SCREENSHOT_DRAG_TYPE } from "../../../lib/local-files/browser-drag";
+import { Annotator } from "./Annotator";
 import { Region } from "./Region";
 import { readClipboardPng } from "../screenshot";
 import "./studio.css";
@@ -221,7 +222,7 @@ function Studio({ info }: { info: Info }) {
   }, [view, paused, busy, seconds, source, target, write]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (busy || e.isComposing) return;
+      if (busy || e.isComposing || e.defaultPrevented) return;
       if (e.key === "Escape") {
         e.preventDefault();
         if (view === "options") show("bar");
@@ -233,7 +234,7 @@ function Studio({ info }: { info: Info }) {
         e.target.closest("input,textarea,select,button")
       )
         return;
-      if (e.key === "Enter" && view !== "region") {
+      if (e.key === "Enter" && view !== "region" && view !== "edit") {
         if (source) void write(source, target);
         else void capture();
       }
@@ -270,7 +271,27 @@ function Studio({ info }: { info: Info }) {
     return url ? (
       <Region url={url} remember={remember} finish={done} back={back} />
     ) : null;
-  if (view === "thumb" || view === "edit")
+  if (view === "edit")
+    return (
+      <main className="edit">
+        <header>
+          <strong onPointerDown={drag}>截图标注</strong>
+          {dismiss}
+        </header>
+        {url && (
+          <Annotator
+            key={url}
+            url={url}
+            target={target}
+            busy={busy}
+            error={error}
+            save={write}
+            back={back}
+          />
+        )}
+      </main>
+    );
+  if (view === "thumb")
     return (
       <main
         className={view}

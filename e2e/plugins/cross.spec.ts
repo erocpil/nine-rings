@@ -16927,3 +16927,62 @@ test("Cross 截屏拖到非活动栏或可编辑 Markdown 时交给实际接收�
   await page.getByRole("button", { name: "保存文件", exact: true }).click();
   await expect.poll(() => savedText(page, "intro.md")).toContain("intro.assets/Screenshot-");
 });
+
+async function openShotEditor(page:Page) {
+  await setupCaptureStudio(page);
+  await page.setViewportSize({ width:1140,height:800 });
+  const btn=(name:string)=>page.getByRole("button",{name,exact:true});
+  await btn("全屏").click();
+  await btn("截屏").click();
+  await page.getByAltText("截图预览").click();
+  const canvas=page.getByLabel("截图标注画布");
+  await expect.poll(()=>canvas.evaluate(element=>element.clientWidth)).toBeGreaterThan(500);
+  const draw=async (x:number,y:number,right=x,bottom=y)=>{
+    const b=(await canvas.boundingBox())!;
+    await page.mouse.move(b.x+x*b.width,b.y+y*b.height);
+    await page.mouse.down();
+    await page.mouse.move(b.x+right*b.width,b.y+bottom*b.height,{steps:4});
+    await page.mouse.up();
+  };
+  return {draw,btn,canvas};
+}
+async function shotPixels(page:Page) {
+  await expect.poll(()=>page.evaluate(()=>(window as any).__studio.outputs.length)).toBe(1);
+  return page.evaluate(async()=>{
+    const {data,target}=(window as any).__studio.outputs[0];
+    const img=new Image();img.src="data:image/png;base64,"+data;await img.decode();
+    const c=document.createElement("canvas");c.width=img.width;c.height=img.height;
+    const ctx=c.getContext("2d")!;ctx.drawImage(img,0,0);
+    const sample=(n:number)=>Array.from(ctx.getImageData(n*c.width,n*c.height,1,1).data);
+    return {w:c.width,h:c.height,first:sample(.2),second:sample(.6),target};
+  });
+}
+test("独立截屏标注按原像素移动遮盖，文字可编辑，撤销重做后合成",async({page})=>{
+  const {btn,draw}=await openShotEditor(page);
+  await btn("遮盖").click();await draw(.1,.1,.3,.3);
+  await btn("选择").click();await draw(.2,.2,.6,.6);
+  await btn("文字").click();await draw(.4,.1);
+  await page.getByLabel("标注文字").fill("Cross 截图");
+  await page.keyboard.press("Enter");
+  await btn("编辑文字").click();
+  await expect(page.getByLabel("标注文字")).toHaveValue("Cross 截图");
+  await page.keyboard.press("Escape");
+  await btn("删除").click();
+  await btn("撤销").click();
+  await btn("重做").click();
+  await btn("送回").click();
+  expect(await shotPixels(page)).toEqual({w:1200,h:800,first:[101,139,201,255],second:[21,23,26,255],target:"origin"});
+});
+test("独立截屏标注工具、裁剪、旋转和复制",async({page})=>{
+  const {btn,draw}=await openShotEditor(page);
+  for(const name of ["箭头","直线","矩形","椭圆","画笔","高亮","编号","马赛克","放大镜"]){
+    await btn(name).click();await draw(.2,.2,.5,.5);
+  }
+  await btn("裁剪").click();await draw(.1,.1,.9,.9);
+  await btn("旋转 ↻").click();
+  await btn("复制").click();
+  const {w,h,target}=await shotPixels(page);
+  expect(Math.abs(w-640)).toBeLessThan(4);
+  expect(Math.abs(h-960)).toBeLessThan(4);
+  expect(target).toBe("clipboard");
+});
