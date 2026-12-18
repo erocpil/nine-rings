@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod buffers;
+mod capture;
 mod close_policy;
 mod document_library;
 mod editor_session;
@@ -7,9 +8,9 @@ mod editor_window;
 mod external_open;
 mod file_clipboard;
 mod git_review;
-mod pictures;
 #[cfg(target_os = "macos")]
 mod macos_zoom;
+mod pictures;
 mod remote;
 mod tools;
 mod transfer;
@@ -379,6 +380,7 @@ fn main() {
             local_files::local_files_rename,
             local_files::local_files_create,
             pictures::workbench_create_png,
+            capture::workbench_capture,
             local_files::local_files_move,
             local_files::local_files_transfer,
             local_files::local_files_cancel_transfer,

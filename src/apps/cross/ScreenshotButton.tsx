@@ -1,38 +1,57 @@
 import { useEffect, useRef, useState } from "react";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
-import { readClipboardPng } from "./screenshot";
+import { CaptureRegion } from "./CaptureRegion";
+import { capturePng, readClipboardPng, type CaptureMode } from "./screenshot";
 
-export function ScreenshotButton({ destination, disabled, accept }: {
+const methods = [
+  ["region", "区域截屏"], ["window", "窗口截屏"], ["full", "全屏截屏"], ["flameshot", "Flameshot 标注"],
+] as const;
+
+type Receiver = (png: Blob) => Promise<void>;
+export function ScreenshotButton({ destination, disabled, prepare }: {
   destination: string;
   disabled?: string;
-  accept: (png: Blob) => Promise<void>;
+  prepare: () => Receiver;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [capture, setCapture] = useState(false);
+  const [delay, setDelay] = useState(0);
+  const [hide, setHide] = useState(false);
+  const [crop, setCrop] = useState<{ image: Blob; receive: Receiver }>();
   const [error, setError] = useState("");
   const live = useRef(false);
   const running = useRef(false);
+  const windows = /^Win/.test(navigator.platform);
+  const timedWindow = windows || /Linux/.test(navigator.platform);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  const run = async (get: () => Promise<Blob>) => {
+  const run = async (get: () => Promise<Blob>, mode?: CaptureMode, receive?: Receiver) => {
     if (running.current || disabled) return;
     running.current = true;
     setBusy(true);
     setError("");
     try {
+      const accept = receive ?? prepare();
+      if (mode) setCapture(true);
       const image = await get();
       if (!live.current) return;
+      if (windows && mode === "region") {
+        setCrop({ image, receive: accept });
+        return;
+      }
       await accept(image);
       setOpen(false);
     } catch (cause) {
-      setError(cause instanceof DOMException ? "无法直接读取剪贴板。请在此窗口按 ⌘V 或 Ctrl+V 粘贴截图。" : String(cause));
+      setError(!mode && cause instanceof DOMException ? "无法直接读取剪贴板。请在此窗口按 ⌘V 或 Ctrl+V 粘贴截图。" : String(cause));
     } finally {
       running.current = false;
+      setCapture(false);
       setBusy(false);
     }
   };
   useEffect(() => {
-    if (!open) return;
+    if (!open || crop) return;
     const paste = (event: ClipboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
@@ -46,12 +65,25 @@ export function ScreenshotButton({ destination, disabled, accept }: {
   return <>
     <button type="button" className="btn-icon" aria-label="截屏" title={disabled ?? "截屏与剪贴板图片"} disabled={Boolean(disabled)}
       onClick={() => { setError(""); setOpen(true); }}><ToolbarIcon name="camera" /></button>
-    {open && <WorkspaceDialog title="截屏" className="cross-capture-dialog" onClose={() => { if (!busy) setOpen(false); }}>
+    {crop ? <CaptureRegion image={crop.image} finish={png => {
+      setCrop(undefined);
+      if (png) void run(async () => png, undefined, crop.receive);
+    }} /> : open && <WorkspaceDialog title="截屏" className={`cross-capture-dialog${capture ? " is-capturing" : ""}`} onClose={() => { if (!busy) setOpen(false); }}>
       <p>{destination}</p>
       <div className="cross-capture-actions">
-        <button type="button" disabled={busy || !!disabled} onClick={() => void run(readClipboardPng)}>从剪贴板读取图片</button>
+        {methods.map(([mode, label]) => <button key={mode} type="button" disabled={busy || !!disabled}
+          onClick={() => void run(() => capturePng(mode, timedWindow && mode === "window" ? Math.max(delay, 3) : delay, hide), mode)}>{label}</button>)}
       </div>
-      <p role="status">{disabled || error || (busy ? "正在处理图片…" : "也可在此按 ⌘V 或 Ctrl+V 粘贴 PNG 截图。")}</p>
+      <div className="cross-capture-options">
+        <label>延时 <select className="settings-input" aria-label="截屏延时" value={delay} disabled={busy} onChange={event => setDelay(Number(event.target.value))}>
+          {[0, 3, 5, 10].map(seconds => <option key={seconds} value={seconds}>{seconds ? seconds + " 秒" : "立即"}</option>)}
+        </select></label>
+        <label><input type="checkbox" checked={hide} disabled={busy} onChange={event => setHide(event.target.checked)} />截屏时隐藏当前窗口</label>
+      </div>
+      <button type="button" disabled={busy || !!disabled} onClick={() => void run(readClipboardPng)}>从剪贴板读取图片</button>
+      <p role="status">{disabled || error || (busy ? "正在处理图片…" : timedWindow
+        ? "窗口截屏至少延时 3 秒，请切到目标窗口并将鼠标移到窗口内。也可按 Ctrl+V 粘贴截图。"
+        : "可按 ⌘V 粘贴 PNG 截图。Flameshot 需单独安装。")}</p>
     </WorkspaceDialog>}
   </>;
 }

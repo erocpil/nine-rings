@@ -236,7 +236,7 @@ function Cross() {
     {nativeRole === "browser" && <ScreenshotButton key={JSON.stringify([toolContext?.rootId, toolContext?.node])}
       destination={`保存为 PNG 到当前目录 · /${toolContext?.node ?? ""}`}
       disabled={!toolContext || isRemoteRoot(toolContext.rootId) ? "请选择本地目录" : undefined}
-      accept={async png => {
+      prepare={() => async png => {
         if (!toolContext) return;
         host.operations.assertIdle();
         const { node } = await savePicture(toolContext, png);

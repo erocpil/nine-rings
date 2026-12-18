@@ -16311,6 +16311,7 @@ async function installScreenshotFixture(page: Page) {
     const internal = (window as any).__TAURI_INTERNALS__;
     const original = internal.invoke;
     const created: any[] = (window as any).__pictures = [];
+    const captures: any[] = (window as any).__captures = [];
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 20;
     canvas.getContext("2d")!.fillRect(0, 0, 10, 10);
@@ -16318,8 +16319,13 @@ async function installScreenshotFixture(page: Page) {
     const image = new File([Uint8Array.from(atob(png), ch => ch.charCodeAt(0))], "pasted.png", { type: "image/png" });
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read: async () => [{ types: ["image/png"], getType: async () => image }] } });
     internal.invoke = async (command: string, args: any) => {
+      if (command === "workbench_capture") {
+        captures.push(args);
+        if ((window as any).__cancelCapture) throw "截屏已取消。";
+        return image.arrayBuffer();
+      }
       if (command === "workbench_create_png") {
-        if (args.data !== png) throw new Error("unexpected PNG data");
+        if (args.data !== png && !(window as any).__cropTest) throw new Error("unexpected PNG data");
         const node = [args.parent, args.folder, args.name].filter(Boolean).join("/");
         created.push(args);
         if ((window as any).__roadmapFiles) (window as any).__roadmapFiles[node] = png;
@@ -16387,4 +16393,137 @@ for (const storage of ["document", "shared", "inline"]) test(`Editor 截图附�
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(() => area.evaluate((el, expected) => (el.textContent ?? "").split(expected).length, expected)).toBe(2);
   expect(await page.evaluate(() => (window as any).__pictures.length)).toBe(storage === "inline" ? 0 : 2);
+});
+
+test("Cross 截屏菜单传递范围、延时和隐藏选项，取消时不创建图片", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/old.txt": "text" }, "MacIntel");
+  await installScreenshotFixture(page);
+  const trigger = page.getByRole("button", { name: "截屏", exact: true });
+  const dialog = page.getByRole("dialog", { name: "截屏", exact: true });
+  await trigger.click();
+  await dialog.getByLabel("截屏延时").selectOption("5");
+  await dialog.getByLabel("截屏时隐藏当前窗口").check();
+  await page.evaluate(() => { (window as any).__cancelCapture = true; });
+  await dialog.getByRole("button", { name: "窗口截屏" }).click();
+  await expect(dialog).toContainText("截屏已取消");
+  expect(await page.evaluate(() => (window as any).__pictures)).toEqual([]);
+  await page.evaluate(() => { (window as any).__cancelCapture = false; });
+  for (const mode of ["区域截屏", "全屏截屏", "窗口截屏", "Flameshot 标注"]) {
+    if (!await dialog.isVisible()) await trigger.click();
+    await dialog.getByRole("button", { name: mode }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+  expect(await page.evaluate(() => (window as any).__captures)).toEqual(["window", "region", "full", "window", "flameshot"].map(mode => ({ mode, hide: true, delay: 5 })));
+  expect(await page.evaluate(() => (window as any).__pictures.length)).toBe(4);
+});
+
+test("Cross 截屏 Windows 区域仅保存框选像素，取消不发布", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/initial": "content" }, "Win32");
+  await installScreenshotFixture(page);
+  await page.evaluate(() => { (window as any).__cropTest = true; });
+  await page.getByRole("button", { name: "截屏", exact: true }).click();
+  const area = page.getByRole("button", { name: "区域截屏" });
+  await area.click();
+  const img = page.getByRole("img", { name: "桌面预览" });
+  await expect(img).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(img).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__pictures)).toEqual([]);
+  await area.click();
+  await expect(img).toBeVisible();
+  const rect = (await img.boundingBox())!;
+  await page.mouse.move(rect.x + 2, rect.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + 12, rect.y + 10);
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => (window as any).__pictures.length)).toBe(1);
+  expect(await page.evaluate(async () => {
+    const image = new Image();
+    image.src = "data:image/png;base64," + (window as any).__pictures[0].data;
+    await image.decode();
+    return [image.naturalWidth, image.naturalHeight];
+  })).toEqual([10, 8]);
+});
+
+test("Editor 截屏直接插入 Markdown，等待期间内容变化不改写正文", async ({ page }) => {
+  const name = "intro.md";
+  await setupIndependentEditor(page, { [name]: "# Header\n\ncontent\n" }, name);
+  await installScreenshotFixture(page);
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await page.locator(".ProseMirror:visible p").first().click();
+  await page.getByRole("button", { name: "截屏", exact: true }).click();
+  await page.getByRole("button", { name: "Flameshot 标注" }).click();
+  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await expect.poll(() => savedText(page, name)).toContain("intro.assets/Screenshot-");
+  await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
+  const area = page.locator(".cm-content:visible");
+  await expect(area).toBeEditable();
+  await page.evaluate(() => {
+    const internal = (window as any).__TAURI_INTERNALS__;
+    const original = internal.invoke;
+    internal.invoke = async (command: string, args: any) => {
+      if (command === "workbench_capture") await new Promise(resolve => { (window as any).__resumeCapture = resolve; });
+      return original(command, args);
+    };
+  });
+  await page.getByRole("button", { name: "截屏", exact: true }).click();
+  await page.getByRole("button", { name: "全屏截屏" }).click();
+  await page.waitForFunction(() => Boolean((window as any).__resumeCapture));
+  await replaceSource(area, "new document version");
+  await page.evaluate(() => (window as any).__resumeCapture());
+  await expect(page.getByRole("dialog", { name: "截屏" })).toContainText("文档或编辑状态已变化");
+  expect(await page.evaluate(() => (window as any).__pictures.length)).toBe(1);
+  await expect(area).toHaveText("new document version");
+});
+
+test("Editor 截屏插入 SSH 文档先确认，取消不写入，确认后随正文保存", async ({ page }) => {
+  const profile = { id: `workbench-remote-${"c".repeat(64)}`, host: "office", directory: "/project", readOnly: false };
+  const node = { id: "doc.md", name: "doc.md", directory: false, size: 5 };
+  let contents = "start";
+  const writes: string[] = [];
+  await page.exposeFunction("__workbenchRemoteFixture", (command, args) => {
+    if (command === "workbench_remote_roots") return [profile];
+    const { action, source } = args.request;
+    if (action === "list") return { nodes: [node], next: null };
+    if (action === "details") return { ...node, path: "/project/doc.md", readonly: false };
+    if (action === "write") { contents = source; writes.push(source); }
+    return { source: contents, revision: createHash("sha256").update(contents).digest("hex"), size: contents.length, modifiedMs: 3, bom: false, lineEnding: "lf" };
+  });
+  await setupIndependentEditor(page, { "local.txt": "local" }, "local.txt");
+  await installScreenshotFixture(page);
+  await page.evaluate(({ profile, node }) => {
+    const { state } = (window as any).__editorFixture;
+    state.current = `${profile.id}:${node.id}`;
+    state.files.push({ id: state.current, file: { rootId: profile.id, rootName: profile.host, node, remoteHost: profile.host, remotePath: "office:/project/doc.md" } });
+    state.revision++;
+    (window as any).__editorEmit("workbench:editor-changed");
+  }, { profile, node });
+  await expect(page.locator(".ProseMirror:visible")).toContainText("start");
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  const prompt = page.getByRole("dialog", { name: "插入远程文档" });
+  for (const choice of ["取消", "确认插入"]) {
+    await page.getByRole("button", { name: "截屏", exact: true }).click();
+    await page.getByRole("button", { name: "全屏截屏" }).click();
+    await expect(prompt).toContainText("doc.md");
+    expect(writes).toEqual([]);
+    await prompt.getByRole("button", { name: choice, exact: true }).click();
+    if (choice === "取消") await expect(page.locator(".ProseMirror:visible img")).toHaveCount(0);
+  }
+  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await expect.poll(() => writes).toEqual([expect.stringContaining("data:image/png;base64,")]);
+  expect(await page.evaluate(() => (window as any).__pictures)).toEqual([]);
+});
+
+test("Cross 截屏窄窗口可读取剪贴板，切换右栏后保存到右侧目录", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/doc.md": "doc", "to/target.txt": "target" });
+  await installScreenshotFixture(page);
+  await page.getByRole("option", { name: /target.txt/ }).click();
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.getByRole("button", { name: "更多工具", exact: true }).click();
+  await page.getByRole("button", { name: "截屏", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "截屏" });
+  await expect(dialog).toContainText("/to");
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1 && element.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  await dialog.getByRole("button", { name: "从剪贴板读取图片" }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__pictures.map((item: any) => item.parent))).toEqual(["to"]);
 });

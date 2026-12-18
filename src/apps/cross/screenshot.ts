@@ -53,3 +53,11 @@ export async function pictureSource(png: Blob, document: PictureTarget | undefin
   if (Math.ceil(png.size / 3) * 4 + 32 > available) throw new Error("内嵌截图将超过 4 MiB。请在已授权的本地目录中使用独立图片文件。");
   return blobToBase64(png);
 }
+
+export type CaptureMode = "region" | "window" | "full" | "flameshot";
+
+export async function capturePng(mode: CaptureMode, delay: number, hide: boolean) {
+  const bytes = await invoke<ArrayBuffer>("workbench_capture", { mode, delay, hide });
+  if (!bytes?.byteLength) throw new Error("未取得截图。");
+  return new Blob([bytes], { type: "image/png" });
+}

@@ -1169,13 +1169,15 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     valid: () => mounted.current && activeCurrent.current && !readonlyCurrent.current && !pendingClose.current &&
       renderMode.current === renderMarkdown && loadedFile.current?.identity === identity && !composing.current,
   });
-  const acceptImage = async (png: Blob) => {
+  const prepareImageReceiver = () => {
     const insert = prepareImage();
-    if (remotePicture) setRemoteInsertion(() => () => insert(png));
-    else await insert(png);
+    return async (png: Blob) => {
+      if (remotePicture) setRemoteInsertion(() => () => insert(png));
+      else await insert(png);
+    };
   };
   const titleActions = <>
-    {allowPicture && <ScreenshotButton key={identity} accept={acceptImage}
+    {allowPicture && <ScreenshotButton key={identity} prepare={prepareImageReceiver}
       destination={folder ? `保存到 ${folder}/ 并插入相对链接` : "内嵌到 Markdown · 文档上限 4 MiB"} />}
     <button className="btn-icon" type="button" aria-label="编辑器设置" title="编辑器设置" onClick={showSettings}><ToolbarIcon name="sliders" /></button>
     {onNavigate && <><button className="btn-icon" type="button" aria-label="上一文件" title="上一文件（←，只读预览）" disabled={!previous} onClick={() => requestClose(() => onNavigate(-1))}><ToolbarIcon name="filePrevious" /></button><button className="btn-icon" type="button" aria-label="下一文件" title="下一文件（→，只读预览）" disabled={!next} onClick={() => requestClose(() => onNavigate(1))}><ToolbarIcon name="fileNext" /></button></>}
@@ -1217,7 +1219,7 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
       if (images.length === 1 && images[0].type === "image/png") {
         event.preventDefault();
         event.stopPropagation();
-        void acceptImage(images[0]).catch(cause => setNotice(String(cause)));
+        void Promise.resolve().then(() => prepareImageReceiver()(images[0])).catch(cause => setNotice(String(cause)));
         return;
       }
     }
