@@ -26,7 +26,7 @@ Nine Rings 的磁盘文档和 Cross Editor 共享文件服务。磁盘字节是�
 3. 对支持命名流的卷，通过 [FindFirstStreamW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-findfirststreamw) 枚举。仅接受原文件上的 `:名称:$DATA`，保留 UTF-16 名称，重新核对每个句柄的卷和文件索引。主数据流仍按原有正文修订核验。附加流逐个计算 SHA-256，总计最多 1,024 个、256 MiB。超过预算、读取失败或长度变化时在发布前拒绝覆盖。远程卷的枚举能力取决于文件系统及服务器。
 4. 发布前再核对目标和暂存。若暂存已带命名流，其同名流可能会遮蔽目标的旧数据，因此中止。继续使用[不忽略合并失败的 ReplaceFileW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew)。发布后按暂存身份核验新目标、按旧身份核验备份，同时检查两边的 DACL、数据流和正文摘要。任何一项不能确认时保留旧版并报告 `SAVE_PUBLISHED`，禁止自动重试。
 5. NTFS 运行器实测，替换时旧式 DACL 可能转为[自动继承](https://learn.microsoft.com/en-us/windows/win32/secauthz/automatic-propagation-of-inheritable-aces)。仅对新目标额外接受一种形式。原先未保护的普通允许项序列逐字保留，末尾只追加完整同序、同主体、同掩码的继承副本，并设置自动继承标志。额外授权、拒绝项变化、重排、截断或控制位的其它变化都不能按等价处理。发布前与旧版备份继续要求精确匹配。
-6. 原生测试涵盖二进制及空命名流、同长度流变化、权限变化、同内容换文件、暂存意外带流、最后交换窗口外部改动。Windows 交叉编译只验证构建。待 Windows 运行器以 NTFS 执行测试，并单独核对只读卷、空间不足、共享冲突和中断后恢复。
+6. 原生测试涵盖二进制及空命名流、同长度流变化、权限变化、同内容换文件、暂存意外带流、最后交换窗口外部改动。Windows 交叉编译只验证构建。[Windows 运行器](https://github.com/erocpil/nine-rings/actions/runs/50205645344/job/154837369447)已通过 NTFS 专项测试。只读卷、空间不足、共享冲突和中断后恢复仍需单独核对。
 
 ## 备选与后果
 

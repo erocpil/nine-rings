@@ -17,7 +17,8 @@ Cross Editor 在 `src/apps/cross/useEditorDraftCheckpoint.ts` 处理连续输入
 
 | 提交 | 已完成内容 |
 | --- | --- |
-| `1083db2c` | 共享 Windows 覆盖保存核验文件身份、DACL 和命名流。Windows GNU 目标下文件服务及测试通过交叉编译和 Clippy。NTFS 实机未验证。macOS Rust 工作区和九环共 311 项通过，另 1 项私人备份演练按配置跳过。三浏览器保存相关定向回归 Cross 174 项、九环 84 项通过。 |
+| `08089eec` | [Windows 运行器](https://github.com/erocpil/nine-rings/actions/runs/50205645344/job/154837369447)通过 83 项文件宿主测试，含 4 项 NTFS 专项，另有远程保存及传输回归。新目标允许逐项相同的继承授权副本，备份与发布前仍精确比较。 |
+| `1083db2c` | 共享 Windows 覆盖保存核验文件身份、DACL 和命名流。Windows GNU 目标下文件服务及测试通过交叉编译和 Clippy。该提交在 Windows 运行器发现自动继承导致保存误报，后续修复见上。macOS Rust 工作区和九环共 311 项通过，另 1 项私人备份演练按配置跳过。三浏览器保存相关定向回归 Cross 174 项、九环 84 项通过。 |
 | `4e92d45a` | [本地复制](../decisions/010-native-copy.md)支持按传输编号停止和独立的当前文件进度。macOS 原生临时文件核验复制中断与扩展属性，跨卷边界注入错误。三浏览器复制相关定向回归 Cross 123 项、九环 42 项通过。浏览器模拟 Tauri，定向批次存在交集。 |
 | `c6594247` | 修正九环局部阅读的流程编号测试。滚动到底后先核对末行，再定位回第三阶段检查全局编号。此前 GitHub Test 在 `f6df9cd5` 的失败已本地复现，修正后三浏览器通过，[远端 Test](https://github.com/erocpil/nine-rings/actions/runs/50093223814) 在 `7e256930` 复验通过。 |
 | `5f62ba7d`、`69a512d0` | Cross 与九环的共享监听在失联后重试并保留轮询。自动核验遇到系统报告需下载的文件时等其恢复后再读正文。macOS 临时文件实测创建和原子替换，云占位和监听配额用模拟桥接验证。 |
