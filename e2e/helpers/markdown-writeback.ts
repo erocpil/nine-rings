@@ -176,5 +176,16 @@ export async function verifyStructureWriteback(workspace: Locator, disk: () => P
   });
   await expect(body).toContainText("First revised");
   await save.click();
-  await expect.poll(disk).toBe(added.replace("First", "First revised").replace("Last", "Last\n\nAppendix"));
+  const revised = added.replace("First", "First revised").replace("Last", "Last\n\nAppendix");
+  await expect.poll(disk).toBe(revised);
+
+  await body.evaluate(element => {
+    const { editor } = element as HTMLElement & { editor: Editor };
+    const end = editor.state.doc.firstChild!.nodeSize;
+    const tr = editor.state.tr.insertText(" again", end - 1);
+    tr.insert(tr.doc.firstChild!.nodeSize, editor.schema.nodes.paragraph.create(null, editor.schema.text("Adjacent")));
+    editor.view.dispatch(tr);
+  });
+  await save.click();
+  await expect.poll(disk).toBe(revised.replace("First revised", "First revised again\n\nAdjacent"));
 }

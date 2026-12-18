@@ -123,28 +123,54 @@ function uniqueMatches(wanted: string[], keys: string[]): number[] | null {
   return matches;
 }
 
-// Unchanged blocks divide a mixed transaction into independent gaps. Match
-// edits positionally only in equal-length gaps. If a repeated key loses
-// occurrences or moves across another anchor, its source spelling is unknown.
-function mixedPairs(oldKeys: string[], newKeys: string[]) {
+// A single paragraph or heading can be extended or shortened next to
+// inserted/deleted blocks. Only pair it when a prefix or suffix survives in
+// exactly one candidate. Lists and containers have different ownership rules.
+function retainedProse(single: RootContent, key: string, candidates: RootContent[], keys: string[], start: number, end: number) {
+  if (single.type !== "paragraph" && single.type !== "heading") return null;
+  const text = (value: string) => single.type === "heading" ? value.replace(/^#{1,6} /, "") : value;
+  const original = text(key);
+  if (!original) return null;
+  let match: number | null = null;
+  for (let i = start; i < end; i++) {
+    const node = candidates[i];
+    if (node.type !== single.type || (node.type === "heading" && single.type === "heading" && node.depth !== single.depth)) continue;
+    const candidate = text(keys[i]);
+    if (!candidate || !(original.startsWith(candidate) || original.endsWith(candidate) ||
+      candidate.startsWith(original) || candidate.endsWith(original))) continue;
+    if (match !== null) return null;
+    match = i;
+  }
+  return match;
+}
+
+// Align the shared subsequence in both directions. A repeated block can
+// still be located when another unchanged block separates its occurrences.
+function mixedPairs(before: RootContent[], after: RootContent[], oldKeys: string[], newKeys: string[]) {
   const oldSet = new Set(oldKeys), newSet = new Set(newKeys);
+  const left = oldKeys.filter(key => newSet.has(key)), right = newKeys.filter(key => oldSet.has(key));
+  const shared = left.length < right.length ? left : right;
+  const oldAnchors = uniqueMatches(shared, oldKeys), newAnchors = uniqueMatches(shared, newKeys);
+  if (!oldAnchors || !newAnchors) return null;
   const from: number[] = [], to: number[] = [];
   let i = 0, j = 0;
-  while (i < oldKeys.length || j < newKeys.length) {
-    const left = i, right = j;
-    while (i < oldKeys.length && !newSet.has(oldKeys[i])) i++;
-    while (j < newKeys.length && !oldSet.has(newKeys[j])) j++;
-    if (i > left && j > right) {
-      if (i - left !== j - right) return null;
-      for (let k = 0; k < i - left; k++) {
-        from.push(left + k);
-        to.push(right + k);
-      }
+  for (let n = 0; n <= shared.length; n++) {
+    const a = oldAnchors[n] ?? oldKeys.length, b = newAnchors[n] ?? newKeys.length;
+    if (a - i === b - j) {
+      while (i < a) { from.push(i++); to.push(j++); }
+    } else if (i < a && j < b) {
+      if (a - i > 1 && b - j > 1) return null;
+      const oldMatch = a - i === 1 ? i : retainedProse(after[j], newKeys[j], before, oldKeys, i, a);
+      const newMatch = b - j === 1 ? j : retainedProse(before[i], oldKeys[i], after, newKeys, j, b);
+      if (oldMatch === null || newMatch === null) return null;
+      from.push(oldMatch);
+      to.push(newMatch);
     }
-    if (oldKeys[i] !== newKeys[j]) return null;
-    if (i === oldKeys.length) break;
-    from.push(i++);
-    to.push(j++);
+    if (n === shared.length) break;
+    from.push(a);
+    to.push(b);
+    i = a + 1;
+    j = b + 1;
   }
   return { from, to };
 }
@@ -186,18 +212,17 @@ function removeBlocks(source: string, raw: RootContent[], before: RootContent[],
   return patches;
 }
 
-function insertBlocks(source: string, raw: RootContent[], matches: number[], after: RootContent[], edited: string) {
+function insertBlocks(source: string, raw: RootContent[], matches: number[], count: number, read: (start: number, end: number) => string | null) {
   if (!raw.length) return null;
   const patches: Patch[] = [];
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
   const separator = newline + newline;
   let next = 0;
-  for (const [i, index] of [...matches, after.length].entries()) {
+  for (const [i, index] of [...matches, count].entries()) {
     if (index > next) {
-      const start = after[next].position?.start.offset, end = after[index - 1].position?.end.offset;
-      if (start === undefined || end === undefined ||
-        after.slice(next, index).some(node => !patchableBlockTypes.has(node.type))) return null;
-      const added = edited.slice(start, end).replace(/\r?\n/g, newline);
+      const text = read(next, index);
+      if (text === null) return null;
+      const added = text.replace(/\r?\n/g, newline);
       // Append before trailing definitions and EOF whitespace. Otherwise
       // insert at the next block's line start so its indentation survives.
       const append = i === raw.length;
@@ -210,8 +235,33 @@ function insertBlocks(source: string, raw: RootContent[], matches: number[], aft
   return patches;
 }
 
+// For pure insertions/deletions of single-line prose, the serializer already
+// gives us block boundaries. Use the source AST for offsets and still verify
+// the entire candidate. Complex structures take the full alignment path.
+function simpleStructure(source: string, raw: RootContent[], baseline: string, edited: string) {
+  if (!raw.length || raw.some(node => (node.type !== "paragraph" && node.type !== "heading") ||
+    node.position?.start.line !== node.position?.end.line)) return null;
+  const before = baseline.split("\n\n"), after = edited.split("\n\n");
+  if (before.length !== raw.length || before.length === after.length) return null;
+  const simple = (line: string) => /^(?:#{1,6} )?[\p{L}\p{N}]/u.test(line) && !line.includes("\n");
+  if (!before.every(simple) || !after.every(simple) ||
+    raw.some((node, i) => (node.type === "heading") !== before[i].startsWith("#"))) return null;
+  const inserting = before.length < after.length;
+  const matches = inserting ? uniqueMatches(before, after) : uniqueMatches(after, before);
+  if (!matches) return null;
+  const patches = inserting
+    ? insertBlocks(source, raw, matches, after.length, (start, end) => after.slice(start, end).join("\n\n"))
+    : removeBlocks(source, raw, raw, matches);
+  return patches && applyPatches(source, patches);
+}
+
 function alignedBlocks(source: string, baseline: string, edited: string): string | null {
-  const original = blocks(source), before = blocks(baseline), after = blocks(edited);
+  const original = blocks(source);
+  if (!original.notes.size) {
+    const simple = simpleStructure(source, original.body, baseline, edited);
+    if (simple !== null) return simple;
+  }
+  const before = blocks(baseline), after = blocks(edited);
   if (before.notes.size !== original.notes.size || after.notes.size !== original.notes.size) return null;
   // The serializer separates adjacent quotes or lists with an empty comment.
   // Ignore only synthetic separators when mapping back to source offsets.
@@ -240,7 +290,7 @@ function alignedBlocks(source: string, baseline: string, edited: string): string
   const inserted = newKeys.length > oldKeys.length && uniqueMatches(oldKeys, newKeys);
   const pairs = removed ? { from: removed, to: newIndices }
     : inserted ? { from: oldIndices, to: inserted }
-    : mixedPairs(oldKeys, newKeys);
+    : mixedPairs(before.body, after.body, oldKeys, newKeys);
   // Preserve the existing positional path for equal-size edits to repeated blocks.
   if (!pairs && oldIndices.length !== newIndices.length) return null;
   const { from: kept, to: targets } = pairs ?? { from: oldIndices, to: newIndices };
@@ -250,7 +300,12 @@ function alignedBlocks(source: string, baseline: string, edited: string): string
     patches.push(...deleted);
   }
   if (targets.length < newIndices.length) {
-    const added = insertBlocks(source, kept.map(i => original.body[i]), targets, after.body, edited);
+    const added = insertBlocks(source, kept.map(i => original.body[i]), targets, after.body.length, (first, limit) => {
+      const start = after.body[first].position?.start.offset, end = after.body[limit - 1].position?.end.offset;
+      if (start === undefined || end === undefined ||
+        after.body.slice(first, limit).some(node => !patchableBlockTypes.has(node.type))) return null;
+      return edited.slice(start, end);
+    });
     if (!added) return null;
     patches.push(...added);
   }

@@ -322,6 +322,74 @@ describe("patchLocalMarkdownBlock", () => {
     },
   );
 
+  it.each(["\n", "\r\n"])(
+    "keeps raw spelling around adjacent changes with %j",
+    (eol) => {
+      const document = (...parts: string[]) =>
+        [...parts, "[doc]: ./file.md"].join(eol + eol) + eol;
+      for (const [source, changed] of [
+        [
+          document("#   Keep", "First"),
+          document("#   Keep", "First revised", "Added"),
+        ],
+        [
+          document("#   Keep", "First"),
+          document("#   Keep", "Added", "New First"),
+        ],
+        [
+          document("First", "Dropped", "+ Keep [doc]"),
+          document("First revised", "+ Keep [doc]"),
+        ],
+        [
+          document("Removed", "##   Heading", "+ Keep"),
+          document("##   New Heading", "+ Keep"),
+        ],
+        [
+          document("#   Same", "A", "# Same", "Tail"),
+          document("A", "# Same", "Tail revised"),
+        ],
+        [
+          document("A", "#   Same", "Tail"),
+          document("# Same", "A", "#   Same", "Tail revised"),
+        ],
+      ]) {
+        expect(
+          patchLocalMarkdownBlock(source, format(source), format(changed)),
+        ).toBe(changed);
+      }
+    },
+  );
+
+  it("round trips inserted and deleted prose around raw definitions and CRLF separators", () => {
+    const base =
+      "#   Keep\r\n\r\n[ref]: ./ref\r\n\r\nOne _word_\r\n\r\nLast\r\n";
+    const expanded =
+      "开头\r\n\r\n" + base.replace("Last", "Two\r\n\r\nLast\r\n\r\nThree");
+    expect(patchLocalMarkdownBlock(base, format(base), format(expanded))).toBe(
+      expanded,
+    );
+    expect(
+      patchLocalMarkdownBlock(expanded, format(expanded), format(base)),
+    ).toBe(base);
+    expect(
+      patchLocalMarkdownBlock(base, "One\n\nTwo\n\nLast", "One\n\nLast"),
+    ).toBeNull();
+  });
+
+  it("rejects competing prose edges and unrelated rewrites", () => {
+    const source = "#   Keep\n\nOriginal\n";
+    for (const replacement of [
+      "Original one\n\nOriginal two",
+      "Other\n\nNew",
+      "# Original\n\nExtra",
+    ]) {
+      const changed = source.replace("Original", replacement);
+      expect(
+        patchLocalMarkdownBlock(source, format(source), format(changed)),
+      ).toBeNull();
+    }
+  });
+
   it("does not guess when mixed edits remove an ambiguous duplicate or reorder anchors", () => {
     const source = "First\n\n#   Same\n\n# Same\n\n> Keep\n\nTail\n";
     for (const changed of [
