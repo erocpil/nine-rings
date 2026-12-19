@@ -8,11 +8,13 @@ import { Region, type RegionAction } from "./Region";
 import { readClipboardPng } from "../screenshot";
 import { applyCaptureAppearance, type CaptureAppearance } from "./appearance";
 import { ScreenAccess, screenAccessRequired } from "./ScreenAccess";
+import { ShortcutField } from "./ShortcutField";
 import "./studio.css";
 import "../controls.css";
 
 type Info = {
   appearance?: CaptureAppearance;
+  independent?: boolean;
   destination: string | null;
   platform: string;
   shortcut: string;
@@ -104,7 +106,7 @@ function Studio({ info }: { info: Info }) {
   const [ticket, setTicket] = useState("");
   useEffect(() => {
     setTicket("");
-    if (!source || view !== "thumb" || !preview) return;
+    if (info.independent || !source || view !== "thumb" || !preview) return;
     let live = true;
     const id = crypto.randomUUID();
     void encode(source)
@@ -122,7 +124,7 @@ function Studio({ info }: { info: Info }) {
     return () => {
       live = false;
     };
-  }, [source, view, preview]);
+  }, [source, view, preview, info.independent]);
   const labels: Record<string, string> = {
     origin: info.destination ?? "",
     clipboard: "剪贴板",
@@ -194,7 +196,7 @@ function Studio({ info }: { info: Info }) {
           mode: mode === "region" ? "full" : mode,
           screen,
           cursor,
-          hide,
+          hide: !info.independent && hide,
           delay:
             mode === "window" && info.platform !== "macos"
               ? Math.max(3, seconds)
@@ -344,7 +346,9 @@ function Studio({ info }: { info: Info }) {
         <header>
           <strong onPointerDown={drag}>
             {paused
-              ? "点击图片标注 · 拖放送出"
+              ? ticket
+                ? "点击图片标注 · 拖放送出"
+                : "点击图片标注"
               : seconds + " 秒后 · " + labels[target]}
           </strong>
           {dismiss()}
@@ -445,27 +449,12 @@ function Studio({ info }: { info: Info }) {
               ))}
             </select>
           </label>
-          <label>
-            全局快捷键
-            <select
-              value={shortcut}
-              onChange={(e) => {
-                const key = e.target.value;
-                report("");
-                void invoke("workbench_capture_shortcut", { key })
-                  .then(() => bind(key))
-                  .catch((e) => report("快捷键不可用 · " + message(e)));
-              }}
-            >
-              {["", "Alt+Shift+S", "Control+Alt+Shift+S", "Alt+Shift+F8"].map(
-                (key) => (
-                  <option key={key} value={key}>
-                    {key || "不注册"}
-                  </option>
-                ),
-              )}
-            </select>
-          </label>
+          <ShortcutField
+            shortcut={shortcut}
+            mac={info.platform === "macos"}
+            report={report}
+            onChange={bind}
+          />
           <label>
             截屏后
             <select value={after} onChange={(e) => chooseAfter(e.target.value)}>
@@ -474,14 +463,16 @@ function Studio({ info }: { info: Info }) {
               <option value="output">直接输出</option>
             </select>
           </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={hide}
-              onChange={(e) => hideOwner(e.target.checked)}
-            />
-            隐藏来源窗口
-          </label>
+          {!info.independent && (
+            <label>
+              <input
+                type="checkbox"
+                checked={hide}
+                onChange={(e) => hideOwner(e.target.checked)}
+              />
+              隐藏来源窗口
+            </label>
+          )}
           <label>
             <input
               type="checkbox"
@@ -514,7 +505,7 @@ function Studio({ info }: { info: Info }) {
         </section>
       )}
       <div className="bar">
-        <span className="grip" onPointerDown={drag}>
+        <span className="grip" title="移动截屏工具栏" onPointerDown={drag}>
           ⠿
         </span>
         {dismiss()}

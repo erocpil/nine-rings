@@ -1707,8 +1707,8 @@ test("目录标签可从右栏移动到左栏，并沿用原浏览历史", async
   await expect(left.getByRole("option", { name: /^alpha.c/ })).toBeVisible();
 });
 
-async function setupRoadmapFileBrowser(page: Page, entries: Record<string, string | null>, platform?: string) {
-  await page.addInitScript(({ entries, platform }) => {
+async function setupRoadmapFileBrowser(page: Page, entries: Record<string, string | null>, platform?: string, nativeMenu = false) {
+  await page.addInitScript(({ entries, platform, nativeMenu }) => {
     if (platform) Object.defineProperty(navigator, "platform", { value: platform });
     const key = "cross:nr:local-file-browser";
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
@@ -1729,6 +1729,9 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
       if ((command.startsWith("workbench_remote_") || command.startsWith("workbench_transfer_")) && (window as any).__workbenchRemoteFixture) return (window as any).__workbenchRemoteFixture(command, args);
       if (command === "local_files_unwatch") return (window as any).__workbenchGitFixture?.(command, args);
       if (command === "plugin:event|listen") { handlers.set(args.event, args.handler); return sequence++; }
+      // The default fixture exercises the in-window menu, including on macOS.
+      if (nativeMenu && command === "plugin:window|is_focused") return true;
+      if (nativeMenu && command === "workbench_set_browser_menu") return;
       if (["plugin:event|unlisten", "workbench_ready", "workbench_set_view_menu"].includes(command)) return;
       if (command === "workbench_hide_browser") { (window as any).__browserHides = ((window as any).__browserHides ?? 0) + 1; return; }
       if (command === "workbench_window_role") return "browser";
@@ -1759,7 +1762,7 @@ async function setupRoadmapFileBrowser(page: Page, entries: Record<string, strin
       }
       throw new Error("Unexpected command: " + command);
     } };
-  }, { entries, platform });
+  }, { entries, platform, nativeMenu });
   await page.goto("/cross.html");
 }
 
@@ -16613,10 +16616,10 @@ for (const storage of ["document", "shared", "inline"]) test(`Editor 截图附�
   expect(await page.evaluate(() => (window as any).__pictures.length)).toBe(storage === "inline" ? 0 : 2);
 });
 
-test("Cross 托盘截屏从折叠工具栏打开，确认后仅写入活动栏", async ({ page }) => {
-  await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "to/b.txt": "b" }, "MacIntel");
+test("Cross 应用菜单截屏从折叠工具栏打开，确认后仅写入活动栏", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "to/b.txt": "b" }, "MacIntel", true);
   await installScreenshotFixture(page);
-  const request = () => page.evaluate(() => (window as any).__roadmapEmit("workbench:request-screenshot"));
+  const request = () => page.evaluate(() => (window as any).__roadmapEmit("workbench:browser-menu", "browser.screenshot"));
   const requests = () => page.evaluate(() => (window as any).__studioRequests ?? []);
   const finish = (save: boolean) => page.evaluate(save => (window as any).__finishShot(save), save);
   await page.getByRole("option", { name: /^a.txt/ }).click();
@@ -16636,13 +16639,13 @@ test("Cross 托盘截屏从折叠工具栏打开，确认后仅写入活动栏",
   await expect.poll(() => page.evaluate(() => (window as any).__pictures.map((item: any) => item.parent))).toEqual(["to"]);
 });
 
-test("Cross 托盘截屏缺少本地目录时仍可独立截屏，不能回写或覆盖其它弹层", async ({ page }) => {
+test("Cross 应用菜单截屏缺少本地目录时仍可独立截屏，不能回写或覆盖其它弹层", async ({ page }) => {
   await page.addInitScript(() => { (window as any).__libraryBrowser = { empty: true }; });
-  await setupRoadmapFileBrowser(page, {});
+  await setupRoadmapFileBrowser(page, {}, "MacIntel", true);
   await installScreenshotFixture(page);
   const trigger = page.getByRole("button", { name: "截屏", exact: true });
   await trigger.click({ modifiers: ["Shift"] });
-  const request = () => page.evaluate(() => (window as any).__roadmapEmit("workbench:request-screenshot"));
+  const request = () => page.evaluate(() => (window as any).__roadmapEmit("workbench:browser-menu", "browser.screenshot"));
   const dialog = page.getByRole("dialog", { name: "截屏", exact: true });
   await expect(dialog).toContainText("请选择本地目录");
   await expect(dialog.getByRole("button", { name: "区域截屏" })).toHaveCount(0);
@@ -16843,13 +16846,13 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
     w.__TAURI_INTERNALS__ = { async invoke(op: string, args: any) {
       const shot = w.__studio;
       switch (op) {
-        case "workbench_capture_info": return { destination, appearance: w.__captureAppearance, platform: "macos", shortcut: "", screens: [1,2].map(n=>({name:"Display "+n, size:{width:1200,height:800},scaleFactor:2})) };
+        case "workbench_capture_info": return { destination, independent: w.__independentCapture, appearance: w.__captureAppearance, platform: "macos", shortcut: "", screens: [1,2].map(n=>({name:"Display "+n, size:{width:1200,height:800},scaleFactor:2})) };
         case "workbench_capture_settings":
           shot.settings = (shot.settings ?? 0) + 1;
           if (shot.openFailed) throw "settings unavailable";
           return;
         case "workbench_capture_layout": shot.layout.push(args); return;
-        case "workbench_capture_shortcut": shot.shortcut=args.key;return;
+        case "workbench_capture_shortcut": if (shot.conflict) throw "已被占用"; shot.shortcut=args.key;return;
         case "workbench_capture_stage": shot.ticket=args.ticket;return;
         case "workbench_capture_output": shot.outputs.push(args);return;
         case "workbench_capture": {
@@ -17227,7 +17230,7 @@ test("Editor 统一控件：文件树、设置和正文保留各自职责", asyn
     .toBeLessThanOrEqual(1);
 });
 test("Cross 统一控件：独立截屏沿用来源配色，窄工具栏不裁切", async ({ page, context }) => {
-  await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "to/b.txt": "b" });
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "to/b.txt": "b" }, "MacIntel", true);
   const settings = await openBrowserAppearance(page);
   await settings.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("paper");
   await settings.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
@@ -17235,7 +17238,7 @@ test("Cross 统一控件：独立截屏沿用来源配色，窄工具栏不裁�
   const sample = await crossControlStyle(settings.getByRole("combobox", { name: "界面风格", exact: true }));
   await settings.getByRole("button", { name: "关闭外观设置", exact: true }).click();
   await installScreenshotFixture(page);
-  await page.evaluate(() => (window as any).__roadmapEmit("workbench:request-screenshot"));
+  await page.evaluate(() => (window as any).__roadmapEmit("workbench:browser-menu", "browser.screenshot"));
   await expect.poll(() => page.evaluate(() => (window as any).__studioAppearance?.scheme)).toBe("dark");
   const appearance = await page.evaluate(() => (window as any).__studioAppearance);
   const panel = await context.newPage();
@@ -17352,4 +17355,73 @@ test("Editor 块号右键与左键都能直接删除当前块，只读时隐藏�
     await page.keyboard.press("ControlOrMeta+z");
     await expect(editor.locator("h1")).toHaveText("Header");
   }
+});
+
+test("独立截屏不操作来源窗口，展开选项时工具栏尺寸及按钮位置固定", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as any).__independentCapture = true;
+    localStorage.setItem("cross:capture:hide", "true");
+  });
+  await setupCaptureStudio(page, null);
+  const option = page.getByRole("button", { name: "选项", exact: true });
+  const geometry = () => page.locator(".bar").evaluate(bar => {
+    const grip = bar.querySelector(".grip")!.getBoundingClientRect();
+    const close = bar.querySelector(".dismiss")!.getBoundingClientRect();
+    return {
+      gap: close.left - grip.right, height: bar.getBoundingClientRect().height,
+      buttons: Array.from(bar.querySelectorAll("button")).map(button => {
+        const { x, bottom, width, height } = button.getBoundingClientRect();
+        return [x, window.innerHeight - bottom, width, height];
+      }),
+    };
+  });
+  await page.setViewportSize({ width: 594, height: 84 });
+  const collapsed = await geometry();
+  expect(collapsed.gap).toBeLessThanOrEqual(8);
+  expect(collapsed.height).toBe(62);
+  await option.click();
+  await page.setViewportSize({ width: 594, height: 326 });
+  await expect.poll(geometry).toEqual(collapsed);
+  await expect(page.getByLabel("隐藏来源窗口")).toHaveCount(0);
+  await expect(page.getByLabel("输出到")).toHaveValue("clipboard");
+  await expect(page.getByLabel("输出到").locator("option")).toHaveText(["剪贴板", "桌面", "另存为…"]);
+  await page.getByRole("button", { name: "全屏", exact: true }).click();
+  await page.getByRole("button", { name: "截屏", exact: true }).click();
+  await expect(page.getByAltText("截图预览")).toHaveAttribute("draggable", "false");
+  const studio = await page.evaluate(() => (window as any).__studio);
+  expect(studio.captures[0].hide).toBe(false);
+  expect(studio.ticket).toBeUndefined();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => page.evaluate(() => (window as any).__studio.layout.at(-1).view)).toBe("close");
+  expect(await page.evaluate(() => (window as any).__studio.outputs)).toEqual([]);
+});
+
+test("截屏快捷键录制支持取消、冲突保留旧值、改键及清除", async ({ page }) => {
+  await setupCaptureStudio(page);
+  const options = page.getByRole("button", { name: "选项", exact: true });
+  await options.click();
+  const record = page.getByRole("button", { name: "录制截屏快捷键" });
+  const select = page.getByLabel("全局快捷键");
+  await select.selectOption("Alt+Shift+S");
+  await expect(select).toHaveValue("Alt+Shift+S");
+  await record.click();
+  await page.keyboard.press("Control+k");
+  await expect(record).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(record).toHaveAttribute("aria-pressed", "false");
+  await record.click();
+  await page.evaluate(() => { (window as any).__studio.conflict = true; });
+  await page.keyboard.press("Control+Shift+K");
+  await expect(page.getByRole("status")).toContainText("已被占用");
+  await expect(select).toHaveValue("Alt+Shift+S");
+  await page.evaluate(() => { (window as any).__studio.conflict = false; });
+  await record.click();
+  await page.keyboard.press("Control+Shift+K");
+  await expect(select).toHaveValue("Control+Shift+K");
+  await options.click();
+  await options.click();
+  await expect(select).toHaveValue("Control+Shift+K");
+  await select.selectOption("");
+  await expect.poll(() => page.evaluate(() => (window as any).__studio.shortcut)).toBe("");
+  expect(await page.evaluate(() => (window as any).__studio.captures)).toEqual([]);
 });

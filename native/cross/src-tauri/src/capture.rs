@@ -188,13 +188,15 @@ fn capture(
     execute(flameshot()?, output, true)
 }
 
-fn capture_owner(window: &tauri::WebviewWindow) -> Result<tauri::WebviewWindow, String> {
+fn capture_owner(window: &tauri::WebviewWindow) -> Result<Option<tauri::WebviewWindow>, String> {
     let owner = if window.label().starts_with("cross-capture-") {
         panel::owner(window)?
     } else {
-        window.clone()
+        Some(window.clone())
     };
-    if !owner.state::<FileWindowAccess>().allows(owner.label())
+    if owner
+        .as_ref()
+        .is_some_and(|w| !w.state::<FileWindowAccess>().allows(w.label()))
         || !window.is_focused().unwrap_or(false)
     {
         return Err("请在当前 Cross 窗口中重新发起截屏。".into());
@@ -224,7 +226,7 @@ pub async fn workbench_capture(
     if ![0, 3, 5, 10].contains(&delay) {
         return Err("无效的截屏延时。".into());
     }
-    let standalone = window.label() != owner.label();
+    let standalone = window.label().starts_with("cross-capture-");
     let display = if standalone {
         let index = screen.unwrap_or_default();
         Some((index, panel::monitor(&window, index)?))
@@ -236,18 +238,21 @@ pub async fn workbench_capture(
     if mode != Mode::Flameshot {
         macos::require_access(&window).await?;
     }
-    let hide_owner =
-        hide && owner.is_visible().unwrap_or(false) && !owner.is_minimized().unwrap_or(true);
+    let hide_owner = owner
+        .as_ref()
+        .filter(|w| hide && w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true));
     if standalone {
         window.hide().map_err(|e| e.to_string())?;
     }
     let result = async {
-        if hide_owner {
-            owner.hide().map_err(|e| e.to_string())?;
+        if let Some(w) = hide_owner {
+            w.hide().map_err(|e| e.to_string())?;
         }
         tokio::time::sleep(Duration::from_millis(250 + u64::from(delay) * 1000)).await;
         if window.get_webview_window(window.label()).is_none()
-            || owner.get_webview_window(owner.label()).is_none()
+            || owner
+                .as_ref()
+                .is_some_and(|w| w.get_webview_window(w.label()).is_none())
         {
             return Err("原窗口已关闭".into());
         }
@@ -267,14 +272,17 @@ pub async fn workbench_capture(
         .map_err(|e| e.to_string())?
     }
     .await;
-    if hide_owner {
-        let _ = owner.show();
+    if let Some(w) = hide_owner {
+        let _ = w.show();
     }
-    if standalone || hide_owner {
+    if standalone || hide_owner.is_some() {
         let _ = window.show();
         let _ = window.set_focus();
     }
-    if !owner.state::<FileWindowAccess>().allows(owner.label()) {
+    if owner
+        .as_ref()
+        .is_some_and(|w| !w.state::<FileWindowAccess>().allows(w.label()))
+    {
         return Err("原窗口已关闭".into());
     }
     Ok(Response::new(result?))

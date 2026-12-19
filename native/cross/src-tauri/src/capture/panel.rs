@@ -1,5 +1,7 @@
 //! One short-lived webview, no file-host grant. Only the requestor can receive
 //! the confirmed PNG. Dropping either window cancels the pending reply.
+#[cfg(target_os = "macos")]
+pub(crate) mod helper;
 use crate::pictures::decode;
 use nine_rings_file_host::window_access::FileWindowAccess;
 use std::{
@@ -9,20 +11,32 @@ use std::{
         Mutex,
     },
 };
-use tauri::{
-    ipc::Response, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-};
+use tauri::{ipc::Response, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 static SERIAL: AtomicU64 = AtomicU64::new(1);
 struct Session {
     label: String,
-    owner: String,
+    owner: Option<String>,
+    toolbar_screen: Option<usize>,
     destination: Option<String>,
     appearance: Option<std::collections::BTreeMap<String, String>>,
     drag: Option<(String, Vec<u8>)>,
-    reply: tokio::sync::oneshot::Sender<Vec<u8>>,
+    reply: Option<tokio::sync::oneshot::Sender<Vec<u8>>>,
+}
+impl Session {
+    fn independent(label: String) -> Self {
+        Self {
+            label,
+            owner: None,
+            toolbar_screen: None,
+            destination: None,
+            appearance: None,
+            drag: None,
+            reply: None,
+        }
+    }
 }
 #[derive(Default)]
 pub(crate) struct Studio {
@@ -41,16 +55,17 @@ fn session<R>(w: &WebviewWindow, f: impl FnOnce(&Session) -> R) -> Result<R, Str
         .map(f)
         .ok_or("截屏会话已结束".into())
 }
-pub(super) fn owner(w: &WebviewWindow) -> Result<WebviewWindow, String> {
-    let label = session(w, |s| s.owner.clone())?;
-    w.get_webview_window(&label).ok_or("来源窗口已关闭".into())
+pub(super) fn owner(w: &WebviewWindow) -> Result<Option<WebviewWindow>, String> {
+    session(w, |s| s.owner.clone())?
+        .map(|label| w.get_webview_window(&label).ok_or("来源窗口已关闭".into()))
+        .transpose()
 }
 pub fn destroyed(app: &AppHandle, label: &str) {
     let state = app.state::<Studio>();
     let removed = state.current.lock().ok().and_then(|mut lock| {
         if lock
             .as_ref()
-            .is_some_and(|s| s.label == label || s.owner == label)
+            .is_some_and(|s| s.label == label || s.owner.as_deref() == Some(label))
         {
             lock.take()
         } else {
@@ -65,6 +80,11 @@ pub fn destroyed(app: &AppHandle, label: &str) {
         }
     }
 }
+fn show_panel(window: &WebviewWindow) -> tauri::Result<()> {
+    window.show()?;
+    window.set_focus()
+}
+
 pub fn request(app: &AppHandle) {
     if super::in_progress() {
         return;
@@ -79,13 +99,48 @@ pub fn request(app: &AppHandle) {
         if let Some(w) = app.get_webview_window(&label) {
             let panel = w.clone();
             let _ = w.run_on_main_thread(move || {
-                let _ = crate::tray::present(&panel);
+                let _ = show_panel(&panel);
             });
         }
     } else {
-        let _ = app.emit_to("main", "workbench:request-screenshot", ());
+        #[cfg(target_os = "macos")]
+        helper::launch(app);
+        #[cfg(not(target_os = "macos"))]
+        {
+            // Build off the event thread (required by WebView2). Never show,
+            // focus or await application state from the browser window.
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(error) = open_independent(&app) {
+                    eprintln!("Independent capture: {error}");
+                }
+            });
+        }
     }
 }
+#[cfg(not(target_os = "macos"))]
+fn open_independent(app: &AppHandle) -> Result<(), String> {
+    let origin = app
+        .get_webview_window("main")
+        .ok_or("Cross 已退出")?
+        .url()
+        .map_err(err)?;
+    let label = format!("cross-capture-{}", SERIAL.fetch_add(1, Ordering::Relaxed));
+    {
+        let state = app.state::<Studio>();
+        let mut current = state.current.lock().map_err(err)?;
+        if current.is_some() {
+            return Ok(());
+        }
+        *current = Some(Session::independent(label.clone()));
+    }
+    if let Err(error) = build_panel(app, &label, origin) {
+        destroyed(app, &label);
+        return Err(err(error));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn workbench_open_capture(
     window: WebviewWindow,
@@ -109,29 +164,15 @@ pub async fn workbench_open_capture(
         }
         *current = Some(Session {
             label: label.clone(),
-            owner: window.label().into(),
+            owner: Some(window.label().into()),
+            toolbar_screen: None,
             destination,
             appearance,
             drag: None,
-            reply: tx,
+            reply: Some(tx),
         });
     }
-    let build = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("capture.html".into()))
-        .title("Cross · 截屏")
-        .decorations(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .visible(false)
-        .inner_size(580., 88.)
-        .disable_drag_drop_handler()
-        .on_navigation(move |url| {
-            url.scheme() == origin.scheme()
-                && url.host() == origin.host()
-                && url.port() == origin.port()
-                && url.path() == "/capture.html"
-        })
-        .build();
+    let build = build_panel(&app, &label, origin);
     let panel = match build {
         Ok(panel) => panel,
         Err(e) => {
@@ -143,6 +184,25 @@ pub async fn workbench_open_capture(
         let _ = panel.destroy();
     }
     Ok(Response::new(rx.await.unwrap_or_default()))
+}
+
+fn build_panel(app: &AppHandle, label: &str, origin: tauri::Url) -> tauri::Result<WebviewWindow> {
+    WebviewWindowBuilder::new(app, label, WebviewUrl::App("capture.html".into()))
+        .title("Cross · 截屏")
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .inner_size(594., 84.)
+        .disable_drag_drop_handler()
+        .on_navigation(move |url| {
+            url.scheme() == origin.scheme()
+                && url.host() == origin.host()
+                && url.port() == origin.port()
+                && url.path() == "/capture.html"
+        })
+        .build()
 }
 
 fn monitors(w: &WebviewWindow) -> Result<Vec<tauri::Monitor>, String> {
@@ -161,7 +221,13 @@ pub(super) fn monitor(w: &WebviewWindow, index: usize) -> Result<tauri::Monitor,
 
 #[tauri::command]
 pub async fn workbench_capture_info(window: WebviewWindow) -> Result<serde_json::Value, String> {
-    let (dest, appearance) = session(&window, |s| (s.destination.clone(), s.appearance.clone()))?;
+    let (dest, appearance, independent) = session(&window, |s| {
+        (
+            s.destination.clone(),
+            s.appearance.clone(),
+            s.owner.is_none(),
+        )
+    })?;
     let screens = monitors(&window)?;
     let shortcut = window
         .state::<Studio>()
@@ -170,9 +236,16 @@ pub async fn workbench_capture_info(window: WebviewWindow) -> Result<serde_json:
         .map_err(err)?
         .clone();
     Ok(serde_json::json!({
-        "destination":dest, "appearance":appearance,
+        "destination":dest, "appearance":appearance, "independent":independent,
         "screens":screens, "shortcut":shortcut,"platform":std::env::consts::OS
     }))
+}
+
+// Preserve the lower edge of a dragged toolbar while the options open upward.
+fn anchored_edge(start: i32, old: u32, new: u32, origin: i32, limit: u32) -> i32 {
+    let target = i64::from(start) + i64::from(old) - i64::from(new);
+    let min = i64::from(origin);
+    target.clamp(min, min + i64::from(limit.saturating_sub(new))) as i32
 }
 
 #[tauri::command]
@@ -214,19 +287,33 @@ pub async fn workbench_capture_layout(
     } else {
         (area.height - height).saturating_sub(gap)
     };
+    let toolbar = matches!(view.as_str(), "bar" | "options");
+    let retain = {
+        let state = window.state::<Studio>();
+        let mut current = state.current.lock().map_err(err)?;
+        let session = current
+            .as_mut()
+            .filter(|s| s.label == window.label())
+            .ok_or("截屏会话已结束")?;
+        let retain = toolbar && session.toolbar_screen == Some(screen);
+        session.toolbar_screen = toolbar.then_some(screen);
+        retain
+    };
+    let mut destination = tauri::PhysicalPosition::new(pos.x + dx as i32, pos.y + dy as i32);
+    if retain {
+        if let (Ok(at), Ok(size)) = (window.outer_position(), window.outer_size()) {
+            destination.x = anchored_edge(at.x, width, width, pos.x, area.width);
+            destination.y = anchored_edge(at.y, size.height, height, pos.y, area.height);
+        }
+    }
     window
         .set_size(tauri::PhysicalSize::new(width, height))
         .map_err(err)?;
-    window
-        .set_position(tauri::PhysicalPosition::new(
-            pos.x + dx as i32,
-            pos.y + dy as i32,
-        ))
-        .map_err(err)?;
+    window.set_position(destination).map_err(err)?;
     let panel = window.clone();
     window
         .run_on_main_thread(move || {
-            let _ = crate::tray::present(&panel);
+            let _ = show_panel(&panel);
         })
         .map_err(err)
 }
@@ -302,6 +389,7 @@ pub async fn workbench_capture_output(
             let _ = window.destroy();
             pending
                 .reply
+                .ok_or("无来源窗口")?
                 .send(bytes)
                 .map_err(|_| "来源已关闭".to_owned())?;
         }
@@ -367,13 +455,56 @@ pub async fn workbench_capture_output(
     Ok(())
 }
 
-fn set_shortcut(app: &AppHandle, key: &str) -> Result<(), String> {
-    if !matches!(
-        key,
-        "" | "Alt+Shift+S" | "Control+Alt+Shift+S" | "Alt+Shift+F8"
-    ) {
-        return Err("不支持此快捷键".into());
+// Match the recorder's canonical modifier order. Never register ordinary
+// typing, modifiers alone, or a custom shortcut with only one modifier.
+fn validate_shortcut(key: &str) -> Result<(), String> {
+    if key.is_empty() {
+        return Ok(());
     }
+    let mut rest = key;
+    let mut modifiers = 0;
+    for prefix in ["Control+", "Alt+", "Shift+", "Super+"] {
+        if let Some(tail) = rest.strip_prefix(prefix) {
+            rest = tail;
+            modifiers += 1;
+        }
+    }
+    if modifiers >= 2
+        && ((rest.len() == 1
+            && (rest.as_bytes()[0].is_ascii_uppercase() || rest.as_bytes()[0].is_ascii_digit()))
+            || matches!(
+                rest,
+                "F1" | "F2"
+                    | "F3"
+                    | "F4"
+                    | "F5"
+                    | "F6"
+                    | "F7"
+                    | "F8"
+                    | "F9"
+                    | "F10"
+                    | "F11"
+                    | "F12"
+            ))
+    {
+        Ok(())
+    } else {
+        Err("请选择至少两个修饰键和一个字母、数字或 F1–F12。".into())
+    }
+}
+
+fn register_shortcut(app: &AppHandle, key: &str) -> Result<(), String> {
+    app.global_shortcut()
+        .on_shortcut(key, |app, _, event| {
+            if event.state == ShortcutState::Pressed {
+                request(app)
+            }
+        })
+        .map_err(err)
+}
+
+fn set_shortcut(app: &AppHandle, key: &str, persist: bool) -> Result<(), String> {
+    validate_shortcut(key)?;
     if app
         .try_state::<tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>>()
         .is_none()
@@ -382,22 +513,43 @@ fn set_shortcut(app: &AppHandle, key: &str) -> Result<(), String> {
     }
     let state = app.state::<Studio>();
     let mut old = state.shortcut.lock().map_err(err)?;
-    if old.as_str() == key {
+    if old.as_str() == key && !persist {
         return Ok(());
     }
-    if !key.is_empty() {
-        app.global_shortcut()
-            .on_shortcut(key, |app, _, event| {
-                if event.state == ShortcutState::Pressed {
-                    request(app)
-                }
-            })
-            .map_err(err)?;
+    let pending = if persist {
+        let path = app
+            .path()
+            .app_data_dir()
+            .map_err(err)?
+            .join("capture-shortcut");
+        let mut staged =
+            tempfile::NamedTempFile::new_in(path.parent().ok_or("设置目录不可用")?).map_err(err)?;
+        staged.write_all(key.as_bytes()).map_err(err)?;
+        Some((staged, path))
+    } else {
+        None
+    };
+    let changed = old.as_str() != key;
+    if changed && !key.is_empty() {
+        register_shortcut(app, key)?;
     }
-    if !old.is_empty() {
+    if changed && !old.is_empty() {
         if let Err(error) = app.global_shortcut().unregister(old.as_str()) {
             if !key.is_empty() {
                 let _ = app.global_shortcut().unregister(key);
+            }
+            return Err(err(error));
+        }
+    }
+    if let Some((staged, path)) = pending {
+        if let Err(error) = staged.persist(path) {
+            if changed {
+                if !key.is_empty() {
+                    let _ = app.global_shortcut().unregister(key);
+                }
+                if !old.is_empty() && register_shortcut(app, &old).is_err() {
+                    old.clear();
+                }
             }
             return Err(err(error));
         }
@@ -408,7 +560,7 @@ fn set_shortcut(app: &AppHandle, key: &str) -> Result<(), String> {
 pub fn restore(app: &AppHandle) {
     if let Ok(path) = app.path().app_data_dir() {
         if let Ok(key) = std::fs::read_to_string(path.join("capture-shortcut")) {
-            if let Err(error) = set_shortcut(app, &key) {
+            if let Err(error) = set_shortcut(app, &key, false) {
                 eprintln!("Cross capture shortcut: {error}");
             }
         }
@@ -416,15 +568,68 @@ pub fn restore(app: &AppHandle) {
 }
 #[tauri::command]
 pub async fn workbench_capture_shortcut(window: WebviewWindow, key: String) -> Result<(), String> {
-    session(&window, |_| ())?;
-    let app = window.app_handle();
-    set_shortcut(app, &key)?;
-    std::fs::write(
-        app.path()
-            .app_data_dir()
-            .map_err(err)?
-            .join("capture-shortcut"),
-        key,
-    )
-    .map_err(err)
+    let independent = session(&window, |s| s.owner.is_none())?;
+    validate_shortcut(&key)?;
+    #[cfg(target_os = "macos")]
+    if independent {
+        return tauri::async_runtime::spawn_blocking(move || helper::update_shortcut(&key))
+            .await
+            .map_err(err)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = independent;
+    save_shortcut(window.app_handle(), &key)
+}
+
+fn save_shortcut(app: &AppHandle, key: &str) -> Result<(), String> {
+    set_shortcut(app, key, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn independent_capture_has_no_file_receiver_or_origin() {
+        let session = Session::independent("cross-capture-independent".into());
+        assert!(
+            session.owner.is_none() && session.reply.is_none() && session.destination.is_none()
+        );
+    }
+    #[test]
+    fn toolbar_stays_at_its_dragged_edge_and_clamps_to_work_area() {
+        assert_eq!(anchored_edge(500, 84, 326, 20, 900), 258);
+        assert_eq!(anchored_edge(258, 326, 84, 20, 900), 500);
+        assert_eq!(anchored_edge(50, 84, 326, 20, 900), 20);
+        assert_eq!(anchored_edge(-1100, 168, 652, -1200, 1200), -1200);
+        assert_eq!(anchored_edge(980, 326, 84, 0, 960), 876);
+    }
+    #[test]
+    fn shortcut_format_keeps_presets_and_rejects_malformed_input() {
+        for key in [
+            "",
+            "Alt+Shift+S",
+            "Control+Alt+Shift+S",
+            "Alt+Shift+F8",
+            "Shift+Super+7",
+            "Control+Alt+F12",
+        ] {
+            assert!(validate_shortcut(key).is_ok());
+            if !key.is_empty() {
+                key.parse::<tauri_plugin_global_shortcut::Shortcut>()
+                    .unwrap();
+            }
+        }
+        for key in [
+            "A",
+            "Control+A",
+            "Alt+Alt+S",
+            "Control+Shift+",
+            "Alt+Shift+F13",
+            "Control+Shift+X\n",
+            "Alt+Shift+Escape",
+            "Alt+Shift+B+C",
+        ] {
+            assert!(validate_shortcut(key).is_err());
+        }
+    }
 }

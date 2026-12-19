@@ -240,7 +240,7 @@ function Cross() {
     <CustomTools settings={host.workspace.settings} menuActive={!file} tools={customTools} onToolsChange={setCustomTools} context={activeToolContext?.rootId && isRemoteRoot(activeToolContext.rootId) ? null : activeToolContext} onRun={(tool, context, direct) => void execution.request(tool, context, direct)} onShowResult={execution.showLast} hasResult={execution.hasResult} />
     <button type="button" aria-label={`恢复草稿（${count}）`} title={`恢复草稿（${count}）`} onClick={() => openDrafts()}><ToolbarIcon name="draftRecovery" /></button>
     {nativeRole === "browser" && <button type="button" aria-label="显示编辑器窗口" title="显示独立编辑器窗口" onClick={showEditor}><ToolbarIcon name="editorWindow" /></button>}
-    {nativeRole === "browser" && <ScreenshotButton tray key={JSON.stringify([toolContext?.rootId, toolContext?.node])}
+    {nativeRole === "browser" && <ScreenshotButton allowWithoutDestination key={JSON.stringify([toolContext?.rootId, toolContext?.node])}
       destination={`保存为 PNG 到当前目录 · /${toolContext?.node ?? ""}`}
       disabled={!toolContext || isRemoteRoot(toolContext.rootId) ? "请选择本地目录" : undefined}
       prepare={() => async png => {
@@ -338,9 +338,6 @@ async function bootstrap() {
       return;
     }
     if (nativeRole === "browser") {
-      removeNativeFileEvents.push(await listen("workbench:request-screenshot", () => {
-        if (!hasWorkbenchModal()) runNativeMenuAction("browser.screenshot");
-      }));
       removeNativeFileEvents.push(await listen("workbench:new-file", () => {
         if (!hasWorkbenchModal()) void bufferDocumentPort.create().catch(cause => nativeError?.(cause));
       }));

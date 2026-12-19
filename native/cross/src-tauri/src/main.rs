@@ -192,6 +192,12 @@ fn main() {
     unsafe {
         nine_rings_file_host::webkit_renderer::configure_at_startup();
     }
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    if capture::panel::helper::requested() {
+        capture::panel::helper::run(context);
+        return;
+    }
     let (open_requests, requests) = tauri::async_runtime::channel(32);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
@@ -425,7 +431,7 @@ fn main() {
             local_files::local_files_open_external,
             local_files::local_files_properties,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to build Cross")
         .run(|app, event| {
             #[cfg(target_os = "macos")]

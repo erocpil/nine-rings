@@ -13,8 +13,8 @@ const methods = [
 ] as const;
 
 type Receiver = (png: Blob) => Promise<void>;
-export function ScreenshotButton({ destination, disabled, prepare, tray = false }: {
-  tray?: boolean;
+export function ScreenshotButton({ destination, disabled, prepare, allowWithoutDestination = false }: {
+  allowWithoutDestination?: boolean;
   destination: string;
   disabled?: string;
   prepare: () => Receiver;
@@ -46,7 +46,7 @@ export function ScreenshotButton({ destination, disabled, prepare, tray = false 
       if (live.current) setBusy(false);
     }
   };
-  useNativeMenuActions({ "browser.screenshot": { run: studio, enabled: !open && !busy } }, tray || !disabled);
+  useNativeMenuActions({ "browser.screenshot": { run: studio, enabled: !open && !busy } }, allowWithoutDestination || !disabled);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const run = async (get: () => Promise<Blob>, mode?: CaptureMode, receive?: Receiver) => {
     if (running.current || disabled) return;
