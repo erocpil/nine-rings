@@ -24,7 +24,7 @@ const ACTION_HINTS: Record<string, string> = {
 /** Shared presentation grouping for gutter and title-bar menus, including readonly. */
 export function groupBlockMenuActions(actions: BlockMenuAction[], presentation?: BlockMenuPresentation): BlockMenuAction[] {
   const labelsByGroup: Record<BlockMenuGroupId, string[]> = {
-    copy: ["复制内容", "复制 Markdown", "复制纯文本", "复制块引用"],
+    copy: ["复制内容", "复制 Markdown", "复制纯文本", "复制块引用", "复制标题锚点"],
     reading: ["添加块书签", "取消块书签", "打开块模式", "折叠 / 展开本节", "折叠 / 展开此块"],
     block: ["块级功能"],
     style: ["粗体", "斜体", "文字字号", "文字颜色", "清除文字样式"],
@@ -65,6 +65,39 @@ function InputControl({ action, onClose }: { action: BlockMenuAction; onClose: (
     {!valid && <small role="alert">请输入有效值</small>}
   </form>;
 }
+/** Measure only the scrolling choices. The title, footer and flyouts are separate. */
+function MenuScroll({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const viewport = ref.current!;
+    const box = viewport.parentElement!;
+    const items = viewport.firstElementChild!;
+    const edges = () => {
+      const { scrollTop, clientHeight, scrollHeight } = viewport;
+      box.toggleAttribute("data-more-above", scrollTop > 1);
+      box.toggleAttribute("data-more-below", scrollHeight - clientHeight - scrollTop > 1);
+    };
+    const measure = () => {
+      // The outer height includes both hint slots. Compare against it so the
+      // hints cannot keep a shortened menu overflowing by themselves.
+      box.toggleAttribute("data-overflow", items.getBoundingClientRect().height > box.clientHeight + 1);
+      edges();
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    observer.observe(items);
+    viewport.addEventListener("scroll", edges, { passive: true });
+    return () => {
+      observer.disconnect();
+      viewport.removeEventListener("scroll", edges);
+    };
+  }, []);
+  return <div className="block-menu-scroll-box">
+    <div className="block-action-menu-scroll" ref={ref}><div>{children}</div></div>
+  </div>;
+}
+
 function menuPosition(rect: DOMRect, menu: DOMRect, placement: "side" | "below") {
   return anchoredMenuPosition(rect, menu, { width: window.innerWidth, height: window.innerHeight }, placement);
 }
@@ -93,6 +126,18 @@ export function BlockActionMenu({ trigger, title, actions, onClose, placement = 
   for (const label of submenuPath) {
     visibleActions = visibleActions.find(action => action.label === label)?.children ?? [];
   }
+  // Only pin the trailing group. Respect custom ordering, hidden groups and
+  // read-only menus. Both sections stay in the same keyboard navigation scope.
+  const removalGroup = BLOCK_MENU_GROUPS.find(group => group.id === "remove")!.label;
+  const footerStart = blockNumber !== undefined && !submenuPath.length &&
+    visibleActions[visibleActions.length - 1]?.group === removalGroup
+    ? visibleActions.findIndex(action => action.group === removalGroup)
+    : -1;
+  useLayoutEffect(() => {
+    if (!trigger.classList.contains("editor-block-number")) return;
+    trigger.setAttribute("aria-expanded", "true");
+    return () => trigger.removeAttribute("aria-expanded");
+  }, [trigger]);
   useLayoutEffect(() => {
     const rect = invocation?.rect ?? trigger.getBoundingClientRect();
     anchorRect.current = rect;
@@ -242,10 +287,17 @@ export function BlockActionMenu({ trigger, title, actions, onClose, placement = 
     <div className="block-action-menu-title">{displayedTitle}{submenuPath.length ? ` · ${submenuPath.join(" · ")}` : ""}</div>
     {submenuPath.length > 0 && <button type="button" role="menuitem" className="editor-context-item" onClick={() => { setFlyouts([]); setSubmenuPath(path => path.slice(0, -1)); }}>← 返回</button>}
     <div>
-      <div className="block-action-menu-panel">{renderActions(visibleActions, submenuPath)}</div>
+      <div className="block-action-menu-panel">
+        <MenuScroll key={encodedPath(submenuPath)}>
+          {renderActions(footerStart < 0 ? visibleActions : visibleActions.slice(0, footerStart), submenuPath)}
+        </MenuScroll>
+        {footerStart >= 0 &&
+          <div className="block-action-menu-footer">{renderActions(visibleActions.slice(footerStart), submenuPath)}</div>
+        }
+      </div>
       {flyouts.map(menu => <section key={menu.path.join("/")} data-submenu-path={encodedPath(menu.path)} className="editor-context-menu block-action-menu-specific" aria-label={menu.path[menu.path.length - 1]} style={{ left: menu.x, top: menu.y }}>
         <div className="block-action-menu-title">{menu.path[menu.path.length - 1]}</div>
-        {renderActions(actionsAt(menu.path), menu.path)}
+        <MenuScroll>{renderActions(actionsAt(menu.path), menu.path)}</MenuScroll>
       </section>)}
     </div>
   </div>, document.body);

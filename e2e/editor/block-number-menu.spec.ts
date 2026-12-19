@@ -770,3 +770,36 @@ test("手机块级输入面板保持在视口内，取消不修改正文", async
   await expect(menu(page)).toHaveCount(0);
   expect(await firstNode(page)).toEqual(before);
 });
+
+for (const compact of [false, true]) test(`块号左右键共用固定删除操作，滚动、键盘及撤销均可用 compact=${compact}`, async ({ page }) => {
+  await setup(page, false, false, compact);
+  await page.setViewportSize(compact ? { width: 390, height: 560 } : { width: 1080, height: 700 });
+  const trigger = page.getByRole("button", { name: "第 1 块操作", exact: true });
+  const remove = menu(page).getByRole("menuitem", { name: "删除此块", exact: true });
+  const body = page.locator(".ProseMirror:visible");
+  for (const button of ["left", "right"] as const) {
+    await trigger.click({ button });
+    await expect(remove).toBeInViewport({ ratio: 1 });
+    await expect(menu(page).getByRole("menuitem", { name: "剪切此块" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("menu", { name: "正文操作" })).toHaveCount(0);
+    const top = (await remove.boundingBox())!.y;
+    const scroll = menu(page).locator(".block-action-menu-scroll");
+    const indicators = () => scroll.evaluate(el => ["::before", "::after"].map(pseudo => {
+      const css = getComputedStyle(el.parentElement!, pseudo);
+      return css.content !== "none" && css.visibility === "visible";
+    }));
+    await expect.poll(indicators).toEqual([false, true]);
+    await scroll.evaluate(el => { el.scrollTop = (el.scrollHeight - el.clientHeight) / 2; });
+    await expect.poll(indicators).toEqual([true, true]);
+    await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await expect.poll(indicators).toEqual([true, false]);
+    expect(await scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    expect((await remove.boundingBox())!.y).toBeCloseTo(top, 0);
+    await page.keyboard.press("End");
+    await expect(remove).toBeFocused();
+    await remove.click();
+    await expect(body.locator(":scope > p")).toHaveText(["second", "third"]);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(body.locator(":scope > p")).toHaveText(["first", "second", "third"]);
+  }
+});

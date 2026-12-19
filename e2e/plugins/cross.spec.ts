@@ -17324,3 +17324,32 @@ test("Cross 快速截屏权限失效不写文件，保留剪贴板入口和重�
   await expect(dialog).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).__pictures)).toHaveLength(1);
 });
+
+test("Editor 块号右键与左键都能直接删除当前块，只读时隐藏删除", async ({ page }) => {
+  await setupIndependentEditor(page, { "doc.md": "# Header\n\nParagraph\n\nLast\n" }, "doc.md");
+  const trigger = page.getByRole("button", { name: "第 1 块操作", exact: true });
+  const menu = page.getByRole("menu", { name: "第 1 块", exact: true });
+  const remove = menu.getByRole("menuitem", { name: "删除此块", exact: true });
+  await trigger.click({ button: "right" });
+  await expect(menu).toBeVisible();
+  await expect(remove).toHaveCount(0);
+  await expect(menu.locator(".block-menu-scroll-box")).toHaveCount(1);
+  await expect(menu.locator("[data-overflow]")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  const editor = page.locator(".ProseMirror:visible");
+  await expect(editor).toBeEditable();
+  for (const button of ["left", "right"] as const) {
+    await trigger.click({ button });
+    await expect(remove).toBeInViewport({ ratio: 1 });
+    await expect(menu.getByRole("menuitem", { name: "复制标题锚点" })).toBeInViewport();
+    await expect(menu.locator("[data-overflow][data-more-below]:not([data-more-above])")).toHaveCount(1);
+    await trigger.click({ button: "right" });
+    await expect(menu).toHaveCount(1);
+    await remove.click();
+    await expect(editor.locator("h1")).toHaveCount(0);
+    await expect(editor.locator("p")).toHaveText(["Paragraph", "Last"]);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(editor.locator("h1")).toHaveText("Header");
+  }
+});

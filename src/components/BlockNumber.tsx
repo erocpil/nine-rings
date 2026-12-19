@@ -12,6 +12,11 @@ export function BlockNumber({ number, displayNumber = number, format, className 
     style={style} data-block-index={number} data-block-format={format}
     aria-label={`第 ${number} 块操作`} aria-haspopup="menu"
     onMouseDown={event => event.preventDefault()}
+    onContextMenu={event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.currentTarget.getAttribute("aria-expanded") !== "true") onOpen(event.currentTarget);
+    }}
     onTouchStart={event => {
       const touch = event.touches[0];
       gesture.current = event.touches.length === 1 ? { id: touch.identifier, x: touch.clientX, y: touch.clientY, moved: false } : null;

@@ -788,6 +788,38 @@
 
 .editor-context-menu.block-action-menu { overflow: visible; }
 .block-action-menu-panel { overflow: auto; max-height: min(440px, calc(100dvh - 88px)); }
+.block-action-menu-panel, .block-menu-scroll-box, .editor-context-menu.block-action-menu-specific {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.block-menu-scroll-box[data-overflow]::before,
+.block-menu-scroll-box[data-overflow]::after {
+  content: "";
+  flex: none;
+  align-self: center;
+  margin-block: 3px;
+  border-inline: 5px solid transparent;
+  color: var(--text-secondary);
+  visibility: hidden;
+  pointer-events: none;
+}
+.block-menu-scroll-box[data-overflow]::before { border-bottom: 5px solid; }
+.block-menu-scroll-box[data-overflow]::after { border-top: 5px solid; }
+.block-menu-scroll-box[data-more-above]::before,
+.block-menu-scroll-box[data-more-below]::after { visibility: visible; }
+.block-action-menu-specific > .block-action-menu-title { flex: none; }
+.block-action-menu-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.block-action-menu-footer {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--border);
+  padding-top: 3px;
+}
+.block-action-menu-footer > div { display: contents; }
+.block-action-menu-footer .block-action-menu-group { grid-column: 1 / -1; padding-block: 2px; }
+.block-action-menu-footer .editor-context-item { padding-inline: 5px; text-align: center; }
 .editor-context-menu.block-action-menu-specific { width: 188px; min-width: 0; max-height: min(440px, calc(100dvh - 16px)); overflow: auto; }
 
 .block-action-menu .block-menu-confirm { width: auto; margin: 8px 0 0 auto; text-align: center; }
