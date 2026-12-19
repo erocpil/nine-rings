@@ -41,6 +41,11 @@ jobs:
           cache-workspace-crates: false
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
       - run: npm ci
+      - name: Check native picker cancellation without capturing any screen content
+        run: |
+          xcrun clang -fobjc-arc -fblocks -framework AppKit -weak_framework ScreenCaptureKit \
+            native/cross/src-tauri/tests/picker-lifecycle.m -o "$RUNNER_TEMP/picker-lifecycle"
+          "$RUNNER_TEMP/picker-lifecycle"
       - name: Build Cross and verify the signed app inside the disk image
         run: |
           npm run tauri:cross -- build --target aarch64-apple-darwin --bundles app -- --locked

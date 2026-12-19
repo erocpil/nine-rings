@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod buffers;
-mod capture;
+use cross_files::{capture, pictures};
 mod close_policy;
 mod document_library;
 mod editor_session;
@@ -10,7 +10,6 @@ mod file_clipboard;
 mod git_review;
 #[cfg(target_os = "macos")]
 mod macos_zoom;
-mod pictures;
 mod remote;
 mod tools;
 mod transfer;
@@ -193,11 +192,6 @@ fn main() {
         nine_rings_file_host::webkit_renderer::configure_at_startup();
     }
     let context = tauri::generate_context!();
-    #[cfg(target_os = "macos")]
-    if capture::panel::helper::requested() {
-        capture::panel::helper::run(context);
-        return;
-    }
     let (open_requests, requests) = tauri::async_runtime::channel(32);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
@@ -411,6 +405,7 @@ fn main() {
             capture::panel::workbench_capture_receive,
             capture::panel::workbench_capture_output,
             capture::panel::workbench_capture_shortcut,
+            capture::panel::workbench_launch_capture_tool,
             local_files::local_files_move,
             local_files::local_files_transfer,
             local_files::local_files_cancel_transfer,

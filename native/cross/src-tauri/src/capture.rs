@@ -235,9 +235,8 @@ pub async fn workbench_capture(
     };
     let _guard = CaptureGuard::acquire()?;
     #[cfg(target_os = "macos")]
-    if mode != Mode::Flameshot {
-        macos::require_access(&window).await?;
-    }
+    let picker = mode != Mode::Flameshot
+        && macos::access(&window, mode == Mode::Region).await? == macos::Access::Picker;
     let hide_owner = owner
         .as_ref()
         .filter(|w| hide && w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true));
@@ -255,6 +254,10 @@ pub async fn workbench_capture(
                 .is_some_and(|w| w.get_webview_window(w.label()).is_none())
         {
             return Err("原窗口已关闭".into());
+        }
+        #[cfg(target_os = "macos")]
+        if picker {
+            return macos::pick(&window, mode == Mode::Window, cursor.unwrap_or(false)).await;
         }
         #[cfg(target_os = "linux")]
         if mode != Mode::Flameshot {

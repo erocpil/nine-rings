@@ -8,9 +8,11 @@ macOS ARM64、Linux x86_64 和 Windows 工作流都会在推送到 `main` 及针
 
 ## Cross 的 macOS 下载
 
-[Cross macOS 预发布](https://github.com/erocpil/nine-rings/releases?q=cross-macos-arm64) 提供 Apple 芯片版 DMG 和同名 SHA-256 文件。要求 macOS 11.0 以上。退出旧版本，打开磁盘映像，将 Cross.app 拖入 Applications。应用使用本地临时签名，未经 Apple 公证。
+[Cross macOS 预发布](https://github.com/erocpil/nine-rings/releases?q=cross-macos-arm64) 提供 Apple 芯片版 DMG 和同名 SHA-256 文件。要求 macOS 11.0 以上。退出旧版本，打开磁盘映像，将 Cross.app 拖入 Applications。内含独立的 `Contents/Helpers/Cross Capture.app`，无需额外安装。应用使用本地临时签名，未经 Apple 公证。
 
 `cross-macos.yml` 在推送到 main 时并行构建应用，核对构建提交、映像完整性、应用标识、版本、架构、最低系统版本和签名。仅当同一提交的 Test 推送任务成功且仍是 main 最新提交时，才发布 `cross-macos-arm64-ci-<8 位提交号>`。PR 只执行构建与验证。Test 重跑成功后可重跑失败的发布任务。自动清理仅保留最近两份该渠道的预发布，原有手动发布保留。
+
+macOS 构建请使用仓库的 `tauri:cross` 入口。脚本分别在 `native/cross` 和 `native/cross-capture` 下生成应用，后者只打包截屏页面，再把它嵌入主应用并从内到外签名。发布前检查两个应用的架构、标识、最低系统版本和签名。仅在 `native/cross` 下直接执行 Tauri CLI 不会装配独立工具。构建需要含 macOS 14 或更新版本头文件的 SDK，运行仍支持 macOS 11。
 
 在仓库根目录本地复验时，先用隔离工具链执行 `npm run tauri:cross -- build --target aarch64-apple-darwin --bundles app -- --locked`，再执行 `bash scripts/package-cross-macos.sh .local-tools/target/aarch64-apple-darwin/release .local-tools/cross-dmg`。在输出目录用 `shasum -a 256 -c Cross-*.dmg.sha256` 校验下载文件。
 

@@ -1,107 +1,114 @@
-//! A tray/hotkey capture must not activate or unhide the file browser's
-//! NSApplication. Reuse the installed, signed executable with a capture-only
-//! entry point. Only the resident process owns the global key registration.
-use super::{Session, Studio};
+//! Cross Capture is a separate Launch Services application. It owns the key,
+//! the picker and its clipboard. Cross never sends it an image or a file path.
+use super::Studio;
 use crate::capture;
 use std::{
-    io::{BufRead, BufReader, Write},
-    process::{Command, Stdio},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
-    },
+    path::{Path, PathBuf},
+    process::Command,
 };
 use tauri::{AppHandle, Manager};
 
-const FLAG: &str = "--cross-capture";
-const SHORTCUT: &str = "CROSS_CAPTURE_SHORTCUT";
-const PREFIX: &str = "cross-shortcut:";
-static RUNNING: AtomicBool = AtomicBool::new(false);
-static CHANNEL: Mutex<()> = Mutex::new(());
+const CAPTURE_ID: &str = "com.ninerings.cross.capture";
+const CROSS_ID: &str = "com.ninerings.fileworkbench";
+const KEY: &str = "capture-shortcut";
 
-pub(crate) fn requested() -> bool {
-    std::env::args_os().nth(1).is_some_and(|arg| arg == FLAG)
+extern "C" {
+    fn cross_capture_running() -> i32;
 }
 
-pub(super) fn launch(app: &AppHandle) {
-    if RUNNING.swap(true, Ordering::AcqRel) {
+pub(super) fn bundled() -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok()?;
+    let app = executable
+        .parent()?
+        .parent()?
+        .join("Helpers/Cross Capture.app");
+    app.join("Contents/MacOS/cross-capture")
+        .is_file()
+        .then_some(app)
+}
+
+pub(super) fn launch(background: bool) -> Result<(), String> {
+    let app = bundled().ok_or("找不到 Cross Capture")?;
+    let mut command = Command::new("/usr/bin/open");
+    if background {
+        command.arg("-g");
+    }
+    command.arg(app);
+    if background {
+        command.args(["--args", "--background"]);
+    }
+    if command.status().map_err(super::err)?.success() {
+        Ok(())
+    } else {
+        Err("无法启动 Cross Capture".into())
+    }
+}
+
+// A saved empty preference intentionally disables migration of the legacy key.
+fn preferred_key(data: &Path) -> Option<String> {
+    let key = std::fs::read_to_string(data.join(CAPTURE_ID).join(KEY))
+        .or_else(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                std::fs::read_to_string(data.join(CROSS_ID).join(KEY))
+            } else {
+                Err(e)
+            }
+        })
+        .ok()?;
+    (!key.is_empty() && super::validate_shortcut(&key).is_ok()).then_some(key)
+}
+
+pub(super) fn restore_background(app: &AppHandle) {
+    if app
+        .path()
+        .data_dir()
+        .ok()
+        .and_then(|path| preferred_key(&path))
+        .is_none()
+    {
         return;
     }
-    let app = app.clone();
-    std::thread::spawn(move || {
-        if let Err(e) = supervise(&app) {
-            eprintln!("Cross capture: {e}");
+    // Launch Services would reopen the toolbar if the agent were already alive.
+    if unsafe { cross_capture_running() } == 0 {
+        if let Err(e) = launch(true) {
+            eprintln!("Cross Capture: {e}");
         }
-        RUNNING.store(false, Ordering::Release);
-    });
+    }
 }
 
-fn supervise(app: &AppHandle) -> Result<(), String> {
-    let key = app
-        .state::<Studio>()
+fn registered(app: &AppHandle) -> bool {
+    app.state::<Studio>()
         .shortcut
         .lock()
-        .map_err(super::err)?
-        .clone();
-    let mut child = Command::new(std::env::current_exe().map_err(super::err)?)
-        .arg(FLAG)
-        .env(SHORTCUT, key)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(super::err)?;
-    if let (Some(out), Some(mut input)) = (child.stdout.take(), child.stdin.take()) {
-        for line in BufReader::new(out).lines().map_while(Result::ok) {
-            if let Some(key) = line.strip_prefix(PREFIX) {
-                let result = super::save_shortcut(app, key);
-                if writeln!(input, "{}", serde_json::json!(result)).is_err() {
-                    break;
+        .is_ok_and(|key| !key.is_empty())
+}
+
+pub fn run(context: tauri::Context<tauri::Wry>) {
+    let background = std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--background");
+    tauri::Builder::default()
+        .manage(Studio::default())
+        .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            let data = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data)?;
+            if let Err(error) = app
+                .handle()
+                .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+            {
+                eprintln!("Cross Capture shortcut: {error}");
+            } else if let Some(key) = data.parent().and_then(preferred_key) {
+                if let Err(error) =
+                    super::set_shortcut(app.handle(), &key, !data.join(KEY).exists())
+                {
+                    eprintln!("Cross Capture shortcut: {error}");
                 }
             }
-        }
-    }
-    let status = child.wait().map_err(super::err)?;
-    if !status.success() {
-        return Err(status.to_string());
-    }
-    Ok(())
-}
-
-pub(super) fn update_shortcut(key: &str) -> Result<(), String> {
-    if std::env::var_os(SHORTCUT).is_none() {
-        return Err("请在 Cross 运行时从托盘启动截屏并设置快捷键。".into());
-    }
-    let _lock = CHANNEL.lock().map_err(super::err)?;
-    writeln!(std::io::stdout(), "{PREFIX}{key}").map_err(super::err)?;
-    let mut line = String::new();
-    std::io::stdin().read_line(&mut line).map_err(super::err)?;
-    serde_json::from_str(&line).map_err(|_| "Cross 已退出，无法更改全局快捷键。".to_string())?
-}
-
-pub(crate) fn run(mut context: tauri::Context<tauri::Wry>) {
-    context.config_mut().app.windows.clear();
-    const LABEL: &str = "cross-capture-independent";
-    let session = Session::independent(LABEL.into());
-    let studio = Studio {
-        current: Mutex::new(Some(session)),
-        shortcut: Mutex::new(std::env::var(SHORTCUT).unwrap_or_default()),
-        ..Default::default()
-    };
-    tauri::Builder::default()
-        .manage(studio)
-        .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            let origin = if tauri::is_dev() {
-                app.config()
-                    .build
-                    .dev_url
-                    .clone()
-                    .ok_or("missing dev URL")?
-            } else {
-                tauri::Url::parse("tauri://localhost/")?
-            };
-            super::build_panel(app.handle(), LABEL, origin)?;
+            if !background {
+                super::open_independent(app.handle())?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -114,9 +121,43 @@ pub(crate) fn run(mut context: tauri::Context<tauri::Wry>) {
         ])
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
-                window.app_handle().exit(0);
+                super::destroyed(window.app_handle(), window.label());
+                if !registered(window.app_handle()) {
+                    window.app_handle().exit(0);
+                }
             }
         })
-        .run(context)
-        .expect("failed to start Cross capture");
+        .build(context)
+        .expect("failed to start Cross Capture")
+        .run(move |app, event| match event {
+            tauri::RunEvent::Ready if background && !registered(app) => app.exit(0),
+            tauri::RunEvent::Reopen { .. } => super::present_session(app),
+            tauri::RunEvent::ExitRequested {
+                api, code: None, ..
+            } if registered(app) && app.webview_windows().is_empty() => api.prevent_exit(),
+            _ => {}
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn key_migration_preserves_explicit_disable_and_ignores_invalid_values() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for id in [CROSS_ID, CAPTURE_ID] {
+            std::fs::create_dir(root.join(id)).unwrap();
+        }
+        assert_eq!(preferred_key(root), None);
+        std::fs::write(root.join(CROSS_ID).join(KEY), "Alt+Shift+S").unwrap();
+        assert_eq!(preferred_key(root).as_deref(), Some("Alt+Shift+S"));
+        let current = root.join(CAPTURE_ID).join(KEY);
+        std::fs::write(&current, "Control+Shift+K").unwrap();
+        assert_eq!(preferred_key(root).as_deref(), Some("Control+Shift+K"));
+        for key in ["", "a"] {
+            std::fs::write(&current, key).unwrap();
+            assert_eq!(preferred_key(root), None);
+        }
+    }
 }

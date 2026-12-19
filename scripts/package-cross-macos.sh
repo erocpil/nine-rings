@@ -40,6 +40,13 @@ test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info")"
 test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$info")" = 11.0
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")" = cross-files
 test "$(lipo -archs "$bundle/Contents/MacOS/cross-files")" = arm64
+helper="$bundle/Contents/Helpers/Cross Capture.app"
+helper_info="$helper/Contents/Info.plist"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$helper_info")" = com.ninerings.cross.capture
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$helper_info")" = cross-capture
+test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$helper_info")" = 11.0
+test "$(lipo -archs "$helper/Contents/MacOS/cross-capture")" = arm64
+codesign --verify --deep --strict "$helper"
 codesign --verify --deep --strict "$bundle"
 hdiutil detach "$mount" -quiet
 mounted=false

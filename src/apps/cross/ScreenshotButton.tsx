@@ -56,15 +56,21 @@ export function ScreenshotButton({ destination, disabled, prepare, allowWithoutD
     try {
       const accept = receive ?? prepare();
       if (mode) setCapture(true);
-      const image = await get();
+      let needsCrop = timedWindow && mode === "region";
+      const image = await get().catch(cause => {
+        if (!live.current || mode !== "region" || cause !== "CROSS_SCREEN_PICKER_NEEDS_CROP") throw cause;
+        needsCrop = true;
+        return capturePng("full", delay, hide);
+      });
       if (!live.current) return;
-      if (timedWindow && mode === "region") {
+      if (needsCrop) {
         setCrop({ image, receive: accept });
         return;
       }
       await accept(image);
       setOpen(false);
     } catch (cause) {
+      if (cause === "CROSS_SCREEN_PICKER_CANCELLED") return;
       setError(!mode && cause instanceof DOMException ? "无法直接读取剪贴板。请在此窗口按 ⌘V 或 Ctrl+V 粘贴截图。" : String(cause));
     } finally {
       running.current = false;
@@ -107,7 +113,7 @@ export function ScreenshotButton({ destination, disabled, prepare, allowWithoutD
       <button type="button" disabled={busy || !!disabled} onClick={() => void run(readClipboardPng)}>从剪贴板读取图片</button>
       {error === screenAccessRequired ? <ScreenAccess /> : <p role="status">{disabled || error || (busy ? "正在处理图片…" : timedWindow
         ? "窗口截屏至少延时 3 秒，请切到目标窗口并将鼠标移到窗口内。也可按 Ctrl+V 粘贴截图。"
-        : "全屏截屏仅截取主屏幕。首次截屏请按系统提示授权屏幕录制，或按 ⌘V 粘贴 PNG。Flameshot 需单独安装。")}</p>}
+        : "macOS 14 及以上未授权时，可在系统中选择屏幕或窗口。也可按 ⌘V 粘贴 PNG。")}</p>}
     </WorkspaceDialog>}
   </>;
 }

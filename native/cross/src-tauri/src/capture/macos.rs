@@ -1,6 +1,109 @@
 //! Request access in the responsible app before hiding either window. A
 //! subprocess failure alone cannot distinguish an old signature from Escape.
-use std::process::Command;
+use crate::pictures::{validate_png, MAX_PNG};
+use std::{
+    ffi::{c_char, c_void, CString},
+    process::Command,
+};
+
+type Frame = Result<Vec<u8>, String>;
+type Reply = tokio::sync::oneshot::Sender<Frame>;
+
+extern "C" {
+    fn cross_picker_available() -> i32;
+    fn cross_cancel_picker(label: *const c_char);
+    fn cross_pick_frame(
+        label: *const c_char,
+        window: i32,
+        cursor: i32,
+        context: *mut c_void,
+        reply: extern "C" fn(*mut c_void, i32, *const u8, usize),
+    );
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Access {
+    Direct,
+    Picker,
+}
+
+fn route(granted: bool, picker: bool, quick_region: bool) -> Result<Access, String> {
+    if granted {
+        return Ok(Access::Direct);
+    }
+    if !picker {
+        return Err("CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED".into());
+    }
+    // A native interactive region returns a crop. A picker returns a display.
+    // Never let an old caller mistake a whole display for the approved crop.
+    if quick_region {
+        return Err("CROSS_SCREEN_PICKER_NEEDS_CROP".into());
+    }
+    Ok(Access::Picker)
+}
+
+fn frame(status: i32, bytes: &[u8]) -> Frame {
+    match status {
+        0 if !bytes.is_empty() => Ok(bytes.to_vec()),
+        1 => Err("CROSS_SCREEN_PICKER_CANCELLED".into()),
+        3 => Err("所选内容超过 3200 万像素，请选择较小的窗口。".into()),
+        4 => Err("等待系统选择超时，请重新截屏。".into()),
+        _ => Err("CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED".into()),
+    }
+}
+
+extern "C" fn finish(context: *mut c_void, status: i32, data: *const u8, len: usize) {
+    // SAFETY: picker.m serializes completion on main and consumes each context
+    // exactly once. NSData retains its bytes until this callback returns.
+    let reply = unsafe { Box::from_raw(context.cast::<Reply>()) };
+    let result = if len > MAX_PNG {
+        Err("截图超过 16 MiB".into())
+    } else if data.is_null() {
+        frame(status, &[])
+    } else {
+        frame(status, unsafe { std::slice::from_raw_parts(data, len) })
+    };
+    let _ = reply.send(result);
+}
+
+pub(super) fn cancel_picker(app: &tauri::AppHandle, label: &str) {
+    if let Ok(label) = CString::new(label) {
+        let _ = app.run_on_main_thread(move || {
+            // SAFETY: the string lives through this synchronous main-thread call.
+            unsafe { cross_cancel_picker(label.as_ptr()) };
+        });
+    }
+}
+
+pub(super) async fn pick(
+    window: &tauri::WebviewWindow,
+    single_window: bool,
+    cursor: bool,
+) -> Frame {
+    let (tx, rx) = tokio::sync::oneshot::channel::<Frame>();
+    let label = CString::new(window.label()).map_err(|e| e.to_string())?;
+    window
+        .run_on_main_thread(move || {
+            // SAFETY: called only on the UI thread, after the OS availability check.
+            unsafe {
+                cross_pick_frame(
+                    label.as_ptr(),
+                    single_window.into(),
+                    cursor.into(),
+                    Box::into_raw(Box::new(tx)).cast(),
+                    finish,
+                )
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    let bytes = rx.await.map_err(|_| "系统选择已结束".to_owned())??;
+    tauri::async_runtime::spawn_blocking(move || {
+        validate_png(&bytes)?;
+        Ok(bytes)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
@@ -21,18 +124,23 @@ fn check_access(preflight: impl Fn() -> bool, request: impl FnOnce()) -> Result<
     }
 }
 
-pub(super) async fn require_access(window: &tauri::WebviewWindow) -> Result<(), String> {
+pub(super) async fn access(
+    window: &tauri::WebviewWindow,
+    quick_region: bool,
+) -> Result<Access, String> {
     let (send, receive) = tokio::sync::oneshot::channel();
     window
         .run_on_main_thread(move || {
-            // SAFETY: Both parameterless CoreGraphics APIs are available on the
-            // deployment target (macOS 11+) and the prompt runs on the UI thread.
-            let result = check_access(
-                || unsafe { CGPreflightScreenCaptureAccess() },
-                || unsafe {
+            // SAFETY: these APIs take no arguments and run on the UI thread.
+            let preflight = || unsafe { CGPreflightScreenCaptureAccess() };
+            let result = if unsafe { cross_picker_available() } != 0 {
+                route(preflight(), true, quick_region)
+            } else {
+                check_access(preflight, || unsafe {
                     CGRequestScreenCaptureAccess();
-                },
-            );
+                })
+                .map(|()| Access::Direct)
+            };
             let _ = send.send(result);
         })
         .map_err(|e| e.to_string())?;
@@ -60,6 +168,25 @@ pub(super) async fn open_settings() -> Result<(), String> {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn picker_never_broadens_a_region_or_uses_a_cancelled_frame() {
+        assert_eq!(route(true, true, true), Ok(Access::Direct));
+        assert_eq!(route(false, true, false), Ok(Access::Picker));
+        assert_eq!(
+            route(false, true, true).unwrap_err(),
+            "CROSS_SCREEN_PICKER_NEEDS_CROP"
+        );
+        assert!(route(false, false, false).is_err());
+        assert_eq!(
+            frame(1, b"bad").unwrap_err(),
+            "CROSS_SCREEN_PICKER_CANCELLED"
+        );
+        for code in [0, 2, 3, 4] {
+            assert!(frame(code, &[]).is_err());
+        }
+        assert_eq!(frame(0, b"ok").unwrap(), b"ok");
+    }
 
     #[test]
     fn existing_permission_does_not_prompt() {

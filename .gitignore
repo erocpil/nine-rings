@@ -64,3 +64,4 @@ coverage/
 
 # Independent Tauri generated schemas (capability sources are tracked)
 /native/cross/src-tauri/gen/
+/native/cross-capture/src-tauri/gen/

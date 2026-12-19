@@ -39,6 +39,7 @@
     "test:e2e:webkit": "playwright test --config=playwright.webkit.config.ts",
     "test:e2e:core": "playwright test --config=playwright.core.config.ts",
     "dev:cross": "vite --config vite.cross.config.ts --open /cross.html",
+    "build:capture": "vite build --config vite.capture.config.ts",
     "build:cross": "tsc && vite build --config vite.cross.config.ts",
     "preview:cross": "vite preview --config vite.cross.config.ts",
     "dev:cross:server": "vite --config vite.cross.config.ts",

@@ -16541,6 +16541,7 @@ async function installScreenshotFixture(page: Page) {
       }
       if (command === "workbench_capture") {
         captures.push(args);
+        if ((window as any).__pickerRegion && args.mode === "region") throw "CROSS_SCREEN_PICKER_NEEDS_CROP";
         if ((window as any).__accessDenied) throw "CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED";
         if ((window as any).__cancelCapture) throw "截屏已取消。";
         return image.arrayBuffer();
@@ -16846,17 +16847,21 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
     w.__TAURI_INTERNALS__ = { async invoke(op: string, args: any) {
       const shot = w.__studio;
       switch (op) {
-        case "workbench_capture_info": return { destination, independent: w.__independentCapture, appearance: w.__captureAppearance, platform: "macos", shortcut: "", screens: [1,2].map(n=>({name:"Display "+n, size:{width:1200,height:800},scaleFactor:2})) };
+        case "workbench_capture_info": return { destination, shortcutApp: w.__shortcutApp, captureApp: w.__captureApp, independent: w.__independentCapture, appearance: w.__captureAppearance, platform: "macos", shortcut: "", screens: [1,2].map(n=>({name:"Display "+n, size:{width:1200,height:800},scaleFactor:2})) };
         case "workbench_capture_settings":
           shot.settings = (shot.settings ?? 0) + 1;
           if (shot.openFailed) throw "settings unavailable";
           return;
+        case "workbench_launch_capture_tool":
+          if (shot.launchError) throw "无法启动 Cross Capture";
+          shot.launched = true;return;
         case "workbench_capture_layout": shot.layout.push(args); return;
         case "workbench_capture_shortcut": if (shot.conflict) throw "已被占用"; shot.shortcut=args.key;return;
         case "workbench_capture_stage": shot.ticket=args.ticket;return;
         case "workbench_capture_output": shot.outputs.push(args);return;
         case "workbench_capture": {
           shot.captures.push(args);
+          if (shot.cancelPicker) throw "CROSS_SCREEN_PICKER_CANCELLED";
           if (shot.denied) throw "CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED";
           if (shot.reject) throw "截屏已取消";
           const canvas = document.createElement("canvas");
@@ -17424,4 +17429,66 @@ test("截屏快捷键录制支持取消、冲突保留旧值、改键及清除",
   await select.selectOption("");
   await expect.poll(() => page.evaluate(() => (window as any).__studio.shortcut)).toBe("");
   expect(await page.evaluate(() => (window as any).__studio.captures)).toEqual([]);
+});
+
+test("macOS 快速区域截屏通过系统选屏后必须先裁剪，取消不写入整屏", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "a" }, "MacIntel");
+  await installScreenshotFixture(page);
+  await page.evaluate(() => { (window as any).__pickerRegion = true; });
+  await page.getByRole("button", { name: "截屏", exact: true }).click({ modifiers: ["Shift"] });
+  const region = page.getByRole("button", { name: "区域截屏", exact: true });
+  await region.click();
+  const crop = page.getByRole("dialog", { name: "拖动选择截屏区域" });
+  await expect(crop).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__captures.map((a: any) => a.mode))).toEqual(["region", "full"]);
+  expect(await page.evaluate(() => (window as any).__pictures)).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(crop).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__pictures)).toEqual([]);
+});
+
+test("macOS 独立截屏取消系统选择后不输出，不显示授权错误，允许主动重试", async ({ page }) => {
+  await setupCaptureStudio(page, null);
+  await page.evaluate(() => { (window as any).__studio.cancelPicker = true; });
+  const capture = page.getByRole("button", { name: "截屏", exact: true });
+  await capture.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__studio.captures.length)).toBe(1);
+  await expect(capture).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator(".options")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__studio.outputs)).toEqual([]);
+  await page.evaluate(() => { (window as any).__studio.cancelPicker = false; });
+  await capture.click();
+  await expect(page.getByAltText("截屏底图")).toBeVisible();
+});
+
+test("macOS 联动截屏把快捷键交给独立应用，启动失败保留原窗口", async ({ page }) => {
+  await page.addInitScript(() => { (window as any).__shortcutApp = true; });
+  await setupCaptureStudio(page);
+  await page.getByRole("button", { name: "选项", exact: true }).click();
+  const launch = page.getByRole("button", { name: /在独立截屏中设置快捷键/ });
+  await expect(launch).toBeInViewport();
+  await expect(page.getByLabel("全局快捷键")).toHaveCount(0);
+  await page.evaluate(() => { (window as any).__studio.launchError = true; });
+  await launch.click();
+  await expect(page.getByRole("status")).toContainText("无法启动 Cross Capture");
+  await page.evaluate(() => { (window as any).__studio.launchError = false; });
+  await launch.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__studio.layout.at(-1).view)).toBe("close");
+  const state = await page.evaluate(() => (window as any).__studio);
+  expect(state.launched).toBe(true);
+  expect(state.outputs).toEqual([]);
+  expect(state.captures).toEqual([]);
+});
+
+test("独立截屏权限提示指向 Cross Capture，不能送回文件窗口", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { __captureApp: true, __independentCapture: true });
+  });
+  await setupCaptureStudio(page, null);
+  await page.evaluate(() => { (window as any).__studio.denied = true; });
+  await page.getByRole("button", { name: "截屏", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Cross Capture");
+  await expect(page.getByRole("button", { name: "打开系统设置" })).toBeInViewport();
+  expect(await page.evaluate(() => (window as any).__studio.outputs)).toEqual([]);
 });

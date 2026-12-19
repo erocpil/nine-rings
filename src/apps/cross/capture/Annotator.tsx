@@ -140,7 +140,7 @@ function Editor({
       review(next);
       setZoom(0);
     } catch (e) {
-      fail(String(e));
+      if (e !== "CROSS_SCREEN_PICKER_CANCELLED") fail(String(e));
     } finally {
       capturingNext(false);
     }

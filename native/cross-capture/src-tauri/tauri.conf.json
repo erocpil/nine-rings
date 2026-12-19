@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Cross Capture",
+  "version": "0.1.0",
+  "identifier": "com.ninerings.cross.capture",
+  "build": {
+    "devUrl": "http://127.0.0.1:1421/cross.html",
+    "frontendDist": "../../../.local-tools/capture-dist",
+    "beforeBuildCommand": "npm --prefix ../.. run build:capture"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; font-src 'self' data:; media-src blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["../../cross/src-tauri/icons/icon.png", "../../cross/src-tauri/icons/icon.icns"],
+    "targets": [
+      "app"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "infoPlist": "Info.plist"
+    }
+  }
+}

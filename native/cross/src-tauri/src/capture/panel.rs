@@ -1,7 +1,7 @@
 //! One short-lived webview, no file-host grant. Only the requestor can receive
 //! the confirmed PNG. Dropping either window cancels the pending reply.
 #[cfg(target_os = "macos")]
-pub(crate) mod helper;
+pub mod helper;
 use crate::pictures::decode;
 use nine_rings_file_host::window_access::FileWindowAccess;
 use std::{
@@ -39,7 +39,7 @@ impl Session {
     }
 }
 #[derive(Default)]
-pub(crate) struct Studio {
+pub struct Studio {
     current: Mutex<Option<Session>>,
     shortcut: Mutex<String>,
     clipboard: Mutex<Option<arboard::Clipboard>>,
@@ -61,6 +61,10 @@ pub(super) fn owner(w: &WebviewWindow) -> Result<Option<WebviewWindow>, String> 
         .transpose()
 }
 pub fn destroyed(app: &AppHandle, label: &str) {
+    #[cfg(target_os = "macos")]
+    if super::in_progress() {
+        super::macos::cancel_picker(app, label);
+    }
     let state = app.state::<Studio>();
     let removed = state.current.lock().ok().and_then(|mut lock| {
         if lock
@@ -86,6 +90,17 @@ fn show_panel(window: &WebviewWindow) -> tauri::Result<()> {
 }
 
 pub fn request(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    if helper::bundled().is_some() {
+        if let Err(error) = helper::launch(false) {
+            eprintln!("Cross Capture: {error}");
+        }
+        return;
+    }
+    present_session(app);
+}
+
+fn present_session(app: &AppHandle) {
     if super::in_progress() {
         return;
     }
@@ -103,28 +118,28 @@ pub fn request(app: &AppHandle) {
             });
         }
     } else {
-        #[cfg(target_os = "macos")]
-        helper::launch(app);
-        #[cfg(not(target_os = "macos"))]
-        {
-            // Build off the event thread (required by WebView2). Never show,
-            // focus or await application state from the browser window.
-            let app = app.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                if let Err(error) = open_independent(&app) {
-                    eprintln!("Independent capture: {error}");
-                }
-            });
-        }
+        // WebView2 requires construction outside the event thread.
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(error) = open_independent(&app) {
+                eprintln!("Independent capture: {error}");
+            }
+        });
     }
 }
-#[cfg(not(target_os = "macos"))]
+
 fn open_independent(app: &AppHandle) -> Result<(), String> {
-    let origin = app
-        .get_webview_window("main")
-        .ok_or("Cross 已退出")?
-        .url()
-        .map_err(err)?;
+    let origin = if let Some(host) = app.get_webview_window("main") {
+        host.url().map_err(err)?
+    } else if tauri::is_dev() {
+        app.config()
+            .build
+            .dev_url
+            .clone()
+            .ok_or("缺少开发服务器地址")?
+    } else {
+        tauri::Url::parse("tauri://localhost/").map_err(err)?
+    };
     let label = format!("cross-capture-{}", SERIAL.fetch_add(1, Ordering::Relaxed));
     {
         let state = app.state::<Studio>();
@@ -159,7 +174,7 @@ pub async fn workbench_open_capture(
         let mut current = state.current.lock().map_err(err)?;
         if current.is_some() {
             drop(current);
-            request(&app);
+            present_session(&app);
             return Ok(Response::new(Vec::new()));
         }
         *current = Some(Session {
@@ -236,6 +251,8 @@ pub async fn workbench_capture_info(window: WebviewWindow) -> Result<serde_json:
         .map_err(err)?
         .clone();
     Ok(serde_json::json!({
+        "shortcutApp": uses_capture_tool(),
+        "captureApp": window.config().identifier == "com.ninerings.cross.capture",
         "destination":dest, "appearance":appearance, "independent":independent,
         "screens":screens, "shortcut":shortcut,"platform":std::env::consts::OS
     }))
@@ -557,7 +574,32 @@ fn set_shortcut(app: &AppHandle, key: &str, persist: bool) -> Result<(), String>
     *old = key.to_owned();
     Ok(())
 }
+fn uses_capture_tool() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        helper::bundled().is_some()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+#[tauri::command]
+pub async fn workbench_launch_capture_tool(window: WebviewWindow) -> Result<(), String> {
+    session(&window, |_| ())?;
+    #[cfg(target_os = "macos")]
+    return helper::launch(false);
+    #[cfg(not(target_os = "macos"))]
+    Err("此平台使用内置截屏窗口".into())
+}
+
 pub fn restore(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    if uses_capture_tool() {
+        helper::restore_background(app);
+        return;
+    }
     if let Ok(path) = app.path().app_data_dir() {
         if let Ok(key) = std::fs::read_to_string(path.join("capture-shortcut")) {
             if let Err(error) = set_shortcut(app, &key, false) {
@@ -568,16 +610,10 @@ pub fn restore(app: &AppHandle) {
 }
 #[tauri::command]
 pub async fn workbench_capture_shortcut(window: WebviewWindow, key: String) -> Result<(), String> {
-    let independent = session(&window, |s| s.owner.is_none())?;
-    validate_shortcut(&key)?;
-    #[cfg(target_os = "macos")]
-    if independent {
-        return tauri::async_runtime::spawn_blocking(move || helper::update_shortcut(&key))
-            .await
-            .map_err(err)?;
+    session(&window, |_| ())?;
+    if uses_capture_tool() {
+        return Err("请在 Cross Capture 中设置全局快捷键。".into());
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = independent;
     save_shortcut(window.app_handle(), &key)
 }
 

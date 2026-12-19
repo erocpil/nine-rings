@@ -7,7 +7,11 @@ import { Annotator } from "./Annotator";
 import { Region, type RegionAction } from "./Region";
 import { readClipboardPng } from "../screenshot";
 import { applyCaptureAppearance, type CaptureAppearance } from "./appearance";
-import { ScreenAccess, screenAccessRequired } from "./ScreenAccess";
+import {
+  CaptureAppName,
+  ScreenAccess,
+  screenAccessRequired,
+} from "./ScreenAccess";
 import { ShortcutField } from "./ShortcutField";
 import "./studio.css";
 import "../controls.css";
@@ -15,6 +19,8 @@ import "../controls.css";
 type Info = {
   appearance?: CaptureAppearance;
   independent?: boolean;
+  captureApp?: boolean;
+  shortcutApp?: boolean;
   destination: string | null;
   platform: string;
   shortcut: string;
@@ -220,6 +226,10 @@ function Studio({ info }: { info: Info }) {
       } else done(blob, paste ? undefined : true);
     } catch (e) {
       lock.current = false;
+      if (e === "CROSS_SCREEN_PICKER_CANCELLED") {
+        show("bar");
+        return;
+      }
       report(message(e));
       show("options");
     } finally {
@@ -449,12 +459,26 @@ function Studio({ info }: { info: Info }) {
               ))}
             </select>
           </label>
-          <ShortcutField
-            shortcut={shortcut}
-            mac={info.platform === "macos"}
-            report={report}
-            onChange={bind}
-          />
+          {info.shortcutApp ? (
+            <button
+              type="button"
+              title="在 Cross Capture 的选项中设置全局快捷键"
+              onClick={() => {
+                void invoke("workbench_launch_capture_tool")
+                  .then(close)
+                  .catch((e) => report(message(e)));
+              }}
+            >
+              在独立截屏中设置快捷键…
+            </button>
+          ) : (
+            <ShortcutField
+              shortcut={shortcut}
+              mac={info.platform === "macos"}
+              report={report}
+              onChange={bind}
+            />
+          )}
           <label>
             截屏后
             <select value={after} onChange={(e) => chooseAfter(e.target.value)}>
@@ -500,7 +524,9 @@ function Studio({ info }: { info: Info }) {
                 ? "Wayland 下由桌面授权并选择目标"
                 : mode === "window" && info.platform === "windows"
                   ? "至少延时 3 秒，请切到目标窗口"
-                  : "Esc 取消 · Enter 截屏")}
+                  : info.platform === "macos"
+                    ? "未授权时由系统选屏或选窗 · Esc 取消"
+                    : "Esc 取消 · Enter 截屏")}
           </span>
         </section>
       )}
@@ -542,7 +568,13 @@ const root = createRoot(document.getElementById("root")!);
 invoke<Info>("workbench_capture_info")
   .then((info) => {
     applyCaptureAppearance(info.appearance);
-    root.render(<Studio info={info} />);
+    root.render(
+      <CaptureAppName.Provider
+        value={info.captureApp ? "Cross Capture" : "Cross"}
+      >
+        <Studio info={info} />
+      </CaptureAppName.Provider>,
+    );
   })
   .catch((e) => {
     root.render(<button onClick={close}>{message(e)} · 关闭</button>);

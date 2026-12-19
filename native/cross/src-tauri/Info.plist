@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>仅在你主动截屏时获取所选屏幕或窗口的图片，用于裁剪、标注、复制或保存。</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>应你的操作请求，通过 Finder 显示所选文件或目录的系统简介。</string>
 </dict></plist>

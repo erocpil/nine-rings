@@ -27,5 +27,14 @@ fn main() {
             println!("cargo:rerun-if-changed={path}");
         }
     }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/capture/picker.m");
+        cc::Build::new()
+            .file("src/capture/picker.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("cross_picker");
+        println!("cargo:rustc-link-arg=-Wl,-weak_framework,ScreenCaptureKit");
+    }
     tauri_build::build()
 }

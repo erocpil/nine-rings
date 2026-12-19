@@ -664,6 +664,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cross-capture"
+version = "0.1.0"
+dependencies = [
+ "cross-files",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
 name = "cross-files"
 version = "0.1.0"
 dependencies = [
@@ -671,6 +680,7 @@ dependencies = [
  "ashpd",
  "base64 0.22.1",
  "block2",
+ "cc",
  "cross-library",
  "cross-remote",
  "image",

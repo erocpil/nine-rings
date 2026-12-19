@@ -1,0 +1,15 @@
+[package]
+name = "cross-capture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "=2.6.3", features = [] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+cross-files = { path = "../../cross/src-tauri" }
+tauri = { version = "~2.11", features = [] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol", "cross-files/custom-protocol"]
