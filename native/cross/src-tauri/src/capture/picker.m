@@ -107,7 +107,14 @@ static NSData *encodeFrame(CVPixelBufferRef pixels) {
 }
 
 - (void)contentSharingPicker:(SCContentSharingPicker *)picker didCancelForStream:(SCStream *)stream {
-    dispatch_async(dispatch_get_main_queue(), ^{ [self finish:1 image:nil]; });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        // A picker opened without a stream can send a trailing nil cancellation
+        // when its highlight closes on Sonoma. Once selected, the stream owns
+        // the capture; its delegate still handles an explicit stop by the user.
+        if (!self.selected || (stream && stream == self.stream)) {
+            [self finish:1 image:nil];
+        }
+    });
 }
 
 - (void)contentSharingPickerStartDidFailWithError:(NSError *)error {

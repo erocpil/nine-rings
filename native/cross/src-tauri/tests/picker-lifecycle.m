@@ -65,8 +65,15 @@ static void testFrame(void) {
     CrossPicker *capture = request();
     StreamProbe *probe = [StreamProbe new];
     SCStream *stream = (SCStream *)probe;
+    capture.selected = YES;
     capture.stream = stream;
     int before = count;
+    // Sonoma can dismiss the display picker just after starting the stream,
+    // before the first complete frame. The selection has already succeeded.
+    [capture contentSharingPicker:SCContentSharingPicker.sharedPicker didCancelForStream:nil];
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    assert(current == capture && count == before && probe.stops == 0);
+
     [capture stream:stream didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
     NSArray *entries = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, true);
     NSMutableDictionary *info = entries.firstObject;
@@ -84,9 +91,25 @@ static void testFrame(void) {
     }
     assert(count == before + 1 && last == 0 && probe.stops == 1 && probe.removals == 1);
     CrossPicker *cancel = request();
+    cancel.selected = YES;
     cancel.stream = stream;
     cross_cancel_picker("qa");
     assert(count == before + 2 && last == 1 && probe.stops == 2 && probe.removals == 2);
+
+    CrossPicker *stopped = request();
+    stopped.selected = YES;
+    stopped.stream = stream;
+    NSError *userStop = [NSError errorWithDomain:SCStreamErrorDomain code:SCStreamErrorUserStopped userInfo:nil];
+    [stopped stream:stream didStopWithError:userStop];
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    assert(count == before + 3 && last == 1 && probe.stops == 3 && probe.removals == 3);
+
+    CrossPicker *matching = request();
+    matching.selected = YES;
+    matching.stream = stream;
+    [matching contentSharingPicker:SCContentSharingPicker.sharedPicker didCancelForStream:stream];
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    assert(count == before + 4 && last == 1 && probe.stops == 4 && probe.removals == 4);
 }
 
 int main(void) {
