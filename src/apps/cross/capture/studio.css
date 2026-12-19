@@ -431,3 +431,10 @@ footer {
 .mark-scroll canvas:focus {
   outline: none;
 }
+.studio > .cross-screen-access {
+  flex: 1;
+  align-content: safe center;
+  min-height: 0;
+  overflow: auto;
+  border-bottom: 1px solid var(--border);
+}

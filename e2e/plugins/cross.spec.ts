@@ -16538,6 +16538,7 @@ async function installScreenshotFixture(page: Page) {
       }
       if (command === "workbench_capture") {
         captures.push(args);
+        if ((window as any).__accessDenied) throw "CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED";
         if ((window as any).__cancelCapture) throw "截屏已取消。";
         return image.arrayBuffer();
       }
@@ -16843,12 +16844,17 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
       const shot = w.__studio;
       switch (op) {
         case "workbench_capture_info": return { destination, appearance: w.__captureAppearance, platform: "macos", shortcut: "", screens: [1,2].map(n=>({name:"Display "+n, size:{width:1200,height:800},scaleFactor:2})) };
+        case "workbench_capture_settings":
+          shot.settings = (shot.settings ?? 0) + 1;
+          if (shot.openFailed) throw "settings unavailable";
+          return;
         case "workbench_capture_layout": shot.layout.push(args); return;
         case "workbench_capture_shortcut": shot.shortcut=args.key;return;
         case "workbench_capture_stage": shot.ticket=args.ticket;return;
         case "workbench_capture_output": shot.outputs.push(args);return;
         case "workbench_capture": {
           shot.captures.push(args);
+          if (shot.denied) throw "CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED";
           if (shot.reject) throw "截屏已取消";
           const canvas = document.createElement("canvas");
           canvas.width=1200;canvas.height=800;
@@ -17275,4 +17281,46 @@ test("Cross 统一控件：截屏忽略无法识别的外观属性与无效尺�
     ];
   });
   expect(applied).toEqual(["", "#182022", "", "", "", "", ""]);
+});
+
+test("独立截屏权限失效时显示恢复步骤，手动打开设置且仅在重试时取图", async ({ page }) => {
+  await setupCaptureStudio(page);
+  await page.evaluate(() => Object.assign((window as any).__studio, { denied: true, openFailed: true }));
+  const capture = page.getByRole("button", { name: "截屏", exact: true });
+  await capture.click();
+  const prompt = page.getByRole("alert");
+  await expect(prompt).toContainText("屏幕录制权限");
+  await expect(prompt).toContainText("移除列表中的旧条目");
+  await expect(page.getByAltText("截屏底图")).toHaveCount(0);
+  const settings = prompt.getByRole("button", { name: "打开系统设置" });
+  await expect(settings).toBeInViewport();
+  expect(await page.evaluate(() => (window as any).__studio.settings)).toBeUndefined();
+  await settings.click();
+  await expect(prompt).toContainText("手动打开系统设置");
+  await page.evaluate(() => Object.assign((window as any).__studio, { denied: false, openFailed: false }));
+  await settings.click();
+  await expect(prompt).not.toContainText("手动打开系统设置");
+  const state = await page.evaluate(() => (window as any).__studio);
+  expect(state.settings).toBe(2);
+  expect(state.captures).toHaveLength(1);
+  expect(state.outputs).toEqual([]);
+  await capture.click();
+  await expect(page.getByAltText("截屏底图")).toBeVisible();
+});
+
+test("Cross 快速截屏权限失效不写文件，保留剪贴板入口和重试操作", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "test" }, "MacIntel");
+  await installScreenshotFixture(page);
+  await page.evaluate(() => { (window as any).__accessDenied = true; });
+  await page.getByRole("button", { name: "截屏", exact: true }).click({ modifiers: ["Shift"] });
+  const dialog = page.getByRole("dialog", { name: "截屏", exact: true });
+  const full = dialog.getByRole("button", { name: "全屏截屏" });
+  await full.click();
+  await expect(dialog.getByRole("button", { name: "打开系统设置" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "从剪贴板读取图片" })).toBeEnabled();
+  expect(await page.evaluate(() => (window as any).__pictures)).toEqual([]);
+  await page.evaluate(() => { (window as any).__accessDenied = false; });
+  await full.click();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__pictures)).toHaveLength(1);
 });

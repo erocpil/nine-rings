@@ -397,6 +397,7 @@ fn main() {
             local_files::local_files_create,
             pictures::workbench_create_png,
             capture::workbench_capture,
+            capture::workbench_capture_settings,
             capture::panel::workbench_open_capture,
             capture::panel::workbench_capture_layout,
             capture::panel::workbench_capture_info,

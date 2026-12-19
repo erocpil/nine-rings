@@ -4,6 +4,7 @@ import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
 import { captureAppearance } from "./capture/appearance";
+import { ScreenAccess, screenAccessRequired } from "./capture/ScreenAccess";
 import { CaptureRegion } from "./CaptureRegion";
 import { capturePng, readClipboardPng, type CaptureMode } from "./screenshot";
 
@@ -104,9 +105,9 @@ export function ScreenshotButton({ destination, disabled, prepare, tray = false 
         <label><input type="checkbox" checked={hide} disabled={busy} onChange={event => setHide(event.target.checked)} />截屏时隐藏当前窗口</label>
       </div>
       <button type="button" disabled={busy || !!disabled} onClick={() => void run(readClipboardPng)}>从剪贴板读取图片</button>
-      <p role="status">{disabled || error || (busy ? "正在处理图片…" : timedWindow
+      {error === screenAccessRequired ? <ScreenAccess /> : <p role="status">{disabled || error || (busy ? "正在处理图片…" : timedWindow
         ? "窗口截屏至少延时 3 秒，请切到目标窗口并将鼠标移到窗口内。也可按 Ctrl+V 粘贴截图。"
-        : "全屏截屏仅截取主屏幕。首次截屏请按系统提示授权屏幕录制，或按 ⌘V 粘贴 PNG。Flameshot 需单独安装。")}</p>
+        : "全屏截屏仅截取主屏幕。首次截屏请按系统提示授权屏幕录制，或按 ⌘V 粘贴 PNG。Flameshot 需单独安装。")}</p>}
     </WorkspaceDialog>}
   </>;
 }

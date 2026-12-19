@@ -7,6 +7,7 @@ import { Annotator } from "./Annotator";
 import { Region, type RegionAction } from "./Region";
 import { readClipboardPng } from "../screenshot";
 import { applyCaptureAppearance, type CaptureAppearance } from "./appearance";
+import { ScreenAccess, screenAccessRequired } from "./ScreenAccess";
 import "./studio.css";
 import "../controls.css";
 
@@ -408,7 +409,8 @@ function Studio({ info }: { info: Info }) {
     );
   return (
     <main className="studio">
-      {view === "options" && (
+      {view === "options" && error === screenAccessRequired && <ScreenAccess />}
+      {view === "options" && error !== screenAccessRequired && (
         <section className="options">
           <label>
             输出到
@@ -526,7 +528,10 @@ function Studio({ info }: { info: Info }) {
         </div>
         <button
           aria-expanded={view === "options"}
-          onClick={() => show(view === "options" ? "bar" : "options")}
+          onClick={() => {
+            report("");
+            show(view === "options" ? "bar" : "options");
+          }}
         >
           <Icon name="more" />
           选项

@@ -290,3 +290,22 @@ html[data-workbench-palette] .file-browser-display-settings legend { padding-inl
     background-image: none;
   }
 }
+
+.cross-screen-access[role="alert"] {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  color: var(--text);
+  text-align: start;
+  line-height: 1.45;
+}
+.cross-screen-access p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--cross-caption);
+}
+.cross-screen-access button {
+  background: var(--cross-field);
+  border: 1px solid var(--border);
+  border-radius: var(--cross-radius);
+}

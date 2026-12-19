@@ -14,6 +14,8 @@ use tauri::{ipc::Response, Manager};
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 pub mod panel;
 #[cfg(windows)]
 mod windows;
@@ -186,6 +188,29 @@ fn capture(
     execute(flameshot()?, output, true)
 }
 
+fn capture_owner(window: &tauri::WebviewWindow) -> Result<tauri::WebviewWindow, String> {
+    let owner = if window.label().starts_with("cross-capture-") {
+        panel::owner(window)?
+    } else {
+        window.clone()
+    };
+    if !owner.state::<FileWindowAccess>().allows(owner.label())
+        || !window.is_focused().unwrap_or(false)
+    {
+        return Err("请在当前 Cross 窗口中重新发起截屏。".into());
+    }
+    Ok(owner)
+}
+
+#[tauri::command]
+pub async fn workbench_capture_settings(window: tauri::WebviewWindow) -> Result<(), String> {
+    capture_owner(&window)?;
+    #[cfg(target_os = "macos")]
+    return macos::open_settings().await;
+    #[cfg(not(target_os = "macos"))]
+    Err("仅 macOS 支持打开屏幕录制设置。".into())
+}
+
 #[tauri::command]
 pub async fn workbench_capture(
     window: tauri::WebviewWindow,
@@ -195,18 +220,11 @@ pub async fn workbench_capture(
     screen: Option<usize>,
     cursor: Option<bool>,
 ) -> Result<Response, String> {
-    let standalone = window.label().starts_with("cross-capture-");
-    let owner = if standalone {
-        panel::owner(&window)?
-    } else {
-        window.clone()
-    };
-    if !owner.state::<FileWindowAccess>().allows(owner.label())
-        || !window.is_focused().unwrap_or(false)
-        || ![0, 3, 5, 10].contains(&delay)
-    {
-        return Err("请在当前 Cross 窗口中重新发起截屏。".into());
+    let owner = capture_owner(&window)?;
+    if ![0, 3, 5, 10].contains(&delay) {
+        return Err("无效的截屏延时。".into());
     }
+    let standalone = window.label() != owner.label();
     let display = if standalone {
         let index = screen.unwrap_or_default();
         Some((index, panel::monitor(&window, index)?))
@@ -214,6 +232,10 @@ pub async fn workbench_capture(
         None
     };
     let _guard = CaptureGuard::acquire()?;
+    #[cfg(target_os = "macos")]
+    if mode != Mode::Flameshot {
+        macos::require_access(&window).await?;
+    }
     let hide_owner =
         hide && owner.is_visible().unwrap_or(false) && !owner.is_minimized().unwrap_or(true);
     if standalone {

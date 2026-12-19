@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { arrowDelta, frame, toPNG, type Box, type Point } from "./geometry";
+import { ScreenAccess, screenAccessRequired } from "./ScreenAccess";
 import {
   constrain,
   nextNumber,
@@ -611,7 +612,8 @@ function Editor({
           onPointerCancel={reset}
         />
       </div>
-      {(failure || error) && <div role="alert">{failure || error}</div>}
+      {failure === screenAccessRequired ? <ScreenAccess /> :
+        (failure || error) && <div role="alert">{failure || error}</div>}
       <footer>
         {extend && (
           <button
