@@ -17481,7 +17481,7 @@ test("macOS 联动截屏把快捷键交给独立应用，启动失败保留原�
   expect(state.captures).toEqual([]);
 });
 
-test("独立截屏权限提示指向 Cross Capture，不能送回文件窗口", async ({ page }) => {
+test("独立截屏提示说明外层 Cross 录屏授权和剪贴板备用入口，不能送回文件窗口", async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window, { __captureApp: true, __independentCapture: true });
   });
@@ -17489,6 +17489,8 @@ test("独立截屏权限提示指向 Cross Capture，不能送回文件窗口", 
   await page.evaluate(() => { (window as any).__studio.denied = true; });
   await page.getByRole("button", { name: "截屏", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("Cross Capture");
+  await expect(page.getByRole("alert")).toContainText("允许 Cross，");
+  await expect(page.getByRole("alert")).toContainText("⌘V");
   await expect(page.getByRole("button", { name: "打开系统设置" })).toBeInViewport();
   expect(await page.evaluate(() => (window as any).__studio.outputs)).toEqual([]);
 });

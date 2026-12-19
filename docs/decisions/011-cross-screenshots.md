@@ -58,7 +58,9 @@
 
 临时签名的应用升级后，TCC 可能仍按旧版的签名摘要匹配录屏授权。复用同一个可执行文件的子进程也会受主应用身份变化影响。反复重置权限会丢失用户的选择，无法保证跨版本生效。
 
-- 在主动取图时检查授权。已有权限沿用原来的系统截屏路径。未授权的 macOS 14 及以上通过 [系统选择器](https://developer.apple.com/videos/play/wwdc2023/10053/?time=1521) 获取当次筛选条件，用 [SCScreenshotManager](https://developer.apple.com/documentation/screencapturekit/scscreenshotmanager) 获取一帧。只接受单个屏幕或窗口，取消、窗口销毁和超时均停止处理，选区必须在确认裁剪后才能交付。macOS 11–13 仍走原授权流程。保持像素和字节检查。
+macOS 14.8.2 的实际日志表明，系统选择器返回滤镜后，使用 SCScreenshotManager 仍可能重新检查长期权限并被拒绝。独立应用标识也不能保证录屏授权独立，系统可将内嵌工具的录屏请求归给外层 Cross。因此选屏后沿用系统授予的流会话，只有明确拒绝授权时才显示权限指引。
+
+- 在主动取图时检查授权。已有权限沿用原来的系统截屏路径。未授权的 macOS 14 及以上通过 [系统选择器](https://developer.apple.com/videos/play/wwdc2023/10053/?time=1521) 获取当次筛选条件，用该条件启动 [SCStream](https://developer.apple.com/documentation/screencapturekit/scstream)，仅接收屏幕视频，取得首个完整画面即停止，随后在后台编码 PNG。只接受单个屏幕或窗口，取消、窗口销毁和超时均停止处理，选区必须在确认裁剪后才能交付。macOS 11–13 仍走原授权流程。保持像素和字节检查。
 - 安装版把 `Cross Capture.app` 放在主应用的 `Contents/Helpers`。通过 Launch Services 打开。它有独立标识 `com.ninerings.cross.capture`，独立的页面构建、偏好和快捷键注册。只在尚无新偏好时读取老快捷键，清除快捷键后不再迁移。仅在已注册快捷键时关闭工具栏后保持运行。Cross 的工具栏和 Editor 继续用原窗口内的联动会话，保持目标校验和显式送回。
 - 两个应用共用同一套原生截屏实现和前端组件。独立应用不注册文件、目录授权、拖放票据和编辑器命令。发布时随主包分发，不能以临时签名承诺升级后长期录屏权限不丢失。发布签名仍需稳定证书。磁盘映像检查两个应用的标识和签名。
 - 实机验收需区分已授权和未授权，核对用户所选目标、取消零输出、首次授权无自动取图、关闭窗口与快捷键恢复。模拟 IPC 无法替代系统选择器和 TCC 验收。

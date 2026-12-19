@@ -2,26 +2,100 @@
 // Only the system picker's filter can enter the one-frame capture path.
 #import <AppKit/AppKit.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <VideoToolbox/VideoToolbox.h>
+#import <ImageIO/ImageIO.h>
 
 typedef void (*Reply)(void *, int, const void *, size_t);
 
 API_AVAILABLE(macos(14.0))
-@interface CrossPicker : NSObject <SCContentSharingPickerObserver>
+@interface CrossPicker : NSObject <SCContentSharingPickerObserver, SCStreamDelegate, SCStreamOutput>
 @property (nonatomic) Reply reply;
 @property (nonatomic) void *context;
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic) BOOL cursor;
 @property (nonatomic) BOOL selected;
+@property (nonatomic, strong) SCStream *stream;
 @property (nonatomic, strong) SCContentSharingPickerConfiguration *previous;
 - (void)finish:(int)status image:(NSData *)png;
 @end
 
 static CrossPicker *current API_AVAILABLE(macos(14.0));
 
+// Encode only a validated, complete video frame. No audio or recording output.
+static NSData *encodeFrame(CVPixelBufferRef pixels) {
+    CGImageRef image = NULL;
+    if (VTCreateCGImageFromCVPixelBuffer(pixels, NULL, &image) != noErr || !image) return nil;
+    NSMutableData *data = [NSMutableData data];
+    CGImageDestinationRef destination = CGImageDestinationCreateWithData(
+        (__bridge CFMutableDataRef)data, CFSTR("public.png"), 1, NULL);
+    BOOL encoded = NO;
+    if (destination) {
+        CGImageDestinationAddImage(destination, image, NULL);
+        encoded = CGImageDestinationFinalize(destination);
+        CFRelease(destination);
+    }
+    CGImageRelease(image);
+    return encoded ? data : nil;
+}
+
 @implementation CrossPicker
+- (void)stop {
+    SCStream *stream = self.stream;
+    if (!stream) return;
+    self.stream = nil; // Ignore queued frames and delegate calls first.
+    [stream stopCaptureWithCompletionHandler:nil];
+    [stream removeStreamOutput:self type:SCStreamOutputTypeScreen error:nil];
+}
+
+- (void)failed:(NSError *)error {
+    if (self != current) return;
+    if ([error.domain isEqualToString:SCStreamErrorDomain]) {
+        if (error.code == SCStreamErrorUserStopped) { [self finish:1 image:nil]; return; }
+        if (error.code == SCStreamErrorUserDeclined) { [self finish:2 image:nil]; return; }
+    }
+    NSLog(@"Cross Capture: screen stream failed (%@, %ld)", error.domain, (long)error.code);
+    [self finish:5 image:nil];
+}
+
+- (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (stream == self.stream) [self failed:error];
+    });
+}
+
+- (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample
+        ofType:(SCStreamOutputType)type {
+    // Screen output is explicitly delivered on the main queue.
+    if (self != current || !stream || stream != self.stream || type != SCStreamOutputTypeScreen ||
+        !sample || !CMSampleBufferIsValid(sample) || !CMSampleBufferDataIsReady(sample)) return;
+    NSArray *attachments = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
+    NSNumber *status = [attachments.firstObject objectForKey:SCStreamFrameInfoStatus];
+    if (!status || status.integerValue != SCFrameStatusComplete) return;
+    CVPixelBufferRef pixels = CMSampleBufferGetImageBuffer(sample);
+    if (!pixels) return;
+    size_t width = CVPixelBufferGetWidth(pixels), height = CVPixelBufferGetHeight(pixels);
+    if (!width || !height || width > 32 * 1024 * 1024 / height) {
+        [self finish:3 image:nil];
+        return;
+    }
+    CVPixelBufferRetain(pixels);
+    [self stop];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            NSData *png = encodeFrame(pixels);
+            CVPixelBufferRelease(pixels);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self finish:png ? 0 : 6 image:png];
+            });
+        }
+    });
+}
+
+
 // All state transitions, including timeout and late callbacks, run on main.
 - (void)finish:(int)status image:(NSData *)png {
     if (current != self) return;
+    [self stop];
     SCContentSharingPicker *picker = SCContentSharingPicker.sharedPicker;
     [picker removeObserver:self];
     picker.active = NO;
@@ -37,7 +111,7 @@ static CrossPicker *current API_AVAILABLE(macos(14.0));
 }
 
 - (void)contentSharingPickerStartDidFailWithError:(NSError *)error {
-    dispatch_async(dispatch_get_main_queue(), ^{ [self finish:2 image:nil]; });
+    dispatch_async(dispatch_get_main_queue(), ^{ [self failed:error]; });
 }
 
 - (void)contentSharingPicker:(SCContentSharingPicker *)picker
@@ -55,19 +129,30 @@ static CrossPicker *current API_AVAILABLE(macos(14.0));
         config.width = (size_t)width;
         config.height = (size_t)height;
         config.showsCursor = self.cursor;
-        [SCScreenshotManager captureImageWithFilter:filter configuration:config
-            completionHandler:^(CGImageRef image, NSError *error) {
-                @autoreleasepool {
-                    NSData *png = nil;
-                    if (image && !error) {
-                        NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
-                        png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-                    }
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        [self finish:png ? 0 : 2 image:png];
-                    });
-                }
-            }];
+        // On Sonoma, SCScreenshotManager may ask TCC for full recording access
+        // even after a successful picker selection. Start the selected stream.
+        config.capturesAudio = NO;
+        config.pixelFormat = kCVPixelFormatType_32BGRA;
+        config.queueDepth = 3;
+        SCStream *capture = [[SCStream alloc] initWithFilter:filter configuration:config delegate:self];
+        NSError *error = nil;
+        if (![capture addStreamOutput:self type:SCStreamOutputTypeScreen
+                   sampleHandlerQueue:dispatch_get_main_queue() error:&error]) {
+            [self failed:error];
+            return;
+        }
+        self.stream = capture;
+        [capture startCaptureWithCompletionHandler:^(NSError *error) {
+            if (!error) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (capture == self.stream) [self failed:error];
+            });
+        }];
+        __weak CrossPicker *pending = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC),
+                       dispatch_get_main_queue(), ^{
+            if (pending.stream) [pending finish:7 image:nil];
+        });
     });
 }
 @end

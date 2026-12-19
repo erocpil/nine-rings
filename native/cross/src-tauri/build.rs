@@ -34,6 +34,9 @@ fn main() {
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("cross_picker");
+        for framework in ["CoreMedia", "CoreVideo", "VideoToolbox", "ImageIO"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
         println!("cargo:rustc-link-arg=-Wl,-weak_framework,ScreenCaptureKit");
     }
     tauri_build::build()

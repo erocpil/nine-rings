@@ -44,6 +44,7 @@ jobs:
       - name: Check native picker cancellation without capturing any screen content
         run: |
           xcrun clang -fobjc-arc -fblocks -framework AppKit -weak_framework ScreenCaptureKit \
+            -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework ImageIO \
             native/cross/src-tauri/tests/picker-lifecycle.m -o "$RUNNER_TEMP/picker-lifecycle"
           "$RUNNER_TEMP/picker-lifecycle"
       - name: Build Cross and verify the signed app inside the disk image

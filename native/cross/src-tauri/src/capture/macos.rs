@@ -48,7 +48,11 @@ fn frame(status: i32, bytes: &[u8]) -> Frame {
         1 => Err("CROSS_SCREEN_PICKER_CANCELLED".into()),
         3 => Err("所选内容超过 3200 万像素，请选择较小的窗口。".into()),
         4 => Err("等待系统选择超时，请重新截屏。".into()),
-        _ => Err("CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED".into()),
+        2 => Err("CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED".into()),
+        5 => Err("系统无法开始截屏，请重新选择屏幕或窗口。".into()),
+        6 => Err("未能将截图转换为 PNG，请重试。".into()),
+        7 => Err("等待画面超时，请确认所选窗口可见后重试。".into()),
+        _ => Err("系统没有返回有效截图，请重试。".into()),
     }
 }
 
@@ -182,8 +186,15 @@ mod tests {
             frame(1, b"bad").unwrap_err(),
             "CROSS_SCREEN_PICKER_CANCELLED"
         );
-        for code in [0, 2, 3, 4] {
-            assert!(frame(code, &[]).is_err());
+        assert_eq!(
+            frame(2, &[]).unwrap_err(),
+            "CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED"
+        );
+        for code in [0, 3, 4, 5, 6, 7] {
+            assert_ne!(
+                frame(code, &[]).unwrap_err(),
+                "CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED"
+            );
         }
         assert_eq!(frame(0, b"ok").unwrap(), b"ok");
     }
