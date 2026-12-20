@@ -1,3 +1,4 @@
+import { pasteEditorText } from "../helpers/source-editor";
 import { createBlankDocument, expectCodeCopyBeforeLineNumbers } from "../helpers/document";
 import { pressLineBoundary } from "../helpers/keyboard";
 import { expect, test, type Locator } from "@playwright/test";
@@ -11,15 +12,7 @@ test("只读文档拒绝 Windows WebView2 式粘贴事件", async ({ page }) => 
   await page.getByRole("button", { name: "点击设为只读", exact: true }).click();
   await expect(editor).toHaveAttribute("contenteditable", "false");
 
-  const prevented = await editor.evaluate((element) => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", "# 不应粘贴的标题\n\n不应出现的正文");
-    return !element.dispatchEvent(new ClipboardEvent("paste", {
-      bubbles: true,
-      cancelable: true,
-      clipboardData,
-    }));
-  });
+  const prevented = await pasteEditorText(editor, "# 不应粘贴的标题\n\n不应出现的正文");
   expect(prevented).toBe(true);
   await expect(editor).toHaveText("只读原文");
   await expect(editor.getByRole("heading", { name: "不应粘贴的标题" })).toHaveCount(0);
@@ -29,15 +22,7 @@ test("只读文档显示已保存代码简介和只读语言，并保留查看�
   await createBlankDocument(page);
 
   const editor = page.locator(".ProseMirror");
-  await editor.evaluate((element) => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", "```typescript\nconst answer = 42;\n```");
-    element.dispatchEvent(new ClipboardEvent("paste", {
-      bubbles: true,
-      cancelable: true,
-      clipboardData,
-    }));
-  });
+  await pasteEditorText(editor, "```typescript\nconst answer = 42;\n```");
   const codeBlock = editor.locator(".code-block-wrap");
   await expectCodeCopyBeforeLineNumbers(codeBlock);
   const codeTitle = codeBlock.getByLabel("代码简介");
@@ -167,11 +152,7 @@ test("只读正文双击折叠后所属标题停留在双击位置附近", async
   const sectionBody = Array.from({ length: 36 }, (_, index) => `目标正文 ${index + 1}`).join("\n\n");
   const trailingBody = Array.from({ length: 36 }, (_, index) => `后续正文 ${index + 1}`).join("\n\n");
   await editor.click();
-  await editor.evaluate((element, markdown) => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", markdown);
-    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
-  }, `# 前置章节\n\n${precedingBody}\n\n# 待折叠章节\n\n${sectionBody}\n\n# 后续章节\n\n${trailingBody}`);
+  await pasteEditorText(editor, `# 前置章节\n\n${precedingBody}\n\n# 待折叠章节\n\n${sectionBody}\n\n# 后续章节\n\n${trailingBody}`);
   await expect(page.locator(".save-status-saved")).toBeVisible({ timeout: 5000 });
   await page.getByRole("button", { name: "点击设为只读", exact: true }).click();
   await page.getByTitle("专注模式").click();
@@ -315,11 +296,7 @@ test("手机文档末章的最后几个段落可反复折叠和展示", async ({
   await createBlankDocument(page);
 
   const editor = page.locator(".ProseMirror");
-  await editor.evaluate((element) => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", "# 前章\n\n前章正文\n\n# 最后一章\n\n尾段一\n\n尾段二\n\n尾段三");
-    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
-  });
+  await pasteEditorText(editor, "# 前章\n\n前章正文\n\n# 最后一章\n\n尾段一\n\n尾段二\n\n尾段三");
   await expect(page.locator(".save-status-saved")).toBeVisible({ timeout: 5000 });
   await page.getByRole("button", { name: "点击设为只读", exact: true }).click();
   await page.setViewportSize({ width: 390, height: 760 });
@@ -344,11 +321,7 @@ test("千块只读文档在专注模式下触摸双击可及时折叠", async ({
 
   const editor = page.locator(".ProseMirror");
   const body = Array.from({ length: 1200 }, (_, index) => `长文档正文 ${index + 1}`).join("\n\n");
-  await editor.evaluate((element, markdown) => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", markdown);
-    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
-  }, `# 长文档章节\n\n${body}\n\n# 后续章节\n\n后续正文`);
+  await pasteEditorText(editor, `# 长文档章节\n\n${body}\n\n# 后续章节\n\n后续正文`);
   await expect(editor.locator(":scope > *")).toHaveCount(1203);
   await expect(page.locator(".save-status-saved")).toBeVisible({ timeout: 10000 });
 
