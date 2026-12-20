@@ -69,3 +69,43 @@ test("各风格插入光标区别于文字与强调色，并与背景保持对�
     await page.getByRole("button", { name: "渲染", exact: true }).click();
   }
 });
+
+test("源码一次提交的输入法候选与前次更改分别撤销，连续组词仍只撤销一次", async ({ page }) => {
+  await createBlankDocument(page);
+  await page.getByRole("button", { name: "源码", exact: true }).click();
+  const area = page.getByRole("textbox", { name: "Markdown 源码", exact: true });
+  const original = "original";
+  await replaceSource(area, original);
+  // Replay both event orders. Gecko can commit a whole candidate after
+  // compositionend. A longer pre-edit also emits intermediate changes.
+  const compose = (single: boolean) => area.evaluate((el, single) => {
+    const { EditorView } = (window as unknown as { sourceCM: typeof import("@codemirror/view") }).sourceCM;
+    const view = EditorView.findFromDOM(el)!;
+    const change = (text: string, first = false) => view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: text },
+      selection: { anchor: text.length },
+      userEvent: first ? "input.type.compose.start" : "input.type.compose",
+    });
+    el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    if (!single) {
+      change("候", true);
+      change("候选");
+    }
+    el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    change(single ? "文字" : "候选词");
+  }, single);
+  const tools = page.getByRole("toolbar", { name: "源码编辑工具", exact: true });
+  await compose(true);
+  expect((await sourceInfo(area)).value).toBe("文字");
+  await selectSource(area, 0, 2);
+  await compose(false);
+  expect((await sourceInfo(area)).value).toBe("候选词");
+  for (const value of ["文字", original]) {
+    await tools.getByRole("button", { name: "撤销", exact: true }).click();
+    await expect.poll(async () => (await sourceInfo(area)).value).toBe(value);
+  }
+  for (const value of ["文字", "候选词"]) {
+    await tools.getByRole("button", { name: "重做", exact: true }).click();
+    await expect.poll(async () => (await sourceInfo(area)).value).toBe(value);
+  }
+});

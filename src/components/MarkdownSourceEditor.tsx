@@ -1,3 +1,4 @@
+import { sourceCompositionHistory } from "../lib/source-composition-history";
 import { isPrimaryShortcutModifier } from "../lib/shortcuts";
 import { markdownSourceLinkAt, semanticMarkdownSourceHref } from "../lib/markdown-source-link";
 import { DocumentToolButton } from "./DocumentToolButton";
@@ -595,6 +596,7 @@ export function MarkdownSourceEditor({
     if (!editorHost) return;
     const extensions = [
       history(),
+      sourceCompositionHistory(),
       vimCompartment.current.of([]),
       marksCompartment.current.of([]),
       sourceFoldCursor,

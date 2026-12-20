@@ -4,6 +4,7 @@ export const APP_CHANGELOG = [
     date: "2026-12-21",
     title: "Cross 文件浏览、编辑与截屏",
     changes: [
+      "修复源码模式下用输入法一次提交文字后，撤销可能连同上一次修改一起取消的问题。",
       "Cross Capture 框选后可直接准备长截图，支持连续接拍、重拍本段、识别固定栏和按原图比例检查接缝。",
       "Nine Rings 和 Cross 的排版设置可用一个按钮在渲染与源码间切换，两种预览共用同一份 Markdown 示例。",
       "Editor 设置按用途分成子页，可直接搜索并修改选项，按 Esc 返回分类。",
