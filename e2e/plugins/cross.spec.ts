@@ -16849,7 +16849,7 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
     w.__TAURI_INTERNALS__ = { async invoke(op: string, args: any) {
       const shot = w.__studio;
       switch (op) {
-        case "workbench_capture_info": return { destination, quick: w.__quickRegion, shortcutApp: w.__shortcutApp, captureApp: w.__captureApp, independent: w.__independentCapture, appearance: w.__captureAppearance, platform: "macos", shortcut: "", screens: (w.__singleDisplay ? [1] : [1,2]).map(n=>({name:"Display "+n, size:{width:1200,height:800},scaleFactor:2})) };
+        case "workbench_capture_info": return { destination, quick: w.__quickRegion, shortcutApp: w.__shortcutApp, captureApp: w.__captureApp, independent: w.__independentCapture, appearance: w.__captureAppearance, platform: w.__capturePlatform ?? "macos", shortcut: "", screens: (w.__singleDisplay ? [1] : [1,2]).map(n=>({name:"Display "+n, size:{width:1200,height:800},scaleFactor:2})) };
         case "workbench_capture_settings":
           shot.settings = (shot.settings ?? 0) + 1;
           if (shot.openFailed) throw "settings unavailable";
@@ -16863,6 +16863,7 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
         case "workbench_capture_output": shot.outputs.push(args); if (shot.outputError) throw shot.outputError; await new Promise(r=>setTimeout(r,15)); return;
         case "workbench_capture": {
           shot.captures.push(args);
+          if (shot.holdCapture) await new Promise(resolve => { shot.resumeCapture = resolve; });
           if (shot.cancelPicker || w.__cancelQuick) throw "CROSS_SCREEN_PICKER_CANCELLED";
           if (shot.denied) throw "CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED";
           if (shot.reject) throw "截屏已取消";
@@ -16932,10 +16933,66 @@ for (const independent of [false, true]) test(`macOS 截屏冻结选窗只接收
   expect(await page.evaluate(() => (window as any).__studio.captures)).toMatchObject([{mode:"window"}]);
 });
 
+for (const platform of ["macos", "windows", "linux"]) test(`截屏工具栏单击模式立即开始，选项展开时只切换模式 ${platform}`, async ({page}) => {
+  await page.addInitScript(platform => {
+    (window as any).__capturePlatform = platform;
+    (window as any).__independentCapture = true;
+  }, platform);
+  await setupCaptureStudio(page, null);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const captures = () => page.evaluate(() => (window as any).__studio.captures);
+  const preview = page.getByAltText("截图预览");
+  expect(await captures()).toEqual([]);
+  await button("窗口").click();
+  await expect(preview).toBeVisible();
+  const windowShot = platform === "macos" ? {mode:"frozenWindow", delay:0} : {mode:"window", delay:3};
+  expect(await captures()).toMatchObject([windowShot]);
+  await button("重截").click();
+  await expect.poll(captures).toMatchObject([windowShot, windowShot]);
+  await button("返回工具栏").click();
+  await button("区域").click();
+  await expect(page.getByAltText("截屏底图")).toBeVisible();
+  await button("返回工具栏").click();
+  await button("选项").click();
+  await button("窗口").click();
+  await expect(page.getByLabel("冻结选窗")).toHaveCount(platform === "macos" ? 1 : 0);
+  await button("全屏").click();
+  await page.getByLabel("延时").selectOption("5");
+  expect(await captures()).toMatchObject([windowShot, windowShot, {mode:"full",delay:0}]);
+  await button("截屏").click();
+  await expect(preview).toBeVisible();
+  await button("返回工具栏").click();
+  await button("全屏").click();
+  await expect(preview).toBeVisible();
+  expect(await captures()).toMatchObject([windowShot, windowShot, {mode:"full",delay:0},
+    {mode:"full",delay:5}, {mode:"full",delay:5}]);
+  expect(await page.evaluate(() => (window as any).__studio.outputs)).toEqual([]);
+});
+
+test("截屏切换模式取图时锁住工具栏，取消后 Enter 沿用刚选的模式", async ({page}) => {
+  await setupCaptureStudio(page);
+  await page.evaluate(() => Object.assign((window as any).__studio, {holdCapture:true, cancelPicker:true}));
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("窗口").click();
+  await expect(button("全屏")).toBeDisabled();
+  await expect(button("选项")).toBeDisabled();
+  await page.evaluate(() => {
+    const shot = (window as any).__studio;
+    shot.holdCapture = false;
+    shot.resumeCapture();
+  });
+  await expect(button("窗口")).toBeEnabled();
+  await expect(button("窗口")).toHaveAttribute("aria-pressed","true");
+  await page.evaluate(() => { (window as any).__studio.cancelPicker = false; });
+  await page.keyboard.press("Enter");
+  await expect(page.getByAltText("截图预览")).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__studio.captures.map((item: any) => item.mode)))
+    .toEqual(["frozenWindow","frozenWindow"]);
+});
+
 test("截屏缩略图超时只输出一次，即使关闭窗口延迟", async ({page}) => {
   await setupCaptureStudio(page, null);
   await page.getByRole("button",{name:"全屏",exact:true}).click();
-  await page.getByRole("button",{name:"截屏",exact:true}).click();
   await expect(page.getByAltText("截图预览")).toBeVisible();
   await leaveCaptureThumbnail(page);
   await expect.poll(()=>page.evaluate(()=>(window as any).__studio.layout.at(-1).view), {timeout:9000}).toBe("close");
@@ -17091,7 +17148,6 @@ test("独立截屏取消和重试，未授权目录不能回写，浮动缩略�
   await page.evaluate(()=>{(window as any).__studio.reject=true;});
   await page.getByRole("button",{name:"全屏"}).click();
   const go=page.getByRole("button",{name:"截屏",exact:true});
-  await go.click();
   await expect(page.getByRole("status")).toContainText("截屏已取消");
   expect(await page.getByLabel("输出到").locator("option").allTextContents()).toEqual(["剪贴板","桌面","另存为…"]);
   await page.evaluate(()=>{(window as any).__studio.reject=false;});
@@ -17128,7 +17184,6 @@ async function openShotEditor(page:Page,long=false) {
   await page.setViewportSize({ width:1140,height:800 });
   const btn=(name:string)=>page.getByRole("button",{name,exact:true});
   await btn("全屏").click();
-  await btn("截屏").click();
   await page.getByAltText("截图预览").click();
   const canvas=page.getByLabel("截图标注画布");
   await expect.poll(()=>canvas.evaluate(element=>element.clientWidth)).toBeGreaterThan(500);

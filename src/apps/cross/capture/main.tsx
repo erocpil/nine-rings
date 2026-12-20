@@ -231,39 +231,41 @@ function Studio({ info }: { info: Info }) {
         void write(png, "clipboard", false, true);
     } else void write(png, flow === "output" ? target : flow, true);
   };
-  const screenPNG = async (seconds: number, deferShow = false) =>
+  const activeMode = quick ? "region" : mode;
+  const screenPNG = async (request: Mode, seconds: number, deferShow = false) =>
     new Blob(
       [
         await invoke<ArrayBuffer>("workbench_capture", {
-          mode: !quick && mode === "window" ? windowSelection.mode : "full",
+          mode: request === "window" ? windowSelection.mode : "full",
           deferShow,
           screen,
           cursor,
           hide: !info.independent && hide,
           delay:
-            !quick && mode === "window" && info.platform !== "macos"
+            request === "window" && info.platform !== "macos"
               ? Math.max(3, seconds)
               : seconds,
         }),
       ],
       { type: "image/png" },
     );
-  const capture = async (paste = false) => {
+  const capture = async (request: Mode | "paste" = activeMode) => {
     if (lock.current) return;
     working(true);
     lock.current = true;
     report("");
     try {
-      const blob = paste
-        ? await readClipboardPng()
-        : await screenPNG(quick ? 0 : delay, true);
+      const blob =
+        request === "paste"
+          ? await readClipboardPng()
+          : await screenPNG(request, quick ? 0 : delay, true);
       if (!blob.size) throw Error("未取得截图");
       lock.current = false;
       setCopied(false);
-      if (!paste && (quick || mode === "region")) {
+      if (request === "region") {
         setImage(blob);
         show("region");
-      } else done(blob, paste ? undefined : true);
+      } else done(blob, request === "paste" ? undefined : true);
     } catch (e) {
       if (quick && e === "CROSS_SCREEN_PICKER_CANCELLED") {
         close();
@@ -409,7 +411,7 @@ function Studio({ info }: { info: Info }) {
                 ? async (scene) =>
                     nextPart(
                       scene,
-                      await screenPNG(Math.max(delay, 3)),
+                      await screenPNG(activeMode, Math.max(delay, 3)),
                       scope.current === true ? undefined : scope.current,
                     )
                 : undefined
@@ -655,7 +657,7 @@ function Studio({ info }: { info: Info }) {
             )}
           </OptionGroup>
           <OptionGroup className="capture-hint">
-            <button onClick={() => void capture(true)} disabled={busy}>
+            <button onClick={() => void capture("paste")} disabled={busy}>
               <Icon name="paste" />
               读取剪贴板图片
             </button>
@@ -682,9 +684,23 @@ function Studio({ info }: { info: Info }) {
           {(Object.keys(modes) as Mode[]).map((m) => (
             <button
               key={m}
+              disabled={busy}
               aria-pressed={mode === m}
-              title={m === "window" ? windowSelection.hint : undefined}
-              onClick={() => choose(m)}
+              title={[
+                view === "options"
+                  ? "仅切换方式，点「截屏」开始"
+                  : "直接开始" + modes[m] + "截屏",
+                m === "window" && windowSelection.hint,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              onClick={() => {
+                if (lock.current) return;
+                choose(m);
+                // Pass the clicked mode through both acquisition and cropping,
+                // before React has committed the new toolbar selection.
+                if (view === "bar") void capture(m);
+              }}
             >
               <Icon name={m} />
               <span>{modes[m]}</span>
@@ -693,6 +709,8 @@ function Studio({ info }: { info: Info }) {
         </div>
         <button
           aria-expanded={view === "options"}
+          disabled={busy}
+          title="调整截屏方式和输出选项"
           onClick={() => {
             report("");
             show(view === "options" ? "bar" : "options");
@@ -704,6 +722,7 @@ function Studio({ info }: { info: Info }) {
         <button
           className="primary"
           disabled={busy}
+          title={"使用当前设置开始" + modes[mode] + "截屏 (Enter)"}
           onClick={() => void capture()}
         >
           <Icon name="shutter" />
