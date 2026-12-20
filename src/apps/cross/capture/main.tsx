@@ -279,8 +279,13 @@ function Studio({ info }: { info: Info }) {
       if (starting && !lock.current) setStarting(false);
     }
   };
+  // A delayed effect can still see starting=true after the first frame has
+  // released the capture lock. Consume the hotkey request before awaiting it.
+  const pendingLaunch = useRef(quick);
   useEffect(() => {
-    if (starting && !lock.current) void capture();
+    if (!pendingLaunch.current) return;
+    pendingLaunch.current = false;
+    void capture();
   });
   const back = () => {
     if (lock.current) return;

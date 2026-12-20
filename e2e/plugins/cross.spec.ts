@@ -16873,7 +16873,9 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
             ctx.fillStyle="rgb("+(y%256)+","+Math.floor(y/256)+",37)";
             ctx.fillRect(0,i,1200,1);
           }
-          return Uint8Array.from(atob(canvas.toDataURL().split(",")[1]),ch=>ch.charCodeAt(0)).buffer;
+          const frame = Uint8Array.from(atob(canvas.toDataURL().split(",")[1]),ch=>ch.charCodeAt(0)).buffer;
+          if (w.__onFirstFrame && shot.captures.length === 1) await w.__onFirstFrame();
+          return frame;
         }
         default: throw new Error(op);
       }
@@ -16909,6 +16911,36 @@ test("截屏缩略图超时只输出一次，即使关闭窗口延迟", async ({
   await page.waitForTimeout(150);
   expect(await page.evaluate(()=>(window as any).__studio.outputs.length)).toBe(1);
   await expect(page.locator("footer button").filter({hasText:"复制"})).toHaveCount(1);
+});
+
+test("截屏快速框选在准备界面期间收到首帧也只取图一次", async ({ page }) => {
+  await page.addInitScript(() => {
+    // Deliver the frame during the next preference read. Simulate one slow
+    // render without sleeping or spinning, so pending effects can run late.
+    (window as any).__onFirstFrame = () => new Promise<void>(resolve => {
+      const read = Storage.prototype.getItem;
+      const finish = () => {
+        Storage.prototype.getItem = read;
+        resolve();
+      };
+      const fallback = setTimeout(finish, 100);
+      Storage.prototype.getItem = function (key) {
+        clearTimeout(fallback);
+        finish();
+        const now = performance.now.bind(performance);
+        performance.now = () => now() + 16;
+        return read.call(this, key);
+      };
+    });
+  });
+  await setupCaptureStudio(page, null, true);
+  await expect(page.getByAltText("截屏底图")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => page.evaluate(() => (window as any).__studio.layout.at(-1)?.view)).toBe("close");
+  const shot = await page.evaluate(() => (window as any).__studio);
+  expect(shot.captures).toHaveLength(1);
+  expect(shot.layout.map((entry: { view: string }) => entry.view)).toEqual(["region", "close"]);
+  expect(shot.outputs).toEqual([]);
 });
 
 test("截屏快速框选从隐藏窗口直接开始，取消与空选区零输出", async ({page}) => {
