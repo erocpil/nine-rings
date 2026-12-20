@@ -4753,8 +4753,7 @@ test("磁盘书签跨源码和渲染修改后，保存重开仍定位到原内�
 });
 
 async function setWorkbenchPanelSide(page: Page, side: "左侧" | "右侧") {
-  await page.getByRole("button", { name: "编辑器设置", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "编辑器设置", exact: true });
+  const settings = await openWorkbenchEditorSettings(page, "面板与布局");
   const option = settings.getByRole("group", { name: "默认停靠位置", exact: true }).getByRole("button", { name: side, exact: true });
   await option.click();
   await expect(option).toHaveAttribute("aria-pressed", "true");
@@ -4770,7 +4769,7 @@ test("编辑器设置切换固定面板布局，源码与渲染共享多面板�
   const dock = page.getByRole("complementary", { name: "固定阅读面板" });
   const settings = page.getByRole("dialog", { name: "编辑器设置", exact: true });
   const mode = (name: string) => settings.getByRole("group", { name: "固定面板布局模式" }).getByRole("button", { name, exact: true });
-  const openSettings = () => page.getByRole("button", { name: "编辑器设置", exact: true }).click();
+  const openSettings = () => openWorkbenchEditorSettings(page, "面板与布局");
   const closeSettings = () => settings.getByRole("button", { name: "关闭编辑器设置" }).click();
   const outline = dock.locator('[data-panel="outline"]');
   const bookmark = dock.locator('[data-panel="bookmark"]');
@@ -5712,14 +5711,14 @@ test("Editor SSH 保留 UTF-16LE 并在回执丢失后按原编码核验，不�
   expect(reads).toEqual(expect.arrayContaining(["auto", "utf-16le"]));
   expect(writes).toEqual([changed]);
   await expect(page.getByRole("tab", { name: "doc.txt", exact: true })).toHaveAttribute("aria-selected", "true");
-  const settings = await openWorkbenchEditorSettings(page);
+  const settings = await openWorkbenchEditorSettings(page, "保存");
   await settings.getByRole("combobox", { name: "自动保存原文件" }).selectOption("blur");
   await settings.getByRole("button", { name: "关闭编辑器设置" }).click();
   await replaceSource(editor, "未启用远程保存");
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await page.waitForTimeout(350);
   expect(writes).toEqual([changed]);
-  await openWorkbenchEditorSettings(page);
+  await openWorkbenchEditorSettings(page, "保存");
   await settings.getByRole("checkbox", { name: "远程文件自动保存" }).locator("..").click();
   await settings.getByRole("button", { name: "关闭编辑器设置" }).click();
   await replaceSource(editor, "远程自动保存");
@@ -6261,7 +6260,7 @@ test("Editor 单目录 Git 摘要跟随浏览位置并复用目录审阅标签",
   await expect(scoped.getByRole("button", { name: "one.txt", exact: true })).toBeVisible();
   await expect(folder).toHaveCount(0);
   expect(discovery).toEqual([]);
-  const settings = await openWorkbenchEditorSettings(page);
+  const settings = await openWorkbenchEditorSettings(page, "集成");
   await settings.getByRole("checkbox", { name: "Enable Git Review" }).check();
   await settings.getByRole("button", { name: "关闭编辑器设置" }).click();
   for (const palette of ["light", "calm"]) {
@@ -7720,8 +7719,7 @@ for (const style of ["classic", "yugen"]) test(`Editor 磁盘版本状态栏跨�
   await expect(page.locator(".document-panel-dock .document-outline-list:visible")).toBeVisible();
   await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
   await expect(body).toHaveAttribute("contenteditable", "true");
-  await page.getByRole("button", { name: "编辑器设置", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "编辑器设置", exact: true });
+  const settings = await openWorkbenchEditorSettings(page, "编辑行为");
   await settings.getByRole("checkbox", { name: "编辑器状态栏", exact: true }).uncheck();
   await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
   await expect(renderedBar).toHaveCount(0);
@@ -8172,7 +8170,7 @@ test("Editor 并排预览和同步滚动按钮使用相同的标题栏样式", a
   await preview.click();
   await expect(sync).toHaveCount(0);
 
-  const settings = await openWorkbenchEditorSettings(page);
+  const settings = await openWorkbenchEditorSettings(page, "外观与排版");
   await settings.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("paper");
   await settings.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
   await settings.getByRole("combobox", { name: "工具栏图标大小", exact: true }).selectOption("22");
@@ -8648,7 +8646,7 @@ test.describe("独立编辑器单标题与边缘滚动条", () => {
       expect(await viewport()).toEqual(before);
     };
     const choosePalette = async (name: string) => {
-      const settings = await openWorkbenchEditorSettings(page);
+      const settings = await openWorkbenchEditorSettings(page, "外观与排版");
       await selectWorkbenchPalette(settings, name);
       await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
     };
@@ -10545,10 +10543,19 @@ for (const style of ["light", "calm"]) test(`独立编辑器右键标题级别�
   for (const x of [20, 1000]) await expectFoldContextSubmenu(page, content, x);
 });
 
-async function openWorkbenchEditorSettings(page: Page) {
+async function enterEditorSettingsSection(settings: Locator, section: string) {
+  const back = settings.getByRole("button", { name: "返回编辑器设置", exact: true });
+  if (await back.isVisible()) await back.click();
+  await settings.getByRole("navigation", { name: "编辑器设置分组" }).getByRole("button", { name: section, exact: true }).click();
+  await expect(settings.getByRole("heading", { name: section, exact: true })).toBeVisible();
+}
+
+async function openWorkbenchEditorSettings(page: Page, section?: string) {
   await expect(page.getByRole("button", { name: "外观设置", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "编辑器设置", exact: true }).click();
-  return page.getByRole("dialog", { name: "编辑器设置", exact: true });
+  const settings = page.getByRole("dialog", { name: "编辑器设置", exact: true });
+  if (section) await enterEditorSettingsSection(settings, section);
+  return settings;
 }
 
 async function expectSettingsBackgroundPreview(page: Page, dialog: Locator, checkBlur = false) {
@@ -10635,7 +10642,7 @@ for (const { width, palette } of [{ width: 1280, palette: "light" }, { width: 39
     await page.setViewportSize({ width, height: 800 });
     await page.addInitScript(palette => localStorage.setItem("cross:palette", palette), palette);
     await setupIndependentEditor(page);
-    const settings = await openWorkbenchEditorSettings(page);
+    const settings = await openWorkbenchEditorSettings(page, "外观与排版");
     await expectSettingsBackgroundPreview(page, settings, true);
     await settings.getByRole("button", { name: /打开排版设置/ }).click();
     const appearance = page.getByRole("dialog", { name: "排版设置", exact: true });
@@ -10664,7 +10671,7 @@ for (const palette of ["light", "calm"]) test(`编辑器排版独立保存并同
   await source.evaluate(element => element.setAttribute("data-typography-retained", "yes"));
   const dialog = page.getByRole("dialog", { name: "排版设置", exact: true });
   const openAppearance = async () => {
-    const settings = await openWorkbenchEditorSettings(page);
+    const settings = await openWorkbenchEditorSettings(page, "外观与排版");
     await expect(settings.getByRole("button", { name: /Vim 设置/ })).toHaveCount(0);
     await settings.getByRole("button", { name: /打开排版设置/ }).click();
   };
@@ -10731,7 +10738,7 @@ test("Editor 正文宽度在渲染、源码和重启间保持，窄窗口使用�
   await browser.setViewportSize({ width: 1500, height: 850 });
   await browser.goto("/cross.html");
   const setWidth = async (width: string) => {
-    const settings = await openWorkbenchEditorSettings(page);
+    const settings = await openWorkbenchEditorSettings(page, "外观与排版");
     await settings.getByRole("combobox", { name: "文本宽度", exact: true }).selectOption(width);
     await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
     await expect(root).toHaveAttribute("data-text-width", width);
@@ -10800,7 +10807,7 @@ test("Editor 与浏览窗口各自保存外观和排版，Editor 的源码与渲
   await browserWindow.goto("/cross.html");
   await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "calm");
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
-  const settings = await openWorkbenchEditorSettings(page);
+  const settings = await openWorkbenchEditorSettings(page, "外观与排版");
   await expect(settings.getByRole("combobox", { name: "界面字体", exact: true })).toHaveValue("serif");
   await settings.getByRole("combobox", { name: "界面字体", exact: true }).selectOption("mono");
   await settings.getByRole("combobox", { name: "界面字号", exact: true }).selectOption("17");
@@ -10818,6 +10825,7 @@ test("Editor 与浏览窗口各自保存外观和排版，Editor 的源码与渲
   await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "mono-aware");
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
   await expect(page.locator("html")).toHaveAttribute("data-text-width", "narrow");
+  await enterEditorSettingsSection(settings, "编辑行为");
   await settings.getByRole("checkbox", { name: "编辑器状态栏", exact: true }).uncheck();
   await settings.getByRole("checkbox", { name: "高亮当前行", exact: true }).uncheck();
   await settings.getByRole("checkbox", { name: "显示块编号", exact: true }).uncheck();
@@ -10841,8 +10849,9 @@ test("Editor 与浏览窗口各自保存外观和排版，Editor 的源码与渲
   await expect(page.locator("html")).toHaveAttribute("data-workbench-palette", "mono-aware");
   await expect(page.locator(".editor-stats:visible")).toHaveCount(0);
   await expect(page.locator(".cm-lineNumbers:visible")).toHaveCount(0);
-  await openWorkbenchEditorSettings(page);
+  await openWorkbenchEditorSettings(page, "编辑行为");
   await expect(settings.getByRole("checkbox", { name: "高亮当前行", exact: true })).not.toBeChecked();
+  await enterEditorSettingsSection(settings, "外观与排版");
   await expect(settings.getByRole("combobox", { name: "界面风格", exact: true })).toHaveValue("mono-aware");
   await settings.getByRole("button", { name: /打开排版设置/ }).click();
   const appearance = page.getByRole("dialog", { name: "排版设置", exact: true });
@@ -11743,7 +11752,7 @@ test("编辑标签等宽，悬停显示完整文档属性，悬停和键盘聚�
   const widthSetting = dialog.getByRole("spinbutton", { name: "文件标签宽度", exact: true });
   const decrease = dialog.getByRole("button", { name: "减小文件标签宽度", exact: true });
   const increase = dialog.getByRole("button", { name: "增大文件标签宽度", exact: true });
-  const openSettings = () => page.getByRole("button", { name: "编辑器设置", exact: true }).click();
+  const openSettings = () => openWorkbenchEditorSettings(page, "文件标签");
   await openSettings();
   await expect(widthSetting).toHaveValue("8");
   await widthSetting.fill("6");
@@ -11798,7 +11807,7 @@ test("编辑标签等宽，悬停显示完整文档属性，悬停和键盘聚�
   await expect(close).toHaveCSS("opacity", "0");
   expect((await label.boundingBox())!.width).toBeCloseTo(idleLabelWidth, 2);
   for (const palette of ["light", "dark", "calm", "mono-aware"]) {
-    await openSettings();
+    await openWorkbenchEditorSettings(page, "外观与排版");
     await dialog.getByRole("combobox", { name: "界面风格", exact: true }).selectOption(palette === "light" || palette === "dark" ? "classic" : palette);
     await dialog.getByRole("combobox", { name: "配色", exact: true }).selectOption(palette === "dark" ? "dark" : "light");
     await dialog.getByRole("button", { name: "关闭编辑器设置" }).click();
@@ -11828,7 +11837,7 @@ test("编辑标签可随短名称收缩，长名称沿用宽度上限", async ({
   const close = tabs.getByRole("button", { name: "关闭 a", exact: true });
   const settings = page.getByRole("dialog", { name: "编辑器设置", exact: true });
   const mode = settings.getByRole("combobox", { name: "短文件名标签", exact: true });
-  const openSettings = () => page.getByRole("button", { name: "编辑器设置", exact: true }).click();
+  const openSettings = () => openWorkbenchEditorSettings(page, "文件标签");
   const width = async (tab: typeof short) => (await tab.boundingBox())?.width;
   await expect(short).toBeVisible();
   const fixed = (await width(wide))!;
@@ -12341,7 +12350,7 @@ test("Markdown 渲染在只读与编辑间保持正文上边缘", async ({ page 
     return { top: element.getBoundingClientRect().top - title.bottom, barHeight: bar?.height, barTop: bar ? bar.top - title.bottom : null };
   });
   for (const palette of ["柔和浅色", "清雅"]) {
-    const settings = await openWorkbenchEditorSettings(page);
+    const settings = await openWorkbenchEditorSettings(page, "外观与排版");
     await selectWorkbenchPalette(settings, palette);
     await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
     const read = await measure();
@@ -13784,7 +13793,7 @@ for (const palette of ["light", "calm"]) test(`Editor 中英文自动间距仅�
     return range.getBoundingClientRect().width;
   });
   const before = await width();
-  const settings = await openWorkbenchEditorSettings(page);
+  const settings = await openWorkbenchEditorSettings(page, "外观与排版");
   await settings.getByRole("button", { name: /打开排版设置/ }).click();
   const toggle = page.getByLabel("中英文自动间距", { exact: true });
   await expect(toggle).not.toBeChecked();
@@ -16688,7 +16697,7 @@ for (const storage of ["document", "shared", "inline"]) test(`Editor 截图附�
   const button = page.getByRole("button", { name: "截屏", exact: true });
   await expect(page.getByText("intro", { exact: true }).first()).toBeVisible();
   await expect(button).toHaveCount(0);
-  const settings = await openWorkbenchEditorSettings(page);
+  const settings = await openWorkbenchEditorSettings(page, "保存");
   const field = settings.getByRole("combobox", { name: "截图存储", exact: true });
   await expect(field).toHaveValue("document");
   await field.selectOption(storage);
@@ -18116,7 +18125,7 @@ test("Editor 统一控件：文件树、设置和正文保留各自职责", asyn
   await page.getByRole("button", { name: "文件树", exact: true }).click();
   const field = page.locator(".workbench-tree-toolbar input:visible").first();
   await expect(field).toBeVisible();
-  const settings = await openWorkbenchEditorSettings(page);
+  const settings = await openWorkbenchEditorSettings(page, "外观与排版");
   await settings.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("calm");
   await settings.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
   await settings.getByRole("combobox", { name: "界面字号", exact: true }).selectOption("16");
@@ -18784,4 +18793,67 @@ test("Editor 文件树选中后双击名称不会进入改名，保留单击打�
     await expect(label).toBeVisible();
   }
   await expect(page.locator(".cm-content:visible")).toHaveText("original");
+});
+
+test("Editor 设置分类用键盘进入和返回，搜索跨页生效，窄屏可达所有选项", async ({ page }, testInfo) => {
+  test.setTimeout(60000);
+  await setupIndependentEditor(page);
+  const dialog = await openWorkbenchEditorSettings(page);
+  const search = dialog.getByRole("searchbox", { name: "查找编辑器设置" });
+  const index = dialog.getByRole("navigation", { name: "编辑器设置分组" });
+  const groups = dialog.locator(".editor-settings-groups");
+  const back = dialog.getByRole("button", { name: "返回编辑器设置", exact: true });
+  const category = (name: string) => index.getByRole("button", { name, exact: true });
+  const names = ["外观与排版", "文件标签", "保存", "面板与布局", "编辑行为", "集成"];
+  const noOverflow = async () => {
+    expect(await groups.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await dialog.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  };
+  await expect(search).toBeFocused();
+  await expect(index.getByRole("button")).toHaveCount(names.length);
+  await expect(dialog.getByRole("group", { name: "文件标签宽度" })).toHaveCount(0);
+  await search.fill("文件标签 宽度");
+  await expect(index).toHaveCount(0);
+  await dialog.getByRole("spinbutton", { name: "文件标签宽度" }).fill("12");
+  await search.press("Escape");
+  await expect(index).toBeVisible();
+  await expect(search).toHaveValue("");
+  await category("文件标签").press("Enter");
+  await expect(back).toBeFocused();
+  await expect(dialog.getByRole("spinbutton", { name: "文件标签宽度" })).toHaveValue("12");
+  await expect(dialog.getByRole("searchbox")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(category("文件标签")).toBeFocused();
+  await category("外观与排版").click();
+  await dialog.getByRole("button", { name: /打开排版设置/ }).click();
+  await page.getByRole("button", { name: "关闭编辑器排版", exact: true }).click();
+  await expect(dialog.getByRole("heading", { name: "外观与排版" })).toBeVisible();
+  await back.click();
+  await expect(category("外观与排版")).toBeFocused();
+  if (testInfo.project.name === "webkit") await dialog.screenshot({ path: testInfo.outputPath("editor-categories.png") });
+  await page.setViewportSize({ width: 390, height: 455 });
+  for (const palette of ["light", "dark", "calm", "paper", "minimal", "nine-rings", "mono-aware", "yugen", "wabi-sabi"]) {
+    await displayWorkbenchPalette(page, palette);
+    await noOverflow();
+    const settingsBox = await dialog.boundingBox();
+    const pages = palette === "calm" || palette === "light" ? names : ["集成"];
+    for (const name of pages) {
+      const card = category(name);
+      await card.scrollIntoViewIfNeeded();
+      const scroll = await groups.evaluate(el => el.scrollTop);
+      await card.press("Enter");
+      await expect(back).toBeFocused();
+      await expect(dialog.getByRole("heading", { name, exact: true })).toBeInViewport();
+      await expect(groups.locator("section")).toHaveCount(1);
+      await expect(groups.locator("[data-settings-label]").first()).toBeVisible();
+      await noOverflow();
+      expect(await dialog.boundingBox()).toEqual(settingsBox);
+      await page.keyboard.press("Escape");
+      await expect(card).toBeFocused();
+      await expect(card).toBeInViewport();
+      expect(await groups.evaluate(el => el.scrollTop)).toBeCloseTo(scroll, 0);
+    }
+  }
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
 });

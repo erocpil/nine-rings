@@ -199,7 +199,7 @@ html[data-workbench-palette] .workspace-dialog:has(.workbench-tool-execution) { 
   border-color: var(--border);
 }
 
-.workspace-dialog.workbench-editor-settings-dialog { overflow: hidden; height: min(720px, 100%); }
+.workspace-dialog.workbench-editor-settings-dialog { overflow: hidden; height: min(100%, clamp(580px, calc(36 * var(--cross-size, 14px) + 80px), 740px)); }
 .workbench-editor-settings-error { margin: 10px 16px 0; }
 .workbench-tab-width-input { appearance: textfield; box-sizing: border-box; width: 3rem; height: 28px; padding: 0 4px; border: 0; border-radius: 0; background: var(--surface); color: var(--text); font: inherit; font-variant-numeric: tabular-nums; text-align: center; }
 .workbench-tab-width-input::-webkit-inner-spin-button,

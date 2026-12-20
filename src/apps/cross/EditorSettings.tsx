@@ -1,5 +1,5 @@
 import { usePanelPreferences } from "../../components/PanelPreferencesContext";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { EditorAppearancePanel } from "../../components/EditorAppearancePanel";
 import { EditorAppearanceField, EditorSettingsContent } from "../../components/EditorSettingsContent";
@@ -10,6 +10,7 @@ import { SettingsNumberInput } from "../../components/SettingsNumberInput";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { useWorkspaceLayout } from "../../hooks/useWorkspaceLayout";
 import { DEFAULT_CONFIG } from "../../lib/storage/types";
+import { isTauriRuntime } from "../../lib/runtime";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
 import type { AppConfig } from "../../types/models";
 import { WorkbenchAppearanceFields } from "./Palette";
@@ -28,6 +29,8 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, works
   const [draft, setDraft] = useState<Partial<WorkbenchTypography> | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState<string | null>(null);
+  const search = useRef<HTMLInputElement>(null);
   const { updateWorkspace } = usePanelPreferences();
   const { panelsSide } = useWorkspaceLayout();
   const editorConfig = { ...DEFAULT_CONFIG, ...typography, ...config, interface_style: "classic" as const };
@@ -59,14 +62,15 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, works
       }}
     />, document.body);
 
-  return <WorkspaceDialog title="编辑器设置" onClose={onClose} previewBackdrop className="workbench-editor-settings-dialog">
+  return <WorkspaceDialog title="编辑器设置" onClose={onClose} previewBackdrop className="workbench-editor-settings-dialog"
+    initialFocusRef={search} subpage={page ? { title: page, onBack: () => setPage(null) } : undefined}>
     {error && <p className="workbench-editor-settings-error" role="alert">{error}</p>}
-    <EditorSettingsGroups query={query} onQuery={setQuery} sections={[
-      { name: "外观与排版", content: <>
+    <EditorSettingsGroups pages={{ active: page, open: setPage, search }} query={query} onQuery={setQuery} sections={[
+      { name: "外观与排版", description: "界面风格、配色、字体、图标与正文排版", content: <>
         <WorkbenchAppearanceFields editor={standalone} settings={store} onError={setError} />
         <EditorAppearanceField config={editorConfig} openAppearance={() => setDraft({})} />
       </> },
-      { name: "文件标签", content: <>
+      { name: "文件标签", description: "标签宽度与短文件名的显示方式", content: <>
         <Field label="文件标签宽度" desc={`按半角字符数计算，可填写 ${WORKBENCH_TAB_WIDTH.min}–${WORKBENCH_TAB_WIDTH.max} 的整数，默认 ${WORKBENCH_TAB_WIDTH.default}。悬停标签可查看完整文件名。`}>
           <div className="settings-stepper workbench-tab-width">
             <button type="button" className="settings-step-btn" aria-label="减小文件标签宽度"
@@ -85,7 +89,7 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, works
           </select>
         </Field>
       </> },
-      { name: "保存", content: <>
+      { name: "保存", description: "自动保存、恢复草稿与截图存储", content: <>
         <Field label="截图存储" desc="用于本地 Markdown 截屏和粘贴 PNG。独立图片立即写入，撤销正文会保留图片文件。">
           <select className="settings-input" aria-label="截图存储" value={config.screenshot_storage}
             onChange={event => setPreference({ screenshot_storage: event.target.value as WorkbenchEditorSettings["screenshot_storage"] })}>
@@ -127,7 +131,7 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, works
           </label>
         </Field>
       </> },
-      { name: "面板与布局", content: <>
+      { name: "面板与布局", description: "固定面板布局与默认停靠位置", content: <>
         <Field label="固定面板布局" desc="文档布局可同时固定多个面板；紧凑布局默认一次固定一个。拖拽形成的自定义布局优先，恢复默认面板布局可清除自定义排列。">
           <DocumentWorkspaceModeControl origin="local" label="固定面板布局模式" onError={setError} />
         </Field>
@@ -143,11 +147,11 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, works
           </div>
         </Field>
       </> },
-      { name: "编辑行为", content: <>
+      { name: "编辑行为", description: "当前行高亮、编号、折叠、状态栏与右键菜单", content: <>
         <EditorSettingsContent config={editorConfig}
           update={patch => update(() => { saveWorkbenchEditorSettings(store, readWorkbenchEditorSettings(store), patch); })} />
       </> },
-      ...(workspaceSettings ? [{ name: "集成", content: <GitSettingsField settings={workspaceSettings} onError={setError} /> }] : []),
+      ...(workspaceSettings && isTauriRuntime() ? [{ name: "集成", description: "Git Review 仓库和文件审阅", content: <GitSettingsField settings={workspaceSettings} onError={setError} /> }] : []),
     ]} />
   </WorkspaceDialog>;
 }

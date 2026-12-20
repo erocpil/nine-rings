@@ -225,7 +225,7 @@ html[data-workbench-palette] :is(.workspace-dialog, .editor-appearance-panel) :w
 html[data-workbench-palette] .workspace-dialog :is(.settings-label, .settings-control, .file-browser-display-settings) {
   font-size: var(--cross-size);
 }
-html[data-workbench-palette] .workspace-dialog :is(.editor-settings-navigation nav, footer, .workbench-tool-config form) > button:not(.btn-icon) {
+html[data-workbench-palette] .workspace-dialog :is(footer, .workbench-tool-config form) > button:not(.btn-icon) {
   min-block-size: var(--cross-height);
   border-radius: var(--cross-radius);
   font-family: var(--cross-ui);
@@ -238,6 +238,23 @@ html[data-workbench-palette] .workspace-dialog .settings-field { margin-bottom: 
 html[data-workbench-palette] .workspace-dialog .settings-field:last-child { margin-bottom: 0; }
 html[data-workbench-palette] .workspace-dialog .settings-control { min-width: 0; }
 html[data-workbench-palette] .workspace-dialog .settings-control > select { width: 100%; min-width: 0; }
+.workbench-editor-settings-dialog .workspace-dialog-heading h2 { flex: 1; }
+.workbench-editor-settings-dialog .editor-settings-navigation { grid-template-columns: minmax(0, 1fr); }
+.workbench-editor-settings-dialog .editor-settings-groups { flex: 1; }
+html[data-workbench-palette] .workbench-editor-settings-dialog .settings-category-card {
+  background: color-mix(in srgb, var(--bg) 65%, var(--surface));
+  border-color: var(--border);
+  border-radius: var(--ui-radius-large);
+  padding: 11px 14px;
+  transform: none;
+}
+html[data-workbench-palette] .workbench-editor-settings-dialog .settings-category-card:is(:hover, :focus-visible) {
+  background: var(--cross-hover);
+  border-color: var(--accent);
+}
+.workbench-editor-settings-dialog .settings-category-card strong { font-size: var(--cross-size); }
+.workbench-editor-settings-dialog .settings-category-card small { font-size: var(--cross-caption); }
+.workbench-editor-settings-dialog .settings-category-card svg { flex: none; color: var(--text-secondary); }
 html[data-workbench-palette] .editor-settings-groups > section:not([hidden]) {
   padding: 12px 14px;
   background: color-mix(in srgb, var(--bg) 65%, var(--surface));
