@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BROWSER_COLUMN_ACTION_WIDTH, BROWSER_COLUMN_LABELS, OPTIONAL_BROWSER_COLUMNS, browserColumnInsets, type BrowserColumn, type BrowserColumns } from "../lib/local-files/browser-preferences";
+import { BROWSER_COLUMN_ACTION_WIDTH, BROWSER_COLUMN_LABELS, BROWSER_LAST_HEADER_INSET, OPTIONAL_BROWSER_COLUMNS, browserColumnInsets, type BrowserColumn, type BrowserColumns } from "../lib/local-files/browser-preferences";
 import type { LocalFileSort } from "../lib/local-files/tree";
 import { FileBrowserContextMenu, type FileBrowserMenuAction } from "./FileBrowserContextMenu";
 import type { NotesMenuTarget } from "./NotesContextMenu";
@@ -17,9 +17,12 @@ export function FileBrowserColumnHeaders({ columns, preferredColumns, sort, widt
   const [menu, setMenu] = useState<NotesMenuTarget | null>(null);
   const settingsAvailable = Boolean(columnSettings);
   useEffect(() => { if (!settingsAvailable) setMenu(null); }, [settingsAvailable]);
-  const minWidth = visibleColumns.reduce((sum, column) => sum + columns[column], browserColumnInsets(visibleColumns.length, compact));
+  const minWidth = visibleColumns.reduce((sum, column) => sum + columns[column], browserColumnInsets(visibleColumns.length));
+  const trailingSpace = columns.autoName ? 0 : Math.max(0, width - minWidth);
+  const headerInset = (column: BrowserColumn) => columnSettings && column === visibleColumns[visibleColumns.length - 1]
+    ? Math.max(0, BROWSER_LAST_HEADER_INSET - trailingSpace) : 0;
   const resizeWidth = (handle: HTMLElement, column: BrowserColumn) =>
-    handle.parentElement!.getBoundingClientRect().width + (column === "name" ? 0 : preferredColumns[column] - columns[column]);
+    handle.parentElement!.getBoundingClientRect().width + headerInset(column) + (column === "name" ? 0 : preferredColumns[column] - columns[column]);
   const actions: FileBrowserMenuAction[] = columnSettings ? [
     { label: "名称", checked: true, disabled: true, hint: "始终显示" },
     ...OPTIONAL_BROWSER_COLUMNS.map(column => ({
@@ -47,7 +50,7 @@ export function FileBrowserColumnHeaders({ columns, preferredColumns, sort, widt
   } : undefined} onContextMenu={columnSettings && (event => {
     event.preventDefault(); event.stopPropagation(); openMenu();
   })}><div className="file-browser-columns" style={{ width: Math.max(minWidth, width), transform: `translateX(${-scrollLeft}px)` }}>
-    {visibleColumns.map(column => <span key={column} className="file-browser-column" data-browser-header={column}>
+    {visibleColumns.map(column => <span key={column} className="file-browser-column" data-browser-header={column} style={{ marginInlineEnd: headerInset(column) }}>
       <button type="button" title={BROWSER_COLUMN_LABELS[column]} aria-label={`按${BROWSER_COLUMN_LABELS[column]}排序`} aria-pressed={sort === column || sort === `${column}-desc`} onClick={() => onSort(column)}>{BROWSER_COLUMN_LABELS[column]}{sort === column ? " ↑" : sort === `${column}-desc` ? " ↓" : ""}</button>
       <span role="separator" tabIndex={0} aria-orientation="vertical" aria-label={`调整${BROWSER_COLUMN_LABELS[column]}列宽`}
         aria-valuenow={column === "name" && columns.autoName ? Math.max(columns.name, width - (minWidth - columns.name)) : columns[column]}

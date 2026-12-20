@@ -1,6 +1,9 @@
 import { expect, it, vi } from "vitest";
 import {
+  browserColumnInsets,
   browserFullPath,
+  fitNarrowBrowserColumns,
+  BROWSER_LAST_HEADER_INSET,
   clampBrowserColumn,
   DEFAULT_BROWSER_COLUMNS,
   parseBrowserColumns,
@@ -66,6 +69,33 @@ it("bounds persisted column widths while retaining automatic name fill by defaul
     autoModified: false,
   });
   expect(clampBrowserColumn("name", Infinity)).toBe(110);
+});
+it("uses the full row width and keeps the last compressed header usable", () => {
+  const preferred = { ...DEFAULT_BROWSER_COLUMNS, autoName: false };
+  expect(browserColumnInsets(1)).toBe(20);
+  expect(browserColumnInsets(4)).toBe(44);
+  for (const visible of [
+    ["name", "type", "size", "modified"],
+    ["name", "size"],
+    ["name", "type"],
+  ] as const) {
+    const width = visible.length === 2 ? 200 : 300;
+    const row = fitNarrowBrowserColumns(preferred, visible, width);
+    const last = visible[visible.length - 1];
+    expect(row[last]).toBeGreaterThanOrEqual(26 + BROWSER_LAST_HEADER_INSET);
+    expect(row.autoName).toBe(true);
+    expect(row.name).toBeGreaterThanOrEqual(110);
+    const total = visible.reduce(
+      (sum, key) => sum + row[key],
+      browserColumnInsets(visible.length),
+    );
+    expect(total).toBeLessThanOrEqual(width);
+    expect(total).toBeGreaterThan(width - visible.length);
+  }
+  expect(fitNarrowBrowserColumns(preferred, ["name"], 390)).toMatchObject({
+    autoName: true,
+  });
+  expect(preferred.autoName).toBe(false);
 });
 it("automatic date width upgrades old defaults but preserves explicitly resized widths", () => {
   expect(

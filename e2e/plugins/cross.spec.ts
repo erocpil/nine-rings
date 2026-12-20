@@ -18644,3 +18644,36 @@ test("切换编辑文件保持已打开和收藏的左上角、宽度与搜索�
     await search.press("Escape");
   }
 });
+
+test("显示列按钮仅占表头，末列内容延伸至列表边距且调宽手柄可用", async ({ page }) => {
+  await page.setViewportSize({ width: 1720, height: 760 });
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "from/b.txt": "b", "to/c.txt": "c" });
+  const pane = page.getByRole("region", { name: "左侧目录", exact: true });
+  const button = pane.getByRole("button", { name: "显示列", exact: true });
+  const menu = page.getByRole("menu", { name: "显示列", exact: true });
+  const row = pane.getByRole("option", { name: /^a\.txt/ });
+  const metrics = () => row.evaluate(element => {
+    const pane = element.closest(".file-browser-pane")!;
+    const action = pane.querySelector(".file-browser-column-actions")!.getBoundingClientRect();
+    const last = pane.querySelector(".file-browser-column:last-child")!;
+    const grip = last.querySelector('[role="separator"]')!.getBoundingClientRect();
+    const first = element.firstElementChild!.getBoundingClientRect();
+    const cell = element.lastElementChild!.getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    return {
+      left: first.left - box.left, right: box.right - cell.right,
+      aligned: Math.abs(last.getBoundingClientRect().left - cell.left) <= 1,
+      clear: grip.right <= action.left + 1 && last.querySelector("button")!.getBoundingClientRect().right <= grip.right,
+    };
+  });
+  for (const column of ["修改时间", "大小", "类型", "名称"]) {
+    const grip = pane.getByRole("separator", { name: `调整${column}列宽`, exact: true });
+    await expect.poll(metrics).toEqual({ left: 10, right: 10, aligned: true, clear: true });
+    await grip.click({ trial: true });
+    await pane.getByRole("button", { name: `按${column}排序`, exact: true }).click();
+    if (column === "名称") break;
+    await button.click();
+    await menu.getByRole("menuitemcheckbox", { name: new RegExp(`^${column}`) }).click();
+    await page.keyboard.press("Escape");
+  }
+});

@@ -7,14 +7,19 @@ export type BrowserColumn = "name" | "type" | "size" | "modified";
 export const BROWSER_COLUMN_LABELS: Record<BrowserColumn, string> = { name: "名称", type: "类型", size: "大小", modified: "修改时间" };
 export const OPTIONAL_BROWSER_COLUMNS = ["type", "size", "modified"] as const;
 export const BROWSER_COLUMN_ACTION_WIDTH = 28;
-export const browserColumnInsets = (count: number, actions: boolean) => 20 + (count - 1) * 8 + (actions ? BROWSER_COLUMN_ACTION_WIDTH : 0);
+const columnPadding = 10;
+const columnGap = 8;
+export const browserColumnInsets = (count: number) => columnPadding * 2 + (count - 1) * columnGap;
+// The header action uses the row's end padding and part of the last header.
+// Leave half a gap for the resize handle on the button's leading edge.
+export const BROWSER_LAST_HEADER_INSET = BROWSER_COLUMN_ACTION_WIDTH - columnPadding + columnGap / 2;
 
 export function fitNarrowBrowserColumns(columns: BrowserColumns, visible: readonly BrowserColumn[], width: number): BrowserColumns {
   const details = visible.filter(column => column !== "name");
-  const available = width - browserColumnInsets(visible.length, true);
+  const available = width - browserColumnInsets(visible.length);
   const preferred = details.reduce((sum, column) => sum + columns[column], 0);
-  const minimum = 26;
-  const detailsFloor = details.length * minimum;
+  const minimum = (column: BrowserColumn) => 26 + (column === details[details.length - 1] ? BROWSER_LAST_HEADER_INSET : 0);
+  const detailsFloor = details.reduce((sum, column) => sum + minimum(column), 0);
   if (available >= columns.name + preferred && available - preferred >= available * 0.6) {
     return columns.autoName ? columns : { ...columns, autoName: true };
   }
@@ -25,7 +30,8 @@ export function fitNarrowBrowserColumns(columns: BrowserColumns, visible: readon
   const extra = rowWidth - name - detailsFloor;
   const fitted = { ...columns, name, autoName: true };
   for (const column of details) {
-    fitted[column] = minimum + Math.floor(extra * (columns[column] - minimum) / Math.max(1, preferred - detailsFloor));
+    const floor = minimum(column);
+    fitted[column] = floor + Math.floor(extra * (columns[column] - floor) / Math.max(1, preferred - detailsFloor));
   }
   return fitted;
 }

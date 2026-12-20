@@ -164,7 +164,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const preferredColumns = { ...columns, modified: columns.autoModified ? measuredModifiedWidth : columns.modified };
   const namePriority = compact && (prioritizeNames || width < 520);
   const layoutColumns = namePriority ? fitNarrowBrowserColumns(preferredColumns, visibleColumns, width) : preferredColumns;
-  const columnsMinWidth = visibleColumns.reduce((sum, column) => sum + layoutColumns[column], browserColumnInsets(visibleColumns.length, compact));
+  const columnsMinWidth = visibleColumns.reduce((sum, column) => sum + layoutColumns[column], browserColumnInsets(visibleColumns.length));
   const columnStyle = { "--browser-columns": visibleColumns.map(column => column === "name" && layoutColumns.autoName ? `minmax(${layoutColumns.name}px, 1fr)` : `${layoutColumns[column]}px`).join(" "), "--browser-columns-min": `${columnsMinWidth}px`, "--browser-column-actions": compact ? `${BROWSER_COLUMN_ACTION_WIDTH}px` : undefined, "--browser-row-height": `${ROW}px`, "--browser-font-size": `${display.fontSize}px`, "--browser-list-font-family": BROWSER_LIST_FONTS.find(font => font.value === display.fontFamily)?.family ?? "inherit" } as CSSProperties;
   useLayoutEffect(() => {
     if (!namePriority || !scrollRef.current) return;
