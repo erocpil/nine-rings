@@ -17472,7 +17472,7 @@ test("截屏标注按指针位置缩放，空格和中键平移不绘制标注",
   });
 });
 
-test("截屏预览按钮和快捷键保留画布中心，调整窗口不切换缩放模式", async ({page}) => {
+test("截屏预览按钮和快捷键保留画布中心，调整窗口不切换缩放模式", async ({page, browserName}) => {
   const {btn,canvas,draw}=await openShotEditor(page);
   const zoom=page.getByLabel("预览缩放");
   await btn("遮盖").click();
@@ -17491,10 +17491,23 @@ test("截屏预览按钮和快捷键保留画布中心，调整窗口不切换�
   await expect(btn("放大预览")).toBeDisabled();
   await expect.poll(()=>canvas.evaluate(el=>el.clientWidth)).toBe(9600);
   const centerError = () => canvas.evaluate(el=>{
-    const b=el.getBoundingClientRect(), a=el.closest(".mark-scroll")!.getBoundingClientRect();
-    return Math.hypot((b.x+b.width/2)-(a.x+a.width/2),(b.y+b.height/2)-(a.y+a.height/2));
+    // The user sees the scrollport. Its outer box includes classic scrollbars.
+    const stage=el.closest(".mark-scroll")!;
+    const b=el.getBoundingClientRect(), a=stage.getBoundingClientRect();
+    return Math.hypot(
+      b.x+b.width/2-(a.x+stage.clientLeft+stage.clientWidth/2),
+      b.y+b.height/2-(a.y+stage.clientTop+stage.clientHeight/2),
+    );
   });
   await expect.poll(centerError).toBeLessThan(3);
+  if (browserName === "chromium") {
+    // Exercise both gutters even on machines with overlay scrollbars.
+    await page.addStyleTag({content: ".mark-scroll::-webkit-scrollbar { width: 15px; height: 15px }"});
+    await expect.poll(() => page.locator(".mark-scroll").evaluate(el =>
+      [el.offsetWidth-el.clientWidth, el.offsetHeight-el.clientHeight],
+    )).toEqual([15,15]);
+    await expect.poll(centerError).toBeLessThan(3);
+  }
   await btn("最大化标注窗口").click();
   await page.setViewportSize({width:1560,height:1000});
   await expect(zoom).toHaveValue("8");
