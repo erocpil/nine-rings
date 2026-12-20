@@ -1,3 +1,4 @@
+import { pasteEditorText } from "../helpers/source-editor";
 import { expect, test } from "@playwright/test";
 import { createBlankDocument } from "../helpers/document";
 
@@ -201,15 +202,7 @@ test("四至六级标题字号不小于正文", async ({ page }) => {
     "###### 六级标题",
     "正文文字",
   ].join("\n\n");
-  await editor.evaluate((element, text) => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", text);
-    element.dispatchEvent(new ClipboardEvent("paste", {
-      bubbles: true,
-      cancelable: true,
-      clipboardData,
-    }));
-  }, markdown);
+  await pasteEditorText(editor, markdown);
 
   const readSizes = () => editor.evaluate((element) => {
     const fontSize = (selector: string) => {
@@ -251,15 +244,7 @@ test("纯粗体小节标签与下一段正文保持紧凑间距", async ({ page 
   await createBlankDocument(page);
 
   const editor = page.locator(".ProseMirror");
-  await editor.evaluate((element) => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", "**概念**\n\n正文说明\n\n下一段正文");
-    element.dispatchEvent(new ClipboardEvent("paste", {
-      bubbles: true,
-      cancelable: true,
-      clipboardData,
-    }));
-  });
+  await pasteEditorText(editor, "**概念**\n\n正文说明\n\n下一段正文");
 
   const paragraphs = editor.locator(":scope > p");
   await expect(paragraphs).toHaveCount(3);
@@ -285,18 +270,7 @@ test("纯粗体小节标签与下一段正文保持紧凑间距", async ({ page 
 test("局部加粗正文不会改变其后分割线间距", async ({ page }) => {
   await createBlankDocument(page);
   const editor = page.locator(".ProseMirror");
-  await editor.evaluate((element) => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData(
-      "text/plain",
-      "这是**第一优先级**。\n\n---\n\n中间正文\n\n这是普通优先级。\n\n---\n\n末尾正文",
-    );
-    element.dispatchEvent(new ClipboardEvent("paste", {
-      bubbles: true,
-      cancelable: true,
-      clipboardData,
-    }));
-  });
+  await pasteEditorText(editor, "这是**第一优先级**。\n\n---\n\n中间正文\n\n这是普通优先级。\n\n---\n\n末尾正文");
 
   const partialStrong = editor.getByText("这是第一优先级。", { exact: true });
   const regular = editor.getByText("这是普通优先级。", { exact: true });
@@ -324,15 +298,7 @@ test("当前行高亮保持轻量且代码块字号接近正文", async ({ page 
   const editor = page.locator(".ProseMirror");
   await expect(editor).toBeVisible();
 
-  await editor.evaluate((element) => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", "```ts\nconst answer = 42;\n```");
-    element.dispatchEvent(new ClipboardEvent("paste", {
-      bubbles: true,
-      cancelable: true,
-      clipboardData,
-    }));
-  });
+  await pasteEditorText(editor, "```ts\nconst answer = 42;\n```");
 
   const code = editor.locator("pre code").first();
   await expect(code).toContainText("const answer = 42;");

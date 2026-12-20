@@ -1,3 +1,4 @@
+import { pasteEditorText } from "../helpers/source-editor";
 import { expect, test, type Locator } from "@playwright/test";
 import { openMobileSettings } from "../helpers/mobile-settings";
 
@@ -50,11 +51,7 @@ for (const mobile of [false, true]) {
         const text = Array.from({ length: count }, (_, index) =>
           `${start + index}. ${index === count - 1 ? "正文换行保持对齐".repeat(35) : "内容"}`,
         ).join("\n");
-        await editor.evaluate((element, markdown) => {
-          const clipboardData = new DataTransfer();
-          clipboardData.setData("text/plain", markdown);
-          element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
-        }, text);
+        await pasteEditorText(editor, text);
         const list = editor.locator(":scope > ol");
         await expect(list.locator(":scope > li")).toHaveCount(count);
         const geometry = await readGeometry(list);
