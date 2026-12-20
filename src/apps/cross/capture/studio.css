@@ -546,18 +546,75 @@ html[data-cross-capture] .mark-colors button[aria-pressed="true"] {
 .mark-scroll:is([data-hand], [data-panning]) .mark-selection button {
   pointer-events: none;
 }
+.mark-scroll[data-review="true"] { --mark-pointer: default; }
+.stitch-guide,
 .join {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--border);
+  padding: 7px 12px;
+  background: var(--surface);
+  border-radius: var(--ui-radius-medium);
+  font-variant-numeric: tabular-nums;
+}
+.stitch-guide,
+.join > div,
+.stitch-start {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
 }
-.join input {
+.stitch-guide span,
+.join [role="status"] {
+  flex: 1 1 14em;
+  font-size: inherit;
+  max-height: none;
+}
+.join [data-warning="true"] { color: var(--accent); font-weight: 600; }
+.join > div + div { margin-top: 5px; }
+.join > div:last-child {
+  justify-content: flex-end;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+.join > div:last-child button:first-child { margin-right: auto; }
+.join input[type="range"] {
   flex: 1;
   min-width: 90px;
 }
-.join span {
-  font-variant-numeric: tabular-nums;
+.join input[type="number"] {
+  width: 5.25em;
+  font: inherit;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius-medium);
+  padding: 3px 5px;
+}
+.join select,
+.stitch-start select {
+  flex: none;
+  width: calc(3em + 32px);
+  min-height: 30px;
+  margin: 0;
+  padding: 3px 5px;
+  background-color: var(--bg);
+}
+.stitch-start { gap: 0; flex-wrap: nowrap; }
+.edit .stitch-start button {
+  border-radius: var(--ui-radius-medium) 0 0 var(--ui-radius-medium);
+}
+.stitch-start select {
+  align-self: stretch;
+  border-left: none;
+  border-radius: 0 var(--ui-radius-medium) var(--ui-radius-medium) 0;
+  padding-inline: 5px;
+}
+@media (max-width: 680px) {
+  .join, .stitch-guide { padding: 5px; }
+  .join button { padding-inline: 5px; }
+  .join > div { gap: 4px; }
 }
 .edit footer {
   flex-wrap: wrap;

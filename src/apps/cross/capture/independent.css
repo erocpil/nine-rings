@@ -430,7 +430,7 @@ html[data-cc-scheme] .edit > footer button {
   padding-inline: 12px;
   min-height: 34px;
 }
-html[data-cc-scheme] .edit > footer button:first-child { margin-right: auto; }
+html[data-cc-scheme] .edit > footer > :first-child { margin-right: auto; }
 html[data-cc-scheme] .discard-shot {
   background: var(--surface);
   border-radius: var(--cc-radius);

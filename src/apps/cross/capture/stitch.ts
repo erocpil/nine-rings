@@ -1,43 +1,48 @@
 import { toPNG, type Box } from "./geometry";
 import type { Scene, Part } from "./scene";
+import { align, type Alignment } from "./alignment";
+export { overlap } from "./alignment";
 
 export type Scope = { box: Box; screenWidth: number; screenHeight: number };
+export type Candidate = {
+  image: HTMLImageElement;
+  suggestion: Alignment;
+  overlap: number;
+  trim: number;
+};
+export const maxHeight = 16384;
+const pixelLimit = 32 * 1024 * 1024;
 
-// A row signature only locates candidate seams. Always preview the result.
-// Match the suffix of the previous image against the new prefix in linear time.
-export function overlap(before: Uint32Array, next: Uint32Array): number {
-  if (!next.length || !before.length) return 0;
-  const border = new Uint32Array(next.length);
-  const advance = (i: number, row: number) => {
-    while (i > 0 && (i === next.length || next[i] !== row)) i = border[i - 1];
-    return i + (next[i] === row ? 1 : 0);
-  };
-  for (let i = 1; i < next.length; i++)
-    border[i] = advance(border[i - 1], next[i]);
-  let length = 0;
-  for (const row of before) length = advance(length, row);
-  if (
-    length < 8 ||
-    length === next.length ||
-    new Set(next.subarray(0, length)).size < 3
-  )
-    return 0;
-  return length;
-}
 function signatures(image: HTMLImageElement) {
   const c = document.createElement("canvas");
-  c.width = 64;
+  const bands = 5,
+    width = 16;
+  c.width = bands * width;
   c.height = image.naturalHeight;
   const ctx = c.getContext("2d")!;
-  ctx.drawImage(image, 0, 0, c.width, c.height);
+  // Keep every vertical pixel. Stay clear of the scrollbar at either edge.
+  const edge = Math.floor(image.naturalWidth * 0.03);
+  ctx.drawImage(
+    image,
+    edge,
+    0,
+    image.naturalWidth - edge * 2,
+    c.height,
+    0,
+    0,
+    c.width,
+    c.height,
+  );
   const bytes = ctx.getImageData(0, 0, c.width, c.height).data;
-  const result = new Uint32Array(c.height);
+  const result = Array.from({ length: bands }, () => new Uint32Array(c.height));
   let index = 0;
-  for (let y = 0; y < result.length; y++) {
-    let hash = 2166136261;
-    for (let x = 0; x < 256; x++)
-      hash = Math.imul(hash ^ bytes[index++], 16777619);
-    result[y] = hash;
+  for (let y = 0; y < c.height; y++) {
+    for (const band of result) {
+      let hash = 2166136261;
+      for (let x = 0; x < width * 4; x++)
+        hash = Math.imul(hash ^ bytes[index++], 16777619);
+      band[y] = hash;
+    }
   }
   c.width = 0;
   return result;
@@ -49,27 +54,49 @@ export function uncropped(s: Scene) {
     !b.x &&
     !b.y &&
     b.w === s.parts[0].image.naturalWidth &&
-    b.h === s.parts.reduce((sum, p) => sum + p.image.naturalHeight - p.skip, 0)
+    b.h ===
+      s.parts.reduce(
+        (sum, p) =>
+          sum + p.image.naturalHeight - p.skip - (p.trimPrevious ?? 0),
+        0,
+      )
   );
 }
+
+export function stitchLimit(s: Scene) {
+  const { naturalWidth: w, naturalHeight: h } = s.parts[0].image;
+  if (!uncropped(s)) return "请在裁剪和旋转前拼接。";
+  if (s.bounds.h >= maxHeight || w * h * (s.parts.length + 1) > pixelLimit)
+    return "拼接超出画布或内存上限，请分段导出。";
+}
+
+export function maxTrim(s: Scene) {
+  // Marks use absolute coordinates. Never trim the image out from under one.
+  const last = s.parts[s.parts.length - 1];
+  return s.marks.length ? 0 : last.image.naturalHeight - last.skip - 1;
+}
+
 export function join(s: Scene, part: Part): Scene {
-  const { image, skip } = part;
+  const { image, skip, trimPrevious: trim = 0 } = part;
   const previous = s.parts[s.parts.length - 1].image;
   if (
-    !uncropped(s) ||
     image.naturalWidth !== previous.naturalWidth ||
     image.naturalHeight !== previous.naturalHeight
   )
     throw Error("画面尺寸变化，请保持同一显示器、窗口和缩放比例。");
-  if (!Number.isInteger(skip) || skip < 0 || skip >= image.naturalHeight)
-    throw Error("重叠高度超出范围。");
-  const h = s.bounds.h + image.naturalHeight - skip;
+  const limit = stitchLimit(s);
+  if (limit) throw Error(limit);
   if (
-    h > 16384 ||
-    image.naturalWidth * image.naturalHeight * (s.parts.length + 1) >
-      32 * 1024 * 1024
+    !Number.isInteger(skip) ||
+    skip < 0 ||
+    !Number.isInteger(trim) ||
+    trim < 0 ||
+    trim > maxTrim(s) ||
+    skip + trim >= image.naturalHeight
   )
-    throw Error("拼接超出画布或内存上限，请分段导出。");
+    throw Error("重叠高度超出范围。");
+  const h = s.bounds.h + image.naturalHeight - skip - trim;
+  if (h > maxHeight) throw Error("拼接超出画布或内存上限，请分段导出。");
   return { ...s, bounds: { ...s.bounds, h }, parts: [...s.parts, part] };
 }
 async function decode(blob: Blob) {
@@ -87,7 +114,7 @@ export async function nextPart(
   s: Scene,
   png: Blob,
   scope?: Scope,
-): Promise<Part> {
+): Promise<Candidate> {
   let image = await decode(png);
   if (scope) {
     if (
@@ -105,8 +132,17 @@ export async function nextPart(
     image = await decode(slice);
   }
   const previous = s.parts[s.parts.length - 1].image;
-  const skip = overlap(signatures(previous), signatures(image));
-  const part = { image, skip };
-  join(s, part);
-  return part;
+  if (
+    image.naturalWidth !== previous.naturalWidth ||
+    image.naturalHeight !== previous.naturalHeight
+  )
+    throw Error("画面尺寸变化，请保持同一显示器、窗口和缩放比例。");
+  const suggestion = align(signatures(previous), signatures(image));
+  if (suggestion.trim > maxTrim(s)) {
+    suggestion.kind = "manual";
+    suggestion.trim = 0;
+  }
+  const { overlap, trim } = suggestion;
+  join(s, { image, skip: overlap - trim, trimPrevious: trim });
+  return { image, suggestion, overlap, trim };
 }

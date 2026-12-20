@@ -289,10 +289,13 @@ function Studio({ info }: { info: Info }) {
     [],
   );
   const scope = useRef<Scope | true>();
+  const [stitching, prepareStitch] = useState(false);
   const done = (png: Blob, area?: Scope | true, action?: RegionAction) => {
     if (lock.current) return;
     scope.current = area;
-    const flow = action ?? (quick ? "thumb" : after);
+    prepareStitch(action === "stitch");
+    const flow =
+      action === "stitch" ? "edit" : (action ?? (quick ? "thumb" : after));
     if (flow === "edit" || flow === "thumb") {
       setImage(png);
       count(5);
@@ -479,13 +482,14 @@ function Studio({ info }: { info: Info }) {
             target={target}
             busy={busy}
             error={error}
+            stitching={stitching}
             delay={Math.max(delay, 3)}
             extend={
               scope.current
-                ? async (scene) =>
+                ? async (scene, seconds) =>
                     nextPart(
                       scene,
-                      await screenPNG(activeMode, Math.max(delay, 3)),
+                      await screenPNG(activeMode, seconds),
                       scope.current === true ? undefined : scope.current,
                     )
                 : undefined

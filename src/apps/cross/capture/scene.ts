@@ -24,7 +24,11 @@ export type Mark = {
   text?: string;
   createdTurn?: number;
 };
-export type Part = { image: HTMLImageElement; skip: number };
+export type Part = {
+  image: HTMLImageElement;
+  skip: number;
+  trimPrevious?: number;
+};
 export type Scene = { parts: Part[]; bounds: Box; turn: number; marks: Mark[] };
 export type History = { past: Scene[]; now: Scene; future: Scene[] };
 export function initial(image: HTMLImageElement): History {

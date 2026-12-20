@@ -143,8 +143,9 @@ export function paint(
   ctx.rotate((s.turn * Math.PI) / 2);
   ctx.translate(-s.bounds.x, -s.bounds.y);
   let top = 0;
-  for (const { image, skip } of s.parts) {
-    const partHeight = image.naturalHeight - skip;
+  for (const [index, { image, skip }] of s.parts.entries()) {
+    const partHeight =
+      image.naturalHeight - skip - (s.parts[index + 1]?.trimPrevious ?? 0);
     ctx.drawImage(
       image,
       0,
@@ -161,8 +162,16 @@ export function paint(
   for (const m of s.marks) mark(ctx, s, m, scale);
   if (preview?.seam) {
     const y = preview.seam;
-    ctx.fillStyle = "#3ddcbd";
-    ctx.fillRect(s.bounds.x, y - 1 / scale, s.bounds.w, 2 / scale);
+    // Keep the actual join visible between the dashes, including at 100%.
+    ctx.save();
+    ctx.strokeStyle = "#00b58dcc";
+    ctx.lineWidth = 1 / scale;
+    ctx.setLineDash([6 / scale, 6 / scale]);
+    ctx.beginPath();
+    ctx.moveTo(s.bounds.x, y);
+    ctx.lineTo(s.bounds.x + s.bounds.w, y);
+    ctx.stroke();
+    ctx.restore();
   }
   const box = preview?.crop;
   if (box) {

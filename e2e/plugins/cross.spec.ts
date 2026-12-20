@@ -16995,6 +16995,18 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
             ctx.fillStyle="#000";
             for(let x=0;x<canvas.width;x+=2) ctx.fillRect(x,0,1,canvas.height);
           }
+          if (shot.scrollFrame && !shot.stripes) {
+            const {n,sticky}=shot.scrollFrame;
+            for(let i=0;i<800;i++) {
+              const y=sticky&&i<40?60000:sticky&&i>=763?61000:i+n;
+              ctx.fillStyle="rgb("+(y%256)+","+Math.floor(y/256)+",37)";
+              ctx.fillRect(0,i,1200,1);
+            }
+            if (sticky) {
+              ctx.fillStyle="#efbf07";ctx.fillRect(1180,n%700,20,90);
+              ctx.fillStyle="#19cf78";ctx.fillRect(800,n%500,50,100);
+            }
+          }
           if(shot.long)for(let i=0;i<800;i++){
             const y=i+600*(shot.captures.length-1);
             ctx.fillStyle="rgb("+(y%256)+","+Math.floor(y/256)+",37)";
@@ -17514,9 +17526,11 @@ async function openDetailedShot(page:Page) {
   },[x,y]);
   const drag=async (x:number,y:number,x2:number,y2:number)=>{
     const r=(await paper.boundingBox())!;
-    await page.mouse.move(r.x+r.width*x,r.y+r.height*y);
+    // Firefox truncates pointer coordinates. At 28% fit, one CSS pixel
+    // means more than three source pixels. Pick the nearest display pixel.
+    await page.mouse.move(Math.round(r.x+r.width*x),Math.round(r.y+r.height*y));
     await page.mouse.down();
-    await page.mouse.move(r.x+r.width*x2,r.y+r.height*y2,{steps:4});
+    await page.mouse.move(Math.round(r.x+r.width*x2),Math.round(r.y+r.height*y2),{steps:4});
     await page.mouse.up();
   };
   return {btn,canvas,paper,zoom,scroll,drag};
@@ -17943,6 +17957,129 @@ test("独立截屏长截图允许手动调整重复行并取消，失败不破�
   await expect(page.getByRole("alert")).toContainText("截屏已取消");
   await btn("复制").click();
   expect((await shotPixels(page)).h).toBe(800);
+});
+
+test("接拍连续三段自动去除固定栏，接缝定位、重做和导出逐行核验", async ({page})=>{
+  await page.addInitScript(()=>Object.assign(window,{__independentCapture:true,__captureApp:true}));
+  await setupCaptureStudio(page,null);
+  await page.setViewportSize({width:1040,height:720});
+  const btn=(name:string)=>page.getByRole("button",{name,exact:true});
+  const offset=(n:number)=>page.evaluate(n=>{(window as any).__studio.scrollFrame={n,sticky:true};},n);
+  await offset(0);
+  await btn("全屏").click();
+  await page.getByAltText("截图预览").click();
+  const delay=page.getByLabel("接拍延时");
+  await delay.selectOption("5");
+  await offset(370);
+  await btn("长截图 · 5 秒后接拍").click();
+  const join=page.getByRole("group",{name:"检查接缝"});
+  await expect(join).toContainText("已匹配正文");
+  await expect(page.getByLabel("重叠高度")).toHaveValue("430");
+  const trim=page.getByLabel("裁掉上段底部");
+  await expect(trim).toHaveValue("37");
+  await expect(page.getByLabel("预览缩放")).toHaveValue("1");
+  const center=()=>page.locator(".mark-scroll").evaluate(s=>s.scrollTop+s.clientHeight/2);
+  await expect.poll(async()=>Math.abs(await center()-763)).toBeLessThan(2);
+  await page.getByLabel("重叠像素").fill("404");
+  await trim.fill("12");
+  await expect(page.getByText("1200 × 1196 px")).toBeVisible();
+  await expect.poll(async()=>Math.abs(await center()-788)).toBeLessThan(2);
+  await btn("恢复建议").click();
+  await expect(trim).toHaveValue("37");
+  await btn("适应窗口").click();
+  await expect(page.getByLabel("预览缩放")).toHaveValue("0");
+  await btn("查看接缝").click();
+  await expect.poll(async()=>Math.abs(await center()-763)).toBeLessThan(2);
+  await delay.selectOption("10");
+  await offset(770);
+  await btn("确认并接拍").click();
+  await expect(join).toContainText("第 3 段");
+  await expect(page.getByLabel("重叠像素")).toHaveValue("400");
+  await expect(trim).toHaveValue("37");
+  await expect.poll(async()=>Math.abs(await center()-1133)).toBeLessThan(2);
+  expect(await page.evaluate(()=>(window as any).__studio.captures.map((c:any)=>c.delay))).toEqual([0,5,10]);
+  await page.setViewportSize({width:600,height:490});
+  await expect.poll(()=>page.locator(".edit").evaluate(s=>s.scrollWidth<=s.clientWidth && s.scrollHeight<=s.clientHeight)).toBe(true);
+  await btn("确认拼接").click();
+  await expect(page.getByText("1200 × 1570 px")).toBeVisible();
+  await btn("撤销").click();
+  await expect(page.getByText("1200 × 1170 px")).toBeVisible();
+  await btn("重做").click();
+  await btn("复制").click();
+  expect(await shotPixels(page)).toMatchObject({w:1200,h:1570});
+  expect(await page.evaluate(async()=>{
+    const img=new Image();
+    img.src="data:image/png;base64,"+(window as any).__studio.outputs[0].data;
+    await img.decode();
+    const c=document.createElement("canvas"); c.width=1;c.height=img.height;
+    const ctx=c.getContext("2d")!; ctx.drawImage(img,-567,0);
+    const rgba=ctx.getImageData(0,0,1,img.height).data;
+    for(let y=0;y<img.height;y++){
+      const row=y<40?60000:y>=img.height-37?61000:y;
+      const want=[row%256,Math.floor(row/256),37,255];
+      if(want.some((v,i)=>rgba[4*y+i]!==v))return y;
+    }
+    return -1;
+  })).toBe(-1);
+});
+
+test("接拍无滚动或反向时阻止直接确认，重拍和取消授权不破坏已接受的段落",async({page})=>{
+  await setupCaptureStudio(page);
+  await page.setViewportSize({width:1020,height:740});
+  const btn=(name:string)=>page.getByRole("button",{name,exact:true});
+  const change=(options:object)=>page.evaluate(data=>{Object.assign((window as any).__studio,data);},options);
+  await change({scrollFrame:{n:200}});
+  await btn("全屏").click();
+  await page.getByAltText("截图预览").click();
+  await btn("长截图 · 3 秒后接拍").click();
+  const join=page.getByRole("group",{name:"检查接缝"});
+  await expect(join).toContainText("画面未滚动");
+  await expect(btn("确认拼接")).toBeDisabled();
+  await expect(btn("确认并接拍")).toBeDisabled();
+  await change({scrollFrame:{n:0}});
+  await btn("重拍本段").click();
+  await expect(join).toContainText("向上滚动");
+  await expect(btn("确认拼接")).toBeDisabled();
+  await change({scrollFrame:{n:640}});
+  await btn("重拍本段").click();
+  await expect(page.getByLabel("重叠高度")).toHaveValue("360");
+  await change({reject:true});
+  await btn("重拍本段").click();
+  await expect(page.getByRole("alert")).toContainText("截屏已取消");
+  await expect(page.getByLabel("重叠高度")).toHaveValue("360");
+  await change({reject:false,cancelPicker:true});
+  await btn("确认并接拍").click();
+  await expect(join).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByText("1200 × 1240 px")).toBeVisible();
+  await btn("撤销").click();
+  await expect(page.getByText("1200 × 800 px")).toBeVisible();
+  await btn("重做").click();
+  await btn("复制").click();
+  expect(await shotPixels(page)).toMatchObject({w:1200,h:1240});
+});
+
+test("区域长截图沿用原始选区，尺寸改变时保留第一段并允许重拍",async({page})=>{
+  await setupCaptureStudio(page);
+  await page.setViewportSize({width:1200,height:800});
+  const btn=(name:string)=>page.getByRole("button",{name,exact:true});
+  await page.evaluate(()=>{(window as any).__studio.scrollFrame={n:0};});
+  await btn("区域").click();
+  await expect(page.getByAltText("截屏底图")).toBeVisible();
+  await page.mouse.move(130,112); await page.mouse.down();await page.mouse.move(930,512);await page.mouse.up();
+  await btn("长截图").click();
+  await expect(page.getByText("800 × 400 px")).toBeVisible();
+  await expect(page.getByText(/向下滚动半屏/)).toBeVisible();
+  await page.evaluate(()=>{(window as any).__studio.stripes=true;});
+  await btn("长截图 · 3 秒后接拍").click();
+  await expect(page.getByRole("alert")).toContainText("屏幕尺寸已变");
+  await page.evaluate(()=>Object.assign((window as any).__studio,{stripes:false,scrollFrame:{n:214}}));
+  await btn("长截图 · 3 秒后接拍").click();
+  await expect(page.getByLabel("重叠高度")).toHaveValue("186");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await btn("确认拼接").click();
+  await btn("复制").click();
+  expect(await shotPixels(page)).toEqual({w:800,h:614,first:[234,0,37,255],second:[224,1,37,255],target:"clipboard"});
 });
 
 test("独立截屏放大镜读取原图色值，精确尺寸与键盘调整后直接复制", async ({page})=>{

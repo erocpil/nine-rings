@@ -14,7 +14,7 @@ import {
 import type { Scope } from "./stitch";
 import { CaptureIcon as Icon } from "./CaptureIcon";
 import { Loupe } from "./Loupe";
-export type RegionAction = "edit" | "clipboard" | "save";
+export type RegionAction = "stitch" | "edit" | "clipboard" | "save";
 export function Region({
   url,
   remember,
@@ -359,6 +359,13 @@ export function Region({
                 >
                   <Icon name="pen" />
                   标注
+                </button>
+                <button
+                  title="以当前选区为第一段，准备向下接拍"
+                  onClick={() => void confirm("stitch")}
+                >
+                  <Icon name="extend" />
+                  长截图
                 </button>
                 <button
                   title="复制选区 (⌘/Ctrl + C)"

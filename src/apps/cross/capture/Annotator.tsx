@@ -25,10 +25,10 @@ import {
   type History,
   type Mark,
   type Scene,
-  type Part,
   type Tool,
 } from "./scene";
-import { join, uncropped } from "./stitch";
+import { join, stitchLimit, type Candidate } from "./stitch";
+import { StitchControls, StitchDelay } from "./StitchControls";
 import { CaptureIcon as Icon, IndependentCapture } from "./CaptureIcon";
 import { paint } from "./paint";
 import { detailRegion, detailScene, previewPixels } from "./preview";
@@ -53,7 +53,8 @@ type Props = {
     controls?: ReactNode,
   ) => ReactNode;
   delay: number;
-  extend?: (scene: Scene) => Promise<Part>;
+  stitching: boolean;
+  extend?: (scene: Scene, delay: number) => Promise<Candidate>;
 };
 type Gesture = {
   id: number;
@@ -96,6 +97,7 @@ function Editor({
   history,
   update,
   delay,
+  stitching,
   extend,
   target,
   busy,
@@ -115,9 +117,20 @@ function Editor({
   const drag = useRef<Gesture>();
   const [failure, fail] = useState(""),
     [encoding, encode] = useState(false);
-  const [pending, review] = useState<Part>();
+  const [pending, review] = useState<Candidate>();
+  const [seconds, setSeconds] = useState(delay);
+  const [guide, showGuide] = useState(stitching);
+  const inFlight = useRef(false);
   const [capturing, capturingNext] = useState(false);
-  const scene = pending ? join(history.now, pending) : history.now;
+  const scene = pending
+    ? join(history.now, {
+        image: pending.image,
+        skip: pending.overlap - pending.trim,
+        trimPrevious: pending.trim,
+      })
+    : history.now;
+  const limit = extend && stitchLimit(scene);
+  const seam = pending ? history.now.bounds.h - pending.trim : undefined;
   const { w, h } = dimensions(scene);
   const locked = busy || encoding || capturing || !!pending;
   const current = scene.marks[selected];
@@ -132,6 +145,7 @@ function Editor({
     h,
     drag,
     busy || encoding || capturing || !!exit,
+    seam,
   );
   const { canvas, paper, stage, scale, area } = view;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -157,20 +171,36 @@ function Editor({
     reset();
     choose(next);
   };
-  const append = async () => {
-    if (!extend || locked) return;
+  const cancelStitch = () => {
+    review(undefined);
+    fail("");
+    view.fit();
+  };
+  const append = async (base: Scene) => {
+    if (!extend || busy || encoding || inFlight.current || stitchLimit(base))
+      return;
+    inFlight.current = true;
     reset();
     fail("");
     capturingNext(true);
     try {
-      const next = await extend(scene);
+      const next = await extend(base, seconds);
+      showGuide(false);
       review(next);
-      view.fit();
+      view.inspect(base.bounds.h - next.trim);
     } catch (e) {
       if (e !== "CROSS_SCREEN_PICKER_CANCELLED") fail(String(e));
     } finally {
+      inFlight.current = false;
       capturingNext(false);
     }
+  };
+  const confirmStitch = (again: boolean) => {
+    if (!pending || inFlight.current) return;
+    commit(scene);
+    review(undefined);
+    view.fit();
+    if (again) void append(scene);
   };
   const undo = (redo = false) => {
     reset();
@@ -213,6 +243,14 @@ function Editor({
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.isComposing || exit || busy) return;
+      if (e.key === "Escape" && (pending || guide || capturing || encoding)) {
+        e.preventDefault();
+        if (!capturing && !encoding) {
+          if (pending) cancelStitch();
+          else showGuide(false);
+        }
+        return;
+      }
       if (
         e.key === "Escape" &&
         !(e.target instanceof HTMLInputElement) &&
@@ -223,15 +261,11 @@ function Editor({
         else leave("close");
         return;
       }
-      if (e.key === "Escape" && (pending || capturing || encoding)) {
-        e.preventDefault();
-        review(undefined);
-        return;
-      }
       if (!text && !(e.target instanceof HTMLInputElement) && view.key(e))
         return;
       if (
         locked ||
+        guide ||
         text ||
         drag.current ||
         e.altKey ||
@@ -357,7 +391,7 @@ function Editor({
       try {
         paint(surface, region ? detailScene(screen, region) : screen, {
           scale: region ? 1 : ratio,
-          seam: pending ? history.now.bounds.h : undefined,
+          seam,
           crop: draft?.crop,
         });
         surface.style.left = region ? region.x * scale + "px" : "";
@@ -370,20 +404,7 @@ function Editor({
       }
     };
     schedule.current();
-  }, [
-    scene,
-    draft,
-    text,
-    w,
-    h,
-    scale,
-    detail,
-    area,
-    canvas,
-    stage,
-    pending,
-    history.now.bounds.h,
-  ]);
+  }, [scene, draft, text, w, h, scale, detail, area, canvas, stage, seam]);
   const point = (e: PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     return toSource(scene, {
@@ -392,7 +413,7 @@ function Editor({
     });
   };
   const start = (e: PointerEvent<HTMLDivElement>) => {
-    if (locked || text || e.button !== 0 || drag.current) return;
+    if (locked || guide || text || e.button !== 0 || drag.current) return;
     canvas.current?.focus({ preventScroll: true });
     const at = point(e);
     const index = scene.marks.length;
@@ -525,140 +546,146 @@ function Editor({
           </footer>
         </dialog>
       )}
-      <MarkTools
-        tool={tool}
-        disabled={locked || !!text}
-        onSelect={pick}
-        onRotate={() => {
-          reset();
-          commit({ ...scene, turn: (scene.turn + 1) % 4 });
-        }}
-      />
-      <MarkProperties
-        kind={kind}
-        color={color}
-        width={width}
-        onStyle={style}
-        disabled={locked}
-      >
-        {text ? (
-          <form
-            className="mark-text"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!text.mark.text?.trim()) return;
-              const original = scene.marks[text.index];
-              if (
-                !original ||
-                original.text !== text.mark.text ||
-                original.color !== text.mark.color ||
-                original.width !== text.mark.width
-              ) {
-                remember(text.mark);
-                commit(replace(scene, text.index, text.mark));
-              }
-              edit(undefined);
-              choose("select");
-              select(text.index);
-            }}
-          >
-            <input
-              autoFocus
-              aria-label="标注文字"
-              maxLength={500}
-              placeholder="输入文字，回车确认"
-              value={text.mark.text ?? ""}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  edit(undefined);
-                }
-              }}
-              onChange={(e) =>
-                edit({ ...text, mark: { ...text.mark, text: e.target.value } })
-              }
-            />
-            <button type="submit" className="primary">
-              确定
-            </button>
-            <button type="button" onClick={() => edit(undefined)}>
-              取消
-            </button>
-          </form>
-        ) : (
-          <fieldset className="mark-actions" aria-label="标注操作">
-            <button
-              aria-label="撤销"
-              disabled={!history.past.length}
-              title="撤销 (⌘/Ctrl Z)"
-              onClick={() => undo()}
-            >
-              <Icon name="undo" />
-              <span>撤销</span>
-            </button>
-            <button
-              aria-label="重做"
-              disabled={!history.future.length}
-              title="重做 (⌘/Ctrl Shift Z)"
-              onClick={() => undo(true)}
-            >
-              <Icon name="redo" />
-              <span>重做</span>
-            </button>
-            <button
-              disabled={!current}
-              aria-label="创建副本"
-              onClick={duplicate}
-              title="创建标注副本 (⌘/Ctrl + D)"
-            >
-              <Icon name="copy" />
-              <span>创建副本</span>
-            </button>
-            <button
-              aria-label="删除"
-              disabled={!current}
-              title="删除选中标注 (Delete)"
-              onClick={remove}
-            >
-              <Icon name="remove" />
-              <span>删除</span>
-            </button>
-            {current?.kind === "text" && (
-              <button onClick={() => edit({ index: selected, mark: current })}>
-                编辑文字
-              </button>
-            )}
-          </fieldset>
-        )}
-      </MarkProperties>
-      {pending && (
-        <div className="join">
-          <span>检查接缝 · 重叠高度</span>
-          <input
-            type="range"
-            aria-label="重叠高度"
-            min={Math.max(
-              0,
-              history.now.bounds.h + pending.image.naturalHeight - 16384,
-            )}
-            max={pending.image.naturalHeight - 1}
-            value={pending.skip}
-            onChange={(e) => review({ ...pending, skip: +e.target.value })}
-          />
-          <span>{pending.skip} px</span>
-          <button onClick={() => review(undefined)}>取消拼接</button>
-          <button
-            className="primary"
-            onClick={() => {
-              commit(scene);
-              review(undefined);
-            }}
-          >
-            确认拼接
+      {pending ? (
+        <StitchControls
+          base={history.now}
+          candidate={pending}
+          review={review}
+          disabled={busy || capturing || encoding}
+          inspect={() => view.inspect(history.now.bounds.h - pending.trim)}
+          cancel={cancelStitch}
+          confirm={confirmStitch}
+          retry={() => void append(history.now)}
+          more={limit}
+          seconds={seconds}
+          change={setSeconds}
+        />
+      ) : guide ? (
+        <div className="stitch-guide">
+          <strong>长截图 · 第 1 段</strong>
+          <span>
+            点接拍，窗口隐藏后向下滚动半屏并停住。若系统提示共享，请选回同一屏幕。
+          </span>
+          <button disabled={locked} onClick={() => showGuide(false)}>
+            返回标注
           </button>
         </div>
+      ) : (
+        <>
+          <MarkTools
+            tool={tool}
+            disabled={locked || !!text}
+            onSelect={pick}
+            onRotate={() => {
+              reset();
+              commit({ ...scene, turn: (scene.turn + 1) % 4 });
+            }}
+          />
+          <MarkProperties
+            kind={kind}
+            color={color}
+            width={width}
+            onStyle={style}
+            disabled={locked}
+          >
+            {text ? (
+              <form
+                className="mark-text"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!text.mark.text?.trim()) return;
+                  const original = scene.marks[text.index];
+                  if (
+                    !original ||
+                    original.text !== text.mark.text ||
+                    original.color !== text.mark.color ||
+                    original.width !== text.mark.width
+                  ) {
+                    remember(text.mark);
+                    commit(replace(scene, text.index, text.mark));
+                  }
+                  edit(undefined);
+                  choose("select");
+                  select(text.index);
+                }}
+              >
+                <input
+                  autoFocus
+                  aria-label="标注文字"
+                  maxLength={500}
+                  placeholder="输入文字，回车确认"
+                  value={text.mark.text ?? ""}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      edit(undefined);
+                    }
+                  }}
+                  onChange={(e) =>
+                    edit({
+                      ...text,
+                      mark: { ...text.mark, text: e.target.value },
+                    })
+                  }
+                />
+                <button type="submit" className="primary">
+                  确定
+                </button>
+                <button type="button" onClick={() => edit(undefined)}>
+                  取消
+                </button>
+              </form>
+            ) : (
+              <fieldset className="mark-actions" aria-label="标注操作">
+                <button
+                  aria-label="撤销"
+                  disabled={!history.past.length}
+                  title="撤销 (⌘/Ctrl Z)"
+                  onClick={() => undo()}
+                >
+                  <Icon name="undo" />
+                  <span>撤销</span>
+                </button>
+                <button
+                  aria-label="重做"
+                  disabled={!history.future.length}
+                  title="重做 (⌘/Ctrl Shift Z)"
+                  onClick={() => undo(true)}
+                >
+                  <Icon name="redo" />
+                  <span>重做</span>
+                </button>
+                <button
+                  disabled={!current}
+                  aria-label="创建副本"
+                  onClick={duplicate}
+                  title="创建标注副本 (⌘/Ctrl + D)"
+                >
+                  <Icon name="copy" />
+                  <span>创建副本</span>
+                </button>
+                <button
+                  aria-label="删除"
+                  disabled={!current}
+                  title="删除选中标注 (Delete)"
+                  onClick={remove}
+                >
+                  <Icon name="remove" />
+                  <span>删除</span>
+                </button>
+                {current?.kind === "text" && (
+                  <button
+                    onClick={() => edit({ index: selected, mark: current })}
+                  >
+                    编辑文字
+                  </button>
+                )}
+              </fieldset>
+            )}
+          </MarkProperties>
+        </>
       )}
-      <div className="mark-scroll" ref={stage}>
+      <div className="mark-scroll" ref={stage} data-review={!!pending || guide}>
         <div
           className="mark-paper"
           ref={paper}
@@ -701,29 +728,47 @@ function Editor({
       ) : (
         (failure || error) && <div role="alert">{failure || error}</div>
       )}
+      {limit && !pending && !scene.turn && scene.parts.length > 1 && (
+        <div role="status">{limit}</div>
+      )}
       <footer>
-        {extend && (
-          <button
-            disabled={locked || !!text || !uncropped(scene)}
-            title={
-              uncropped(scene)
-                ? "工具栏隐藏后手动向下滚动，保留部分重叠画面"
-                : "请在裁剪和旋转前拼接"
-            }
-            onClick={() => void append()}
-          >
-            <Icon name="extend" />
-            长截图 · {delay} 秒后接拍
-          </button>
+        {extend && !pending && (
+          <div className="stitch-start">
+            <button
+              disabled={locked || !!text || !!limit}
+              title={
+                limit ??
+                "窗口隐藏后向下滚动半屏并停住，若系统提示共享请选回原目标"
+              }
+              aria-label={`长截图 · ${seconds} 秒后接拍`}
+              onClick={() => void append(scene)}
+            >
+              <Icon name="extend" />
+              {scene.parts.length > 1
+                ? `接拍第 ${scene.parts.length + 1} 段`
+                : "长截图 · 接拍"}
+            </button>
+            <StitchDelay
+              seconds={seconds}
+              change={setSeconds}
+              disabled={locked || !!text || !!limit}
+            />
+          </div>
         )}
-        <button disabled={locked} onClick={() => leave("back")}>
-          <Icon name="back" />
-          返回工具栏
-        </button>
-        <button disabled={locked} onClick={() => leave("retake")}>
-          <Icon name="retake" />
-          重截
-        </button>
+        {pending ? (
+          <span role="status">确认后可导出 · Esc 取消本段</span>
+        ) : (
+          <>
+            <button disabled={locked} onClick={() => leave("back")}>
+              <Icon name="back" />
+              返回工具栏
+            </button>
+            <button disabled={locked} onClick={() => leave("retake")}>
+              <Icon name="retake" />
+              重截
+            </button>
+          </>
+        )}
         {(independent && target === "clipboard"
           ? ["save", "clipboard"]
           : ["clipboard", "save"]

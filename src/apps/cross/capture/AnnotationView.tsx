@@ -17,6 +17,7 @@ export function useAnnotationView(
   h: number,
   drawing: RefObject<unknown>,
   disabled: boolean,
+  seam?: number,
 ) {
   const stage = useRef<HTMLDivElement>(null);
   const paper = useRef<HTMLDivElement>(null);
@@ -29,7 +30,10 @@ export function useAnnotationView(
     height: number;
     left: number;
     top: number;
+    seam?: number;
   }>();
+  const [inspection, inspectAt] = useState<{ y: number }>();
+  const applied = useRef<typeof inspection>();
   const focus = useRef<Point>();
   const hand = useRef(false);
   const pan = useRef<Pan>();
@@ -93,11 +97,29 @@ export function useAnnotationView(
         focus.current?.y,
       );
     }
+    // Inspect new frames at native resolution, even after many appends.
+    // Changing the overlap must not move the seam away from the reader.
+    if (inspection && applied.current !== inspection) {
+      applied.current = inspection;
+      left = Math.max(0, (width - area.width) / 2);
+      top = Math.max(
+        0,
+        Math.min(height - area.height, inspection.y * scale - area.height / 2),
+      );
+    } else if (
+      zoom &&
+      old?.seam !== undefined &&
+      seam !== undefined &&
+      old.width === width &&
+      old.area === area
+    ) {
+      top = y + (seam - old.seam) * scale;
+    }
     el.scrollLeft = Math.round(left);
     el.scrollTop = Math.round(top);
     focus.current = undefined;
-    previous.current = { area, width, height, left, top };
-  }, [area, height, width, scale, zoom]);
+    previous.current = { area, width, height, left, top, seam };
+  }, [area, height, width, scale, zoom, inspection, seam]);
 
   useEffect(() => {
     const el = stage.current!;
@@ -287,5 +309,9 @@ export function useAnnotationView(
     controls,
     key,
     fit: () => change(0),
+    inspect: (y: number) => {
+      change(1);
+      inspectAt({ y });
+    },
   };
 }
