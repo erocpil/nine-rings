@@ -5,6 +5,7 @@ import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
 import { captureAppearance } from "./capture/appearance";
 import { ScreenAccess, screenAccessRequired } from "./capture/ScreenAccess";
+import { useWindowSelection } from "./capture/WindowSelection";
 import { CaptureRegion } from "./CaptureRegion";
 import { capturePng, readClipboardPng, type CaptureMode } from "./screenshot";
 
@@ -30,6 +31,7 @@ export function ScreenshotButton({ destination, disabled, prepare, allowWithoutD
   const running = useRef(false);
   const windows = /^Win/.test(navigator.platform);
   const timedWindow = windows || /Linux/.test(navigator.platform);
+  const windowSelection = useWindowSelection(/^Mac/.test(navigator.platform));
   const openDialog = () => { setError(""); setOpen(true); };
   const studio = async () => {
     if (running.current || open) return;
@@ -102,13 +104,15 @@ export function ScreenshotButton({ destination, disabled, prepare, allowWithoutD
       <p>{destination}</p>
       <div className="cross-capture-actions">
         {methods.map(([mode, label]) => <button key={mode} type="button" disabled={busy || !!disabled}
-          onClick={() => void run(() => capturePng(mode, timedWindow && mode === "window" ? Math.max(delay, 3) : delay, hide), mode)}>{label}</button>)}
+          title={mode === "window" ? windowSelection.hint : undefined}
+          onClick={() => void run(() => capturePng(mode === "window" ? windowSelection.mode : mode, timedWindow && mode === "window" ? Math.max(delay, 3) : delay, hide), mode)}>{label}</button>)}
       </div>
       <div className="cross-capture-options">
         <label>延时 <select className="settings-input" aria-label="截屏延时" value={delay} disabled={busy} onChange={event => setDelay(Number(event.target.value))}>
           {[0, 3, 5, 10].map(seconds => <option key={seconds} value={seconds}>{seconds ? seconds + " 秒" : "立即"}</option>)}
         </select></label>
         <label><input type="checkbox" checked={hide} disabled={busy} onChange={event => setHide(event.target.checked)} />截屏时隐藏当前窗口</label>
+        {windowSelection.option}
       </div>
       <button type="button" disabled={busy || !!disabled} onClick={() => void run(readClipboardPng)}>从剪贴板读取图片</button>
       {error === screenAccessRequired ? <ScreenAccess /> : <p role="status">{disabled || error || (busy ? "正在处理图片…" : timedWindow

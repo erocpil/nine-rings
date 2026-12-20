@@ -29,9 +29,12 @@ fn main() {
     }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=src/capture/picker.m");
+        println!("cargo:rerun-if-changed=src/capture/frozen-window.h");
+        println!("cargo:rerun-if-changed=src/capture/frozen-window.m");
         println!("cargo:rerun-if-changed=src/capture/chrome.m");
         cc::Build::new()
             .file("src/capture/picker.m")
+            .file("src/capture/frozen-window.m")
             .file("src/capture/chrome.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")

@@ -4,8 +4,17 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import <ImageIO/ImageIO.h>
+#import "frozen-window.h"
 
 typedef void (*Reply)(void *, int, const void *, size_t);
+
+// Mirrors picker_target in macos.rs. Only CrossPickerDisplay may return
+// an uncropped display to the caller.
+typedef NS_ENUM(int, CrossPickerTarget) {
+    CrossPickerDisplay = 0,
+    CrossPickerWindow = 1,
+    CrossPickerFrozenWindow = 2,
+};
 
 API_AVAILABLE(macos(14.0))
 @interface CrossPicker : NSObject <SCContentSharingPickerObserver, SCStreamDelegate, SCStreamOutput>
@@ -14,6 +23,9 @@ API_AVAILABLE(macos(14.0))
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic) BOOL cursor;
 @property (nonatomic) BOOL selected;
+@property (nonatomic) CrossPickerTarget target;
+@property (nonatomic) CGRect display;
+@property (nonatomic, strong) CrossFrozenWindow *panel;
 @property (nonatomic, strong) SCStream *stream;
 @property (nonatomic, strong) SCContentSharingPickerConfiguration *previous;
 - (void)finish:(int)status image:(NSData *)png;
@@ -22,9 +34,8 @@ API_AVAILABLE(macos(14.0))
 static CrossPicker *current API_AVAILABLE(macos(14.0));
 
 // Encode only a validated, complete video frame. No audio or recording output.
-static NSData *encodeFrame(CVPixelBufferRef pixels) {
-    CGImageRef image = NULL;
-    if (VTCreateCGImageFromCVPixelBuffer(pixels, NULL, &image) != noErr || !image) return nil;
+static NSData *encodeImage(CGImageRef image) {
+    if (!image) return nil;
     NSMutableData *data = [NSMutableData data];
     CGImageDestinationRef destination = CGImageDestinationCreateWithData(
         (__bridge CFMutableDataRef)data, CFSTR("public.png"), 1, NULL);
@@ -34,8 +45,18 @@ static NSData *encodeFrame(CVPixelBufferRef pixels) {
         encoded = CGImageDestinationFinalize(destination);
         CFRelease(destination);
     }
-    CGImageRelease(image);
     return encoded ? data : nil;
+}
+
+static NSData *encodeCrop(CGImageRef image, CGRect crop) {
+    if (!image || CGRectIsEmpty(crop) || !CGRectEqualToRect(crop, CGRectIntegral(crop)) ||
+        !CGRectContainsRect(CGRectMake(0, 0, CGImageGetWidth(image), CGImageGetHeight(image)), crop))
+        return nil;
+    CGImageRef selected = CGImageCreateWithImageInRect(image, crop);
+    if (!selected) return nil;
+    NSData *png = encodeImage(selected);
+    CGImageRelease(selected);
+    return png;
 }
 
 @implementation CrossPicker
@@ -45,6 +66,15 @@ static NSData *encodeFrame(CVPixelBufferRef pixels) {
     self.stream = nil; // Ignore queued frames and delegate calls first.
     [stream stopCaptureWithCompletionHandler:nil];
     [stream removeStreamOutput:self type:SCStreamOutputTypeScreen error:nil];
+}
+
+- (void)releasePicker {
+    if (!self.previous) return;
+    SCContentSharingPicker *picker = SCContentSharingPicker.sharedPicker;
+    [picker removeObserver:self];
+    picker.active = NO;
+    picker.defaultConfiguration = self.previous;
+    self.previous = nil;
 }
 
 - (void)failed:(NSError *)error {
@@ -63,6 +93,30 @@ static NSData *encodeFrame(CVPixelBufferRef pixels) {
     });
 }
 
+- (void)chooseWindow:(id)frame {
+    if (current != self) return;
+    __weak CrossPicker *pending = self;
+    self.panel = [CrossFrozenWindow panelWithImage:(__bridge CGImageRef)frame display:self.display
+        choose:^(CGRect crop) {
+            CrossPicker *request = pending;
+            if (!request || current != request) return;
+            [request.panel dismiss];
+            request.panel = nil;
+            if (CGRectIsNull(crop)) { [request finish:1 image:nil]; return; }
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                @autoreleasepool {
+                    NSData *png = encodeCrop((__bridge CGImageRef)frame, crop);
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [request finish:png ? 0 : 6 image:png];
+                    });
+                }
+            });
+        }];
+    if (!self.panel) { [self finish:8 image:nil]; return; }
+    if (!NSApp.active) [NSApp activate];
+    [self.panel present];
+}
+
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample
         ofType:(SCStreamOutputType)type {
     // Screen output is explicitly delivered on the main queue.
@@ -78,12 +132,27 @@ static NSData *encodeFrame(CVPixelBufferRef pixels) {
         [self finish:3 image:nil];
         return;
     }
+    BOOL freeze = self.target == CrossPickerFrozenWindow;
     CVPixelBufferRetain(pixels);
     [self stop];
+    // Window selection is now entirely local. Do not keep the system's
+    // picker active while the user is choosing a rectangle in the still frame.
+    if (freeze) [self releasePicker];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
-            NSData *png = encodeFrame(pixels);
+            CGImageRef image = NULL;
+            OSStatus result = VTCreateCGImageFromCVPixelBuffer(pixels, NULL, &image);
             CVPixelBufferRelease(pixels);
+            id frame = CFBridgingRelease(image);
+            if (result != noErr || !frame) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [self finish:6 image:nil]; });
+                return;
+            }
+            if (freeze) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [self chooseWindow:frame]; });
+                return;
+            }
+            NSData *png = encodeImage((__bridge CGImageRef)frame);
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self finish:png ? 0 : 6 image:png];
             });
@@ -96,10 +165,9 @@ static NSData *encodeFrame(CVPixelBufferRef pixels) {
 - (void)finish:(int)status image:(NSData *)png {
     if (current != self) return;
     [self stop];
-    SCContentSharingPicker *picker = SCContentSharingPicker.sharedPicker;
-    [picker removeObserver:self];
-    picker.active = NO;
-    picker.defaultConfiguration = self.previous;
+    [self.panel dismiss];
+    self.panel = nil;
+    [self releasePicker];
     Reply reply = self.reply;
     void *context = self.context;
     current = nil;
@@ -126,6 +194,15 @@ static NSData *encodeFrame(CVPixelBufferRef pixels) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self != current || self.selected) return;
         self.selected = YES;
+        if (self.target == CrossPickerFrozenWindow) {
+            self.display = filter.contentRect;
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150200
+            if (@available(macOS 15.2, *)) {
+                SCDisplay *display = filter.includedDisplays.firstObject;
+                if (display) self.display = CGDisplayBounds(display.displayID);
+            }
+#endif
+        }
         double width = round(filter.contentRect.size.width * filter.pointPixelScale);
         double height = round(filter.contentRect.size.height * filter.pointPixelScale);
         if (!(width >= 1 && height >= 1 && width * height <= 32 * 1024 * 1024)) {
@@ -178,14 +255,20 @@ void cross_cancel_picker(const char *label) {
     }
 }
 
-void cross_pick_frame(const char *label, int window, int cursor, void *context, Reply reply) {
+void cross_pick_frame(const char *label, int target, int cursor, void *context, Reply reply) {
     if (@available(macOS 14.0, *)) {
         if (current) { reply(context, 2, NULL, 0); return; }
+        if (target < CrossPickerDisplay || target > CrossPickerFrozenWindow) {
+            reply(context, 5, NULL, 0);
+            return;
+        }
+        BOOL window = target == CrossPickerWindow;
         CrossPicker *request = [CrossPicker new];
         current = request;
         request.label = [NSString stringWithUTF8String:label];
         request.reply = reply;
         request.context = context;
+        request.target = (CrossPickerTarget)target;
         request.cursor = cursor != 0;
         SCContentSharingPicker *picker = SCContentSharingPicker.sharedPicker;
         request.previous = picker.defaultConfiguration;

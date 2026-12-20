@@ -20,6 +20,7 @@ import {
   screenAccessRequired,
 } from "./ScreenAccess";
 import { ShortcutField } from "./ShortcutField";
+import { useWindowSelection } from "./WindowSelection";
 import { CaptureIcon as Icon, IndependentCapture } from "./CaptureIcon";
 import { useCaptureTheme } from "./CaptureTheme";
 import "./studio.css";
@@ -76,6 +77,7 @@ function OptionGroup({ children, ...props }: ComponentProps<"div">) {
 }
 function Studio({ info }: { info: Info }) {
   const themeControl = useCaptureTheme(info.independent === true);
+  const windowSelection = useWindowSelection(info.platform === "macos");
   const [view, show] = useState<View>("bar"),
     [screen, display] = useState(0);
   const [quick, setQuick] = useState(Boolean(info.quick && info.independent));
@@ -233,7 +235,7 @@ function Studio({ info }: { info: Info }) {
     new Blob(
       [
         await invoke<ArrayBuffer>("workbench_capture", {
-          mode: quick || mode === "region" ? "full" : mode,
+          mode: !quick && mode === "window" ? windowSelection.mode : "full",
           deferShow,
           screen,
           cursor,
@@ -629,14 +631,18 @@ function Studio({ info }: { info: Info }) {
                 隐藏来源窗口
               </label>
             )}
-            <label>
-              <input
-                type="checkbox"
-                checked={remember}
-                onChange={(e) => keep(e.target.checked)}
-              />
-              记住选区
-            </label>
+            {mode === "window" && windowSelection.option ? (
+              windowSelection.option
+            ) : (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(e) => keep(e.target.checked)}
+                />
+                记住选区
+              </label>
+            )}
             {!linux && (
               <label>
                 <input
@@ -655,6 +661,7 @@ function Studio({ info }: { info: Info }) {
             </button>
             <span role="status" data-error={!!error}>
               {error ||
+                (mode === "window" && windowSelection.hint) ||
                 (linux
                   ? "Wayland 下由桌面授权并选择目标"
                   : mode === "window" && info.platform === "windows"
@@ -673,7 +680,12 @@ function Studio({ info }: { info: Info }) {
         {dismiss()}
         <div role="group" aria-label="截屏方式">
           {(Object.keys(modes) as Mode[]).map((m) => (
-            <button key={m} aria-pressed={mode === m} onClick={() => choose(m)}>
+            <button
+              key={m}
+              aria-pressed={mode === m}
+              title={m === "window" ? windowSelection.hint : undefined}
+              onClick={() => choose(m)}
+            >
               <Icon name={m} />
               <span>{modes[m]}</span>
             </button>

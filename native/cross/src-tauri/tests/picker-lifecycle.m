@@ -1,5 +1,6 @@
 // Exercise the real observer lifetime without presenting a picker or reading
 // screen pixels. Include the bridge here to keep its state private in production.
+#import "../src/capture/frozen-window.m"
 #import "../src/capture/picker.m"
 #include <assert.h>
 // Use synthetic pixels. This test does not ask TCC for any permission.
@@ -43,6 +44,114 @@ static CrossPicker *request(void) {
     [SCContentSharingPicker.sharedPicker addObserver:current];
     return current;
 }
+
+static NSDictionary *windowInfo(CGRect bounds, int layer, double alpha) {
+    return @{(__bridge NSString *)kCGWindowLayer:@(layer),
+             (__bridge NSString *)kCGWindowAlpha:@(alpha),
+             (__bridge NSString *)kCGWindowBounds:CFBridgingRelease(CGRectCreateDictionaryRepresentation(bounds))};
+}
+
+static NSEvent *key(NSString *characters, NSEventModifierFlags flags) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
+        timestamp:0 windowNumber:0 context:nil characters:characters charactersIgnoringModifiers:characters
+        isARepeat:NO keyCode:0];
+}
+
+// Send only to the unshown test view, without synthesizing any system input.
+static NSEvent *mouse(NSWindow *panel, NSEventType type, CGFloat x, CGFloat y) {
+    return [NSEvent mouseEventWithType:type location:NSMakePoint(x, NSHeight(panel.contentView.bounds) - y)
+        modifierFlags:0 timestamp:0 windowNumber:panel.windowNumber context:nil eventNumber:1 clickCount:1 pressure:0];
+}
+
+// No visible window and no desktop data. The first simulated window covers a
+// corner of the second, whose left side is off the selected display.
+static void testWindowSelection(void) {
+    CGRect screen = CGRectMake(-120, 70, 120, 90);
+    NSDictionary *front = windowInfo(CGRectMake(-90, 80, 40, 25), 0, 1);
+    NSArray *boxes = windowRects(@[
+        @{}, windowInfo(screen, 1, 1), windowInfo(screen, 0, 0),
+        windowInfo(CGRectMake(50, 100, 25, 30), 0, 1), front, front,
+        windowInfo(CGRectMake(-80, 90, 10, 10), 0, 1),
+        windowInfo(CGRectMake(-135, 90, 70, 80), 0, 1)
+    ], screen);
+    assert(boxes.count == 2);
+    assert(CGRectEqualToRect([boxes[0] rectValue], CGRectMake(30, 10, 40, 25)));
+    assert(CGRectEqualToRect([boxes[1] rectValue], CGRectMake(0, 20, 55, 70)));
+    assert(!windowRects(@[front], CGRectMake(0, 0, 30, 30)).count);
+    assert(CGRectIsNull(pixelCrop(CGRectNull, screen.size, screen.size)));
+    assert(CGRectIsNull(pixelCrop(CGRectMake(-1, 0, 30, 10), screen.size, screen.size)));
+    assert(CGRectEqualToRect(pixelCrop(CGRectMake(0.5, 10.5, 60, 20.5), screen.size, CGSizeMake(240, 180)),
+                            CGRectMake(1, 21, 120, 41)));
+
+    CrossWindowSurface *surface = [[CrossWindowSurface alloc] initWithFrame:(NSRect){NSZeroPoint, screen.size}];
+    surface.boxes = boxes;
+    surface.pixels = CGSizeMake(240, 180);
+    surface.pressed = surface.selected = NSNotFound;
+    __block int calls = 0;
+    __block CGRect crop = CGRectNull;
+    void (^receive)(CGRect) = ^(CGRect selected) { ++calls; crop = selected; };
+    surface.choose = receive;
+    [surface highlight:NSMakePoint(100, 55)];
+    [surface confirm];
+    assert(calls == 0 && surface.selected == NSNotFound);
+    [surface keyDown:key(@"\t", NSEventModifierFlagShift)];
+    assert(surface.selected == 1);
+    [surface keyDown:key(@"\t", 0)];
+    assert(surface.selected == 0);
+    [surface highlight:NSMakePoint(20, 60)];
+    assert(surface.selected == 1);
+    [surface highlight:NSMakePoint(40, 25)];
+    assert(surface.selected == 0);
+    [surface keyDown:key(@"\r", 0)];
+    [surface confirm];
+    [surface cancelOperation:nil];
+    assert(calls == 1 && CGRectEqualToRect(crop, CGRectMake(60, 20, 80, 50)));
+    surface.choose = receive;
+    [surface keyDown:key(@"\033", 0)];
+    [surface confirm];
+    assert(calls == 2 && CGRectIsNull(crop));
+    CrossFrozenWindow *panel = [[CrossFrozenWindow alloc] initWithContentRect:surface.frame
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    panel.contentView = surface;
+    surface.choose = receive;
+    [surface mouseMoved:mouse(panel, NSEventTypeMouseMoved, 30, 26)];
+    assert(surface.selected == 0);
+    [surface mouseUp:mouse(panel, NSEventTypeLeftMouseUp, 40, 25)];
+    [surface mouseDown:mouse(panel, NSEventTypeLeftMouseDown, 40, 25)];
+    [surface mouseUp:mouse(panel, NSEventTypeLeftMouseUp, 20, 65)];
+    assert(calls == 2); // unmatched release and drag to a different target
+    [surface mouseDown:mouse(panel, NSEventTypeLeftMouseDown, 20, 65)];
+    [surface mouseUp:mouse(panel, NSEventTypeLeftMouseUp, 20, 65)];
+    assert(calls == 3 && CGRectEqualToRect(crop, CGRectMake(0, 40, 110, 140)));
+    surface.choose = receive;
+    [panel dismiss];
+    [surface confirm];
+    assert(calls == 3 && !panel.visible);
+
+    // Use different colors above and below the chosen region. A vertical
+    // coordinate flip or encoding the full frame would fail this check.
+    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil
+        pixelsWide:240 pixelsHigh:180 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+        colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:32];
+    for (NSInteger y = 0; y < 180; ++y) {
+        for (NSInteger x = 0; x < 240; ++x) {
+            BOOL blue = x >= 60 && x < 140 && y >= 20 && y < 70;
+            unsigned char *p = bitmap.bitmapData + y * bitmap.bytesPerRow + 4 * x;
+            p[0] = blue ? 0 : 255;
+            p[1] = 0;
+            p[2] = blue ? 255 : 0;
+            p[3] = 255;
+        }
+    }
+    NSData *png = encodeCrop(bitmap.CGImage, CGRectMake(60, 20, 80, 50));
+    NSBitmapImageRep *result = [[NSBitmapImageRep alloc] initWithData:png];
+    assert(result.pixelsWide == 80 && result.pixelsHigh == 50);
+    assert([result colorAtX:0 y:0].blueComponent > 0.9 && [result colorAtX:79 y:49].blueComponent > 0.9);
+    assert(!encodeCrop(bitmap.CGImage, CGRectNull));
+    assert(!encodeCrop(bitmap.CGImage, CGRectMake(0.5, 0, 10, 10)));
+    assert(!encodeCrop(bitmap.CGImage, CGRectMake(235, 145, 10, 10)));
+}
+
 API_AVAILABLE(macos(14.0))
 static void testFrame(void) {
     CVPixelBufferRef pixels = NULL;
@@ -84,7 +193,6 @@ static void testFrame(void) {
     [capture stream:stream didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
     assert(probe.stops == 1 && probe.removals == 1 && capture.stream == nil);
     [capture stream:stream didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
-    CFRelease(sample);
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10];
     while (count == before && deadline.timeIntervalSinceNow > 0) {
         [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
@@ -110,6 +218,23 @@ static void testFrame(void) {
     [matching contentSharingPicker:SCContentSharingPicker.sharedPicker didCancelForStream:stream];
     [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
     assert(count == before + 4 && last == 1 && probe.stops == 4 && probe.removals == 4);
+
+    // The selected display disappeared. There must be no uncropped success.
+    CrossPicker *frozen = request();
+    frozen.target = CrossPickerFrozenWindow;
+    frozen.display = CGRectNull;
+    frozen.selected = YES;
+    frozen.stream = stream;
+    [frozen stream:stream didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
+    assert(frozen.previous == nil && frozen.stream == nil);
+    CFRelease(sample);
+    deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (count == before + 4 && deadline.timeIntervalSinceNow > 0) {
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    }
+    assert(count == before + 5 && last == 8 && probe.stops == 5 && probe.removals == 5);
+    cross_pick_frame("test", 3, 0, &count, complete);
+    assert(count == before + 6 && last == 5 && current == nil);
 }
 
 int main(void) {
@@ -137,8 +262,9 @@ int main(void) {
             NSError *denied = [NSError errorWithDomain:SCStreamErrorDomain code:SCStreamErrorUserDeclined userInfo:nil];
             [request() failed:denied];
             assert(count == 4 && last == 2);
+            testWindowSelection();
             testFrame();
-            puts("Native picker class, cancellation, unrelated close, late callbacks, stream failure and single-frame PNG passed");
+            puts("Native picker lifecycle, single-frame PNG, frozen window hit testing, keyboard and pixel crops passed");
         }
     }
 }

@@ -1,5 +1,6 @@
 //! Request access in the responsible app before hiding either window. A
 //! subprocess failure alone cannot distinguish an old signature from Escape.
+use super::Mode;
 use crate::pictures::{validate_png, MAX_PNG};
 use std::{
     ffi::{c_char, c_void, CString},
@@ -15,7 +16,7 @@ extern "C" {
     fn cross_cancel_picker(label: *const c_char);
     fn cross_pick_frame(
         label: *const c_char,
-        window: i32,
+        target: i32,
         cursor: i32,
         context: *mut c_void,
         reply: extern "C" fn(*mut c_void, i32, *const u8, usize),
@@ -61,6 +62,7 @@ fn frame(status: i32, bytes: &[u8]) -> Frame {
         5 => Err("系统无法开始截屏，请重新选择屏幕或窗口。".into()),
         6 => Err("未能将截图转换为 PNG，请重试。".into()),
         7 => Err("等待画面超时，请确认所选窗口可见后重试。".into()),
+        8 => Err("未找到可选的窗口，请让窗口在共享屏幕上可见，或改用区域截屏。".into()),
         _ => Err("系统没有返回有效截图，请重试。".into()),
     }
 }
@@ -88,11 +90,19 @@ pub(super) fn cancel_picker(app: &tauri::AppHandle, label: &str) {
     }
 }
 
-pub(super) async fn pick(
-    window: &tauri::WebviewWindow,
-    single_window: bool,
-    cursor: bool,
-) -> Frame {
+// Keep in sync with CrossPickerTarget in picker.m. A partial selection must
+// never fall back to a display if the caller picked an unsupported mode.
+fn picker_target(mode: Mode) -> Result<i32, String> {
+    match mode {
+        Mode::Full => Ok(0),
+        Mode::Window => Ok(1),
+        Mode::FrozenWindow => Ok(2),
+        Mode::Region | Mode::Flameshot => Err("无效的系统截屏方式。".into()),
+    }
+}
+
+pub(super) async fn pick(window: &tauri::WebviewWindow, mode: Mode, cursor: bool) -> Frame {
+    let target = picker_target(mode)?;
     let (tx, rx) = tokio::sync::oneshot::channel::<Frame>();
     let label = CString::new(window.label()).map_err(|e| e.to_string())?;
     window
@@ -101,7 +111,7 @@ pub(super) async fn pick(
             unsafe {
                 cross_pick_frame(
                     label.as_ptr(),
-                    single_window.into(),
+                    target,
                     cursor.into(),
                     Box::into_raw(Box::new(tx)).cast(),
                     finish,
@@ -199,13 +209,26 @@ mod tests {
             frame(2, &[]).unwrap_err(),
             "CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED"
         );
-        for code in [0, 3, 4, 5, 6, 7] {
+        for code in [0, 3, 4, 5, 6, 7, 8] {
             assert_ne!(
                 frame(code, &[]).unwrap_err(),
                 "CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED"
             );
         }
         assert_eq!(frame(0, b"ok").unwrap(), b"ok");
+    }
+
+    #[test]
+    fn window_selection_requires_an_explicit_display_crop_request() {
+        for (name, target) in [("full", 0), ("window", 1), ("frozenWindow", 2)] {
+            let mode = serde_json::from_value::<Mode>(serde_json::json!(name)).unwrap();
+            assert_eq!(picker_target(mode), Ok(target));
+        }
+        assert!(picker_target(Mode::Region).is_err());
+        assert!(picker_target(Mode::Flameshot).is_err());
+        assert!(frame(8, b"uncropped display")
+            .unwrap_err()
+            .contains("未找到可选的窗口"));
     }
 
     #[test]

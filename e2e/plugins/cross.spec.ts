@@ -16670,17 +16670,19 @@ test("Cross 截屏菜单传递范围、延时和隐藏选项，取消时不创�
   await trigger.click({ modifiers: ["Shift"] });
   await dialog.getByLabel("截屏延时").selectOption("5");
   await dialog.getByLabel("截屏时隐藏当前窗口").check();
+  await expect(dialog.getByLabel("冻结选窗")).toBeChecked();
   await page.evaluate(() => { (window as any).__cancelCapture = true; });
   await dialog.getByRole("button", { name: "窗口截屏" }).click();
   await expect(dialog).toContainText("截屏已取消");
   expect(await page.evaluate(() => (window as any).__pictures)).toEqual([]);
+  await dialog.getByLabel("冻结选窗").uncheck();
   await page.evaluate(() => { (window as any).__cancelCapture = false; });
   for (const mode of ["区域截屏", "全屏截屏", "窗口截屏", "Flameshot 标注"]) {
     if (!await dialog.isVisible()) await trigger.click({ modifiers: ["Shift"] });
     await dialog.getByRole("button", { name: mode }).click();
     await expect(dialog).toHaveCount(0);
   }
-  expect(await page.evaluate(() => (window as any).__captures)).toEqual(["window", "region", "full", "window", "flameshot"].map(mode => ({ mode, hide: true, delay: 5 })));
+  expect(await page.evaluate(() => (window as any).__captures)).toEqual(["frozenWindow", "region", "full", "window", "flameshot"].map(mode => ({ mode, hide: true, delay: 5 })));
   expect(await page.evaluate(() => (window as any).__pictures.length)).toBe(4);
 });
 
@@ -16900,6 +16902,35 @@ async function leaveCaptureThumbnail(page: Page) {
   await page.mouse.move(540, 290);
   await expect(page.locator(".thumb strong")).toContainText("秒后");
 }
+
+for (const independent of [false, true]) test(`macOS 截屏冻结选窗只接收裁剪结果，支持取消和记住系统选窗 ${independent ? "独立" : "联动"}`, async ({page}) => {
+  await page.addInitScript(independent => {
+    Object.assign(window, { __captureApp: independent, __independentCapture: independent });
+  }, independent);
+  await setupCaptureStudio(page, independent ? null : "保存到 /from");
+  const options = page.getByRole("button", {name:"选项", exact:true});
+  const capture = page.getByRole("button", {name:"截屏", exact:true});
+  const checkbox = page.getByLabel("冻结选窗");
+  await options.click();
+  await page.getByRole("button", {name:"窗口", exact:true}).click();
+  await expect(checkbox).toBeChecked();
+  await expect(page.getByRole("status")).toContainText("共享此屏幕");
+  await page.evaluate(() => { (window as any).__studio.cancelPicker = true; });
+  await capture.click();
+  await expect(options).toHaveAttribute("aria-expanded", "false");
+  expect(await page.evaluate(() => (window as any).__studio.captures)).toMatchObject([{mode:"frozenWindow", delay:0}]);
+  expect(await page.evaluate(() => (window as any).__studio.outputs)).toEqual([]);
+  await expect(page.getByAltText("截图预览")).toHaveCount(0);
+  await options.click();
+  await checkbox.uncheck();
+  await expect(page.getByRole("status")).toContainText("共享此窗口");
+  await page.reload();
+  await options.click();
+  await expect(checkbox).not.toBeChecked();
+  await capture.click();
+  await expect(page.getByAltText("截图预览")).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__studio.captures)).toMatchObject([{mode:"window"}]);
+});
 
 test("截屏缩略图超时只输出一次，即使关闭窗口延迟", async ({page}) => {
   await setupCaptureStudio(page, null);

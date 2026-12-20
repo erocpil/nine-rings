@@ -25,6 +25,11 @@ mod windows;
 pub enum Mode {
     Region,
     Window,
+    // Only an explicit request from a client that understands the display
+    // picker can opt in. The native layer must return a crop or cancellation.
+    #[cfg(target_os = "macos")]
+    #[serde(rename = "frozenWindow")]
+    FrozenWindow,
     Full,
     Flameshot,
 }
@@ -83,7 +88,7 @@ fn system_capture(mode: Mode, output: &Path) -> Result<Command, String> {
     cmd.args(["-x", "-t", "png"]);
     match mode {
         Mode::Region => cmd.args(["-i", "-s"]),
-        Mode::Window => cmd.args(["-i", "-w"]),
+        Mode::Window | Mode::FrozenWindow => cmd.args(["-i", "-w"]),
         Mode::Full => cmd.arg("-m"),
         Mode::Flameshot => unreachable!(),
     };
@@ -284,7 +289,7 @@ pub async fn workbench_capture(
         }
         #[cfg(target_os = "macos")]
         if picker {
-            return macos::pick(&window, mode == Mode::Window, cursor.unwrap_or(false)).await;
+            return macos::pick(&window, mode, cursor.unwrap_or(false)).await;
         }
         #[cfg(target_os = "linux")]
         if mode != Mode::Flameshot {
@@ -347,6 +352,7 @@ mod tests {
         for (mode, flag) in [
             (Mode::Region, "-s"),
             (Mode::Window, "-w"),
+            (Mode::FrozenWindow, "-w"),
             (Mode::Full, "-m"),
         ] {
             let cmd = system_capture(mode, Path::new("/tmp/example.png")).unwrap();
