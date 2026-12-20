@@ -50,6 +50,7 @@ static CGRect pixelCrop(CGRect box, CGSize view, CGSize pixels) {
 @implementation CrossWindowSurface
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)needsPanelToBecomeKey { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 
 - (void)setSelected:(NSUInteger)index {
@@ -99,6 +100,8 @@ static CGRect pixelCrop(CGRect box, CGSize view, CGSize pixels) {
 
 - (void)cancelOperation:(id)sender { [self completeSelection:CGRectNull]; }
 
+- (void)rightMouseUp:(NSEvent *)event { [self cancelOperation:nil]; }
+
 - (void)keyDown:(NSEvent *)event {
     NSString *key = event.charactersIgnoringModifiers;
     if ([key isEqualToString:@"\033"]) [self cancelOperation:nil];
@@ -127,7 +130,7 @@ static CGRect pixelCrop(CGRect box, CGSize view, CGSize pixels) {
         [[NSColor colorWithSRGBRed:0.35 green:0.9 blue:0.77 alpha:1] setFill];
         NSFrameRectWithWidthUsingOperation(rect, 3, NSCompositingOperationSourceOver);
     }
-    NSString *hint = @"单击截取窗口可见范围   ·   ⇥ 切换   ·   ↩ 确认   ·   Esc 取消";
+    NSString *hint = @"单击截取窗口可见范围   ·   ⇥ 切换   ·   ↩ 确认   ·   右键或 Esc 取消";
     NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium],
                             NSForegroundColorAttributeName:NSColor.whiteColor};
     NSSize size = [hint sizeWithAttributes:attrs];
@@ -140,6 +143,30 @@ static CGRect pixelCrop(CGRect box, CGSize view, CGSize pixels) {
 @end
 
 @implementation CrossFrozenWindow
++ (instancetype)selectionPanelInFrame:(NSRect)frame {
+    // The system picker can return focus to another application. The panel
+    // must be able to become key without activating Cross or its other windows.
+    CrossFrozenWindow *panel = [[self alloc] initWithContentRect:frame
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    panel.hidesOnDeactivate = NO;
+    panel.releasedWhenClosed = NO;
+    panel.hasShadow = NO;
+    panel.level = NSPopUpMenuWindowLevel;
+    panel.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
+        NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
+    panel.acceptsMouseMovedEvents = YES;
+    panel.animationBehavior = NSWindowAnimationBehaviorNone;
+    panel.backgroundColor = NSColor.blackColor;
+    CrossWindowSurface *surface = [[CrossWindowSurface alloc] initWithFrame:(NSRect){NSZeroPoint, frame.size}];
+    surface.pressed = surface.selected = NSNotFound;
+    panel.contentView = surface;
+    [surface addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect
+        owner:surface userInfo:nil]];
+    return panel;
+}
+
 + (instancetype)panelWithImage:(CGImageRef)image display:(CGRect)display choose:(void (^)(CGRect))choose {
     NSScreen *screen = nil;
     for (NSScreen *candidate in NSScreen.screens) {
@@ -155,30 +182,18 @@ static CGRect pixelCrop(CGRect box, CGSize view, CGSize pixels) {
     NSArray *boxes = windowRects(entries, display);
     if (!boxes.count) return nil;
 
-    CrossFrozenWindow *panel = [[self alloc] initWithContentRect:screen.frame
-        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-    panel.releasedWhenClosed = NO;
-    panel.hasShadow = NO;
-    panel.level = NSPopUpMenuWindowLevel;
-    panel.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
-        NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
-    panel.acceptsMouseMovedEvents = YES;
-    panel.animationBehavior = NSWindowAnimationBehaviorNone;
-    panel.backgroundColor = NSColor.blackColor;
-    CrossWindowSurface *surface = [[CrossWindowSurface alloc] initWithFrame:(NSRect){NSZeroPoint, display.size}];
+    CrossFrozenWindow *panel = [self selectionPanelInFrame:screen.frame];
+    CrossWindowSurface *surface = (CrossWindowSurface *)panel.contentView;
     surface.snapshot = [[NSImage alloc] initWithCGImage:image size:display.size];
     surface.pixels = CGSizeMake(CGImageGetWidth(image), CGImageGetHeight(image));
     surface.boxes = boxes;
-    surface.pressed = surface.selected = NSNotFound;
     surface.choose = choose;
-    panel.contentView = surface;
-    [surface addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
-        options:NSTrackingMouseMoved | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
-        owner:surface userInfo:nil]];
     return panel;
 }
 
 - (BOOL)canBecomeKeyWindow { return YES; }
+
+- (void)cancelOperation:(id)sender { [self.contentView cancelOperation:sender]; }
 
 - (void)present {
     CrossWindowSurface *surface = (CrossWindowSurface *)self.contentView;
@@ -192,7 +207,7 @@ static CGRect pixelCrop(CGRect box, CGSize view, CGSize pixels) {
 }
 
 - (void)cancelSelection:(NSNotification *)notice {
-    [self.contentView cancelOperation:nil];
+    [self cancelOperation:nil];
 }
 
 - (void)dismiss {

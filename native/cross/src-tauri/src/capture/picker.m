@@ -113,8 +113,22 @@ static NSData *encodeCrop(CGImageRef image, CGRect crop) {
             });
         }];
     if (!self.panel) { [self finish:8 image:nil]; return; }
-    if (!NSApp.active) [NSApp activate];
+    [self presentWindowPanel];
+}
+
+- (void)presentWindowPanel {
+    __weak CrossPicker *pending = self;
     [self.panel present];
+    // An inactive borderless panel can be visible without receiving Escape.
+    // Allow the picker to hand off focus, then fail closed instead of trapping
+    // the user behind a full-screen still for the system picker's timeout.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+        CrossPicker *request = pending;
+        CrossFrozenWindow *panel = request.panel;
+        if (panel && (!panel.keyWindow || panel.firstResponder != panel.contentView))
+            [request finish:9 image:nil];
+    });
 }
 
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample

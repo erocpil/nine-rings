@@ -90,4 +90,5 @@ macOS 14.8.2 实测中，系统单窗口选择器在一次请求内反复重建�
 
 - 「冻结选窗」默认开启。前端显式请求 `frozenWindow`，用户在 [macOS 系统选择器](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpickermode)中选择一块屏幕。原生端取得一帧即停止共享，在本机按[可见窗口的几何和层叠顺序](https://developer.apple.com/documentation/coregraphics/cgwindowlistcopywindowinfo(_:_:))绘制选框，无需读取窗口标题。移动指针只更新选框。单击或用键盘确认后才裁剪和编码，整屏底图不进入 WebView、文件或剪贴板。
 - 选择范围为窗口与该显示器的交集，保留遮挡处当时可见的像素。想保留被挡住的内容或仅授权单个窗口时，可以关闭「冻结选窗」。原来的 `window` 请求只使用单窗口权限。两条路径之间不自动重试。
+- 系统共享结束后，前台焦点可能回到其它应用。普通无边框面板此时可能可见却无法接收鼠标移动或 Esc。选窗使用可独立接收键盘事件的 [NSPanel](https://developer.apple.com/documentation/appkit/nswindow/stylemask-swift.struct/nonactivatingpanel)，指针跟踪不依赖应用激活状态。显示半秒后仍未取得键盘焦点或选窗视图未成为第一响应者时，关闭面板并返回错误。Esc 或右键均可取消，不重新激活来源窗口。
 - 取消、显示器变化、窗口销毁、超时、无候选窗口或坐标无效时均不交付底图。验证覆盖负坐标、跨屏裁剪、前后遮挡、缩放、键盘选择和一次性回调。原生系统共享确认与命中效果需实机另验。

@@ -63,6 +63,7 @@ fn frame(status: i32, bytes: &[u8]) -> Frame {
         6 => Err("未能将截图转换为 PNG，请重试。".into()),
         7 => Err("等待画面超时，请确认所选窗口可见后重试。".into()),
         8 => Err("未找到可选的窗口，请让窗口在共享屏幕上可见，或改用区域截屏。".into()),
+        9 => Err("选窗面板未获得焦点，已退出。请重试，或关闭「冻结选窗」使用系统单窗。".into()),
         _ => Err("系统没有返回有效截图，请重试。".into()),
     }
 }
@@ -209,7 +210,7 @@ mod tests {
             frame(2, &[]).unwrap_err(),
             "CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED"
         );
-        for code in [0, 3, 4, 5, 6, 7, 8] {
+        for code in [0, 3, 4, 5, 6, 7, 8, 9] {
             assert_ne!(
                 frame(code, &[]).unwrap_err(),
                 "CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED"

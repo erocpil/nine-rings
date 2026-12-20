@@ -83,10 +83,15 @@ static void testWindowSelection(void) {
     assert(CGRectEqualToRect(pixelCrop(CGRectMake(0.5, 10.5, 60, 20.5), screen.size, CGSizeMake(240, 180)),
                             CGRectMake(1, 21, 120, 41)));
 
-    CrossWindowSurface *surface = [[CrossWindowSurface alloc] initWithFrame:(NSRect){NSZeroPoint, screen.size}];
+    CrossFrozenWindow *panel = [CrossFrozenWindow selectionPanelInFrame:(NSRect){NSZeroPoint, screen.size}];
+    CrossWindowSurface *surface = (CrossWindowSurface *)panel.contentView;
+    assert((panel.styleMask & NSWindowStyleMaskNonactivatingPanel) != 0);
+    assert(!panel.hidesOnDeactivate && panel.canBecomeKeyWindow && panel.acceptsMouseMovedEvents);
+    assert(surface.acceptsFirstResponder && surface.needsPanelToBecomeKey);
+    assert(surface.trackingAreas.firstObject.options & NSTrackingActiveAlways);
     surface.boxes = boxes;
     surface.pixels = CGSizeMake(240, 180);
-    surface.pressed = surface.selected = NSNotFound;
+    assert(surface.pressed == NSNotFound && surface.selected == NSNotFound);
     __block int calls = 0;
     __block CGRect crop = CGRectNull;
     void (^receive)(CGRect) = ^(CGRect selected) { ++calls; crop = selected; };
@@ -110,9 +115,6 @@ static void testWindowSelection(void) {
     [surface keyDown:key(@"\033", 0)];
     [surface confirm];
     assert(calls == 2 && CGRectIsNull(crop));
-    CrossFrozenWindow *panel = [[CrossFrozenWindow alloc] initWithContentRect:surface.frame
-        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-    panel.contentView = surface;
     surface.choose = receive;
     [surface mouseMoved:mouse(panel, NSEventTypeMouseMoved, 30, 26)];
     assert(surface.selected == 0);
@@ -124,9 +126,17 @@ static void testWindowSelection(void) {
     [surface mouseUp:mouse(panel, NSEventTypeLeftMouseUp, 20, 65)];
     assert(calls == 3 && CGRectEqualToRect(crop, CGRectMake(0, 40, 110, 140)));
     surface.choose = receive;
+    [surface rightMouseUp:mouse(panel, NSEventTypeRightMouseUp, 20, 65)];
+    [surface confirm];
+    assert(calls == 4 && CGRectIsNull(crop));
+    surface.choose = receive;
+    [panel cancelOperation:nil];
+    [surface confirm];
+    assert(calls == 5 && CGRectIsNull(crop));
+    surface.choose = receive;
     [panel dismiss];
     [surface confirm];
-    assert(calls == 3 && !panel.visible);
+    assert(calls == 5 && !panel.visible);
 
     // Use different colors above and below the chosen region. A vertical
     // coordinate flip or encoding the full frame would fail this check.
@@ -150,6 +160,34 @@ static void testWindowSelection(void) {
     assert(!encodeCrop(bitmap.CGImage, CGRectNull));
     assert(!encodeCrop(bitmap.CGImage, CGRectMake(0.5, 0, 10, 10)));
     assert(!encodeCrop(bitmap.CGImage, CGRectMake(235, 145, 10, 10)));
+}
+
+// Simulate the denied focus handoff seen after screen sharing. Never order
+// the panel on screen or interfere with the keyboard of the test runner.
+@interface UnfocusedPanel : CrossFrozenWindow
+@end
+@implementation UnfocusedPanel
+- (void)makeKeyAndOrderFront:(id)sender {}
+@end
+
+API_AVAILABLE(macos(14.0))
+static void testFocusHandoff(void) {
+    int before = count;
+    CrossPicker *cancelled = request();
+    cancelled.panel = [UnfocusedPanel selectionPanelInFrame:NSMakeRect(0, 0, 200, 100)];
+    [cancelled presentWindowPanel];
+    cross_cancel_picker("qa");
+    assert(count == before + 1 && last == 1 && !cancelled.panel);
+
+    CrossPicker *stalled = request();
+    stalled.panel = [UnfocusedPanel selectionPanelInFrame:NSMakeRect(0, 0, 200, 100)];
+    [stalled presentWindowPanel];
+    assert(!stalled.panel.keyWindow && !stalled.panel.visible && current == stalled);
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2];
+    while (current && deadline.timeIntervalSinceNow > 0) {
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    }
+    assert(count == before + 2 && last == 9 && !current && !stalled.panel);
 }
 
 API_AVAILABLE(macos(14.0))
@@ -263,8 +301,9 @@ int main(void) {
             [request() failed:denied];
             assert(count == 4 && last == 2);
             testWindowSelection();
+            testFocusHandoff();
             testFrame();
-            puts("Native picker lifecycle, single-frame PNG, frozen window hit testing, keyboard and pixel crops passed");
+            puts("Native picker lifecycle, single-frame PNG, window selection, focus, cancellation and pixel crops passed");
         }
     }
 }
