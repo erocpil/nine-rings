@@ -18677,3 +18677,111 @@ test("显示列按钮仅占表头，末列内容延伸至列表边距且调宽�
     await page.keyboard.press("Escape");
   }
 });
+
+test("Cross 选中文件名后再双击仍打开，选中目录后再双击仍进入", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/one.txt": "one", "from/docs": null, "from/docs/child.txt": "child" });
+  await page.evaluate(() => {
+    const internal = (window as any).__TAURI_INTERNALS__, invoke = internal.invoke;
+    const opened: string[] = (window as any).__systemOpen = [];
+    internal.invoke = (command: string, args: any) => {
+      if (command === "local_files_open_external") { opened.push(args.node); return Promise.resolve(true); }
+      return invoke(command, args);
+    };
+  });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const input = left.getByRole("textbox", { name: "重命名", exact: true });
+  const selectThenOpen = async (name: string) => {
+    const label = left.getByText(name, { exact: true });
+    await label.click();
+    await page.waitForTimeout(650); // Make the first half of the double click eligible for slow rename.
+    await label.dblclick({ delay: 50 });
+    await expect(input).toHaveCount(0);
+  };
+  await selectThenOpen("one.txt");
+  await expect.poll(() => page.evaluate(() => (window as any).__systemOpen)).toEqual(["from/one.txt"]);
+  await selectThenOpen("docs");
+  await expect(left.getByRole("option", { name: /^child\.txt/ })).toBeVisible();
+  await expect(input).toHaveCount(0);
+});
+
+test("Cross 等待慢速改名时其它点击、键盘和目录切换均不会被抢焦点", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/one.txt": "one", "from/two.txt": "two", "to/third.txt": "three" });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const label = left.getByText("one.txt", { exact: true });
+  const second = left.getByRole("option", { name: /^two\.txt/ });
+  const input = left.getByRole("textbox", { name: "重命名", exact: true });
+  for (const action of ["other", "key", "navigation"]) {
+    await label.click();
+    await page.waitForTimeout(650);
+    await label.click();
+    await expect(input).toHaveCount(0);
+    if (action === "other") await second.click();
+    if (action === "key") await page.keyboard.press("ArrowDown");
+    if (action === "navigation") await left.getByRole("button", { name: "上级目录", exact: true }).click();
+    await page.waitForTimeout(650);
+    await expect(input).toHaveCount(0);
+    if (action !== "navigation") await expect(second).toHaveAttribute("aria-selected", "true");
+    else await expect(label).toHaveCount(0);
+  }
+});
+
+test("Editor 长文件名和目录原地改名与取消时保持树的横纵位置及行高", async ({ page }) => {
+  const long = "name-".repeat(28);
+  const paths = Array.from({ length: 52 }, (_, index) => [`docs/${String(index).padStart(2, "0")}.txt`, `file ${index}`]);
+  paths.push([`docs/${long}.txt`, "long"], [`docs/${long}/sub.txt`, "child"]);
+  await setupIndependentEditor(page, Object.fromEntries(paths), `docs/${long}.txt`, {}, false, 100);
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const list = tree.getByRole("list", { name: "已授权目录", exact: true });
+  const input = tree.getByRole("textbox", { name: "重命名", exact: true });
+  const state = () => list.evaluate(element => ({
+    left: element.scrollLeft, top: element.scrollTop, width: element.scrollWidth, height: element.scrollHeight,
+    expanded: element.querySelectorAll('ul').length,
+  }));
+  for (const [name, style] of [[long + ".txt", "light"], [long, "calm"]] as const) {
+    await displayWorkbenchPalette(page, style);
+    const row = tree.getByRole("button", { name, exact: true });
+    await expect(row).toBeVisible();
+    await row.evaluate(row => row.scrollIntoView({ block: "center", inline: "end" }));
+    const clickName = async () => {
+      const bounds = (await row.locator("[data-file-rename-name]").boundingBox())!;
+      const box = (await list.boundingBox())!;
+      await page.mouse.click(box.x + box.width - 50, bounds.y + bounds.height / 2);
+    };
+    await clickName();
+    if (name === long) await expect(tree.getByRole("button", { name: "sub.txt", exact: true })).toBeVisible();
+    await page.waitForTimeout(650);
+    const before = await state(), box = (await row.boundingBox())!;
+    expect(before.left).toBeGreaterThan(50);
+    await clickName();
+    await expect(input).toBeFocused();
+    const editor = (await input.boundingBox())!, viewport = (await list.boundingBox())!;
+    expect(editor.x).toBeGreaterThanOrEqual(viewport.x - 1);
+    expect(editor.x + editor.width).toBeLessThanOrEqual(viewport.x + viewport.width + 1);
+    expect(editor.y + editor.height / 2).toBeCloseTo(box.y + box.height / 2, 0);
+    expect(await state()).toEqual(before);
+    await input.fill("discard.txt");
+    await page.locator(".cm-content:visible").click();
+    await expect(input).toHaveCount(0);
+    expect(await state()).toEqual(before);
+    expect(await row.boundingBox()).toEqual(box);
+  }
+});
+
+test("Editor 文件树选中后双击名称不会进入改名，保留单击打开与展开操作", async ({ page }) => {
+  await setupIndependentEditor(page, { "docs/active.txt": "original", "docs/sub/other.txt": "other" }, "docs/active.txt", {}, false, 50);
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const rename = tree.getByRole("textbox", { name: "重命名", exact: true });
+  for (const name of ["active.txt", "sub"]) {
+    const label = tree.getByText(name, { exact: true });
+    await label.click();
+    if (name === "sub") await expect(tree.getByRole("button", { name: "other.txt", exact: true })).toBeVisible();
+    await page.waitForTimeout(650);
+    await label.dblclick({ delay: 50 });
+    await page.waitForTimeout(600);
+    await expect(rename).toHaveCount(0);
+    await expect(label).toBeVisible();
+  }
+  await expect(page.locator(".cm-content:visible")).toHaveText("original");
+});

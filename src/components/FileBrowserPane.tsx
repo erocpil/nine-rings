@@ -814,7 +814,8 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
           if (menu?.item.id !== item.id) openMenu(item, event.clientX, event.clientY);
           return;
         }
-        if (rename.clickedNameAgain(event, item.id) && selected.length === 1 && selected[0] === item.id && beginRename(item)) return;
+        const singleSelection = selected.length === 1 && selected[0] === item.id;
+        if (rename.scheduleRename(event, item.id, singleSelection && canRename(item) ? () => beginRename(item) : undefined)) return;
         rename.cancel();
         chooseItem(item, event.ctrlKey || event.metaKey, event.shiftKey); scrollRef.current?.focus({ preventScroll: true });
       }} onDoubleClick={event => { if (!loading && loadedKey.current === key && !(event.ctrlKey && isMacPlatform())) openItem(item, !isPrimaryShortcutModifier(event)); }}>

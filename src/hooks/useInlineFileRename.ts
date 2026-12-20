@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import type { BrowserWorkspaceHost } from "../lib/local-files/browser-workspace-contract";
 import { browserJobSettled } from "../lib/local-files/browser-queue-core";
 import { fileSegments, type FileNode } from "../lib/local-files/file-model";
@@ -14,6 +14,10 @@ interface Rename {
   blocked?: boolean;
 }
 
+// A second single click can still be the first click of a new double click.
+// Keep the original label in the DOM until the follow-up press has had time to arrive.
+const RENAME_WAIT_MS = 500;
+
 export function useInlineFileRename(queue: BrowserWorkspaceHost["queue"], scope: string, focusRow: (entry: Rename) => void) {
   const [state, setState] = useState<Rename>();
   const entry = state && state.scope === scope && scope ? state : undefined;
@@ -21,29 +25,52 @@ export function useInlineFileRename(queue: BrowserWorkspaceHost["queue"], scope:
   const focus = useRef(focusRow);
   focus.current = focusRow;
   const click = useRef<{ key: string; time: number }>();
+  const scheduled = useRef<AbortController>();
   const mouse = useRef(false);
   const pending = useRef<number>();
-  useEffect(() => {
+  const resetClicks = useCallback(() => {
     click.current = undefined;
+    scheduled.current?.abort();
+    scheduled.current = undefined;
+  }, []);
+  useLayoutEffect(() => {
     setState(current => current?.scope !== scope && current?.job === undefined ? undefined : current);
-  }, [scope]);
+    return resetClicks;
+  }, [scope, resetClicks]);
   const start = (rootId: string, rootName: string, item: FileNode) => {
     if (!scope || pending.current !== undefined) return false;
-    click.current = undefined;
+    resetClicks();
     setState({ scope, rootId, rootName, item, value: item.name });
     return true;
   };
   const pointerDown = (event: PointerEvent) => {
     mouse.current = event.pointerType === "mouse";
-    if (!mouse.current) click.current = undefined;
+    if (!mouse.current || event.button !== 0) resetClicks();
   };
-  const clickedNameAgain = (event: MouseEvent, key: string) => {
+  const scheduleRename = (event: MouseEvent, key: string, begin?: () => void) => {
     const previous = click.current;
-    const singleClick = mouse.current && event.detail === 1 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
-    click.current = singleClick ? { key: JSON.stringify([scope, key]), time: event.timeStamp } : undefined;
+    resetClicks();
+    const label = event.target instanceof Element && event.target.closest("[data-file-rename-name]");
+    if (!scope || !label || !mouse.current || event.detail !== 1 || event.button !== 0 ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     const elapsed = event.timeStamp - (previous?.time ?? event.timeStamp);
-    return Boolean(singleClick && previous?.key === click.current?.key && elapsed >= 400 && elapsed <= 2000
-      && event.target instanceof Element && event.target.closest("[data-file-rename-name]"));
+    if (!begin || previous?.key !== key || elapsed < 400 || elapsed > 2000) {
+      click.current = { key, time: event.timeStamp };
+      return false;
+    }
+    const controller = new AbortController();
+    scheduled.current = controller;
+    const { signal } = controller;
+    const wait = window.setTimeout(() => {
+      resetClicks();
+      if (label.isConnected && label.getClientRects().length) begin();
+    }, RENAME_WAIT_MS);
+    signal.addEventListener("abort", () => window.clearTimeout(wait), { once: true });
+    for (const type of ["pointerdown", "keydown", "contextmenu", "dragstart", "scroll"]) {
+      document.addEventListener(type, resetClicks, { capture: true, signal });
+    }
+    window.addEventListener("blur", resetClicks, { signal });
+    return true;
   };
   const dismiss = (value: Rename) => {
     setState(undefined);
@@ -55,9 +82,9 @@ export function useInlineFileRename(queue: BrowserWorkspaceHost["queue"], scope:
   // Escape and explicit completion should try to return focus to the row.
   const cancelOutside = useCallback(() => {
     if (pending.current !== undefined) return;
-    click.current = undefined;
+    resetClicks();
     setState(current => current?.job === undefined ? undefined : current);
-  }, []);
+  }, [resetClicks]);
   const change = (value: string) => setState(current => current && { ...current, value, error: undefined });
   const submit = () => {
     if (!entry || entry.blocked || pending.current !== undefined) return;
@@ -101,6 +128,6 @@ export function useInlineFileRename(queue: BrowserWorkspaceHost["queue"], scope:
     inspect();
     return unsubscribe;
   }, [queue, scope, state]);
-  return { entry, errorId, pointerDown, clickedNameAgain, start, change, submit, cancelOutside,
+  return { entry, errorId, pointerDown, scheduleRename, start, change, submit, cancelOutside,
     cancel: () => { if (entry && entry.job === undefined) dismiss(entry); } };
 }

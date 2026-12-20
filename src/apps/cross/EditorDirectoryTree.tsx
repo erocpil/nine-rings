@@ -56,6 +56,35 @@ function readExtents(settings: BrowserSettingsStore) {
   return result;
 }
 
+function TreeRenameField({ rename }: { rename: ReturnType<typeof useInlineFileRename> }) {
+  const slot = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const label = slot.current;
+    const viewport = label?.closest<HTMLElement>(".workbench-tree-list");
+    if (!label || !viewport) return;
+    // The original name still sets the scroll extent. Fit the input to the
+    // part in view, including when the start of a long name is offscreen.
+    const position = () => {
+      const box = label.getBoundingClientRect();
+      const left = viewport.getBoundingClientRect().left + viewport.clientLeft;
+      const end = left + viewport.clientWidth - 5;
+      const start = Math.max(left + 5, Math.min(box.left, end - 64));
+      label.style.setProperty("--rename-left", `${start - box.left}px`);
+      label.style.setProperty("--rename-width", `${Math.max(0, end - start)}px`);
+    };
+    position();
+    const resize = new ResizeObserver(position);
+    resize.observe(viewport);
+    resize.observe(label);
+    viewport.addEventListener("scroll", position, { passive: true });
+    return () => { resize.disconnect(); viewport.removeEventListener("scroll", position); };
+  }, []);
+  return <span ref={slot} className="workbench-tree-rename">
+    <span aria-hidden="true">{rename.entry!.item.name}</span>
+    <InlineFileRename rename={rename} />
+  </span>;
+}
+
 export function EditorDirectoryTree({ active, locating, settings, workspace, activeDocument, selection, directoryPath, reveal, browse, favoriteAction, headingActions, directoryFooter, onOpen, onShowBrowser }: {
   active: boolean;
   locating: boolean;
@@ -570,10 +599,10 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
   const beginRename = (entry: TreeMenuEntry) => canRenameEntry(entry)
     && rename.start(entry.rootId, roots.find(root => root.id === entry.rootId)?.name ?? entry.rootId, entry.item);
   const slowRename = (event: MouseEvent, entry: TreeMenuEntry) =>
-    rename.clickedNameAgain(event, directoryKey(entry.rootId, entry.item.id)) && beginRename(entry);
+    rename.scheduleRename(event, directoryKey(entry.rootId, entry.item.id), canRenameEntry(entry) ? () => beginRename(entry) : undefined);
   const editingRow = (entry: TreeMenuEntry, icons: React.ReactNode) =>
     rename.entry?.rootId === entry.rootId && rename.entry.item.id === entry.item.id
-      ? <div className="workbench-tree-row">{icons}<InlineFileRename rename={rename} /></div>
+      ? <div className={`workbench-tree-row${entry.item.directory ? "" : " workbench-tree-file"}`}>{icons}<TreeRenameField rename={rename} /></div>
       : null;
   const clipboardDirectory = (rootId: string, parent: string) => {
     const root = roots.find(root => root.id === rootId);

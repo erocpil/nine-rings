@@ -394,7 +394,13 @@ html[data-edge-scrollbars][data-workbench-palette] :is(.workbench-tree-list, .do
 .workbench-tree-row[data-file-cut] > :is(svg, span) { opacity: .55; }
 .workbench-tree-row > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workbench-tree-list .workbench-tree-row { width: max-content; min-width: 100%; }
-.workbench-tree-list .workbench-tree-row:has(> .file-inline-rename) { width: 100%; box-sizing: border-box; cursor: text; }
+.workbench-tree-list .workbench-tree-row:has(> .workbench-tree-rename) { box-sizing: border-box; cursor: text; }
+.workbench-tree-rename { position: relative; }
+.workbench-tree-rename > span { visibility: hidden; }
+.workbench-tree-rename > .file-inline-rename {
+  position: absolute; left: var(--rename-left, 0); top: -2px;
+  width: var(--rename-width, 100%); height: calc(100% + 4px); max-height: none;
+}
 .workbench-tree-list .workbench-tree-row > span:last-child { overflow: visible; text-overflow: clip; }
 .workbench-tree-file { padding-inline-start: 20px; }
 .workbench-tree-row:hover:not(:disabled, [aria-disabled="true"]) { background: var(--hover-bg); }
