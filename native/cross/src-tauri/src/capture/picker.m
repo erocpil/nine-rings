@@ -269,6 +269,21 @@ void cross_cancel_picker(const char *label) {
     }
 }
 
+API_AVAILABLE(macos(14.0))
+static SCContentSharingPickerConfiguration *pickerConfiguration(CrossPickerTarget target) {
+    SCContentSharingPickerConfiguration *config = [SCContentSharingPickerConfiguration new];
+    if (target == CrossPickerWindow) {
+        config.allowedPickerModes = SCContentSharingPickerModeSingleWindow;
+    } else {
+        config.allowedPickerModes = SCContentSharingPickerModeSingleDisplay;
+        // Sonoma's sharing panel can remain on top for the entire stream.
+        // Exclude its owner before selection so even the first frame is clean.
+        config.excludedBundleIDs = @[@"com.apple.controlcenter"];
+    }
+    config.allowsChangingSelectedContent = NO;
+    return config;
+}
+
 void cross_pick_frame(const char *label, int target, int cursor, void *context, Reply reply) {
     if (@available(macOS 14.0, *)) {
         if (current) { reply(context, 2, NULL, 0); return; }
@@ -286,11 +301,7 @@ void cross_pick_frame(const char *label, int target, int cursor, void *context, 
         request.cursor = cursor != 0;
         SCContentSharingPicker *picker = SCContentSharingPicker.sharedPicker;
         request.previous = picker.defaultConfiguration;
-        SCContentSharingPickerConfiguration *config = [SCContentSharingPickerConfiguration new];
-        config.allowedPickerModes = window ? SCContentSharingPickerModeSingleWindow
-                                           : SCContentSharingPickerModeSingleDisplay;
-        config.allowsChangingSelectedContent = NO;
-        picker.defaultConfiguration = config;
+        picker.defaultConfiguration = pickerConfiguration(request.target);
         [picker addObserver:request];
         picker.active = YES;
         if (!NSApp.active) [NSApp activate];

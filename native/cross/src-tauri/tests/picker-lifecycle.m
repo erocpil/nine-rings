@@ -191,6 +191,20 @@ static void testFocusHandoff(void) {
 }
 
 API_AVAILABLE(macos(14.0))
+static void testPickerConfiguration(void) {
+    CrossPickerTarget displays[] = { CrossPickerDisplay, CrossPickerFrozenWindow };
+    for (size_t i = 0; i < sizeof(displays) / sizeof(displays[0]); ++i) {
+        SCContentSharingPickerConfiguration *config = pickerConfiguration(displays[i]);
+        assert(config.allowedPickerModes == SCContentSharingPickerModeSingleDisplay);
+        assert(!config.allowsChangingSelectedContent);
+        assert([config.excludedBundleIDs isEqualToArray:@[@"com.apple.controlcenter"]]);
+    }
+    SCContentSharingPickerConfiguration *window = pickerConfiguration(CrossPickerWindow);
+    assert(window.allowedPickerModes == SCContentSharingPickerModeSingleWindow);
+    assert(!window.allowsChangingSelectedContent && !window.excludedBundleIDs.count);
+}
+
+API_AVAILABLE(macos(14.0))
 static void testFrame(void) {
     CVPixelBufferRef pixels = NULL;
     assert(CVPixelBufferCreate(NULL, 64, 32, kCVPixelFormatType_32BGRA, NULL, &pixels) == kCVReturnSuccess);
@@ -302,6 +316,7 @@ int main(void) {
             assert(count == 4 && last == 2);
             testWindowSelection();
             testFocusHandoff();
+            testPickerConfiguration();
             testFrame();
             puts("Native picker lifecycle, single-frame PNG, window selection, focus, cancellation and pixel crops passed");
         }

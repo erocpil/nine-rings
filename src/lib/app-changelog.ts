@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-21",
+    title: "Cross 截屏",
+    changes: [
+      "修复 macOS 上点击「共享此屏幕」后，系统提示有时会一起出现在截图中的问题。",
+    ],
+  },
+  {
     date: "2026-12-20",
     title: "Cross 快速框选、独立截屏外观与精确标注",
     changes: [
