@@ -122,7 +122,8 @@ header strong {
   text-align: center;
   padding-block: 12px;
 }
-.dismiss {
+.dismiss,
+.edit-size {
   padding: 5px;
   color: var(--text-secondary);
 }
@@ -242,6 +243,21 @@ footer {
 }
 .edit {
   gap: 6px;
+}
+.edit header strong {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  touch-action: none;
+}
+.edit header strong[data-maximized="true"] {
+  cursor: default;
+}
+.edit header [role="alert"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .mark-tools,
 .mark-style,

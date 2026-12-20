@@ -16857,7 +16857,10 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
         case "workbench_launch_capture_tool":
           if (shot.launchError) throw "无法启动 Cross Capture";
           shot.launched = true;return;
-        case "workbench_capture_layout": shot.layout.push(args); return;
+        case "workbench_capture_layout":
+          shot.layout.push(args);
+          if (args.view.startsWith("edit-") && shot.resizeError) throw shot.resizeError;
+          return;
         case "workbench_capture_shortcut": if (shot.holdBinding) await new Promise(r=>{shot.resumeBinding=r;}); if (shot.conflict) throw "已被占用"; shot[args.quick ? "quickShortcut" : "shortcut"]=args.key;return;
         case "workbench_capture_stage": shot.ticket=args.ticket;return;
         case "workbench_capture_output": shot.outputs.push(args); if (shot.outputError) throw shot.outputError; await new Promise(r=>setTimeout(r,15)); return;
@@ -17178,8 +17181,11 @@ test("Cross 截屏拖到非活动栏或可编辑 Markdown 时交给实际接收�
   await expect.poll(() => savedText(page, "intro.md")).toContain("intro.assets/Screenshot-");
 });
 
-async function openShotEditor(page:Page,long=false) {
-  await setupCaptureStudio(page);
+async function openShotEditor(page:Page,long=false,independent=false) {
+  if (independent) await page.addInitScript(() => {
+    Object.assign(window, { __independentCapture: true, __captureApp: true });
+  });
+  await setupCaptureStudio(page, independent ? null : "保存到 /from");
   if(long)await page.evaluate(()=>{(window as any).__studio.long=true;});
   await page.setViewportSize({ width:1140,height:800 });
   const btn=(name:string)=>page.getByRole("button",{name,exact:true});
@@ -17207,6 +17213,76 @@ async function shotPixels(page:Page) {
     return {w:c.width,h:c.height,first:sample(.2),second:sample(.6),target};
   });
 }
+for (const independent of [false, true]) {
+  test(`${independent ? "独立" : "联动"}截屏最大化和还原标注窗口保留原图、文字草稿和历史`, async ({ page }) => {
+    const { btn, draw, canvas } = await openShotEditor(page, false, independent);
+    const title = page.locator(".edit header strong");
+    const maximize = btn("最大化标注窗口");
+    const restore = btn("还原标注窗口");
+    await expect(maximize.locator("svg")).toBeVisible();
+    const dragTitle = async () => {
+      const bounds = (await title.boundingBox())!;
+      await page.mouse.move(bounds.x + 5, bounds.y + 5);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + 25, bounds.y + 5, { steps: 4 });
+      await page.mouse.up();
+    };
+    await dragTitle();
+    await expect.poll(() => page.evaluate(() => (window as any).__studio.layout.at(-1)?.view)).toBe("drag");
+    const original = await canvas.evaluate(el => el.clientWidth);
+    await btn("遮盖").click();
+    await draw(.1, .1, .3, .3);
+    await btn("文字").click();
+    await draw(.5, .7);
+    const text = page.getByLabel("标注文字");
+    await text.fill("未确认的标注");
+    await maximize.click();
+    await expect(restore.locator("svg")).toBeVisible();
+    await page.setViewportSize({ width: 1640, height: 1100 });
+    await expect.poll(() => canvas.evaluate(el => el.clientWidth)).toBeGreaterThan(original);
+    await dragTitle();
+    await expect(text).toHaveValue("未确认的标注");
+    await btn("确定").click();
+    await btn("撤销").click();
+    await title.dblclick();
+    await expect(maximize).toBeVisible();
+    await page.setViewportSize({ width: 1140, height: 800 });
+    await expect.poll(() => canvas.evaluate(el => el.clientWidth)).toBe(original);
+    await expect(btn("重做")).toBeEnabled();
+    await title.dblclick();
+    await restore.click();
+    expect(await page.evaluate(() => (window as any).__studio.layout.map((v: any) => v.view).slice(-4)))
+      .toEqual(["edit-maximize", "edit-restore", "edit-maximize", "edit-restore"]);
+    expect(await page.evaluate(() => (window as any).__studio.captures.length)).toBe(1);
+    await btn("复制").click();
+    expect(await shotPixels(page)).toEqual({
+      w: 1200, h: 800, first: [21, 23, 26, 255], second: [101, 139, 201, 255], target: "clipboard",
+    });
+  });
+}
+
+test("截屏标注调整窗口失败时保留编辑状态，重试后返回工具栏清除最大化", async ({ page }) => {
+  const { btn, draw } = await openShotEditor(page);
+  await btn("矩形").click();
+  await draw(.2, .2, .3, .4);
+  await page.evaluate(() => { (window as any).__studio.resizeError = "无法定位显示器"; });
+  await btn("最大化标注窗口").click();
+  await expect(page.getByRole("alert")).toHaveText("无法定位显示器");
+  await expect(btn("撤销")).toBeEnabled();
+  await page.evaluate(() => { (window as any).__studio.resizeError = ""; });
+  await btn("最大化标注窗口").click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(btn("还原标注窗口")).toBeVisible();
+  await btn("返回工具栏").click();
+  await btn("放弃并返回").click();
+  await expect(btn("还原标注窗口")).toHaveCount(0);
+  await btn("全屏").click();
+  await page.getByAltText("截图预览").click();
+  await expect(btn("最大化标注窗口")).toBeVisible();
+  await expect(btn("撤销")).toBeDisabled();
+  expect(await page.evaluate(() => (window as any).__studio.outputs)).toEqual([]);
+});
+
 test("独立截屏标注按原像素移动遮盖，文字可编辑，撤销重做后合成",async({page})=>{
   const {btn,draw}=await openShotEditor(page);
   await btn("遮盖").click();await draw(.1,.1,.3,.3);

@@ -50,8 +50,10 @@ const modes: Record<Mode, string> = {
   window: "窗口",
   region: "区域",
 };
-const layout = (view: View | "close" | "drag", screen: number) =>
-  invoke("workbench_capture_layout", { view, screen });
+const layout = (
+  view: View | "close" | "drag" | "edit-maximize" | "edit-restore",
+  screen: number,
+) => invoke("workbench_capture_layout", { view, screen });
 const close = () => void layout("close", 0).catch(() => window.close());
 const drag = (e: React.PointerEvent) => {
   if (e.button === 0) void layout("drag", 0);
@@ -67,6 +69,72 @@ const encode = (png: Blob) =>
 const prefs = "cross:capture:";
 const pref = (name: string, fallback: string) =>
   localStorage.getItem(prefs + name) ?? fallback;
+
+function AnnotationTitle({
+  screen,
+  disabled,
+}: {
+  screen: number;
+  disabled: boolean;
+}) {
+  const [maximized, setMaximized] = useState(false);
+  const [resizing, setResizing] = useState(false);
+  const [error, report] = useState("");
+  const press = useRef<{ x: number; y: number }>();
+  const label = maximized ? "还原标注窗口" : "最大化标注窗口";
+  const toggle = async () => {
+    if (disabled || resizing) return;
+    setResizing(true);
+    report("");
+    try {
+      await layout(maximized ? "edit-restore" : "edit-maximize", screen);
+      setMaximized(!maximized);
+    } catch (e) {
+      report(message(e));
+    } finally {
+      setResizing(false);
+    }
+  };
+  return (
+    <>
+      <strong
+        data-maximized={maximized}
+        title={maximized ? "双击还原窗口" : "拖动窗口或双击最大化"}
+        onDoubleClick={() => void toggle()}
+        onPointerDown={(e) => {
+          if (!maximized && !disabled && !resizing && e.button === 0) {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            press.current = { x: e.clientX, y: e.clientY };
+          }
+        }}
+        onPointerMove={(e) => {
+          // Starting the native drag on pointerdown swallows the double click.
+          const at = press.current;
+          if (!at || !(e.buttons & 1)) return;
+          if (Math.hypot(e.clientX - at.x, e.clientY - at.y) < 4) return;
+          press.current = undefined;
+          void layout("drag", screen).catch((e) => report(message(e)));
+        }}
+        onLostPointerCapture={() => (press.current = undefined)}
+      >
+        <Icon name="shutter" />
+        截图标注
+      </strong>
+      {error && <span role="alert">{error}</span>}
+      <button
+        className="edit-size"
+        title={label}
+        aria-label={label}
+        disabled={disabled || resizing}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => void toggle()}
+      >
+        <Icon name={maximized ? "restore" : "maximize"} />
+      </button>
+    </>
+  );
+}
+
 // Preserve the original grid and tab order of host-provided settings.
 function OptionGroup({ children, ...props }: ComponentProps<"div">) {
   return useContext(IndependentCapture) ? (
@@ -392,12 +460,12 @@ function Studio({ info }: { info: Info }) {
           <Annotator
             key={url}
             close={close}
-            header={(onClose, disabled) => (
+            header={(onClose, disabled, loading = false) => (
               <header>
-                <strong onPointerDown={drag}>
-                  <Icon name="shutter" />
-                  截图标注
-                </strong>
+                <AnnotationTitle
+                  screen={screen}
+                  disabled={disabled || loading}
+                />
                 {dismiss(onClose, disabled)}
               </header>
             )}

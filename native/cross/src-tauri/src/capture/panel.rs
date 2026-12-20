@@ -1,5 +1,6 @@
 //! One short-lived webview, no file-host grant. Only the requestor can receive
 //! the confirmed PNG. Dropping either window cancels the pending reply.
+mod annotation;
 #[cfg(target_os = "macos")]
 pub mod helper;
 use crate::pictures::decode;
@@ -20,6 +21,7 @@ struct Session {
     label: String,
     owner: Option<String>,
     toolbar_screen: Option<usize>,
+    edit_restore: Option<annotation::Frame>,
     quick_start: Option<std::time::Instant>,
     destination: Option<String>,
     appearance: Option<std::collections::BTreeMap<String, String>>,
@@ -32,6 +34,7 @@ impl Session {
             label,
             owner: None,
             toolbar_screen: None,
+            edit_restore: None,
             quick_start: None,
             destination: None,
             appearance: None,
@@ -203,6 +206,7 @@ pub async fn workbench_open_capture(
             label: label.clone(),
             owner: Some(window.label().into()),
             toolbar_screen: None,
+            edit_restore: None,
             quick_start: None,
             destination,
             appearance,
@@ -312,6 +316,9 @@ pub async fn workbench_capture_layout(
     match view.as_str() {
         "close" => return window.destroy().map_err(err),
         "drag" => return window.start_dragging().map_err(err),
+        "edit-maximize" | "edit-restore" => {
+            return annotation::resize(&window, view == "edit-maximize");
+        }
         _ => {}
     }
     let m = monitor(&window, screen)?;
@@ -351,6 +358,7 @@ pub async fn workbench_capture_layout(
             .ok_or("截屏会话已结束")?;
         let retain = toolbar && session.toolbar_screen == Some(screen);
         session.toolbar_screen = toolbar.then_some(screen);
+        session.edit_restore = None;
         (retain, session.owner.is_none())
     };
     let mut destination = tauri::PhysicalPosition::new(pos.x + dx as i32, pos.y + dy as i32);

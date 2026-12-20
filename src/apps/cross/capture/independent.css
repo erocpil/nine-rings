@@ -84,7 +84,7 @@ html[data-cc-scheme] button:is(.primary,.mark-default):focus-visible {
   outline-color: var(--cc-on-accent);
   outline-offset: -4px;
 }
-html[data-cc-scheme] .dismiss {
+html[data-cc-scheme] :is(.dismiss, .edit-size) {
   border-radius: 50%;
   min-height: 0;
   padding: 0;
@@ -95,6 +95,10 @@ html[data-cc-scheme] .dismiss {
 }
 html[data-cc-scheme] .dismiss:hover:not(:disabled) {
   color: var(--danger);
+  border-color: currentColor;
+}
+html[data-cc-scheme] .edit-size:hover:not(:disabled) {
+  color: var(--accent);
   border-color: currentColor;
 }
 html[data-cc-scheme] .bar {

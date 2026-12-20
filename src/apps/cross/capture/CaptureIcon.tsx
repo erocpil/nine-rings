@@ -1,6 +1,6 @@
 import { createContext, memo, useContext } from "react";
 
-// The linked panel keeps its original five icons and the host's label density.
+// The linked panel uses only the shared controls and the host's label density.
 export const IndependentCapture = createContext(false);
 
 const shared = {
@@ -8,6 +8,8 @@ const shared = {
   window: "M2 5h20v14H2zM2 9h20M5 7h1",
   region: "M3 9V4h5M16 4h5v5M21 15v5h-5M8 20H3v-5M12 8v8M8 12h8",
   close: "M6 6l12 12M18 6L6 18",
+  maximize: "M5 5h14v14H5z",
+  restore: "M4 8h12v12H4zM8 8V4h12v12h-4",
   more: "M4 6h16M4 12h16M4 18h16M9 4v4M15 10v4M8 16v4",
 };
 

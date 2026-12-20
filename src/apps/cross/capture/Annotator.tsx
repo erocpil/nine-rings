@@ -42,7 +42,11 @@ type Props = {
   back: () => void;
   retake: () => void;
   close: () => void;
-  header: (close: () => void, disabled: boolean) => ReactNode;
+  header: (
+    close: () => void,
+    disabled: boolean,
+    loading?: boolean,
+  ) => ReactNode;
   delay: number;
   extend?: (scene: Scene) => Promise<Part>;
 };
@@ -75,7 +79,7 @@ export function Annotator(props: Props) {
   if (!history)
     return (
       <>
-        {props.header(props.close, false)}
+        {props.header(props.close, false, true)}
         <div role="status">{failure || "正在读取截图…"}</div>
       </>
     );
