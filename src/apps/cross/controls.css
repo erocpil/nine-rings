@@ -65,7 +65,7 @@ html:where([data-workbench-palette]) :where(.cross-app, .workspace-dialog, dialo
 html:is([data-workbench-palette], [data-cross-capture])
   :is(.workspace-dialog, dialog, .editor-appearance-panel, .workbench-tree-toolbar,
   .workbench-tree-directory-path, .file-browser-path, .file-browser-preview-find,
-  .file-browser-command-palette, .workbench-directory-shell, .mark-text, .region-actions, .options, .mark-style)
+  .file-browser-command-palette, .workbench-directory-shell, .mark-text, .region-actions, .options, .mark-style, .mark-zoom)
   :is(input:not([type]), input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"], [type="number"]),
     textarea, select:not([multiple])):not(:where(.settings-stepper *, .file-browser-address > input, .settings-header-search-field *, .cm-editor *, .file-inline-rename, .ProseMirror *)) {
   box-sizing: border-box;
@@ -81,7 +81,7 @@ html:is([data-workbench-palette], [data-cross-capture])
   color: var(--text);
   caret-color: var(--accent);
 }
-html:is([data-workbench-palette], [data-cross-capture]) :is(.workspace-dialog, dialog, .editor-appearance-panel, .cross-app, .options, .mark-style)
+html:is([data-workbench-palette], [data-cross-capture]) :is(.workspace-dialog, dialog, .editor-appearance-panel, .cross-app, .options, .mark-style, .mark-zoom)
   select:not([multiple], [size]) {
   appearance: none;
   cursor: pointer;

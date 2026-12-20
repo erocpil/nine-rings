@@ -17283,6 +17283,98 @@ test("截屏标注调整窗口失败时保留编辑状态，重试后返回工�
   expect(await page.evaluate(() => (window as any).__studio.outputs)).toEqual([]);
 });
 
+
+test("截屏标注按指针位置缩放，空格和中键平移不绘制标注", async ({ page }) => {
+  const { btn, canvas } = await openShotEditor(page, false, true);
+  const area = page.locator(".mark-scroll");
+  const zoom = page.getByLabel("预览缩放");
+  const viewport = async () => area.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, left: el.scrollLeft, top: el.scrollTop, w: el.clientWidth, h: el.clientHeight };
+  });
+  const at = async (x: number, y: number) => {
+    const r = (await canvas.boundingBox())!;
+    return [(x-r.x) * 1200 / r.width, (y-r.y) * 800 / r.height];
+  };
+  await expect(zoom).toHaveValue("0");
+  await expect(zoom.locator("option:checked")).toHaveText(/适应 · \d+%/);
+  await zoom.selectOption("1.5");
+  await expect.poll(() => canvas.evaluate(el => el.clientWidth)).toBe(1800);
+  const v = await viewport();
+  const x = v.x + 290, y = v.y + 203;
+  const source = await at(x,y);
+  await area.dispatchEvent("wheel", { ctrlKey: true, deltaY: -70, clientX: x, clientY: y });
+  await expect(zoom).toHaveValue("2");
+  const after = await at(x,y);
+  expect(Math.abs(after[0] - source[0])).toBeLessThan(1.5);
+  expect(Math.abs(after[1] - source[1])).toBeLessThan(1.5);
+  await area.dispatchEvent("wheel", { deltaY: -70, clientX: x, clientY: y });
+  await expect(zoom).toHaveValue("2");
+  for (const button of ["left","middle"] as const) {
+    await page.mouse.move(x, y);
+    const start = await viewport();
+    if (button === "left") await page.keyboard.down("Space");
+    await page.mouse.down({ button });
+    await page.mouse.move(x-61, y-35, { steps: 4 });
+    await page.mouse.up({ button });
+    if (button === "left") await page.keyboard.up("Space");
+    await expect.poll(async () => (await viewport()).left).toBeCloseTo(start.left+61, 0);
+    await expect.poll(async () => (await viewport()).top).toBeCloseTo(start.top+35, 0);
+    await expect(btn("撤销")).toBeDisabled();
+  }
+  await expect(canvas).toHaveCSS("cursor", "crosshair");
+  await btn("遮盖").click();
+  await page.mouse.move(x-45,y-45);
+  await page.mouse.down();
+  await page.mouse.move(x+45,y+45);
+  await page.mouse.up();
+  await expect(btn("撤销")).toBeEnabled();
+  await page.keyboard.press("Control+0");
+  await expect(zoom).toHaveValue("0");
+  await btn("撤销").click();
+  await expect(btn("撤销")).toBeDisabled();
+  await btn("复制").click();
+  expect(await shotPixels(page)).toEqual({
+    w:1200, h:800, first:[101,139,201,255], second:[101,139,201,255], target:"clipboard",
+  });
+});
+
+test("截屏预览按钮和快捷键保留画布中心，调整窗口不切换缩放模式", async ({page}) => {
+  const {btn,canvas,draw}=await openShotEditor(page);
+  const zoom=page.getByLabel("预览缩放");
+  await btn("遮盖").click();
+  await draw(.1,.1,.3,.3);
+  await page.keyboard.press("Control+1");
+  await expect(zoom).toHaveValue("1");
+  await btn("放大预览").click();
+  await expect(zoom).toHaveValue("1.25");
+  await page.keyboard.press("Control+=");
+  await expect(zoom).toHaveValue("1.5");
+  await page.keyboard.press("Control+-");
+  await expect(zoom).toHaveValue("1.25");
+  await btn("缩小预览").click();
+  await expect(zoom).toHaveValue("1");
+  await zoom.selectOption("8");
+  await expect(btn("放大预览")).toBeDisabled();
+  await expect.poll(()=>canvas.evaluate(el=>el.clientWidth)).toBe(9600);
+  const centerError = () => canvas.evaluate(el=>{
+    const b=el.getBoundingClientRect(), a=el.parentElement!.getBoundingClientRect();
+    return Math.hypot((b.x+b.width/2)-(a.x+a.width/2),(b.y+b.height/2)-(a.y+a.height/2));
+  });
+  await expect.poll(centerError).toBeLessThan(3);
+  await btn("最大化标注窗口").click();
+  await page.setViewportSize({width:1560,height:1000});
+  await expect(zoom).toHaveValue("8");
+  await expect.poll(centerError).toBeLessThan(3);
+  await btn("适应窗口").click();
+  await expect(zoom).toHaveValue("0");
+  await expect.poll(()=>canvas.evaluate(el=>el.clientWidth)).toBeLessThanOrEqual(1200);
+  await btn("送回").click();
+  expect(await shotPixels(page)).toEqual({
+    w:1200,h:800,first:[21,23,26,255],second:[101,139,201,255],target:"origin",
+  });
+});
+
 test("独立截屏标注按原像素移动遮盖，文字可编辑，撤销重做后合成",async({page})=>{
   const {btn,draw}=await openShotEditor(page);
   await btn("遮盖").click();await draw(.1,.1,.3,.3);

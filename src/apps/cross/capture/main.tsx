@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ReactNode,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { SCREENSHOT_DRAG_TYPE } from "../../../lib/local-files/browser-drag";
@@ -73,9 +74,11 @@ const pref = (name: string, fallback: string) =>
 function AnnotationTitle({
   screen,
   disabled,
+  children,
 }: {
   screen: number;
   disabled: boolean;
+  children?: ReactNode;
 }) {
   const [maximized, setMaximized] = useState(false);
   const [resizing, setResizing] = useState(false);
@@ -120,6 +123,7 @@ function AnnotationTitle({
         <Icon name="shutter" />
         截图标注
       </strong>
+      {children}
       {error && <span role="alert">{error}</span>}
       <button
         className="edit-size"
@@ -460,12 +464,14 @@ function Studio({ info }: { info: Info }) {
           <Annotator
             key={url}
             close={close}
-            header={(onClose, disabled, loading = false) => (
+            header={(onClose, disabled, controls) => (
               <header>
                 <AnnotationTitle
                   screen={screen}
-                  disabled={disabled || loading}
-                />
+                  disabled={disabled || !controls}
+                >
+                  {controls}
+                </AnnotationTitle>
                 {dismiss(onClose, disabled)}
               </header>
             )}

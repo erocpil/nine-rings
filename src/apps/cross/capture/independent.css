@@ -417,10 +417,6 @@ html[data-cc-scheme] .mark-style input[type="color"] {
   width: 34px;
   height: 26px;
 }
-html[data-cc-scheme] .mark-style > select:not([multiple]) {
-  flex: none;
-  width: 106px;
-}
 html[data-cc-scheme] .mark-dimensions {
   padding-inline: 8px;
   font: 12px ui-monospace, monospace;
@@ -471,6 +467,9 @@ html[data-cc-scheme] .cross-screen-access button { color: var(--accent); }
 @media (max-width: 380px) {
   html[data-cc-scheme] .mark-tools button { padding-inline: 0; }
   html[data-cc-scheme] .thumb footer .capture-icon { display: none; }
+}
+@media (max-width: 415px) {
+  html[data-cc-scheme] .edit header strong .capture-icon { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   /* WKWebView can suspend transitions while the window is hidden. Keep

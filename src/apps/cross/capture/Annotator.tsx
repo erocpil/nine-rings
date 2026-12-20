@@ -32,6 +32,7 @@ import {
 import { join, uncropped } from "./stitch";
 import { CaptureIcon as Icon, IndependentCapture } from "./CaptureIcon";
 import { paint } from "./paint";
+import { useAnnotationView } from "./AnnotationView";
 
 type Props = {
   url: string;
@@ -45,7 +46,7 @@ type Props = {
   header: (
     close: () => void,
     disabled: boolean,
-    loading?: boolean,
+    controls?: ReactNode,
   ) => ReactNode;
   delay: number;
   extend?: (scene: Scene) => Promise<Part>;
@@ -79,7 +80,7 @@ export function Annotator(props: Props) {
   if (!history)
     return (
       <>
-        {props.header(props.close, false, true)}
+        {props.header(props.close, false)}
         <div role="status">{failure || "正在读取截图…"}</div>
       </>
     );
@@ -108,11 +109,8 @@ function Editor({
     [text, edit] = useState<TextEdit>();
   const [draft, preview] = useState<Gesture>();
   const drag = useRef<Gesture>();
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const stage = useRef<HTMLDivElement>(null);
   const [failure, fail] = useState(""),
     [encoding, encode] = useState(false);
-  const [zoom, setZoom] = useState(0);
   const [pending, review] = useState<Part>();
   const [capturing, capturingNext] = useState(false);
   const scene = pending ? join(history.now, pending) : history.now;
@@ -120,6 +118,13 @@ function Editor({
   const locked = busy || encoding || capturing || !!pending;
   const current = scene.marks[selected];
   const [exit, requestExit] = useState<"close" | "back" | "retake">();
+  const view = useAnnotationView(
+    w,
+    h,
+    drag,
+    busy || encoding || capturing || !!exit,
+  );
+  const { canvas, stage, scale, dpr } = view;
   const dialog = useRef<HTMLDialogElement>(null);
   const actions = { close, back, retake };
   const leave = (to: keyof typeof actions) => {
@@ -147,7 +152,7 @@ function Editor({
     try {
       const next = await extend(scene);
       review(next);
-      setZoom(0);
+      view.fit();
     } catch (e) {
       if (e !== "CROSS_SCREEN_PICKER_CANCELLED") fail(String(e));
     } finally {
@@ -210,6 +215,8 @@ function Editor({
         review(undefined);
         return;
       }
+      if (!text && !(e.target instanceof HTMLInputElement) && view.key(e))
+        return;
       if (
         locked ||
         text ||
@@ -259,11 +266,10 @@ function Editor({
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   });
-  // Keep one observer and one frame request during a continuous pointer drag.
+  // Coalesce pointer movement into one paint per animation frame.
   const redraw = useRef<() => void>(() => {});
   const schedule = useRef<() => void>(() => {});
   useLayoutEffect(() => {
-    const area = stage.current!;
     let id = 0;
     schedule.current = () => {
       if (id) return;
@@ -272,29 +278,13 @@ function Editor({
         redraw.current();
       });
     };
-    const observer = new ResizeObserver(schedule.current);
-    observer.observe(area);
-    window.addEventListener("resize", schedule.current);
-    return () => {
-      observer.disconnect();
-      cancelAnimationFrame(id);
-      window.removeEventListener("resize", schedule.current);
-    };
+    return () => cancelAnimationFrame(id);
   }, []);
   useLayoutEffect(() => {
     redraw.current = () => {
-      const area = stage.current!,
-        surface = canvas.current!;
-      const css =
-        zoom || Math.min(area.clientWidth / w, area.clientHeight / h, 1);
-      const ratio = Math.min(
-        1,
-        Math.sqrt(3500000 / (w * h)),
-        css * window.devicePixelRatio,
-      );
+      const surface = canvas.current!;
+      const ratio = Math.min(1, Math.sqrt(3500000 / (w * h)), scale * dpr);
       if (!ratio) return;
-      surface.style.width = w * css + "px";
-      surface.style.height = h * css + "px";
       const screen = draft?.mark
         ? replace(scene, draft.index, draft.mark)
         : scene;
@@ -310,7 +300,18 @@ function Editor({
       }
     };
     schedule.current();
-  }, [scene, draft, current, w, h, zoom, pending, history.now.bounds.h]);
+  }, [
+    scene,
+    draft,
+    current,
+    w,
+    h,
+    scale,
+    dpr,
+    canvas,
+    pending,
+    history.now.bounds.h,
+  ]);
   const point = (e: PointerEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     return toSource(scene, {
@@ -394,7 +395,7 @@ function Editor({
     if (d.crop?.w && d.crop.h) {
       commit({ ...scene, bounds: d.crop });
       choose("select");
-      setZoom(0);
+      view.fit();
     }
     if (d.mark) {
       const b = markBox(d.mark);
@@ -410,7 +411,11 @@ function Editor({
   };
   return (
     <>
-      {header(() => leave("close"), busy || capturing || encoding)}
+      {header(
+        () => leave("close"),
+        busy || capturing || encoding,
+        view.controls,
+      )}
       {exit && (
         <dialog
           className="discard-shot"
@@ -538,21 +543,6 @@ function Editor({
             编辑文字
           </button>
         )}
-        <span className="mark-dimensions">
-          {w} × {h} px
-        </span>
-        <select
-          aria-label="预览缩放"
-          value={zoom}
-          onChange={(e) => setZoom(+e.target.value)}
-        >
-          <option value={0}>适应窗口</option>
-          {[0.5, 1, 2].map((v) => (
-            <option key={v} value={v}>
-              {v * 100}%
-            </option>
-          ))}
-        </select>
       </fieldset>
       {text && (
         <form
@@ -623,12 +613,8 @@ function Editor({
           tabIndex={-1}
           aria-label="截图标注画布"
           style={{
-            cursor:
-              tool === "select"
-                ? "move"
-                : tool === "text"
-                  ? "text"
-                  : "crosshair",
+            cursor: `var(--mark-pointer, ${tool === "select" ? "move" : tool === "text" ? "text" : "crosshair"})`,
+            imageRendering: scale > 1 ? "pixelated" : "auto",
           }}
           onPointerDown={start}
           onPointerMove={move}

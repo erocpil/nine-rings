@@ -10,6 +10,9 @@ const shared = {
   close: "M6 6l12 12M18 6L6 18",
   maximize: "M5 5h14v14H5z",
   restore: "M4 8h12v12H4zM8 8V4h12v12h-4",
+  minus: "M5 12h14",
+  plus: "M5 12h14M12 5v14",
+  fit: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M8 9h8v6H8z",
   more: "M4 6h16M4 12h16M4 18h16M9 4v4M15 10v4M8 16v4",
 };
 
