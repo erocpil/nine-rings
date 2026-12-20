@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -29,6 +30,7 @@ import {
   type Tool,
 } from "./scene";
 import { join, uncropped } from "./stitch";
+import { CaptureIcon as Icon, IndependentCapture } from "./CaptureIcon";
 import { paint } from "./paint";
 
 type Props = {
@@ -94,6 +96,7 @@ function Editor({
   close,
   header,
 }: Props & { history: History; update: (h: History) => void }) {
+  const independent = useContext(IndependentCapture);
   const [tool, choose] = useState<Tool>("arrow");
   const [color, tint] = useState("#ed4141"),
     [width, weight] = useState(5);
@@ -453,6 +456,7 @@ function Editor({
               choose(k as Tool);
             }}
           >
+            <Icon name={k as Tool} />
             {title}
           </button>
         ))}
@@ -462,7 +466,8 @@ function Editor({
             commit({ ...scene, turn: (scene.turn + 1) % 4 });
           }}
         >
-          旋转 ↻
+          <Icon name="rotate" />
+          {independent ? "旋转" : "旋转 ↻"}
         </button>
       </fieldset>
       <fieldset className="mark-style" disabled={locked || !!text}>
@@ -501,6 +506,7 @@ function Editor({
           title="撤销 (⌘/Ctrl Z)"
           onClick={() => undo()}
         >
+          <Icon name="undo" />
           撤销
         </button>
         <button
@@ -508,6 +514,7 @@ function Editor({
           title="重做 (⌘/Ctrl Shift Z)"
           onClick={() => undo(true)}
         >
+          <Icon name="redo" />
           重做
         </button>
         <button
@@ -515,9 +522,11 @@ function Editor({
           onClick={duplicate}
           title="创建标注副本 (⌘/Ctrl + D)"
         >
+          <Icon name="copy" />
           创建副本
         </button>
         <button disabled={!current} onClick={remove}>
+          <Icon name="remove" />
           删除
         </button>
         {current?.kind === "text" && (
@@ -525,7 +534,7 @@ function Editor({
             编辑文字
           </button>
         )}
-        <span>
+        <span className="mark-dimensions">
           {w} × {h} px
         </span>
         <select
@@ -639,34 +648,44 @@ function Editor({
             }
             onClick={() => void append()}
           >
+            <Icon name="extend" />
             长截图 · {delay} 秒后接拍
           </button>
         )}
         <button disabled={locked} onClick={() => leave("back")}>
+          <Icon name="back" />
           返回工具栏
         </button>
         <button disabled={locked} onClick={() => leave("retake")}>
+          <Icon name="retake" />
           重截
         </button>
-        <button
-          disabled={locked || !!text}
-          title="复制合成后的截图 (⌘/Ctrl + C)"
-          onClick={() => void exportImage("clipboard")}
-        >
-          复制
-        </button>
-        <button
-          disabled={locked || !!text}
-          onClick={() => void exportImage("save")}
-        >
-          另存为
-        </button>
+        {(independent && target === "clipboard"
+          ? ["save", "clipboard"]
+          : ["clipboard", "save"]
+        ).map((to) => (
+          <button
+            key={to}
+            disabled={locked || !!text}
+            className={target === to ? "mark-default" : undefined}
+            title={
+              to === "clipboard"
+                ? "复制合成后的截图 (⌘/Ctrl + C)"
+                : "另存为 (⌘/Ctrl + S)"
+            }
+            onClick={() => void exportImage(to)}
+          >
+            <Icon name={to === "clipboard" ? "copy" : "save"} />
+            {to === "clipboard" ? "复制" : "另存为"}
+          </button>
+        ))}
         {target !== "clipboard" && target !== "save" && (
           <button
             className="primary"
             disabled={locked || !!text}
             onClick={() => void exportImage(target)}
           >
+            <Icon name="save" />
             {target === "origin" ? "送回" : "保存到桌面"}
           </button>
         )}

@@ -12,6 +12,7 @@ import {
 } from "./geometry";
 
 import type { Scope } from "./stitch";
+import { CaptureIcon as Icon } from "./CaptureIcon";
 import { Loupe } from "./Loupe";
 export type RegionAction = "edit" | "clipboard" | "save";
 export function Region({
@@ -331,6 +332,7 @@ export function Region({
                 title="精确设置像素尺寸 · ⌘/Ctrl + 方向键调整"
                 onClick={() => resize(true)}
               >
+                <Icon name="resize" />
                 {box.w + " × " + box.h + " px"}
               </button>
             ) : (
@@ -342,27 +344,34 @@ export function Region({
               title="Z 开关像素放大镜 · G 复制颜色"
               onClick={switchLoupe}
             >
+              <Icon name="lens" />
               放大镜
             </button>
-            <button onClick={back}>返回工具栏</button>
+            <button onClick={back}>
+              <Icon name="back" />
+              返回工具栏
+            </button>
             {valid && (
               <>
                 <button
                   title="直接标注 (E)"
                   onClick={() => void confirm("edit")}
                 >
+                  <Icon name="pen" />
                   标注
                 </button>
                 <button
                   title="复制选区 (⌘/Ctrl + C)"
                   onClick={() => void confirm("clipboard")}
                 >
+                  <Icon name="copy" />
                   复制
                 </button>
                 <button
                   title="另存为 (⌘/Ctrl + S)"
                   onClick={() => void confirm("save")}
                 >
+                  <Icon name="save" />
                   另存为
                 </button>
               </>

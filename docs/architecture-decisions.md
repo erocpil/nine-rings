@@ -13,7 +13,7 @@
 - [Cross 多编辑器窗口、单写会话与分组恢复](decisions/008-cross-editor-windows.md)
 - [Cross 本地文档库与目录标签](decisions/009-cross-document-library.md)
 - [本地复制进度和停止边界](decisions/010-native-copy.md)
-- [Cross Capture、macOS 系统选屏、全局快捷键与 Markdown 附件](decisions/011-cross-screenshots.md)
+- [Cross Capture 独立外观、macOS 系统选屏、全局快捷键与 Markdown 附件](decisions/011-cross-screenshots.md)
 - [Cross 打开文件的跨卷移动（设计稿）](planning/cross-open-file-cross-volume.md)
 - [磁盘 Markdown 跨文件内容嵌入（设计稿）](planning/markdown-transclusion.md)
 

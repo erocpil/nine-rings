@@ -171,7 +171,7 @@ fn open_independent(app: &AppHandle, quick: bool) -> Result<(), String> {
         session.quick_start = quick.then(std::time::Instant::now);
         *current = Some(session);
     }
-    if let Err(error) = build_panel(app, &label, origin) {
+    if let Err(error) = build_panel(app, &label, origin, true) {
         destroyed(app, &label);
         return Err(err(error));
     }
@@ -210,7 +210,7 @@ pub async fn workbench_open_capture(
             reply: Some(tx),
         });
     }
-    let build = build_panel(&app, &label, origin);
+    let build = build_panel(&app, &label, origin, false);
     let panel = match build {
         Ok(panel) => panel,
         Err(e) => {
@@ -224,9 +224,21 @@ pub async fn workbench_open_capture(
     Ok(Response::new(rx.await.unwrap_or_default()))
 }
 
-fn build_panel(app: &AppHandle, label: &str, origin: tauri::Url) -> tauri::Result<WebviewWindow> {
-    WebviewWindowBuilder::new(app, label, WebviewUrl::App("capture.html".into()))
-        .title("Cross · 截屏")
+fn build_panel(
+    app: &AppHandle,
+    label: &str,
+    origin: tauri::Url,
+    independent: bool,
+) -> tauri::Result<WebviewWindow> {
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("capture.html".into()));
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.transparent(independent);
+    builder
+        .title(if independent {
+            "Cross Capture"
+        } else {
+            "Cross · 截屏"
+        })
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
@@ -330,7 +342,7 @@ pub async fn workbench_capture_layout(
         (area.height - height).saturating_sub(gap)
     };
     let toolbar = matches!(view.as_str(), "bar" | "options");
-    let retain = {
+    let (retain, _independent) = {
         let state = window.state::<Studio>();
         let mut current = state.current.lock().map_err(err)?;
         let session = current
@@ -339,7 +351,7 @@ pub async fn workbench_capture_layout(
             .ok_or("截屏会话已结束")?;
         let retain = toolbar && session.toolbar_screen == Some(screen);
         session.toolbar_screen = toolbar.then_some(screen);
-        retain
+        (retain, session.owner.is_none())
     };
     let mut destination = tauri::PhysicalPosition::new(pos.x + dx as i32, pos.y + dy as i32);
     if retain {
@@ -355,6 +367,10 @@ pub async fn workbench_capture_layout(
     let panel = window.clone();
     window
         .run_on_main_thread(move || {
+            #[cfg(target_os = "macos")]
+            if _independent {
+                super::macos::style_panel(&panel, toolbar, region);
+            }
             let _ = show_panel(&panel);
         })
         .map_err(err)

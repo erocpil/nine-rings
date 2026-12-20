@@ -17380,7 +17380,7 @@ test("Editor 统一控件：文件树、设置和正文保留各自职责", asyn
     .poll(() => settings.locator(".editor-settings-groups").evaluate((e) => e.scrollWidth - e.clientWidth))
     .toBeLessThanOrEqual(1);
 });
-test("Cross 统一控件：独立截屏沿用来源配色，窄工具栏不裁切", async ({ page, context }) => {
+test("Cross 统一控件：联动截屏沿用来源配色，窄工具栏不裁切", async ({ page, context }) => {
   await setupRoadmapFileBrowser(page, { "from/a.txt": "a", "to/b.txt": "b" }, "MacIntel", true);
   const settings = await openBrowserAppearance(page);
   await settings.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("paper");
@@ -17395,9 +17395,12 @@ test("Cross 统一控件：独立截屏沿用来源配色，窄工具栏不裁�
   const panel = await context.newPage();
   await panel.addInitScript((data) => {
     (window as any).__captureAppearance = data;
+    localStorage.setItem("cross:capture:theme", "light");
   }, appearance);
   await setupCaptureStudio(panel);
   await panel.getByRole("button", { name: "选项", exact: true }).click();
+  await expect(panel.getByRole("radiogroup", { name: "截屏外观" })).toHaveCount(0);
+  await expect(panel.locator("html")).not.toHaveAttribute("data-cc-scheme");
   await expect(panel.locator("html")).toHaveCSS("color-scheme", "dark");
   const delay = await crossControlStyle(panel.getByRole("combobox", { name: "延时", exact: true }));
   expect(delay.color).toBe(sample.color);
@@ -17414,6 +17417,7 @@ test("Cross 统一控件：独立截屏沿用来源配色，窄工具栏不裁�
 
 test("Cross 统一控件：截屏忽略无法识别的外观属性与无效尺寸", async ({ page }) => {
   await page.addInitScript(() => {
+    localStorage.setItem("cross:capture:theme", "dark");
     (window as any).__captureAppearance = {
       bg: "#182022",
       text: "not-a-color",
@@ -17424,7 +17428,9 @@ test("Cross 统一控件：截屏忽略无法识别的外观属性与无效尺�
       arbitrary: "blue",
     };
   });
-  await setupCaptureStudio(page);
+  // A linked session may not have a writable return destination.
+  await setupCaptureStudio(page, null);
+  await expect(page.locator("html")).not.toHaveAttribute("data-cc-scheme");
   const applied = await page.locator("html").evaluate((el) => {
     const style = (el as HTMLElement).style;
     return [
@@ -17508,6 +17514,169 @@ test("Editor 块号右键与左键都能直接删除当前块，只读时隐藏�
   }
 });
 
+test("联动截屏从剪贴板读图仍允许拖出一次性票据，拖放结束回到标注", async ({ page }) => {
+  await setupCaptureStudio(page);
+  await installScreenshotFixture(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("选项").click();
+  await page.getByLabel("输出到").selectOption("clipboard");
+  await page.getByLabel("记住选区").uncheck();
+  await button("读取剪贴板图片").click();
+  const image = page.getByAltText("截图预览");
+  await expect(image).toHaveAttribute("draggable", "true");
+  await expect(page.locator(".thumb footer")).toHaveCSS("opacity", "1");
+  await page.setViewportSize({ width: 1140, height: 800 });
+  const transfer = await image.evaluate(el => {
+    const dataTransfer = new DataTransfer();
+    el.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer }));
+    const ticket = dataTransfer.getData("application/x-cross-png-ticket");
+    const types = Array.from(dataTransfer.types);
+    el.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer }));
+    return { ticket, types };
+  });
+  expect(transfer.types).toEqual(["application/x-cross-png-ticket"]);
+  expect(transfer.ticket).toBe(await page.evaluate(() => (window as any).__studio.ticket));
+  await expect(page.getByLabel("截图标注画布")).toBeVisible();
+  await button("复制").click();
+  expect(await shotPixels(page)).toMatchObject({ w: 20, h: 20, target: "clipboard" });
+  expect(await page.evaluate(() => (window as any).__captures)).toEqual([]);
+  expect(await page.evaluate(() => localStorage.getItem("cross:capture:remember"))).toBe("false");
+});
+
+test("独立截屏外观跟随系统，手动切换后重开保持，不接受来源配色", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __independentCapture: true,
+      __captureAppearance: { scheme: "dark", size: "20px", accent: "magenta" },
+    });
+    if (!localStorage.getItem("cross:capture:theme"))
+      localStorage.setItem("cross:capture:theme", "obsolete");
+  });
+  await setupCaptureStudio(page, null);
+  const html = page.locator("html");
+  const options = page.getByRole("button", { name: "选项", exact: true });
+  const themes = page.getByRole("radiogroup", { name: "截屏外观" });
+  await expect(page).toHaveTitle("Cross Capture");
+  await expect(html).toHaveCSS("color-scheme", "light");
+  await expect(html).toHaveCSS("font-size", "13px");
+  await options.click();
+  await expect(themes.getByRole("radio", { name: "跟随系统" })).toBeChecked();
+  const capture = page.locator(".bar .primary");
+  const light = await capture.evaluate(el => getComputedStyle(el).backgroundColor);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(html).toHaveCSS("color-scheme", "dark");
+  await expect(capture).not.toHaveCSS("background-color", light);
+  // A hidden WKWebView may suspend transitions. The first frame after the
+  // scheme changes must already use the new palette for text and buttons.
+  const firstFrame = await themes.getByRole("radio", { name: "浅色" }).evaluate(input =>
+    new Promise<string>(resolve => {
+      const observer = new MutationObserver(() => {
+        observer.disconnect();
+        resolve(getComputedStyle(document.querySelector(".bar .primary")!).backgroundColor);
+      });
+      observer.observe(document.documentElement, { attributeFilter: ["data-cc-scheme"] });
+      (input as HTMLInputElement).click();
+    })
+  );
+  expect(firstFrame).toBe(light);
+  await expect(capture).toHaveCSS("background-color", light);
+  await page.reload();
+  await options.click();
+  await expect(themes.getByRole("radio", { name: "浅色" })).toBeChecked();
+  await expect(html).toHaveCSS("color-scheme", "light");
+  await themes.getByRole("radio", { name: "浅色" }).press("ArrowRight");
+  await expect(themes.getByRole("radio", { name: "深色" })).toBeChecked();
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(html).toHaveCSS("color-scheme", "dark");
+  await themes.getByText("跟随系统").click();
+  await expect(html).toHaveCSS("color-scheme", "light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(html).toHaveCSS("color-scheme", "dark");
+  expect(await page.evaluate(() => (window as any).__studio.captures)).toEqual([]);
+});
+
+test("独立截屏窄屏只滚动选项，缩略图悬停和键盘聚焦都可暂停并显示操作", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { __independentCapture: true, __singleDisplay: true });
+  });
+  await setupCaptureStudio(page, null);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("选项").click();
+  await expect(page.getByLabel("显示器")).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 326 });
+  await expect(page.locator(".bar")).toBeInViewport({ ratio: 1 });
+  const before = await button("截屏").boundingBox();
+  await button("读取剪贴板图片").scrollIntoViewIfNeeded();
+  expect(await button("截屏").boundingBox()).toEqual(before);
+  expect(await page.locator(".options").evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  expect(await page.locator(".studio,.options,.bar").evaluateAll(nodes =>
+    nodes.every(el => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+  await page.setViewportSize({ width: 594, height: 326 });
+  await page.addStyleTag({ content: ".thumb { width: 382px; height: 208px }" });
+  await button("全屏").click();
+  await button("截屏").click();
+  const image = page.getByAltText("截图预览");
+  const footer = page.locator(".thumb footer");
+  const hint = page.locator(".thumb strong");
+  await expect(image).toBeVisible();
+  await page.mouse.move(540, 290);
+  const hover = await page.evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches);
+  await expect(footer).toHaveCSS("opacity", hover ? "0" : "1");
+  const size = await image.boundingBox();
+  await image.hover();
+  await expect(hint).toContainText("点击图片标注");
+  await expect(footer).toHaveCSS("opacity", "1");
+  expect(await image.boundingBox()).toEqual(size);
+  await button("重截").focus();
+  await page.mouse.move(540, 290);
+  await expect(button("重截")).toBeFocused();
+  await expect(hint).toContainText("点击图片标注");
+  await expect(footer).toHaveCSS("opacity", "1");
+  await button("重截").blur();
+  await expect(hint).toContainText("秒后");
+  await expect(footer).toHaveCSS("opacity", hover ? "0" : "1");
+  await page.keyboard.press("Escape");
+  expect(await page.evaluate(() => (window as any).__studio.outputs)).toEqual([]);
+});
+
+for (const theme of ["dark", "light"] as const) {
+  test(`独立截屏 ${theme} 选区和标注控件不改变裁剪像素及颜色`, async ({ page }) => {
+    await page.addInitScript(scheme => {
+      Object.assign(window, { __independentCapture: true, __captureApp: true });
+      localStorage.setItem("cross:capture:theme", scheme);
+    }, theme);
+    await setupCaptureStudio(page, null);
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("截屏").click();
+    await page.setViewportSize({ width: 600, height: 400 });
+    await expect(page.getByAltText("截屏底图")).toBeVisible();
+    await page.mouse.move(40, 60);
+    await page.mouse.down();
+    await page.mouse.move(190, 170);
+    await page.mouse.up();
+    await expect(page.getByText("300 × 220 px")).toBeVisible();
+    await expect(page.locator(".selection")).toHaveCSS("outline-style", "solid");
+    await button("标注").click();
+    const tools = page.locator(".mark-tools button");
+    await expect(page.getByLabel("截图标注画布")).toBeVisible();
+    await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
+    await expect(page.locator(".mark-tools button svg")).toHaveCount(14);
+    for (const [width, height, rows] of [[1140, 800, 1], [594, 530, 2]]) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(() => tools.evaluateAll(buttons => {
+        const tops = buttons.map(el => Math.round(el.getBoundingClientRect().top));
+        return [...new Set(tops)].map(top => tops.filter(t => t === top).length);
+      })).toEqual(rows === 1 ? [14] : [7, 7]);
+      await expect(page.getByLabel("截图标注画布")).toBeInViewport();
+    }
+    await button("复制").click();
+    expect(await shotPixels(page)).toEqual({
+      w: 300, h: 220, first: [101, 139, 201, 255], second: [101, 139, 201, 255], target: "clipboard",
+    });
+  });
+}
+
 test("独立截屏不操作来源窗口，展开选项时工具栏尺寸及按钮位置固定", async ({ page }) => {
   await page.addInitScript(() => {
     (window as any).__independentCapture = true;
@@ -17533,6 +17702,10 @@ test("独立截屏不操作来源窗口，展开选项时工具栏尺寸及按�
   await option.click();
   await page.setViewportSize({ width: 594, height: 326 });
   await expect.poll(geometry).toEqual(collapsed);
+  await expect(page.getByLabel("显示器")).toHaveAttribute("title", /Display 1.*1200×800/);
+  expect(await page.locator(".options").evaluate(el => [
+    el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight,
+  ])).toEqual([0, 0]);
   await expect(page.getByLabel("隐藏来源窗口")).toHaveCount(0);
   await expect(page.getByLabel("输出到")).toHaveValue("clipboard");
   await expect(page.getByLabel("输出到").locator("option")).toHaveText(["剪贴板", "桌面", "另存为…"]);

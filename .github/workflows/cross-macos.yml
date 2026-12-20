@@ -47,6 +47,11 @@ jobs:
             -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework ImageIO \
             native/cross/src-tauri/tests/picker-lifecycle.m -o "$RUNNER_TEMP/picker-lifecycle"
           "$RUNNER_TEMP/picker-lifecycle"
+      - name: Check the independent capture window without showing it
+        run: |
+          xcrun clang -fobjc-arc -fblocks -framework AppKit -framework QuartzCore -framework WebKit \
+            native/cross/src-tauri/tests/capture-chrome.m -o "$RUNNER_TEMP/capture-chrome"
+          "$RUNNER_TEMP/capture-chrome"
       - name: Build Cross and verify the signed app inside the disk image
         run: |
           npm run tauri:cross -- build --target aarch64-apple-darwin --bundles app -- --locked

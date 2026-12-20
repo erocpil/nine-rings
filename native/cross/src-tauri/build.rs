@@ -29,12 +29,21 @@ fn main() {
     }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=src/capture/picker.m");
+        println!("cargo:rerun-if-changed=src/capture/chrome.m");
         cc::Build::new()
             .file("src/capture/picker.m")
+            .file("src/capture/chrome.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("cross_picker");
-        for framework in ["CoreMedia", "CoreVideo", "VideoToolbox", "ImageIO"] {
+        for framework in [
+            "CoreMedia",
+            "CoreVideo",
+            "VideoToolbox",
+            "ImageIO",
+            "QuartzCore",
+            "WebKit",
+        ] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
         println!("cargo:rustc-link-arg=-Wl,-weak_framework,ScreenCaptureKit");

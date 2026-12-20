@@ -1,5 +1,12 @@
 import { createRoot } from "react-dom/client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { SCREENSHOT_DRAG_TYPE } from "../../../lib/local-files/browser-drag";
 import { nextPart, type Scope } from "./stitch";
@@ -13,8 +20,11 @@ import {
   screenAccessRequired,
 } from "./ScreenAccess";
 import { ShortcutField } from "./ShortcutField";
+import { CaptureIcon as Icon, IndependentCapture } from "./CaptureIcon";
+import { useCaptureTheme } from "./CaptureTheme";
 import "./studio.css";
 import "../controls.css";
+import "./independent.css";
 
 type Info = {
   appearance?: CaptureAppearance;
@@ -39,30 +49,6 @@ const modes: Record<Mode, string> = {
   window: "窗口",
   region: "区域",
 };
-const paths = {
-  full: "M3 4h18v13H3zM8 21h8M12 17v4",
-  window: "M2 5h20v14H2zM2 9h20M5 7h1",
-  region: "M3 9V4h5M16 4h5v5M21 15v5h-5M8 20H3v-5M12 8v8M8 12h8",
-  close: "M6 6l12 12M18 6L6 18",
-  more: "M4 6h16M4 12h16M4 18h16M9 4v4M15 10v4M8 16v4",
-};
-function Icon({ name }: { name: keyof typeof paths }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="21"
-      height="21"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d={paths[name]} />
-    </svg>
-  );
-}
 const layout = (view: View | "close" | "drag", screen: number) =>
   invoke("workbench_capture_layout", { view, screen });
 const close = () => void layout("close", 0).catch(() => window.close());
@@ -80,7 +66,16 @@ const encode = (png: Blob) =>
 const prefs = "cross:capture:";
 const pref = (name: string, fallback: string) =>
   localStorage.getItem(prefs + name) ?? fallback;
+// Preserve the original grid and tab order of host-provided settings.
+function OptionGroup({ children, ...props }: ComponentProps<"div">) {
+  return useContext(IndependentCapture) ? (
+    <div {...props}>{children}</div>
+  ) : (
+    <>{children}</>
+  );
+}
 function Studio({ info }: { info: Info }) {
+  const themeControl = useCaptureTheme(info.independent === true);
   const [view, show] = useState<View>("bar"),
     [screen, display] = useState(0);
   const [quick, setQuick] = useState(Boolean(info.quick && info.independent));
@@ -111,7 +106,9 @@ function Studio({ info }: { info: Info }) {
     return saved === "edit" || saved === "output" ? saved : "thumb";
   });
   const preview = quick || after === "thumb";
-  const [paused, pause] = useState(false);
+  const [hovered, hover] = useState(false);
+  const [focused, focus] = useState(false);
+  const paused = hovered || focused;
   const [source, setImage] = useState<Blob>(),
     [resource, setResource] = useState<{ source: Blob; url: string }>();
   const url = resource && resource.source === source ? resource.url : "";
@@ -148,6 +145,11 @@ function Studio({ info }: { info: Info }) {
     save: "另存为…",
   };
   const linux = info.platform === "linux";
+  const screenLabels = info.screens.map((s, i) =>
+    [i + 1, s.name, s.size.width + "×" + s.size.height]
+      .filter(Boolean)
+      .join(" · "),
+  );
   useEffect(() => {
     if (!source) {
       setResource(undefined);
@@ -220,7 +222,8 @@ function Studio({ info }: { info: Info }) {
     if (flow === "edit" || flow === "thumb") {
       setImage(png);
       count(5);
-      pause(false);
+      hover(false);
+      focus(false);
       show(flow);
       if (flow === "thumb" && target === "clipboard" && (copyFirst || quick))
         void write(png, "clipboard", false, true);
@@ -387,7 +390,10 @@ function Studio({ info }: { info: Info }) {
             close={close}
             header={(onClose, disabled) => (
               <header>
-                <strong onPointerDown={drag}>截图标注</strong>
+                <strong onPointerDown={drag}>
+                  <Icon name="shutter" />
+                  截图标注
+                </strong>
                 {dismiss(onClose, disabled)}
               </header>
             )}
@@ -417,11 +423,14 @@ function Studio({ info }: { info: Info }) {
     return (
       <main
         className={view}
-        onMouseEnter={() => pause(true)}
-        onMouseLeave={() => pause(false)}
+        onMouseEnter={() => hover(true)}
+        onMouseLeave={() => hover(false)}
+        onFocus={info.independent ? () => focus(true) : undefined}
+        onBlur={info.independent ? () => focus(false) : undefined}
       >
         <header>
-          <strong onPointerDown={drag}>
+          <strong onPointerDown={drag} data-copied={copied}>
+            <Icon name={copied ? "check" : paused ? "pen" : "clock"} />
             {busy
               ? "处理中…"
               : copied
@@ -452,13 +461,13 @@ function Studio({ info }: { info: Info }) {
                   event.preventDefault();
                   return;
                 }
-                pause(true);
+                hover(true);
                 event.dataTransfer.clearData();
                 event.dataTransfer.setData(SCREENSHOT_DRAG_TYPE, ticket);
                 event.dataTransfer.effectAllowed = "copy";
               }}
               onDragEnd={() => {
-                pause(true);
+                hover(true);
                 show("edit");
               }}
             />
@@ -466,10 +475,12 @@ function Studio({ info }: { info: Info }) {
         </button>
         {error && <div role="alert">{error}</div>}
         <footer>
-          <button onClick={back} disabled={busy}>
+          <button onClick={back} disabled={busy} title="返回工具栏">
+            <Icon name="back" />
             返回工具栏
           </button>
           <button onClick={() => void capture()} disabled={busy}>
+            <Icon name="retake" />
             重截
           </button>
           {(["clipboard", "save", target] as const)
@@ -482,9 +493,11 @@ function Studio({ info }: { info: Info }) {
               <button
                 key={to}
                 className={to === target ? "primary" : undefined}
+                title={to === "desktop" ? "保存到桌面" : undefined}
                 disabled={busy || !source}
                 onClick={() => source && void write(source, to)}
               >
+                <Icon name={to === "clipboard" ? "copy" : "save"} />
                 {to === "origin"
                   ? "送回"
                   : to === "clipboard"
@@ -497,140 +510,160 @@ function Studio({ info }: { info: Info }) {
         </footer>
       </main>
     );
+  const shortcuts = info.shortcutApp ? (
+    <button
+      type="button"
+      title="在 Cross Capture 的选项中设置全局快捷键"
+      onClick={() => {
+        void invoke("workbench_launch_capture_tool")
+          .then(close)
+          .catch((e) => report(message(e)));
+      }}
+    >
+      在独立截屏中设置快捷键…
+    </button>
+  ) : (
+    <>
+      <ShortcutField
+        pending={binding}
+        wait={setBinding}
+        other={quickShortcut}
+        shortcut={shortcut}
+        mac={info.platform === "macos"}
+        report={report}
+        onChange={bind}
+      />
+      <ShortcutField
+        pending={binding}
+        wait={setBinding}
+        quick
+        other={shortcut}
+        shortcut={quickShortcut}
+        mac={info.platform === "macos"}
+        report={report}
+        onChange={bindQuick}
+      />
+    </>
+  );
   return (
     <main className="studio">
       {view === "options" && error === screenAccessRequired && <ScreenAccess />}
       {view === "options" && error !== screenAccessRequired && (
         <section className="options">
-          <label>
-            输出到
-            <select value={target} onChange={(e) => output(e.target.value)}>
-              {Object.entries(labels).map(
-                ([id, label]) =>
-                  label && (
-                    <option key={id} value={id}>
-                      {label}
-                    </option>
-                  ),
-              )}
-            </select>
-          </label>
-          <label>
-            延时
-            <select value={delay} onChange={(e) => time(+e.target.value)}>
-              {[0, 3, 5, 10].map((n) => (
-                <option key={n} value={n}>
-                  {n ? n + " 秒" : "立即"}
-                </option>
-              ))}
-            </select>
-          </label>
-          {info.screens.length > 1 && (
+          {themeControl}
+          <OptionGroup
+            className="capture-fields"
+            data-multi={info.screens.length > 1}
+          >
             <label>
-              显示器
-              <select value={screen} onChange={(e) => display(+e.target.value)}>
-                {info.screens.map((s, i) => (
-                  <option key={i} value={i}>
-                    {i + 1} · {s.name} {s.size.width}×{s.size.height}
+              输出到
+              <select value={target} onChange={(e) => output(e.target.value)}>
+                {Object.entries(labels).map(
+                  ([id, label]) =>
+                    label && (
+                      <option key={id} value={id}>
+                        {label}
+                      </option>
+                    ),
+                )}
+              </select>
+            </label>
+            <label>
+              延时
+              <select value={delay} onChange={(e) => time(+e.target.value)}>
+                {[0, 3, 5, 10].map((n) => (
+                  <option key={n} value={n}>
+                    {n ? n + " 秒" : "立即"}
                   </option>
                 ))}
               </select>
             </label>
-          )}
-          {info.shortcutApp ? (
-            <button
-              type="button"
-              title="在 Cross Capture 的选项中设置全局快捷键"
-              onClick={() => {
-                void invoke("workbench_launch_capture_tool")
-                  .then(close)
-                  .catch((e) => report(message(e)));
-              }}
-            >
-              在独立截屏中设置快捷键…
+            {info.screens.length > 1 && (
+              <label>
+                显示器
+                <select
+                  value={screen}
+                  title={screenLabels[screen]}
+                  onChange={(e) => display(+e.target.value)}
+                >
+                  {screenLabels.map((label, i) => (
+                    <option key={i} value={i}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {!info.independent && shortcuts}
+            <label>
+              截屏后
+              <select
+                value={after}
+                onChange={(e) => chooseAfter(e.target.value)}
+              >
+                <option value="thumb">显示浮动缩略图</option>
+                <option value="edit">直接标注</option>
+                <option value="output">直接输出</option>
+              </select>
+            </label>
+          </OptionGroup>
+          {info.independent && <div className="capture-keys">{shortcuts}</div>}
+          <OptionGroup className="capture-toggles">
+            {preview && target === "clipboard" && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={copyFirst}
+                  onChange={(e) => setCopyFirst(e.target.checked)}
+                />
+                立即复制并显示缩略图
+              </label>
+            )}
+            {!info.independent && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={hide}
+                  onChange={(e) => hideOwner(e.target.checked)}
+                />
+                隐藏来源窗口
+              </label>
+            )}
+            <label>
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(e) => keep(e.target.checked)}
+              />
+              记住选区
+            </label>
+            {!linux && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={cursor}
+                  onChange={(e) => pointer(e.target.checked)}
+                />
+                包含鼠标指针
+              </label>
+            )}
+          </OptionGroup>
+          <OptionGroup className="capture-hint">
+            <button onClick={() => void capture(true)} disabled={busy}>
+              <Icon name="paste" />
+              读取剪贴板图片
             </button>
-          ) : (
-            <>
-              <ShortcutField
-                pending={binding}
-                wait={setBinding}
-                other={quickShortcut}
-                shortcut={shortcut}
-                mac={info.platform === "macos"}
-                report={report}
-                onChange={bind}
-              />
-              <ShortcutField
-                pending={binding}
-                wait={setBinding}
-                quick
-                other={shortcut}
-                shortcut={quickShortcut}
-                mac={info.platform === "macos"}
-                report={report}
-                onChange={bindQuick}
-              />
-            </>
-          )}
-          <label>
-            截屏后
-            <select value={after} onChange={(e) => chooseAfter(e.target.value)}>
-              <option value="thumb">显示浮动缩略图</option>
-              <option value="edit">直接标注</option>
-              <option value="output">直接输出</option>
-            </select>
-          </label>
-          {preview && target === "clipboard" && (
-            <label>
-              <input
-                type="checkbox"
-                checked={copyFirst}
-                onChange={(e) => setCopyFirst(e.target.checked)}
-              />
-              立即复制并显示缩略图
-            </label>
-          )}
-          {!info.independent && (
-            <label>
-              <input
-                type="checkbox"
-                checked={hide}
-                onChange={(e) => hideOwner(e.target.checked)}
-              />
-              隐藏来源窗口
-            </label>
-          )}
-          <label>
-            <input
-              type="checkbox"
-              checked={remember}
-              onChange={(e) => keep(e.target.checked)}
-            />
-            记住选区
-          </label>
-          {!linux && (
-            <label>
-              <input
-                type="checkbox"
-                checked={cursor}
-                onChange={(e) => pointer(e.target.checked)}
-              />
-              包含鼠标指针
-            </label>
-          )}
-          <button onClick={() => void capture(true)} disabled={busy}>
-            读取剪贴板图片
-          </button>
-          <span role="status">
-            {error ||
-              (linux
-                ? "Wayland 下由桌面授权并选择目标"
-                : mode === "window" && info.platform === "windows"
-                  ? "至少延时 3 秒，请切到目标窗口"
-                  : info.platform === "macos"
-                    ? "未授权时由系统选屏或选窗 · Esc 取消"
-                    : "Esc 取消 · Enter 截屏")}
-          </span>
+            <span role="status" data-error={!!error}>
+              {error ||
+                (linux
+                  ? "Wayland 下由桌面授权并选择目标"
+                  : mode === "window" && info.platform === "windows"
+                    ? "至少延时 3 秒，请切到目标窗口"
+                    : info.platform === "macos"
+                      ? "未授权时由系统选屏或选窗 · Esc 取消"
+                      : "Esc 取消 · Enter 截屏")}
+            </span>
+          </OptionGroup>
         </section>
       )}
       <div className="bar">
@@ -642,7 +675,7 @@ function Studio({ info }: { info: Info }) {
           {(Object.keys(modes) as Mode[]).map((m) => (
             <button key={m} aria-pressed={mode === m} onClick={() => choose(m)}>
               <Icon name={m} />
-              {modes[m]}
+              <span>{modes[m]}</span>
             </button>
           ))}
         </div>
@@ -654,13 +687,14 @@ function Studio({ info }: { info: Info }) {
           }}
         >
           <Icon name="more" />
-          选项
+          <span>选项</span>
         </button>
         <button
           className="primary"
           disabled={busy}
           onClick={() => void capture()}
         >
+          <Icon name="shutter" />
           {busy ? "处理中…" : "截屏"}
         </button>
       </div>
@@ -670,12 +704,15 @@ function Studio({ info }: { info: Info }) {
 const root = createRoot(document.getElementById("root")!);
 invoke<Info>("workbench_capture_info")
   .then((info) => {
-    applyCaptureAppearance(info.appearance);
+    if (info.independent) document.title = "Cross Capture";
+    applyCaptureAppearance(info.independent ? undefined : info.appearance);
     root.render(
       <CaptureAppName.Provider
         value={info.captureApp ? "Cross Capture" : "Cross"}
       >
-        <Studio info={info} />
+        <IndependentCapture.Provider value={info.independent === true}>
+          <Studio info={info} />
+        </IndependentCapture.Provider>
       </CaptureAppName.Provider>,
     );
   })

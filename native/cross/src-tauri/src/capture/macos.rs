@@ -10,6 +10,7 @@ type Frame = Result<Vec<u8>, String>;
 type Reply = tokio::sync::oneshot::Sender<Frame>;
 
 extern "C" {
+    fn cross_capture_chrome(window: *mut c_void, toolbar: i32, region: i32);
     fn cross_picker_available() -> i32;
     fn cross_cancel_picker(label: *const c_char);
     fn cross_pick_frame(
@@ -19,6 +20,14 @@ extern "C" {
         context: *mut c_void,
         reply: extern "C" fn(*mut c_void, i32, *const u8, usize),
     );
+}
+
+pub(super) fn style_panel(panel: &tauri::WebviewWindow, toolbar: bool, region: bool) {
+    if let Ok(window) = panel.ns_window() {
+        // SAFETY: run_on_main_thread provides an AppKit autorelease pool.
+        // The borrowed NSWindow stays on that thread for this synchronous call.
+        unsafe { cross_capture_chrome(window, toolbar.into(), region.into()) };
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
