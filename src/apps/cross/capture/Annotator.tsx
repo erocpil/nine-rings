@@ -20,7 +20,6 @@ import {
   moveMark,
   record,
   replace,
-  tools,
   toSource,
   travel,
   type History,
@@ -35,6 +34,8 @@ import { paint } from "./paint";
 import { useAnnotationView } from "./AnnotationView";
 import { handleOf, resizeMark, type Handle } from "./handles";
 import { MarkSelection } from "./MarkSelection";
+import { MarkProperties, MarkTools } from "./MarkToolbar";
+import { defaultStyle, toolFromKey, type MarkStyle } from "./tool-settings";
 
 type Props = {
   url: string;
@@ -106,8 +107,7 @@ function Editor({
 }: Props & { history: History; update: (h: History) => void }) {
   const independent = useContext(IndependentCapture);
   const [tool, choose] = useState<Tool>("arrow");
-  const [color, tint] = useState("#ed4141"),
-    [width, weight] = useState(5);
+  const [styles, setStyles] = useState<Partial<Record<Tool, MarkStyle>>>({});
   const [selected, select] = useState(-1),
     [text, edit] = useState<TextEdit>();
   const [draft, preview] = useState<Gesture>();
@@ -120,6 +120,11 @@ function Editor({
   const { w, h } = dimensions(scene);
   const locked = busy || encoding || capturing || !!pending;
   const current = scene.marks[selected];
+  const kind = text?.mark.kind ?? current?.kind ?? tool;
+  const { color, width } =
+    text?.mark ?? current ?? styles[kind] ?? defaultStyle(kind);
+  const remember = ({ color, width }: MarkStyle) =>
+    setStyles((all) => ({ ...all, [kind]: { color, width } }));
   const [exit, requestExit] = useState<"close" | "back" | "retake">();
   const view = useAnnotationView(
     w,
@@ -146,6 +151,10 @@ function Editor({
     preview(undefined);
     select(-1);
     edit(undefined);
+  };
+  const pick = (next: Tool) => {
+    reset();
+    choose(next);
   };
   const append = async () => {
     if (!extend || locked) return;
@@ -230,6 +239,12 @@ function Editor({
       )
         return;
       const mod = e.metaKey || e.ctrlKey;
+      const shortcut = !mod && !e.shiftKey && toolFromKey(e.key);
+      if (shortcut) {
+        e.preventDefault();
+        if (!e.repeat) pick(shortcut);
+        return;
+      }
       const delta = arrowDelta(e.key, e.shiftKey);
       if (current && delta && !mod) {
         e.preventDefault();
@@ -299,8 +314,9 @@ function Editor({
       const surface = canvas.current!;
       const ratio = Math.min(1, Math.sqrt(3500000 / (w * h)), scale * dpr);
       if (!ratio) return;
-      const screen = draft?.mark
-        ? replace(scene, draft.index, draft.mark)
+      const overlay = text ?? draft;
+      const screen = overlay?.mark
+        ? replace(scene, overlay.index, overlay.mark)
         : scene;
       try {
         paint(surface, screen, {
@@ -313,7 +329,18 @@ function Editor({
       }
     };
     schedule.current();
-  }, [scene, draft, w, h, scale, dpr, canvas, pending, history.now.bounds.h]);
+  }, [
+    scene,
+    draft,
+    text,
+    w,
+    h,
+    scale,
+    dpr,
+    canvas,
+    pending,
+    history.now.bounds.h,
+  ]);
   const point = (e: PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     return toSource(scene, {
@@ -342,13 +369,6 @@ function Editor({
       while (i >= 0 && !hit(scene.marks[i], at, r)) i--;
       if (i < 0) return;
       select(i);
-      const mark = scene.marks[i];
-      tint(mark.color);
-      weight(mark.width);
-      if (mark.kind === "text" && e.detail >= 2) {
-        edit({ index: i, mark });
-        return;
-      }
       d.index = i;
     } else if (tool !== "crop") {
       const mark: Mark = {
@@ -418,7 +438,13 @@ function Editor({
         commit(replace(scene, d.index, d.mark));
     }
   };
-  const style = (patch: Partial<Mark>) => {
+  const style = (patch: MarkStyle) => {
+    if (color === patch.color && width === patch.width) return;
+    if (text) {
+      edit({ ...text, mark: { ...text.mark, ...patch } });
+      return;
+    }
+    remember(patch);
     if (current) commit(replace(scene, selected, { ...current, ...patch }));
   };
   return (
@@ -456,142 +482,112 @@ function Editor({
           </footer>
         </dialog>
       )}
-      <fieldset className="mark-tools" disabled={locked || !!text}>
-        {Object.entries(tools).map(([k, title]) => (
-          <button
-            key={k}
-            aria-pressed={tool === k}
-            title={
-              k === "line" || k === "arrow"
-                ? "按住 Shift 以 15° 为间隔对齐"
-                : k === "ellipse" || k === "lens"
-                  ? "按住 Shift 绘制正圆"
-                  : k === "rect" || k === "crop"
-                    ? "按住 Shift 绘制正方形"
-                    : k === "select"
-                      ? "方向键微调 · 按住 Shift 每次移动 10 像素"
-                      : undefined
-            }
-            onClick={() => {
-              reset();
-              choose(k as Tool);
-            }}
-          >
-            <Icon name={k as Tool} />
-            {title}
-          </button>
-        ))}
-        <button
-          onClick={() => {
-            reset();
-            commit({ ...scene, turn: (scene.turn + 1) % 4 });
-          }}
-        >
-          <Icon name="rotate" />
-          {independent ? "旋转" : "旋转 ↻"}
-        </button>
-      </fieldset>
-      <fieldset className="mark-style" disabled={locked || !!text}>
-        <label>
-          颜色{" "}
-          <input
-            aria-label="标注颜色"
-            type="color"
-            value={color}
-            onChange={(e) => {
-              tint(e.target.value);
-              style({ color: e.target.value });
-            }}
-          />
-        </label>
-        <label>
-          粗细{" "}
-          <select
-            aria-label="标注粗细"
-            value={width}
-            onChange={(e) => {
-              const value = +e.target.value;
-              weight(value);
-              style({ width: value });
-            }}
-          >
-            {[2, 3, 5, 8, 12, 16].map((v) => (
-              <option value={v} key={v}>
-                {v} px
-              </option>
-            ))}
-          </select>
-        </label>
-        <button
-          disabled={!history.past.length}
-          title="撤销 (⌘/Ctrl Z)"
-          onClick={() => undo()}
-        >
-          <Icon name="undo" />
-          撤销
-        </button>
-        <button
-          disabled={!history.future.length}
-          title="重做 (⌘/Ctrl Shift Z)"
-          onClick={() => undo(true)}
-        >
-          <Icon name="redo" />
-          重做
-        </button>
-        <button
-          disabled={!current}
-          onClick={duplicate}
-          title="创建标注副本 (⌘/Ctrl + D)"
-        >
-          <Icon name="copy" />
-          创建副本
-        </button>
-        <button disabled={!current} onClick={remove}>
-          <Icon name="remove" />
-          删除
-        </button>
-        {current?.kind === "text" && (
-          <button onClick={() => edit({ index: selected, mark: current })}>
-            编辑文字
-          </button>
-        )}
-      </fieldset>
-      {text && (
-        <form
-          className="mark-text"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!text.mark.text?.trim()) return;
-            commit(replace(scene, text.index, text.mark));
-            edit(undefined);
-            choose("select");
-            select(text.index);
-          }}
-        >
-          <input
-            autoFocus
-            aria-label="标注文字"
-            maxLength={500}
-            placeholder="输入文字，回车确认"
-            value={text.mark.text ?? ""}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                edit(undefined);
+      <MarkTools
+        tool={tool}
+        disabled={locked || !!text}
+        onSelect={pick}
+        onRotate={() => {
+          reset();
+          commit({ ...scene, turn: (scene.turn + 1) % 4 });
+        }}
+      />
+      <MarkProperties
+        kind={kind}
+        color={color}
+        width={width}
+        onStyle={style}
+        disabled={locked}
+      >
+        {text ? (
+          <form
+            className="mark-text"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!text.mark.text?.trim()) return;
+              const original = scene.marks[text.index];
+              if (
+                !original ||
+                original.text !== text.mark.text ||
+                original.color !== text.mark.color ||
+                original.width !== text.mark.width
+              ) {
+                remember(text.mark);
+                commit(replace(scene, text.index, text.mark));
               }
+              edit(undefined);
+              choose("select");
+              select(text.index);
             }}
-            onChange={(e) =>
-              edit({ ...text, mark: { ...text.mark, text: e.target.value } })
-            }
-          />
-          <button type="submit" className="primary">
-            确定
-          </button>
-          <button type="button" onClick={() => edit(undefined)}>
-            取消
-          </button>
-        </form>
-      )}
+          >
+            <input
+              autoFocus
+              aria-label="标注文字"
+              maxLength={500}
+              placeholder="输入文字，回车确认"
+              value={text.mark.text ?? ""}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  edit(undefined);
+                }
+              }}
+              onChange={(e) =>
+                edit({ ...text, mark: { ...text.mark, text: e.target.value } })
+              }
+            />
+            <button type="submit" className="primary">
+              确定
+            </button>
+            <button type="button" onClick={() => edit(undefined)}>
+              取消
+            </button>
+          </form>
+        ) : (
+          <fieldset className="mark-actions" aria-label="标注操作">
+            <button
+              aria-label="撤销"
+              disabled={!history.past.length}
+              title="撤销 (⌘/Ctrl Z)"
+              onClick={() => undo()}
+            >
+              <Icon name="undo" />
+              <span>撤销</span>
+            </button>
+            <button
+              aria-label="重做"
+              disabled={!history.future.length}
+              title="重做 (⌘/Ctrl Shift Z)"
+              onClick={() => undo(true)}
+            >
+              <Icon name="redo" />
+              <span>重做</span>
+            </button>
+            <button
+              disabled={!current}
+              aria-label="创建副本"
+              onClick={duplicate}
+              title="创建标注副本 (⌘/Ctrl + D)"
+            >
+              <Icon name="copy" />
+              <span>创建副本</span>
+            </button>
+            <button
+              aria-label="删除"
+              disabled={!current}
+              title="删除选中标注 (Delete)"
+              onClick={remove}
+            >
+              <Icon name="remove" />
+              <span>删除</span>
+            </button>
+            {current?.kind === "text" && (
+              <button onClick={() => edit({ index: selected, mark: current })}>
+                编辑文字
+              </button>
+            )}
+          </fieldset>
+        )}
+      </MarkProperties>
       {pending && (
         <div className="join">
           <span>检查接缝 · 重叠高度</span>
@@ -626,6 +622,17 @@ function Editor({
           onPointerMove={move}
           onPointerUp={finish}
           onPointerCancel={reset}
+          onDoubleClick={() => {
+            // PointerEvent.detail is zero in Chromium and Firefox. The second
+            // pointerdown has already selected the mark under the pointer.
+            if (
+              !locked &&
+              !text &&
+              tool === "select" &&
+              current?.kind === "text"
+            )
+              edit({ index: selected, mark: current });
+          }}
         >
           <canvas
             ref={canvas}

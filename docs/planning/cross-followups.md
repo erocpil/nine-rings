@@ -12,6 +12,7 @@
 - [x] macOS 14.8.2 无长期授权时，原生取图模块通过系统选择器读取独立测试窗口并验证尺寸、颜色与停流。
 - [x] 独立快速框选快捷键、松手复制、先复制再预览、倒计时单次输出、直接重截、单屏简化选项和窗口切换优化。见[截屏操作](../features/cross-user-manual.md#截屏与图片附件)。
 - [x] Cross Capture 独立外观，支持跟随系统、浅色和深色。联动截屏仍沿用发起窗口外观。见[外观设计与验证](../decisions/011-cross-screenshots.md#独立截屏外观2026-12-20-已采纳)。
+- [x] 标注窗口可在当前桌面最大化和还原。参考 [Shottr](https://shottr.cc/kb/precision) 的缩放和平移、[Apple 预览](https://support.apple.com/guide/preview/annotate-an-image-prvw1501/mac) 的图形控制点和 [Snagit](https://support.techsmith.com/hc/en-us/articles/45790530141069-How-to-Set-and-Save-Default-Tool-Properties-in-Snagit) 的工具样式，补齐指针缩放、精调图形、各工具独立配色、单键切换和文字实时预览。操作见[标注截图](../features/cross-user-manual.md#标注截图)。
 - [ ] 后续评估连续截屏与旧缩略图共存、上次区域直接重截，并按原图尺寸测量 PNG 编解码、跨进程传输和内存峰值。
 - [ ] 安装版核对选窗、显示器裁剪、取消和长截图续接。验证内嵌工具和联动会话在不同 macOS 版本中的录屏授权归属，评估固定发布签名。
 - [ ] 实机检查多屏排列、跨窗口拖放、托盘和隐藏窗口、系统快捷键冲突，覆盖 macOS、Windows、X11 和 Wayland。

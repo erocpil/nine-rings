@@ -17475,6 +17475,154 @@ test("截屏标注箭头可单独拖动端点并用 Shift 对齐，拖动线身�
   }
 });
 
+test("截屏快捷颜色和尺寸按工具分别保留，选中后改色可撤销且会导出", async({page})=>{
+  const {btn,draw,canvas}=await openShotEditor(page,false,true);
+  const color=page.getByLabel("标注颜色",{exact:true});
+  const width=page.getByLabel("标注粗细",{exact:true});
+  await expect(page.getByRole("group",{name:"常用颜色"}).getByRole("button")).toHaveCount(8);
+  await expect(btn("矩形")).toHaveAttribute("aria-keyshortcuts","R");
+  await page.keyboard.press("r");
+  await expect(btn("矩形")).toHaveAttribute("aria-pressed","true");
+  await btn("蓝色").click();
+  await width.selectOption("12");
+  await draw(.2,.15,.55,.65);
+  await page.keyboard.press("a");
+  await expect(color).toHaveValue("#ed4141");
+  await expect(width).toHaveValue("5");
+  await color.fill("#2a867b");
+  await expect(color).toHaveValue("#2a867b");
+  await btn("矩形").click();
+  await expect(btn("蓝色")).toHaveAttribute("aria-pressed","true");
+  await expect(width).toHaveValue("12");
+  await btn("箭头").click();
+  await expect(color).toHaveValue("#2a867b");
+  await btn("选择").click();
+  await draw(.3,.3);
+  await btn("紫色").click();
+  await btn("紫色").click();
+  await btn("撤销").click();
+  await draw(.3,.3);
+  await expect(btn("蓝色")).toHaveAttribute("aria-pressed","true");
+  await btn("重做").click();
+  await canvas.focus();
+  await page.keyboard.press("Control+c");
+  expect(await shotPixels(page)).toEqual({
+    w:1200,h:800,first:[150,85,219,255],second:[101,139,201,255],target:"clipboard",
+  });
+});
+
+test("截屏输入文字时实时预览，改色和字号可取消，不截获输入法或文本快捷键", async({page})=>{
+  const {btn,draw,canvas}=await openShotEditor(page);
+  const input=page.getByLabel("标注文字",{exact:true});
+  const font=page.getByLabel("标注字号",{exact:true});
+  await canvas.focus();
+  await page.keyboard.press("t");
+  await expect(font).toHaveValue("25");
+  const original=(await canvas.boundingBox())!;
+  const hasInk=() => canvas.evaluate(node=>{
+    const c=node as HTMLCanvasElement;
+    const data=c.getContext("2d")!.getImageData(Math.floor(c.width*.18),Math.floor(c.height*.18),160,80).data;
+    for(let i=0;i<data.length;i+=4) if (data[i]>190 && data[i+1]>190 && data[i+2]>210) return true;
+    return false;
+  });
+  await draw(.2,.2);
+  await input.fill("精确标注");
+  await input.pressSequentially("RVAz");
+  await input.dispatchEvent("keydown",{key:"Escape",isComposing:true});
+  await expect(input).toHaveValue("精确标注RVAz");
+  await btn("白色").click();
+  await font.selectOption("40");
+  await expect.poll(hasInk).toBe(true);
+  expect(await canvas.boundingBox()).toEqual(original);
+  await input.press("Control+a");
+  await input.press("Control+c");
+  expect(await page.evaluate(()=>(window as any).__studio.outputs)).toEqual([]);
+  await input.press("Escape");
+  await expect.poll(hasInk).toBe(false);
+  await expect(btn("撤销")).toBeDisabled();
+  await expect(font).toHaveValue("25");
+  await expect(btn("红色")).toHaveAttribute("aria-pressed","true");
+  await draw(.2,.2);
+  await input.fill("文字");
+  await font.selectOption("32");
+  await btn("白色").click();
+  await input.press("Enter");
+  await expect.poll(hasInk).toBe(true);
+  await btn("选择").click();
+  await page.mouse.dblclick(original.x+original.width*.21, original.y+original.height*.21);
+  await expect(input).toHaveValue("文字");
+  await expect(input).toBeFocused();
+  await expect(font).toHaveValue("32");
+  await input.fill("修改草稿");
+  await btn("红色").click();
+  await expect.poll(hasInk).toBe(false);
+  await btn("取消").click();
+  await expect.poll(hasInk).toBe(true);
+  await btn("编辑文字").click();
+  await expect(input).toHaveValue("文字");
+  await input.fill("第二版");
+  await input.press("Enter");
+  await btn("撤销").click();
+  await page.mouse.dblclick(original.x+original.width*.21, original.y+original.height*.21);
+  await expect(input).toHaveValue("文字");
+  await input.press("Enter");
+  await btn("撤销").click();
+  await expect.poll(hasInk).toBe(false);
+  await expect(btn("撤销")).toBeDisabled();
+});
+
+test("截屏按工具显示可用样式，快捷键切换工具避开输入法组字", async ({page})=>{
+  const {btn,draw,canvas}=await openShotEditor(page,false,true);
+  await canvas.focus();
+  for (const [key,title] of [["v","选择"],["a","箭头"],["l","直线"],["r","矩形"],["e","椭圆"],["t","文字"],["p","画笔"],["h","高亮"],["n","编号"],["b","遮盖"],["m","马赛克"],["z","放大镜"],["c","裁剪"]]) {
+    await page.keyboard.press(key);
+    await expect(btn(title)).toHaveAttribute("aria-pressed","true");
+    await expect(page.getByLabel("标注颜色",{exact:true})).toHaveCount(["选择","遮盖","马赛克","裁剪"].includes(title)?0:1);
+    await expect(page.getByLabel("标注粗细",{exact:true})).toHaveCount(["裁剪","选择","高亮","文字","马赛克","遮盖","编号"].includes(title)?0:1);
+    if(title==="马赛克") await expect(page.getByLabel("标注方格")).toHaveValue("20");
+    if(title==="高亮") await expect(btn("黄色")).toHaveAttribute("aria-pressed","true");
+  }
+  await canvas.dispatchEvent("keydown",{key:"a",isComposing:true});
+  await expect(btn("裁剪")).toHaveAttribute("aria-pressed","true");
+});
+
+for (const independent of [false, true]) {
+  test(`${independent ? "独立" : "联动"}截屏窄窗口输入、确认和取消文字时画布位置固定，控件不会溢出`, async ({page})=>{
+    const {btn,draw,canvas}=await openShotEditor(page,false,independent);
+    if (!independent) await page.evaluate(() => {
+      document.documentElement.style.setProperty("--workbench-ui-font-size","20px");
+    });
+    const stage=page.locator(".mark-scroll");
+    const clipped=()=>page.locator(".edit,.edit header,.mark-tools,.mark-style,.mark-text,.mark-properties,.mark-actions").evaluateAll(items=>
+      items.filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className||el.tagName)
+    );
+    for(const [width,height] of [[1140,800],[720,505],[640,540],[594,530],[570,540],[390,700],[360,700]]) {
+      await page.setViewportSize({width,height});
+      await btn("文字").click();
+      await expect(btn("取消截屏")).toBeInViewport();
+      await expect(btn("最大化标注窗口")).toBeInViewport();
+      await expect(canvas).toBeInViewport();
+      const before=await stage.boundingBox();
+      await draw(.33,.33);
+      const input=page.getByLabel("标注文字",{exact:true});
+      await input.fill("输入测试");
+      await expect(input).toHaveCSS("cursor","text");
+      await expect(btn("确定")).toBeInViewport();
+      expect(await clipped()).toEqual([]);
+      expect(await stage.boundingBox()).toEqual(before);
+      await btn("确定").click();
+      await expect(btn("编辑文字")).toBeInViewport();
+      expect(await clipped()).toEqual([]);
+      expect(await stage.boundingBox()).toEqual(before);
+      await btn("编辑文字").click();
+      await btn("取消").click();
+      await btn("撤销").click();
+      await expect(btn("撤销")).toBeDisabled();
+      expect(await stage.boundingBox()).toEqual(before);
+    }
+  });
+}
+
 test("独立截屏标注按原像素移动遮盖，文字可编辑，撤销重做后合成",async({page})=>{
   const {btn,draw}=await openShotEditor(page);
   await btn("遮盖").click();await draw(.1,.1,.3,.3);

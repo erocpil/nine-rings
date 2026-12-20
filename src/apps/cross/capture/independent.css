@@ -407,16 +407,11 @@ html[data-cc-scheme] .mark-style {
   gap: 6px;
   padding: 0 2px;
 }
-html[data-cc-scheme] .mark-style button {
+html[data-cc-scheme] .mark-actions button {
   padding-inline: 7px;
   font-size: 12px;
 }
 html[data-cc-scheme] .mark-style label { margin-right: 5px; }
-html[data-cc-scheme] .mark-style input[type="color"] {
-  padding: 0;
-  width: 34px;
-  height: 26px;
-}
 html[data-cc-scheme] .mark-dimensions {
   padding-inline: 8px;
   font: 12px ui-monospace, monospace;
@@ -444,9 +439,13 @@ html[data-cc-scheme] .discard-shot footer button:last-child { color: var(--dange
 html[data-cc-scheme] .cross-screen-access button { color: var(--accent); }
 
 @media (max-width: 780px) {
-  html[data-cc-scheme] .mark-style button { padding-inline: 4px; }
+  html[data-cc-scheme] .mark-actions button { padding-inline: 4px; }
   html[data-cc-scheme] .mark-dimensions { padding-inline: 2px; }
   html[data-cc-scheme] .edit > footer button { padding-inline: 6px; }
+}
+@media (min-width: 591px) and (max-width: 760px), (max-width: 415px) {
+  html[data-cc-scheme] .mark-actions button span { display: none; }
+  html[data-cc-scheme] .mark-actions button { min-width: 29px; }
 }
 @media (max-width: 710px) {
   html[data-cc-scheme] .mark-tools {

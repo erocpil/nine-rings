@@ -2,6 +2,7 @@ import {
   dimensions,
   fontSize,
   markBox,
+  mosaicUnit,
   viewBox,
   type Mark,
   type Scene,
@@ -27,8 +28,9 @@ function imageEffect(ctx: Context, s: Scene, m: Mark, scale: number) {
     ctx.stroke();
   } else {
     const temp = document.createElement("canvas");
-    temp.width = Math.max(1, Math.floor(b.w / (m.width * 4)));
-    temp.height = Math.max(1, Math.floor(b.h / (m.width * 4)));
+    const cell = m.width * mosaicUnit;
+    temp.width = Math.max(1, Math.floor(b.w / cell));
+    temp.height = Math.max(1, Math.floor(b.h / cell));
     temp
       .getContext("2d")!
       .drawImage(ctx.canvas, x, y, w, h, 0, 0, temp.width, temp.height);

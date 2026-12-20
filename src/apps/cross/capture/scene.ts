@@ -76,7 +76,9 @@ export function toView({ bounds: b, turn }: Scene, p: Point): Point {
 export function viewBox(s: Scene, b: Box): Box {
   return frame(toView(s, b), toView(s, { x: b.x + b.w, y: b.y + b.h }));
 }
-export const fontSize = (m: Mark) => Math.max(14, m.width * 5);
+export const fontUnit = 5;
+export const mosaicUnit = 4;
+export const fontSize = (m: Mark) => Math.max(14, m.width * fontUnit);
 export function markBox(m: Mark): Box {
   const p = m.points[0];
   if (m.kind === "text") {
