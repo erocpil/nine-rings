@@ -1,29 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { EditorState } from "@codemirror/state";
 import { cpp } from "@codemirror/lang-cpp";
 import {
   codeFolding,
-  ensureSyntaxTree,
   foldable,
   foldEffect,
   foldedRanges,
   matchBrackets,
-  syntaxTree,
 } from "@codemirror/language";
 import { cSourceSupport } from "../../src/lib/source-code-highlighting";
 import { cppDelimiterPairAt } from "../../src/lib/source-cpp-delimiters";
+import { createParsedSourceState } from "../helpers/parsed-source-state";
 
-// An EditorView normally publishes the completed parse on its next update.
-// ensureSyntaxTree only advances the parser context of a standalone state.
 function parsedState(doc: string, folding = false) {
-  const initial = EditorState.create({
+  return createParsedSourceState({
     doc,
     extensions: [cSourceSupport(cpp()), ...(folding ? [codeFolding()] : [])],
   });
-  expect(ensureSyntaxTree(initial, initial.doc.length, 1000)).not.toBeNull();
-  const state = initial.update({}).state;
-  expect(syntaxTree(state).length).toBe(state.doc.length);
-  return state;
 }
 
 describe("C/C++ adjacent branch folding", () => {

@@ -4,9 +4,10 @@ import { cpp } from "@codemirror/lang-cpp";
 import { python } from "@codemirror/lang-python";
 import { history, undo } from "@codemirror/commands";
 import { insertSourceNewline } from "../../src/lib/source-newline";
+import { createParsedSourceState } from "../helpers/parsed-source-state";
 
 function enter(text: string, language = cpp(), cursor = text.length) {
-  let state = EditorState.create({
+  let state = createParsedSourceState({
     doc: text,
     selection: { anchor: cursor },
     extensions: [language, history()],
@@ -34,7 +35,7 @@ describe("source newline", () => {
   });
   it("preserves indentation for all cursors in one undoable edit", () => {
     const raw = "  int a;\n\tint b;";
-    let state = EditorState.create({
+    let state = createParsedSourceState({
       doc: raw,
       selection: EditorSelection.create([
         EditorSelection.cursor(8),
