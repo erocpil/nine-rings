@@ -1,17 +1,16 @@
 import { resolveInterfaceConfig } from "../lib/interface-style";
 import { ReadingTypographyProvider } from "./ReadingTypographyProvider";
-import { DeferredMermaidDiagram } from "./DeferredMermaidDiagram";
-import { DeferredFlowBlock } from "./DeferredFlowBlock";
 import React, { useEffect, useLayoutEffect, useState, useRef } from "react";
 import type { AppConfig } from "../types/models";
 import { DEFAULT_EDITOR_APPEARANCE, DEFAULT_BLOCK_TYPOGRAPHY, blockFontFamily, editorAppearanceVariables } from "../lib/editor-appearance";
-import { cjkSpacedText } from "./CjkSpacedText";
 import { blockWorkspacePreferences, codeBlockHeightPercent, type WorkspacePreferences } from "../lib/block-display-settings";
 import { DEFAULT_CONFIG } from "../lib/storage/types";
 
 import { useDialogFocus } from "../hooks/useDialogFocus";
 import { useBackdropPreview } from "../hooks/useBackdropPreview";
 import type { BlockDisplayDraft } from "../lib/save-editor-appearance";
+
+const EditorAppearancePreview = React.lazy(() => import("./EditorAppearancePreview"));
 
 interface Props {
   config: AppConfig;
@@ -86,7 +85,8 @@ export function EditorAppearancePanel({ config, onClose, onApply, dirty, onUpdat
   const blockDisplay = { ...blockDefaults, ...blockDraft };
   const codeHeight = codeHeightDraft ?? initialCodeHeight;
   const blockDirty = Object.keys(blockDraft).length > 0 || codeHeightDraft !== undefined;
-  const [previewMode, setPreviewMode] = useState<"rendered" | "source">("rendered");
+  const [sourcePreview, setSourcePreview] = useState(false);
+  const target = sourcePreview ? "渲染" : "源码";
   const updateBlock = (patch: WorkspacePreferences) => setBlockDraft(value => ({ ...value, ...patch }));
 
   useEffect(() => {
@@ -358,92 +358,26 @@ export function EditorAppearancePanel({ config, onClose, onApply, dirty, onUpdat
           <div className="editor-appearance-preview-pane">
             <div className="editor-appearance-preview-label">
               <div className="editor-appearance-preview-heading">
-                <span>实时预览</span>
+                <span aria-live="polite">实时预览 · {sourcePreview ? "源码" : "渲染"}</span>
                 <small>{displayConfig.note_font_size}px · {displayConfig.editor_line_height.toFixed(1)} 行距</small>
               </div>
               <div className="editor-appearance-preview-modes" role="group" aria-label="预览模式">
-                <button type="button" aria-pressed={previewMode === "rendered"} onClick={() => setPreviewMode("rendered")}>渲染</button>
-                <button type="button" aria-pressed={previewMode === "source"} onClick={() => setPreviewMode("source")}>源码</button>
+                <button type="button" title={`切换到${target}预览`} onClick={() => setSourcePreview(value => !value)}>{target}</button>
               </div>
             </div>
-            {previewMode === "rendered" ? <article className={`editor-appearance-preview editor-appearance-document ${displayConfig.editor_cjk_spacing ? "editor-auto-cjk-spacing" : ""}`} style={{ ...variables, "--list-followup-indent-enabled": blockDisplay.listFollowupIndent === false ? "0" : "1", "--editor-block-number-gap": `${Number(config.editor_block_number_gap) || 8}px` } as React.CSSProperties} aria-label="编辑器渲染排版预览">
-                <h1>把想法整理成可读的结构</h1>
-                <p>{cjkSpacedText("Markdown编辑支持多种内容结构，排版不改变内容本身，却会直接影响阅读节奏。标题、段落、列表和代码块共同构成一篇可连续阅读的文档。")}</p>
-                <h2>清晰的层级</h2>
-                <p>先用标题标记主题，再用正文解释上下文。适当的标题间距帮助读者分辨章节，同时保持内容连贯。</p>
-                <ul>
-                  <li>一级列表用于表达主要观点
-                    <ul><li>二级列表展示缩进与标记间距</li></ul>
-                  </li>
-                  <li>让相邻信息保持稳定的视觉关系</li>
-                </ul>
-                <ol>
-                  <li>先确认主要步骤
-                    <ol><li>再补充具体操作</li></ol>
-                  </li>
-                </ol>
-                <div className="list-followup-preview">列表后的独立说明块，展示是否自动缩进。</div>
-                <p>下面的代码块是正文中的一个示例，用来观察等宽字体、字号、块间距与右侧块号。</p>
-                <pre aria-label="代码块排版预览"><code>{'function arrangeIdeas() {\n  return "readable";\n}'}</code></pre>
-                <blockquote aria-label="引用块排版预览">列表或代码之后的补充说明仍保持在正文流中，引用块的字体、字号和缩进可以单独调整。</blockquote>
-                <h3>图形与流程</h3>
-                <p>图形块和流程块同样参与文档排版，变化不会影响源码内容。</p>
-                <p>连续段落之间的间距应保持稳定，避免标题或块样式改变后产生突兀断层。</p>
-                <DeferredMermaidDiagram source={'flowchart LR\nA[开始] --> B[完成]'} />
-                <DeferredFlowBlock source={'## 开始\n\n记录想法。\n\n## 完成\n\n整理行动。'} />
-                <h2>继续阅读</h2>
-                <p>搜索匹配采用当前选择的高亮颜色，例如 <mark>Alt+F 搜索关键字</mark>。</p>
-                <table>
-                  <thead><tr><th>项目</th><th>效果</th></tr></thead>
-                  <tbody><tr><td>字体与字号</td><td>决定页面的基本气质</td></tr><tr><td>行距与间距</td><td>控制信息密度和阅读节奏</td></tr></tbody>
-                </table>
-                <h3>较小层级</h3><h4>四级标题</h4><h5>五级标题</h5><h6>六级标题</h6>
-              </article> : <SourceTypographyPreview config={displayConfig} variables={{ ...variables, "--editor-source-font-family": blockFontFamily(sourceFontFamily) } as React.CSSProperties} />}
+            <React.Suspense fallback={<p role="status">正在加载排版示例…</p>}>
+              <EditorAppearancePreview source={sourcePreview} spacing={displayConfig.editor_cjk_spacing} style={{
+                ...variables,
+                "--editor-block-number-gap": `${Number(config.editor_block_number_gap) || 8}px`,
+                "--editor-source-font-family": blockFontFamily(sourceFontFamily),
+                "--list-followup-indent-enabled": blockDisplay.listFollowupIndent === false ? "0" : "1",
+              } as React.CSSProperties} />
+            </React.Suspense>
           </div>
         </div>
       </div>
     </div></ReadingTypographyProvider>
   );
-}
-
-function SourceTypographyPreview({ config, variables }: { config: AppConfig; variables: React.CSSProperties }) {
-  const lines = [
-    "# 把想法整理成可读的结构",
-    "",
-    "Nine Rings 支持 Markdown 编辑，排版不改变内容本身。",
-    "",
-    "## 清晰的层级",
-    "",
-    "标题、段落和列表共同构成一篇可连续阅读的文档。",
-    "",
-    "- 一级列表表达主要观点",
-    "  - 二级列表展示缩进",
-    "",
-    "下面的代码块位于正文中：",
-    "",
-    "```js",
-    "function arrangeIdeas() {",
-    '  return "readable";',
-    "}",
-    "```",
-    "",
-    "> 代码块之后的引用仍属于正文流。",
-    "",
-    "### 图形与流程",
-    "",
-    "排版设置会同步反映在渲染模式中。",
-  ];
-  const activeLine = 16;
-  return <div className="editor-appearance-preview editor-appearance-source-document" style={{ ...variables, "--editor-block-number-gap": `${Number(config.editor_block_number_gap) || 8}px` } as React.CSSProperties} aria-label="源码模式排版预览">
-    <div className="editor-appearance-source-lines" role="presentation">
-      <div className="editor-appearance-source-gutter" aria-hidden="true">
-        {lines.map((_, index) => <span className={index + 1 === activeLine ? "is-active" : ""} key={index}>{index + 1}</span>)}
-      </div>
-      <code className="editor-appearance-source-text">
-        {lines.map((line, index) => <span className={index + 1 === activeLine ? "is-active" : ""} key={index}>{line || " "}</span>)}
-      </code>
-    </div>
-  </div>;
 }
 
 function AppearanceField({ label, desc, children }: { label: string; desc: string; children: React.ReactNode }) {

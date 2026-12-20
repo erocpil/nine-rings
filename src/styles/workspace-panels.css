@@ -530,11 +530,11 @@
   font-size: 12px;
 }
 
-.editor-appearance-preview-heading { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.editor-appearance-preview-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; min-width: 0; }
 .editor-appearance-preview-heading small { white-space: nowrap; }
-.editor-appearance-preview-modes { display: inline-flex; flex: 0 0 auto; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); }
-.editor-appearance-preview-modes button { min-height: 26px; padding: 2px 9px; border: 0; border-radius: 5px; background: transparent; color: var(--text-secondary); font: inherit; cursor: pointer; }
-.editor-appearance-preview-modes button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px color-mix(in srgb, var(--text) 12%, transparent); }
+.editor-appearance-preview-modes { display: inline-flex; flex: none; }
+.editor-appearance-preview-modes button { min-height: 28px; min-width: 4.5em; padding: 3px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.editor-appearance-preview-modes button:hover { background: var(--hover-bg); border-color: var(--accent); }
 
 .editor-appearance-preview-label span {
   color: var(--text);
@@ -618,11 +618,8 @@
   white-space: pre;
 }
 
-.editor-appearance-source-text > span:first-child { color: var(--accent); }
-.editor-appearance-source-text > span:nth-child(5),
-.editor-appearance-source-text > span:nth-child(22) { color: var(--accent); }
-.editor-appearance-source-text > span:nth-child(14),
-.editor-appearance-source-text > span:nth-child(18) { color: var(--text-secondary); }
+.editor-appearance-source-text > .is-heading { color: var(--accent); }
+.editor-appearance-source-text > .is-fence { color: var(--text-secondary); }
 
 .editor-appearance-document h1 {
   font-size: var(--editor-heading-size, calc(var(--editor-font-size) * var(--editor-h1-scale)));

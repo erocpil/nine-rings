@@ -1,3 +1,4 @@
+import { expectAppearancePreview } from "../helpers/appearance-preview";
 import { dispatchProtectedBackKeys } from "../helpers/keyboard";
 import { measureReadingOpen, readingSample, verifyReadingEnd, verifySingleStructure, verifySegmentedStructure, verifyStructuredReading } from "../helpers/structured-reading";
 import { expectThinScrollbars } from "../helpers/thin-scrollbars";
@@ -10690,7 +10691,7 @@ for (const palette of ["light", "calm"]) test(`编辑器排版独立保存并同
   await increase("行距", 3);
   await increase("正文块间距", 10);
   await expect(source).toHaveCSS("font-size", "18px");
-  await dialog.getByRole("button", { name: "源码", exact: true }).click();
+  await expectAppearancePreview(dialog);
   await expect(dialog.getByLabel("源码模式排版预览")).toBeVisible();
   await applyAppearance();
   await expect(dialog).toHaveCount(0);

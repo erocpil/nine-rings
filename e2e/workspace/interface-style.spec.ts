@@ -1,3 +1,4 @@
+import { expectAppearancePreview } from "../helpers/appearance-preview";
 import { expect, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { createBlankDocument } from "../helpers/document";
@@ -61,7 +62,7 @@ test("非经典风格保留源码行号竖线与留白，并在排版预览中�
   const code = preview.locator("code");
   await expect(page.getByLabel("代码块排版预览")).toBeVisible();
   await expect(page.getByLabel("引用块排版预览")).toBeVisible();
-  await page.getByRole("group", { name: "预览模式" }).getByRole("button", { name: "源码", exact: true }).click();
+  await expectAppearancePreview(page.getByRole("dialog", { name: "排版设置", exact: true }));
   await page.getByRole("button", { name: "增大源码行号竖线宽度" }).click();
   await page.getByRole("button", { name: "增大源码行号竖线左侧留白" }).click();
   await page.getByRole("button", { name: "增大源码行号竖线右侧留白" }).click();
