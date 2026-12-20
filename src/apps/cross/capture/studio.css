@@ -353,11 +353,50 @@ footer {
 }
 .mark-scroll[data-hand] { --mark-pointer: grab; cursor: grab; }
 .mark-scroll[data-panning] { --mark-pointer: grabbing; cursor: grabbing; }
-.mark-scroll canvas {
-  display: block;
-  touch-action: none;
+.mark-paper {
+  position: relative;
   margin: auto;
   flex: none;
+  touch-action: none;
+}
+.mark-scroll canvas { display: block; }
+.mark-selection {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.mark-outline {
+  position: absolute;
+  outline: 1px solid #1478d2;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px white;
+}
+.mark-selection button[data-mark-handle] {
+  position: absolute;
+  width: 16px;
+  min-height: 0;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+}
+.mark-selection button::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: #146abe;
+  border: 1.5px solid white;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #00355877, 0 1px 3px #0005;
+}
+.mark-selection button:is(:hover, :focus-visible)::after {
+  transform: scale(1.28);
+}
+.mark-scroll:is([data-hand], [data-panning]) .mark-selection button {
+  pointer-events: none;
 }
 .join {
   display: flex;

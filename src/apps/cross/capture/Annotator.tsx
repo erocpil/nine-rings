@@ -33,6 +33,8 @@ import { join, uncropped } from "./stitch";
 import { CaptureIcon as Icon, IndependentCapture } from "./CaptureIcon";
 import { paint } from "./paint";
 import { useAnnotationView } from "./AnnotationView";
+import { handleOf, resizeMark, type Handle } from "./handles";
+import { MarkSelection } from "./MarkSelection";
 
 type Props = {
   url: string;
@@ -57,6 +59,7 @@ type Gesture = {
   index: number;
   mark?: Mark;
   crop?: Box;
+  handle?: Handle;
 };
 type TextEdit = { index: number; mark: Mark };
 
@@ -230,6 +233,17 @@ function Editor({
       const delta = arrowDelta(e.key, e.shiftKey);
       if (current && delta && !mod) {
         e.preventDefault();
+        const handle = handleOf(e.target);
+        if (handle) {
+          const mark = resizeMark(
+            scene,
+            current,
+            handle,
+            sourceDelta(scene.turn, delta),
+          );
+          if (mark !== current) commit(replace(scene, selected, mark));
+          return;
+        }
         const moved = moveMark(
           current,
           sourceDelta(scene.turn, delta),
@@ -293,38 +307,33 @@ function Editor({
           scale: ratio,
           seam: pending ? history.now.bounds.h : undefined,
           crop: draft?.crop,
-          selection: current && !draft ? markBox(current) : undefined,
         });
       } catch (e) {
         fail(String(e));
       }
     };
     schedule.current();
-  }, [
-    scene,
-    draft,
-    current,
-    w,
-    h,
-    scale,
-    dpr,
-    canvas,
-    pending,
-    history.now.bounds.h,
-  ]);
-  const point = (e: PointerEvent<HTMLCanvasElement>) => {
+  }, [scene, draft, w, h, scale, dpr, canvas, pending, history.now.bounds.h]);
+  const point = (e: PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     return toSource(scene, {
       x: Math.round(((e.clientX - r.left) * w) / r.width),
       y: Math.round(((e.clientY - r.top) * h) / r.height),
     });
   };
-  const start = (e: PointerEvent<HTMLCanvasElement>) => {
+  const start = (e: PointerEvent<HTMLDivElement>) => {
     if (locked || text || e.button !== 0 || drag.current) return;
     canvas.current?.focus({ preventScroll: true });
     const at = point(e);
     const index = scene.marks.length;
     fail("");
+    const handle = handleOf(e.target);
+    if (current && handle) {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      drag.current = { id: e.pointerId, at, index: selected, handle };
+      return;
+    }
     select(-1);
     const d: Gesture = { id: e.pointerId, at, index };
     if (tool === "select") {
@@ -363,7 +372,7 @@ function Editor({
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = d;
   };
-  const move = (e: PointerEvent<HTMLCanvasElement>) => {
+  const move = (e: PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     const pointer = point(e);
@@ -373,10 +382,13 @@ function Editor({
     if (tool === "select") {
       const dx = end.x - d.at.x,
         dy = end.y - d.at.y;
-      d.mark =
-        dx || dy
-          ? moveMark(scene.marks[d.index], { x: dx, y: dy }, scene.bounds)
-          : undefined;
+      const mark = scene.marks[d.index];
+      const resized = d.handle
+        ? resizeMark(scene, mark, d.handle, { x: dx, y: dy }, e.shiftKey)
+        : dx || dy
+          ? moveMark(mark, { x: dx, y: dy }, scene.bounds)
+          : mark;
+      d.mark = resized !== mark ? resized : undefined;
     } else if (tool === "crop") d.crop = frame(d.at, end);
     else if (d.mark) {
       if (tool === "pen") {
@@ -386,7 +398,7 @@ function Editor({
     }
     preview({ ...d });
   };
-  const finish = (e: PointerEvent<HTMLCanvasElement>) => {
+  const finish = (e: PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     move(e);
@@ -608,19 +620,30 @@ function Editor({
         </div>
       )}
       <div className="mark-scroll" ref={stage}>
-        <canvas
-          ref={canvas}
-          tabIndex={-1}
-          aria-label="截图标注画布"
-          style={{
-            cursor: `var(--mark-pointer, ${tool === "select" ? "move" : tool === "text" ? "text" : "crosshair"})`,
-            imageRendering: scale > 1 ? "pixelated" : "auto",
-          }}
+        <div
+          className="mark-paper"
           onPointerDown={start}
           onPointerMove={move}
           onPointerUp={finish}
           onPointerCancel={reset}
-        />
+        >
+          <canvas
+            ref={canvas}
+            tabIndex={-1}
+            aria-label="截图标注画布"
+            style={{
+              cursor: `var(--mark-pointer, ${tool === "select" ? "move" : tool === "text" ? "text" : "crosshair"})`,
+              imageRendering: scale > 1 ? "pixelated" : "auto",
+            }}
+          />
+          {current && !locked && !text && (
+            <MarkSelection
+              scene={scene}
+              mark={draft?.mark ?? current}
+              scale={scale}
+            />
+          )}
+        </div>
       </div>
       {failure === screenAccessRequired ? (
         <ScreenAccess />

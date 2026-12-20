@@ -17358,7 +17358,7 @@ test("截屏预览按钮和快捷键保留画布中心，调整窗口不切换�
   await expect(btn("放大预览")).toBeDisabled();
   await expect.poll(()=>canvas.evaluate(el=>el.clientWidth)).toBe(9600);
   const centerError = () => canvas.evaluate(el=>{
-    const b=el.getBoundingClientRect(), a=el.parentElement!.getBoundingClientRect();
+    const b=el.getBoundingClientRect(), a=el.closest(".mark-scroll")!.getBoundingClientRect();
     return Math.hypot((b.x+b.width/2)-(a.x+a.width/2),(b.y+b.height/2)-(a.y+a.height/2));
   });
   await expect.poll(centerError).toBeLessThan(3);
@@ -17373,6 +17373,106 @@ test("截屏预览按钮和快捷键保留画布中心，调整窗口不切换�
   expect(await shotPixels(page)).toEqual({
     w:1200,h:800,first:[21,23,26,255],second:[101,139,201,255],target:"origin",
   });
+});
+
+test("独立截屏拖动遮盖控制点可一次撤销，预览控制点不会进入导出", async ({ page }) => {
+  const { btn, draw, canvas } = await openShotEditor(page, false, true);
+  await btn("遮盖").click();
+  await draw(.1,.1,.33,.34);
+  await btn("选择").click();
+  await draw(.2,.2);
+  const controls = page.locator("[data-mark-handle]");
+  await expect(controls).toHaveCount(8);
+  const before = (await btn("调整右下角").boundingBox())!;
+  const b = (await canvas.boundingBox())!;
+  await page.mouse.move(before.x+before.width/2,before.y+before.height/2);
+  await page.mouse.down();
+  await page.mouse.move(b.x+.7*b.width,b.y+.7*b.height,{ steps: 12 });
+  await page.mouse.up();
+  const expanded = (await btn("调整右下角").boundingBox())!;
+  expect(expanded.x-before.x).toBeGreaterThan(b.width*.34);
+  await btn("撤销").click();
+  await expect(btn("重做")).toBeEnabled();
+  await draw(.2,.2);
+  expect((await btn("调整右下角").boundingBox())!.x).toBeCloseTo(before.x,0);
+  await btn("重做").click();
+  await draw(.6,.6);
+  await expect(controls).toHaveCount(8);
+  const top = (await btn("调整左上角").boundingBox())!;
+  const centerX = Math.round(1200 * (top.x+top.width/2-b.x)/b.width);
+  const centerY = Math.round(800 * (top.y+top.height/2-b.y)/b.height);
+  await btn("复制").click();
+  expect(await shotPixels(page)).toEqual({
+    w:1200, h:800, first:[21,23,26,255], second:[21,23,26,255], target:"clipboard",
+  });
+  const colors = await page.evaluate(async ([x,y]) => {
+    const img = new Image();
+    img.src = "data:image/png;base64,"+(window as any).__studio.outputs[0].data;
+    await img.decode();
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    ctx.drawImage(img,x-6,y-6,12,12,0,0,12,12);
+    const px = ctx.getImageData(0,0,12,12).data;
+    return [...new Set(Array.from({ length:144 }, (_,i)=>Array.from(px.slice(4*i,4*i+4)).join(",")))].sort();
+  }, [centerX,centerY]);
+  expect(colors).toEqual(["101,139,201,255","21,23,26,255"]);
+});
+
+test("截屏标注旋转后控制点按屏幕方向微调，放大不放大控制点，Esc 可取消调整", async ({page}) => {
+  const {btn,draw,canvas}=await openShotEditor(page);
+  await btn("矩形").click();
+  await draw(.4,.4,.6,.6);
+  await btn("旋转 ↻").click();
+  await btn("选择").click();
+  await draw(.5,.5);
+  const right = btn("调整右边"), left=btn("调整左边");
+  const size = (await right.boundingBox())!.width;
+  await page.getByLabel("预览缩放").selectOption("2");
+  await expect.poll(()=>canvas.evaluate(el=>el.clientWidth)).toBe(1600);
+  const r = (await right.boundingBox())!, l = (await left.boundingBox())!;
+  expect(r.width).toBe(size);
+  await right.focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("ArrowLeft");
+  expect((await right.boundingBox())!.x-r.x).toBeCloseTo(18,0);
+  expect((await left.boundingBox())!.x).toBeCloseTo(l.x,0);
+  await page.mouse.move(l.x+l.width/2,l.y+l.height/2);
+  await page.mouse.down();
+  await page.mouse.move(l.x+80,l.y+20,{steps:6});
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(left).toHaveCount(0);
+  await draw(.5,.5);
+  expect((await left.boundingBox())!.x).toBeCloseTo(l.x,0);
+  await btn("撤销").click();
+  await draw(.5,.5);
+  expect((await right.boundingBox())!.x-r.x).toBeCloseTo(20,0);
+});
+
+test("截屏标注箭头可单独拖动端点并用 Shift 对齐，拖动线身仍能移动", async ({page}) => {
+  const {btn,draw}=await openShotEditor(page);
+  await btn("箭头").click();
+  await draw(.3,.25,.6,.65);
+  await btn("选择").click();
+  await draw(.3,.25);
+  const start=btn("调整起点"), end=btn("调整终点");
+  await expect(page.locator("[data-mark-handle]")).toHaveCount(2);
+  const a=(await start.boundingBox())!, b=(await end.boundingBox())!;
+  await page.mouse.move(b.x+b.width/2,b.y+b.height/2);
+  await page.keyboard.down("Shift");
+  await page.mouse.down();
+  await page.mouse.move(b.x+40,a.y+13,{ steps:5 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  expect(await start.boundingBox()).toEqual(a);
+  const changed=(await end.boundingBox())!;
+  expect(changed.y).toBeCloseTo(a.y,0);
+  expect(changed.x).toBeGreaterThan(b.x+15);
+  await draw(.45,.25,.55,.35);
+  for(const [handle, before] of [[start,a],[end,changed]] as const){
+    const r=(await handle.boundingBox())!;
+    expect(r.x).toBeGreaterThan(before.x+35);
+    expect(r.y).toBeGreaterThan(before.y+25);
+  }
 });
 
 test("独立截屏标注按原像素移动遮盖，文字可编辑，撤销重做后合成",async({page})=>{

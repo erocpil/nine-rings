@@ -115,7 +115,7 @@ function mark(ctx: Context, s: Scene, m: Mark, scale: number) {
 export function paint(
   canvas: HTMLCanvasElement,
   s: Scene,
-  preview?: { scale: number; seam?: number; selection?: Box; crop?: Box },
+  preview?: { scale: number; seam?: number; crop?: Box },
 ) {
   const { w, h } = dimensions(s);
   const scale = preview?.scale ?? 1;
@@ -154,17 +154,15 @@ export function paint(
     ctx.fillStyle = "#3ddcbd";
     ctx.fillRect(0, y - 1 / scale, s.bounds.w, 2 / scale);
   }
-  const box = preview?.crop ?? preview?.selection;
+  const box = preview?.crop;
   if (box) {
     const { x, y, w: bw, h: bh } = box;
-    if (preview?.crop) {
-      const b = s.bounds;
-      ctx.fillStyle = "#0007";
-      ctx.beginPath();
-      ctx.rect(b.x, b.y, b.w, b.h);
-      ctx.rect(x, y, bw, bh);
-      ctx.fill("evenodd");
-    }
+    const b = s.bounds;
+    ctx.fillStyle = "#0007";
+    ctx.beginPath();
+    ctx.rect(b.x, b.y, b.w, b.h);
+    ctx.rect(x, y, bw, bh);
+    ctx.fill("evenodd");
     ctx.strokeStyle = "#fff";
     ctx.lineWidth = 2 / scale;
     ctx.strokeRect(x, y, bw, bh);
