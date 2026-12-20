@@ -83,7 +83,8 @@ export function FileBrowserCommandPalette({ commands, onClose, picker }: { comma
         })}
       </div>
   </>;
-  return <WorkspaceDialog title={picker?.title ?? "命令面板"} onClose={onClose} initialFocusRef={input} restoreFocusRef={picker?.trigger} previewBackdrop>
+  return <WorkspaceDialog title={picker?.title ?? "命令面板"} className={section ? "file-browser-switcher-dialog" : undefined}
+    onClose={onClose} initialFocusRef={input} restoreFocusRef={picker?.trigger} previewBackdrop>
     <div className="file-browser-command-palette">
       {sections && <div className="file-browser-picker-tabs" role="tablist" aria-label="文件切换范围">
         {sections.map((item, index) => <button key={item.id} type="button" id={`${listId}-${item.id}`} role="tab" aria-selected={item === section}

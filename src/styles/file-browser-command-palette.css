@@ -1,3 +1,10 @@
+/* Anchor tabbed pickers independently of the number of matches. Short lists
+   can shrink at the bottom without moving the tabs or the search field. */
+.workspace-dialog-backdrop:has(> .file-browser-switcher-dialog)::before {
+  flex: 0 0 clamp(0px, calc(20% - 60px), 168px);
+}
+.workspace-dialog.file-browser-switcher-dialog { box-sizing: border-box; width: min(760px, 100%); }
+.file-browser-picker-panel > [role="alert"] { overflow-wrap: anywhere; max-height: 20dvh; overflow: auto; }
 :is(.file-browser-command-palette, .file-browser-picker-panel) { min-height: 0; display: flex; flex-direction: column; gap: 8px; }
 .file-browser-command-palette { padding: 12px 16px 16px; }
 :is(.file-browser-command-palette, .file-browser-picker-panel) > input { flex: none; min-width: 0; }

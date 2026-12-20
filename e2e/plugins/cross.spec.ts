@@ -18599,3 +18599,48 @@ test("独立截屏提示说明外层 Cross 录屏授权和剪贴板备用入口�
   await expect(page.getByRole("button", { name: "打开系统设置" })).toBeInViewport();
   expect(await page.evaluate(() => (window as any).__studio.outputs)).toEqual([]);
 });
+
+test("切换编辑文件保持已打开和收藏的左上角、宽度与搜索框位置", async ({ page }) => {
+  const files = Object.fromEntries(Array.from({ length: 18 }, (_, index) => [`src/${"a".repeat(100)}-${index}.txt`, "a"]));
+  await setupIndependentEditor(page, { "alpha.c": "int a;", ...files });
+  const open = page.getByRole("button", { name: "切换编辑文件", exact: true });
+  const dialog = page.getByRole("dialog", { name: "切换编辑文件" });
+  const tabs = dialog.getByRole("tablist", { name: "文件切换范围" });
+  const opened = tabs.getByRole("tab", { name: "已打开", exact: true });
+  const favorites = tabs.getByRole("tab", { name: "收藏", exact: true });
+  const search = dialog.getByRole("textbox", { name: "按名称、路径或主机查找" });
+  const results = dialog.getByRole("group", { name: "匹配结果" });
+  const geometry = () => dialog.evaluate(element => {
+    const { x, y, width } = element.getBoundingClientRect();
+    const input = element.querySelector("input")!.getBoundingClientRect();
+    return { x, y, width, inputX: input.x, inputY: input.y, inputWidth: input.width };
+  });
+  for (const [width, height, palette] of [[1100, 800, "light"], [390, 440, "calm"]] as const) {
+    await page.setViewportSize({ width, height });
+    await displayWorkbenchPalette(page, palette);
+    await open.click();
+    await expect(search).toBeFocused();
+    await expect(results.locator("[data-command]")).toHaveCount(19);
+    const initial = await geometry();
+    expect(initial.x).toBeGreaterThanOrEqual(10);
+    expect(initial.x + initial.width).toBeLessThanOrEqual(width - 10);
+    expect(await results.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expect(dialog).toBeInViewport({ ratio: 0.99 });
+    await favorites.click();
+    await expect(dialog.getByRole("status")).toContainText("添加收藏");
+    expect(await geometry()).toEqual(initial);
+    await favorites.press("ArrowLeft");
+    await expect(opened).toHaveAttribute("aria-selected", "true");
+    await search.fill("alpha");
+    await expect(results.locator("[data-command]")).toHaveCount(1);
+    expect(await geometry()).toEqual(initial);
+    await search.fill("no-match");
+    await expect(dialog.getByRole("status")).toContainText("没有匹配");
+    expect(await geometry()).toEqual(initial);
+    await search.press("Escape");
+    await open.click();
+    await expect(search).toHaveValue("");
+    expect(await geometry()).toEqual(initial);
+    await search.press("Escape");
+  }
+});
