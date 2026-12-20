@@ -17720,6 +17720,40 @@ test("独立截屏不操作来源窗口，展开选项时工具栏尺寸及按�
   expect(await page.evaluate(() => (window as any).__studio.outputs)).toEqual([]);
 });
 
+test("截屏快捷键点击取消立即结束录制，切换录制项和点击外部也会退出", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { __captureApp: true, __independentCapture: true });
+  });
+  await setupCaptureStudio(page, null);
+  await page.getByRole("button", { name: "选项", exact: true }).click();
+  const toolbar = page.getByRole("button", { name: "录制截屏快捷键" });
+  const quick = page.getByRole("button", { name: "录制快速框选快捷键" });
+  const status = page.getByRole("status");
+  const hint = await status.innerText();
+  for (const record of [toolbar, quick]) {
+    await record.click();
+    await expect(record).toHaveText("取消");
+    await expect(record).toBeFocused();
+    await expect(status).toContainText("请按至少两个修饰键");
+    await record.click();
+    await expect(record).toHaveText("录制");
+    await expect(record).toHaveAttribute("aria-pressed", "false");
+    await expect(status).toHaveText(hint);
+    await page.keyboard.press("Control+Shift+K");
+  }
+  await toolbar.click();
+  await quick.click();
+  await expect(toolbar).toHaveText("录制");
+  await expect(quick).toHaveText("取消");
+  await page.getByText("Cross Capture", { exact: true }).click();
+  await expect(quick).toHaveText("录制");
+  await expect(status).toHaveText(hint);
+  const studio = await page.evaluate(() => (window as any).__studio);
+  expect(studio.shortcut).toBeUndefined();
+  expect(studio.quickShortcut).toBeUndefined();
+  expect(studio.captures).toEqual([]);
+});
+
 test("截屏快捷键录制支持取消、冲突保留旧值、改键及清除", async ({ page }) => {
   await setupCaptureStudio(page);
   const options = page.getByRole("button", { name: "选项", exact: true });

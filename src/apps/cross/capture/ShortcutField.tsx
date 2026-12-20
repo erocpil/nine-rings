@@ -110,6 +110,10 @@ export function ShortcutField({
         aria-pressed={recording}
         disabled={pending}
         title="按下自定义组合键，Esc 取消"
+        onMouseDown={(event) => {
+          // WebKit can blur the focused button before click, turning Cancel back into Record.
+          if (recording && event.button === 0) event.preventDefault();
+        }}
         onBlur={() => {
           if (recording) {
             record(false);
