@@ -19,6 +19,7 @@ export function useAnnotationView(
   disabled: boolean,
 ) {
   const stage = useRef<HTMLDivElement>(null);
+  const paper = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [area, setArea] = useState<Area>({ width: 0, height: 0, dpr: 1 });
   const [zoom, setZoom] = useState(0);
@@ -62,7 +63,7 @@ export function useAnnotationView(
   useLayoutEffect(() => {
     if (!scale) return;
     const el = stage.current!,
-      image = canvas.current!;
+      image = paper.current!;
     const old = previous.current;
     // WebKit truncates fractional scroll positions. Preserve the requested
     // offset across zoom steps until the user actually moves the viewport.
@@ -279,9 +280,10 @@ export function useAnnotationView(
   );
   return {
     canvas,
+    paper,
     stage,
     scale,
-    dpr: area.dpr,
+    area,
     controls,
     key,
     fit: () => change(0),

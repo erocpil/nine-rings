@@ -16,7 +16,15 @@ function imageEffect(ctx: Context, s: Scene, m: Mark, scale: number) {
     y = b.y * scale,
     w = b.w * scale,
     h = b.h * scale;
-  if (w < 1 || h < 1) return;
+  if (
+    w < 1 ||
+    h < 1 ||
+    x >= ctx.canvas.width ||
+    x + w <= 0 ||
+    y >= ctx.canvas.height ||
+    y + h <= 0
+  )
+    return;
   ctx.save();
   ctx.resetTransform();
   if (m.kind === "lens") {
@@ -154,7 +162,7 @@ export function paint(
   if (preview?.seam) {
     const y = preview.seam;
     ctx.fillStyle = "#3ddcbd";
-    ctx.fillRect(0, y - 1 / scale, s.bounds.w, 2 / scale);
+    ctx.fillRect(s.bounds.x, y - 1 / scale, s.bounds.w, 2 / scale);
   }
   const box = preview?.crop;
   if (box) {

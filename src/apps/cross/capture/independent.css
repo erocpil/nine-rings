@@ -421,7 +421,7 @@ html[data-cc-scheme] .mark-scroll {
   background: #171a1e;
   border-radius: 10px;
 }
-html[data-cc-scheme] .mark-scroll canvas { box-shadow: 0 4px 20px #0004; }
+html[data-cc-scheme] .mark-paper { box-shadow: 0 4px 20px #0004; }
 html[data-cc-scheme] .edit > footer {
   justify-content: flex-end;
   gap: 7px;

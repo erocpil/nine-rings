@@ -16874,6 +16874,12 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
           canvas.width=1200;canvas.height=800;
           const ctx=canvas.getContext("2d")!;
           ctx.fillStyle="#658bc9";ctx.fillRect(0,0,1200,800);
+          if (shot.stripes) {
+            canvas.width=3456; canvas.height=2234;
+            ctx.fillStyle="#fff"; ctx.fillRect(0,0,canvas.width,canvas.height);
+            ctx.fillStyle="#000";
+            for(let x=0;x<canvas.width;x+=2) ctx.fillRect(x,0,1,canvas.height);
+          }
           if(shot.long)for(let i=0;i<800;i++){
             const y=i+600*(shot.captures.length-1);
             ctx.fillStyle="rgb("+(y%256)+","+Math.floor(y/256)+",37)";
@@ -17372,6 +17378,145 @@ test("截屏预览按钮和快捷键保留画布中心，调整窗口不切换�
   await btn("送回").click();
   expect(await shotPixels(page)).toEqual({
     w:1200,h:800,first:[21,23,26,255],second:[101,139,201,255],target:"origin",
+  });
+});
+
+async function openDetailedShot(page:Page) {
+  await setupCaptureStudio(page);
+  await page.evaluate(() => { (window as any).__studio.stripes = true; });
+  await page.setViewportSize({width:1140,height:800});
+  const btn=(name:string)=>page.getByRole("button",{name,exact:true});
+  await btn("全屏").click();
+  await page.getByAltText("截图预览").click();
+  const canvas=page.getByLabel("截图标注画布");
+  const paper=page.locator(".mark-paper");
+  const stage=page.locator(".mark-scroll");
+  const zoom=page.getByLabel("预览缩放");
+  await expect.poll(()=>paper.evaluate(el=>el.clientWidth)).toBeGreaterThan(500);
+  const scroll=async (x:number,y:number)=>stage.evaluate((el,[x,y])=>{
+    el.scrollLeft=x*el.scrollWidth-el.clientWidth/2;
+    el.scrollTop=y*el.scrollHeight-el.clientHeight/2;
+  },[x,y]);
+  const drag=async (x:number,y:number,x2:number,y2:number)=>{
+    const r=(await paper.boundingBox())!;
+    await page.mouse.move(r.x+r.width*x,r.y+r.height*y);
+    await page.mouse.down();
+    await page.mouse.move(r.x+r.width*x2,r.y+r.height*y2,{steps:4});
+    await page.mouse.up();
+  };
+  return {btn,canvas,paper,zoom,scroll,drag};
+}
+
+test("截屏大图放大后保留单像素条纹，平移到四角、旋转和添加遮盖不改变原图落点", async ({page})=>{
+  const {btn,canvas,zoom,scroll,drag}=await openDetailedShot(page);
+  const check=async(scale:number,rotated=false)=>expect.poll(()=>canvas.evaluate((el,{scale,rotated})=>{
+    const c=el as HTMLCanvasElement;
+    const view=c.closest(".mark-scroll")!, area=view.getBoundingClientRect(), bounds=c.getBoundingClientRect();
+    const paper=c.closest(".mark-paper")!.getBoundingClientRect();
+    if(c.width*c.height>3500000 || Math.abs(bounds.width-c.width*scale)>.5 || Math.abs(bounds.height-c.height*scale)>.5) return "density";
+    // Firefox rounds scrollHeight up on a fractional-height flex item.
+    // Check the visible part of the image, including its last actual pixel.
+    if(bounds.left>Math.max(area.left,paper.left)+.1 || bounds.top>Math.max(area.top,paper.top)+.1 ||
+      bounds.right+.1<Math.min(area.left+view.clientWidth,paper.right) || bounds.bottom+.1<Math.min(area.top+view.clientHeight,paper.bottom)) return "coverage";
+    const offset=Math.round(rotated?(bounds.y-paper.y)/scale:(bounds.x-paper.x)/scale);
+    const data=c.getContext("2d")!.getImageData(0,0,rotated?1:16,rotated?16:1).data;
+    return Array.from(data).filter((_,i)=>i%4===0).every((v,i)=>v===255*((offset+i)%2)) ? "exact" : "blurred";
+  },{scale,rotated})).toBe("exact");
+  await zoom.selectOption("4");
+  await check(4);
+  for(const [x,y] of [[0,0],[1,0],[1,1],[0,1]]) {
+    await scroll(x,y);
+    await check(4);
+  }
+  await btn("旋转 ↻").click();
+  await check(4,true);
+  await btn("撤销").click();
+  await zoom.selectOption("1");
+  await check(1);
+  await page.setViewportSize({width:1728,height:1007});
+  await check(1);
+  await scroll(.2,.2);
+  await check(1);
+  await btn("遮盖").click();
+  await drag(.18,.18,.22,.22);
+  await zoom.selectOption("0");
+  await expect.poll(()=>canvas.evaluate(el=>el.clientWidth===el.parentElement!.clientWidth)).toBe(true);
+  await btn("复制").click();
+  expect(await shotPixels(page)).toEqual({
+    w:3456,h:2234,first:[21,23,26,255],second:[255,255,255,255],target:"clipboard",
+  });
+});
+
+test("截屏大图跨出视区的放大镜与马赛克按原图合成，预览和导出取样一致", async ({page})=>{
+  const {btn,canvas,paper,zoom,scroll,drag}=await openDetailedShot(page);
+  await btn("遮盖").click();
+  await drag(.30,.3,.36,.65);
+  await btn("马赛克").click();
+  await drag(.29,.4,.4,.60);
+  await btn("放大镜").click();
+  await drag(.35,.35,.60,.65);
+  await btn("选择").click();
+  await drag(.48,.5,.48,.5);
+  await expect(page.locator(".mark-outline")).toBeVisible();
+  await zoom.selectOption("4");
+  await expect.poll(()=>paper.evaluate(el=>el.clientWidth)).toBe(3456*4);
+  await scroll(.49,.51);
+  await expect.poll(()=>canvas.evaluate(el=>{
+    const c=el as HTMLCanvasElement;
+    const left=Math.round((el.getBoundingClientRect().x-el.parentElement!.getBoundingClientRect().x)/4);
+    return c.width*c.height<=3500000 && left<=.29*3456+3 && left+c.width>=.60*3456-3 && c.clientWidth===c.width*4;
+  })).toBe(true);
+  const outline=(await page.locator(".mark-outline").boundingBox())!;
+  await btn("复制").click();
+  await expect.poll(()=>page.evaluate(()=>(window as any).__studio.outputs.length)).toBe(1);
+  expect(await canvas.evaluate(async (el,lens)=>{
+    const c=el as HTMLCanvasElement;
+    const img=new Image();
+    img.src="data:image/png;base64,"+(window as any).__studio.outputs[0].data;
+    await img.decode();
+    const dst=document.createElement("canvas");
+    dst.width=c.width;dst.height=c.height;
+    const ctx=dst.getContext("2d")!;
+    ctx.drawImage(img,-Math.round(c.offsetLeft/4),-Math.round(c.offsetTop/4));
+    const expected=ctx.getImageData(0,0,c.width,c.height).data;
+    const actual=c.getContext("2d")!.getImageData(0,0,c.width,c.height).data;
+    // Curved stroke antialiasing varies slightly with the canvas origin in
+    // Chromium and Firefox. Only allow that variation on the lens rim.
+    const box=c.getBoundingClientRect();
+    const rx=lens.width/8, ry=lens.height/8;
+    const cx=(lens.x-box.x)/4+rx, cy=(lens.y-box.y)/4+ry;
+    let mismatches=0;
+    for(let i=0;i<actual.length;i++){
+      const delta=Math.abs(actual[i]-expected[i]);
+      if(delta<=1) continue;
+      const x=Math.floor(i/4)%c.width+.5,y=Math.floor(i/4/c.width)+.5;
+      const radius=Math.hypot((x-cx)/rx,(y-cy)/ry);
+      if(Math.abs(radius-1)*Math.min(rx,ry)>7 || delta>32) mismatches++;
+    }
+    return mismatches;
+  },outline)).toBe(0);
+});
+
+test("截屏大图遇到超大放大镜时回退到整图预览，撤销后按原图像素精确裁剪", async ({page})=>{
+  const {btn,canvas,paper,zoom,scroll,drag}=await openDetailedShot(page);
+  await btn("放大镜").click();
+  await drag(.05,.05,.95,.95);
+  await zoom.selectOption("4");
+  await expect.poll(()=>paper.evaluate(el=>el.clientWidth)).toBe(3456*4);
+  await expect.poll(()=>canvas.evaluate(el=>{
+    const c=el as HTMLCanvasElement;
+    return c.width*c.height<=3500000 && c.clientWidth===c.parentElement!.clientWidth;
+  })).toBe(true);
+  await btn("撤销").click();
+  await scroll(.5,.5);
+  await expect.poll(()=>canvas.evaluate(el=>el.clientWidth===(el as HTMLCanvasElement).width*4)).toBe(true);
+  await btn("裁剪").click();
+  await drag(1660/3456,1070/2234,1803/3456,1150/2234);
+  await expect(zoom).toHaveValue("0");
+  await expect(page.locator(".mark-dimensions")).toHaveText("143 × 80 px");
+  await btn("复制").click();
+  expect(await shotPixels(page)).toEqual({
+    w:143,h:80,first:[0,0,0,255],second:[255,255,255,255],target:"clipboard",
   });
 });
 

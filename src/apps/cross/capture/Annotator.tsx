@@ -31,6 +31,7 @@ import {
 import { join, uncropped } from "./stitch";
 import { CaptureIcon as Icon, IndependentCapture } from "./CaptureIcon";
 import { paint } from "./paint";
+import { detailRegion, detailScene, previewPixels } from "./preview";
 import { useAnnotationView } from "./AnnotationView";
 import { handleOf, resizeMark, type Handle } from "./handles";
 import { MarkSelection } from "./MarkSelection";
@@ -132,7 +133,7 @@ function Editor({
     drag,
     busy || encoding || capturing || !!exit,
   );
-  const { canvas, stage, scale, dpr } = view;
+  const { canvas, paper, stage, scale, area } = view;
   const dialog = useRef<HTMLDialogElement>(null);
   const actions = { close, back, retake };
   const leave = (to: keyof typeof actions) => {
@@ -309,21 +310,61 @@ function Editor({
     };
     return () => cancelAnimationFrame(id);
   }, []);
+  const detail = scale >= 1 && w * h > previewPixels;
   useLayoutEffect(() => {
+    if (!detail) return;
+    const viewport = stage.current!;
+    const request = schedule.current;
+    viewport.addEventListener("scroll", request);
+    return () => viewport.removeEventListener("scroll", request);
+  }, [detail, stage]);
+  useLayoutEffect(() => {
+    const viewport = stage.current!;
+    const surface = canvas.current!;
+    const ratio = Math.min(
+      1,
+      Math.sqrt(previewPixels / (w * h)),
+      scale * area.dpr,
+    );
+    const overlay = text ?? draft;
+    const screen = overlay?.mark
+      ? replace(scene, overlay.index, overlay.mark)
+      : scene;
+    // Only reuse pixels for scrolling. A change to the scene, zoom or
+    // viewport resets this cache. Null records a whole-image fallback.
+    let painted: Box | null | undefined;
     redraw.current = () => {
-      const surface = canvas.current!;
-      const ratio = Math.min(1, Math.sqrt(3500000 / (w * h)), scale * dpr);
       if (!ratio) return;
-      const overlay = text ?? draft;
-      const screen = overlay?.mark
-        ? replace(scene, overlay.index, overlay.mark)
-        : scene;
+      let region: Box | undefined;
+      if (detail) {
+        const visible = {
+          x: viewport.scrollLeft / scale,
+          y: viewport.scrollTop / scale,
+          w: Math.min(w, area.width / scale),
+          h: Math.min(h, area.height / scale),
+        };
+        if (
+          painted &&
+          visible.x >= painted.x &&
+          visible.y >= painted.y &&
+          visible.x + visible.w <= painted.x + painted.w &&
+          visible.y + visible.h <= painted.y + painted.h
+        )
+          return;
+        region = detailRegion(screen, visible);
+        if (!region && painted === null) return;
+      }
       try {
-        paint(surface, screen, {
-          scale: ratio,
+        paint(surface, region ? detailScene(screen, region) : screen, {
+          scale: region ? 1 : ratio,
           seam: pending ? history.now.bounds.h : undefined,
           crop: draft?.crop,
         });
+        surface.style.left = region ? region.x * scale + "px" : "";
+        surface.style.top = region ? region.y * scale + "px" : "";
+        surface.style.width = region ? region.w * scale + "px" : "";
+        surface.style.height = region ? region.h * scale + "px" : "";
+        painted = region ?? null;
       } catch (e) {
         fail(String(e));
       }
@@ -336,8 +377,10 @@ function Editor({
     w,
     h,
     scale,
-    dpr,
+    detail,
+    area,
     canvas,
+    stage,
     pending,
     history.now.bounds.h,
   ]);
@@ -618,6 +661,7 @@ function Editor({
       <div className="mark-scroll" ref={stage}>
         <div
           className="mark-paper"
+          ref={paper}
           onPointerDown={start}
           onPointerMove={move}
           onPointerUp={finish}
