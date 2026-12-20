@@ -16839,7 +16839,7 @@ test("Cross 截屏窄窗口可读取剪贴板，切换右栏后保存到右侧�
   await expect.poll(() => page.evaluate(() => (window as any).__pictures.map((item: any) => item.parent))).toEqual(["to"]);
 });
 
-async function setupCaptureStudio(page: Page, destination: string | null = "保存到 /from") {
+async function setupCaptureStudio(page: Page, destination: string | null = "保存到 /from", quick = false) {
   await page.setViewportSize({ width: 594, height: 326 });
   await page.addInitScript(destination => {
     const w = window as any;
@@ -16847,7 +16847,7 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
     w.__TAURI_INTERNALS__ = { async invoke(op: string, args: any) {
       const shot = w.__studio;
       switch (op) {
-        case "workbench_capture_info": return { destination, shortcutApp: w.__shortcutApp, captureApp: w.__captureApp, independent: w.__independentCapture, appearance: w.__captureAppearance, platform: "macos", shortcut: "", screens: [1,2].map(n=>({name:"Display "+n, size:{width:1200,height:800},scaleFactor:2})) };
+        case "workbench_capture_info": return { destination, quick: w.__quickRegion, shortcutApp: w.__shortcutApp, captureApp: w.__captureApp, independent: w.__independentCapture, appearance: w.__captureAppearance, platform: "macos", shortcut: "", screens: (w.__singleDisplay ? [1] : [1,2]).map(n=>({name:"Display "+n, size:{width:1200,height:800},scaleFactor:2})) };
         case "workbench_capture_settings":
           shot.settings = (shot.settings ?? 0) + 1;
           if (shot.openFailed) throw "settings unavailable";
@@ -16856,12 +16856,12 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
           if (shot.launchError) throw "无法启动 Cross Capture";
           shot.launched = true;return;
         case "workbench_capture_layout": shot.layout.push(args); return;
-        case "workbench_capture_shortcut": if (shot.conflict) throw "已被占用"; shot.shortcut=args.key;return;
+        case "workbench_capture_shortcut": if (shot.holdBinding) await new Promise(r=>{shot.resumeBinding=r;}); if (shot.conflict) throw "已被占用"; shot[args.quick ? "quickShortcut" : "shortcut"]=args.key;return;
         case "workbench_capture_stage": shot.ticket=args.ticket;return;
-        case "workbench_capture_output": shot.outputs.push(args);return;
+        case "workbench_capture_output": shot.outputs.push(args); if (shot.outputError) throw shot.outputError; await new Promise(r=>setTimeout(r,15)); return;
         case "workbench_capture": {
           shot.captures.push(args);
-          if (shot.cancelPicker) throw "CROSS_SCREEN_PICKER_CANCELLED";
+          if (shot.cancelPicker || w.__cancelQuick) throw "CROSS_SCREEN_PICKER_CANCELLED";
           if (shot.denied) throw "CROSS_SCREEN_CAPTURE_ACCESS_REQUIRED";
           if (shot.reject) throw "截屏已取消";
           const canvas = document.createElement("canvas");
@@ -16879,9 +16879,120 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
       }
     }};
   },destination);
+  if (quick) await page.addInitScript(() => {
+    const w = window as any;
+    w.__quickRegion = w.__independentCapture = true;
+    localStorage.setItem("cross:capture:mode", "window");
+    localStorage.setItem("cross:capture:delay", "10");
+    localStorage.setItem("cross:capture-region:1200x800", JSON.stringify({x:5,y:5,w:450,h:300}));
+  });
   await page.goto("/capture.html");
-  await expect(page.getByRole("button",{name:"区域"})).toBeVisible();
+  if (!quick) await expect(page.getByRole("button",{name:"区域"})).toBeVisible();
 }
+// The mocked IPC records layout requests without resizing the browser. Leave
+// a real area outside the native-sized thumbnail to exercise hover pause.
+async function leaveCaptureThumbnail(page: Page) {
+  await page.addStyleTag({content: ".thumb {width:382px;height:208px}"});
+  await page.getByAltText("截图预览").hover();
+  await expect(page.locator(".thumb strong")).toContainText("点击图片标注");
+  await page.mouse.move(540, 290);
+  await expect(page.locator(".thumb strong")).toContainText("秒后");
+}
+
+test("截屏缩略图超时只输出一次，即使关闭窗口延迟", async ({page}) => {
+  await setupCaptureStudio(page, null);
+  await page.getByRole("button",{name:"全屏",exact:true}).click();
+  await page.getByRole("button",{name:"截屏",exact:true}).click();
+  await expect(page.getByAltText("截图预览")).toBeVisible();
+  await leaveCaptureThumbnail(page);
+  await expect.poll(()=>page.evaluate(()=>(window as any).__studio.layout.at(-1).view), {timeout:9000}).toBe("close");
+  await page.waitForTimeout(150);
+  expect(await page.evaluate(()=>(window as any).__studio.outputs.length)).toBe(1);
+  await expect(page.locator("footer button").filter({hasText:"复制"})).toHaveCount(1);
+});
+
+test("截屏快速框选从隐藏窗口直接开始，取消与空选区零输出", async ({page}) => {
+  await setupCaptureStudio(page,null,true);
+  await expect(page.getByAltText("截屏底图")).toBeVisible();
+  await expect(page.locator(".selection")).toHaveCount(0);
+  await page.mouse.click(180,100);
+  await page.keyboard.press("Escape");
+  await expect.poll(()=>page.evaluate(()=>(window as any).__studio.layout.at(-1)?.view)).toBe("close");
+  const shot=await page.evaluate(()=>(window as any).__studio);
+  expect(shot.layout.map((v:any)=>v.view)).toEqual(["region","close"]);
+  expect(shot.outputs).toEqual([]);
+  expect(shot.captures).toMatchObject([{mode:"full",delay:0}]);
+});
+
+test("截屏快速框选松手复制最后像素并保留缩略图，重截跳过工具栏",async({page})=>{
+  await setupCaptureStudio(page,null,true);
+  await page.setViewportSize({width:600,height:400});
+  await expect(page.getByAltText("截屏底图")).toBeVisible();
+  await page.mouse.move(40,60);await page.mouse.down();await page.mouse.move(190,170);await page.mouse.up();
+  await expect(page.getByText(/已复制/)).toBeVisible();
+  expect(await shotPixels(page)).toMatchObject({w:300,h:220,target:"clipboard"});
+  await page.getByRole("button",{name:"重截",exact:true}).click();
+  await expect(page.getByAltText("截屏底图")).toBeVisible();
+  expect(await page.evaluate(()=>(window as any).__studio.captures.length)).toBe(2);
+  await page.getByRole("button",{name:"返回工具栏"}).click();
+  await expect(page.getByRole("button",{name:"窗口",exact:true})).toHaveAttribute("aria-pressed","true");
+  await page.getByRole("button",{name:"选项"}).click();
+  await expect(page.getByLabel("延时")).toHaveValue("10");
+});
+
+test("截屏快速框选取消系统选择不闪回工具栏，失败不提交",async({page})=>{
+  await page.addInitScript(()=>{(window as any).__cancelQuick=true;});
+  await setupCaptureStudio(page,null,true);
+  await expect.poll(()=>page.evaluate(()=>(window as any).__studio.layout.map((v:any)=>v.view))).toEqual(["close"]);
+  await page.waitForTimeout(100);
+  const shot=await page.evaluate(()=>(window as any).__studio);
+  expect(shot.captures).toHaveLength(1);
+  expect(shot.layout).toHaveLength(1);
+  expect(shot.outputs).toEqual([]);
+});
+
+test("截屏立即复制失败保留裁剪图片，手动重试不输出整屏",async({page})=>{
+  await setupCaptureStudio(page,null,true);
+  await page.setViewportSize({width:600,height:400});
+  await expect(page.getByAltText("截屏底图")).toBeVisible();
+  await page.evaluate(()=>{(window as any).__studio.outputError="剪贴板繁忙";});
+  await page.mouse.move(180,120);await page.mouse.down();await page.mouse.move(40,60);await page.mouse.up();
+  await expect(page.getByText("剪贴板繁忙")).toBeVisible();
+  expect(await shotPixels(page)).toMatchObject({w:280,h:120,target:"clipboard"});
+  await page.evaluate(()=>{(window as any).__studio.outputError="";});
+  await page.getByRole("button",{name:"复制",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>(window as any).__studio.outputs.length)).toBe(2);
+  expect(await page.evaluate(async()=>{
+    const image = new Image();
+    image.src="data:image/png;base64,"+(window as any).__studio.outputs[1].data;
+    await image.decode();return [image.width,image.height];
+  })).toEqual([280,120]);
+});
+
+test("截屏单屏隐藏显示器，可配置快速键并立即复制，倒计时只关闭",async({page})=>{
+  await page.addInitScript(()=>{(window as any).__singleDisplay=true;});
+  await setupCaptureStudio(page,null);
+  const btn=(name:string)=>page.getByRole("button",{name,exact:true});
+  await btn("选项").click();
+  await expect(page.getByLabel("显示器")).toHaveCount(0);
+  const quick=page.getByLabel("快速框选快捷键",{exact:true});
+  await page.evaluate(()=>{(window as any).__studio.holdBinding=true;});
+  await page.getByLabel("全局快捷键").selectOption("Alt+Shift+S");
+  await expect(quick).toBeDisabled();
+  await page.evaluate(()=>{const s=(window as any).__studio; s.holdBinding=false; s.resumeBinding();});
+  await expect(page.getByLabel("全局快捷键")).toHaveValue("Alt+Shift+S");
+  await quick.selectOption("Alt+Shift+S");
+  await expect(page.getByRole("status")).toContainText("不能相同");
+  await quick.selectOption("Alt+Shift+F8");
+  await expect.poll(()=>page.evaluate(()=>(window as any).__studio.quickShortcut)).toBe("Alt+Shift+F8");
+  await page.getByLabel("立即复制并显示缩略图").check();
+  await btn("全屏").click(); await btn("截屏").click();
+  await expect(page.getByText(/已复制/)).toBeVisible({timeout:2500});
+  await leaveCaptureThumbnail(page);
+  await expect.poll(()=>page.evaluate(()=>(window as any).__studio.layout.at(-1).view),{timeout:9000}).toBe("close");
+  expect(await page.evaluate(()=>(window as any).__studio.outputs.map((x:any)=>x.target))).toEqual(["clipboard"]);
+});
+
 test("独立截屏选择显示器，移动与调节选区后复制原始像素",async({page})=>{
   await setupCaptureStudio(page);
   const btn=(name:string)=>page.getByRole("button",{name,exact:true});
@@ -16910,7 +17021,7 @@ test("独立截屏选择显示器，移动与调节选区后复制原始像素",
     const image=new Image();image.src="data:image/png;base64,"+s.outputs[0].data;await image.decode();
     return [s.captures,s.shortcut,s.outputs[0].target,image.width,image.height];
   });
-  expect(result).toEqual([[{mode:"full",screen:1,cursor:true,hide:true,delay:3}],"Alt+Shift+S","clipboard",340,230]);
+  expect(result).toEqual([[{mode:"full",screen:1,cursor:true,hide:true,delay:3,deferShow:true}],"Alt+Shift+S","clipboard",340,230]);
 });
 test("独立截屏取消和重试，未授权目录不能回写，浮动缩略图支持另存",async({page})=>{
   await setupCaptureStudio(page,null);
@@ -17127,6 +17238,9 @@ test("独立截屏标注创建副本，旋转后按可见方向微调，放弃�
   await expect(btn("创建副本")).toBeEnabled();
   await btn("重截").click();
   await btn("放弃并重截").click();
+  await expect(page.getByAltText("截图预览")).toBeVisible();
+  expect(await page.evaluate(()=>(window as any).__studio.captures.length)).toBe(2);
+  await btn("返回工具栏").click();
   await expect(btn("截屏")).toBeVisible();
   expect(await page.evaluate(()=>(window as any).__studio.outputs)).toHaveLength(0);
 });

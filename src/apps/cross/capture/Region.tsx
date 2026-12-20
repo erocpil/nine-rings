@@ -17,11 +17,13 @@ export type RegionAction = "edit" | "clipboard" | "save";
 export function Region({
   url,
   remember,
+  quick,
   finish,
   back,
 }: {
   url: string;
   remember: boolean;
+  quick: boolean;
   finish: (png: Blob, scope: Scope, action?: RegionAction) => void;
   back: () => void;
 }) {
@@ -49,7 +51,8 @@ export function Region({
   };
   const key = (i: HTMLImageElement) =>
     "cross:capture-region:" + i.naturalWidth + "x" + i.naturalHeight;
-  const confirm = async (action?: RegionAction) => {
+  const confirm = async (action?: RegionAction, selection = box) => {
+    const box = selection;
     const image = img.current;
     if (!box?.w || !box.h || !image || busy.current) return;
     busy.current = true;
@@ -149,8 +152,9 @@ export function Region({
     const d = drag.current;
     if (!d || d.id !== e.pointerId || !img.current) return;
     const p = pixel(e, img.current);
+    let next: Box;
     if (space.current && box) {
-      const next = adjust(
+      next = adjust(
         box,
         "move",
         { x: p.x - d.last.x, y: p.y - d.last.y },
@@ -161,20 +165,19 @@ export function Region({
         ? p
         : { x: d.at.x + next.x - box.x, y: d.at.y + next.y - box.y };
       d.original = next;
-      set(next);
     } else
-      set(
-        d.edge
-          ? adjust(
-              d.original,
-              d.edge,
-              { x: p.x - d.at.x, y: p.y - d.at.y },
-              size.w,
-              size.h,
-            )
-          : frame(d.at, p),
-      );
+      next = d.edge
+        ? adjust(
+            d.original,
+            d.edge,
+            { x: p.x - d.at.x, y: p.y - d.at.y },
+            size.w,
+            size.h,
+          )
+        : frame(d.at, p);
+    set(next);
     d.last = p;
+    return next;
   };
   const valid = box && box.w > 0 && box.h > 0;
   return (
@@ -197,13 +200,18 @@ export function Region({
         }}
         onPointerMove={move}
         onPointerUp={(e) => {
-          move(e);
+          const active = drag.current;
+          if (!active || active.id !== e.pointerId) return;
+          const selection = move(e);
           drag.current = undefined;
+          // Use the release coordinates, not the previous React render.
+          if (quick && !active.edge && selection?.w && selection.h)
+            void confirm(undefined, selection);
         }}
         onPointerCancel={() => {
           drag.current = undefined;
         }}
-        onDoubleClick={() => void confirm()}
+        onDoubleClick={quick ? undefined : () => void confirm()}
       >
         <img
           draggable={false}
@@ -326,7 +334,7 @@ export function Region({
                 {box.w + " × " + box.h + " px"}
               </button>
             ) : (
-              <span>拖动选择区域 · 空格移动</span>
+              <span>拖动选择区域 · {quick ? "松开复制" : "空格移动"}</span>
             )}
             <button
               type="button"
@@ -336,7 +344,7 @@ export function Region({
             >
               放大镜
             </button>
-            <button onClick={back}>重选屏幕</button>
+            <button onClick={back}>返回工具栏</button>
             {valid && (
               <>
                 <button

@@ -38,6 +38,7 @@ type Props = {
   error: string;
   save: (png: Blob, to: string) => Promise<void>;
   back: () => void;
+  retake: () => void;
   close: () => void;
   header: (close: () => void, disabled: boolean) => ReactNode;
   delay: number;
@@ -89,6 +90,7 @@ function Editor({
   error,
   save,
   back,
+  retake,
   close,
   header,
 }: Props & { history: History; update: (h: History) => void }) {
@@ -110,12 +112,12 @@ function Editor({
   const { w, h } = dimensions(scene);
   const locked = busy || encoding || capturing || !!pending;
   const current = scene.marks[selected];
-  const [exit, requestExit] = useState<"close" | "back">();
+  const [exit, requestExit] = useState<"close" | "back" | "retake">();
   const dialog = useRef<HTMLDialogElement>(null);
-  const leave = (to: "close" | "back") => {
+  const actions = { close, back, retake };
+  const leave = (to: keyof typeof actions) => {
     if (history.past.length || text || pending || drag.current) requestExit(to);
-    else if (to === "back") back();
-    else close();
+    else actions[to]();
   };
   useLayoutEffect(() => {
     if (exit) dialog.current?.showModal();
@@ -415,8 +417,17 @@ function Editor({
             <button autoFocus onClick={() => requestExit(undefined)}>
               继续编辑
             </button>
-            <button onClick={exit === "back" ? back : close}>
-              {exit === "back" ? "放弃并重截" : "放弃并关闭"}
+            <button
+              onClick={() => {
+                requestExit(undefined);
+                actions[exit]();
+              }}
+            >
+              {exit === "back"
+                ? "放弃并返回"
+                : exit === "retake"
+                  ? "放弃并重截"
+                  : "放弃并关闭"}
             </button>
           </footer>
         </dialog>
@@ -612,8 +623,11 @@ function Editor({
           onPointerCancel={reset}
         />
       </div>
-      {failure === screenAccessRequired ? <ScreenAccess /> :
-        (failure || error) && <div role="alert">{failure || error}</div>}
+      {failure === screenAccessRequired ? (
+        <ScreenAccess />
+      ) : (
+        (failure || error) && <div role="alert">{failure || error}</div>
+      )}
       <footer>
         {extend && (
           <button
@@ -629,6 +643,9 @@ function Editor({
           </button>
         )}
         <button disabled={locked} onClick={() => leave("back")}>
+          返回工具栏
+        </button>
+        <button disabled={locked} onClick={() => leave("retake")}>
           重截
         </button>
         <button

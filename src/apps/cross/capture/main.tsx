@@ -24,6 +24,8 @@ type Info = {
   destination: string | null;
   platform: string;
   shortcut: string;
+  quickShortcut?: string;
+  quick?: boolean;
   screens: {
     name: string | null;
     size: { width: number; height: number };
@@ -81,6 +83,13 @@ const pref = (name: string, fallback: string) =>
 function Studio({ info }: { info: Info }) {
   const [view, show] = useState<View>("bar"),
     [screen, display] = useState(0);
+  const [quick, setQuick] = useState(Boolean(info.quick && info.independent));
+  const [starting, setStarting] = useState(quick);
+  const [quickShortcut, bindQuick] = useState(info.quickShortcut ?? "");
+  const [copyFirst, setCopyFirst] = useState(
+    pref("copyFirst", "false") === "true",
+  );
+  const [copied, setCopied] = useState(false);
   const [mode, choose] = useState<Mode>(() => {
     const m = pref("mode", "region");
     return m === "window" || m === "full" ? m : "region";
@@ -91,6 +100,7 @@ function Studio({ info }: { info: Info }) {
   const [hide, hideOwner] = useState(pref("hide", "false") === "true");
   const [remember, keep] = useState(pref("remember", "true") === "true");
   const [cursor, pointer] = useState(pref("cursor", "false") === "true");
+  const [binding, setBinding] = useState(false);
   const [shortcut, bind] = useState(info.shortcut);
   const [target, output] = useState(info.destination ? "origin" : "clipboard");
   const [after, chooseAfter] = useState<string>(() => {
@@ -100,7 +110,7 @@ function Studio({ info }: { info: Info }) {
     );
     return saved === "edit" || saved === "output" ? saved : "thumb";
   });
-  const preview = after === "thumb";
+  const preview = quick || after === "thumb";
   const [paused, pause] = useState(false);
   const [source, setImage] = useState<Blob>(),
     [resource, setResource] = useState<{ source: Blob; url: string }>();
@@ -147,12 +157,21 @@ function Studio({ info }: { info: Info }) {
     setResource({ source, url: u });
     return () => URL.revokeObjectURL(u);
   }, [source]);
+  const [revision, refresh] = useState(0);
+  const ready =
+    !starting && (view === "bar" || view === "options" || Boolean(url));
   useEffect(() => {
+    if (!ready) return;
     void layout(view, screen).catch((e) => {
       report(message(e));
       if (screen) display(0);
+      else if (view !== "options") {
+        setQuick(false);
+        setImage(undefined);
+        show("options");
+      } else close();
     });
-  }, [view, screen]);
+  }, [view, screen, ready, revision]);
   useEffect(() => {
     for (const [k, v] of Object.entries({
       delay,
@@ -161,50 +180,63 @@ function Studio({ info }: { info: Info }) {
       remember,
       cursor,
       after,
+      copyFirst,
     }))
       localStorage.setItem(prefs + k, String(v));
-  }, [delay, mode, hide, remember, cursor, after]);
-  const write = useCallback(async (png: Blob, to: string, direct = false) => {
-    if (lock.current) return;
-    lock.current = true;
-    working(true);
-    report("");
-    try {
-      if (png.size > 16 * 1024 * 1024)
-        throw Error("截图超过 16 MiB，请裁剪后保存。");
-      const data = await encode(png);
-      await invoke("workbench_capture_output", { target: to, data });
-      if (to !== "origin") close();
-    } catch (e) {
-      report(message(e));
-      if (direct) setImage(png);
-      show("edit");
-    } finally {
+  }, [delay, mode, hide, remember, cursor, after, copyFirst]);
+  const write = useCallback(
+    async (png: Blob, to: string, direct = false, keepPreview = false) => {
+      if (lock.current) return;
+      lock.current = true;
+      working(true);
+      report("");
+      try {
+        if (png.size > 16 * 1024 * 1024)
+          throw Error("截图超过 16 MiB，请裁剪后保存。");
+        const data = await encode(png);
+        await invoke("workbench_capture_output", { target: to, data });
+        // A successful terminal write owns the lock until the window is gone.
+        // In particular, do not re-arm an expired countdown while closing.
+        if (!keepPreview) {
+          if (to !== "origin") close();
+          return;
+        }
+        setCopied(true);
+      } catch (e) {
+        report(message(e));
+        if (direct) setImage(png);
+        show("edit");
+      }
       lock.current = false;
       working(false);
-    }
-  }, []);
+    },
+    [],
+  );
   const scope = useRef<Scope | true>();
   const done = (png: Blob, area?: Scope | true, action?: RegionAction) => {
+    if (lock.current) return;
     scope.current = area;
-    const flow = action ?? after;
+    const flow = action ?? (quick ? "thumb" : after);
     if (flow === "edit" || flow === "thumb") {
       setImage(png);
       count(5);
       pause(false);
       show(flow);
+      if (flow === "thumb" && target === "clipboard" && (copyFirst || quick))
+        void write(png, "clipboard", false, true);
     } else void write(png, flow === "output" ? target : flow, true);
   };
-  const screenPNG = async (seconds: number) =>
+  const screenPNG = async (seconds: number, deferShow = false) =>
     new Blob(
       [
         await invoke<ArrayBuffer>("workbench_capture", {
-          mode: mode === "region" ? "full" : mode,
+          mode: quick || mode === "region" ? "full" : mode,
+          deferShow,
           screen,
           cursor,
           hide: !info.independent && hide,
           delay:
-            mode === "window" && info.platform !== "macos"
+            !quick && mode === "window" && info.platform !== "macos"
               ? Math.max(3, seconds)
               : seconds,
         }),
@@ -217,26 +249,43 @@ function Studio({ info }: { info: Info }) {
     lock.current = true;
     report("");
     try {
-      const blob = paste ? await readClipboardPng() : await screenPNG(delay);
+      const blob = paste
+        ? await readClipboardPng()
+        : await screenPNG(quick ? 0 : delay, true);
       if (!blob.size) throw Error("未取得截图");
       lock.current = false;
-      if (!paste && mode === "region") {
+      setCopied(false);
+      if (!paste && (quick || mode === "region")) {
         setImage(blob);
         show("region");
       } else done(blob, paste ? undefined : true);
     } catch (e) {
+      if (quick && e === "CROSS_SCREEN_PICKER_CANCELLED") {
+        close();
+        return;
+      }
       lock.current = false;
+      setImage(undefined);
+      refresh((n) => n + 1);
       if (e === "CROSS_SCREEN_PICKER_CANCELLED") {
         show("bar");
         return;
       }
+      setQuick(false);
       report(message(e));
       show("options");
     } finally {
       if (!lock.current) working(false);
+      if (starting && !lock.current) setStarting(false);
     }
   };
+  useEffect(() => {
+    if (starting && !lock.current) void capture();
+  });
   const back = () => {
+    if (lock.current) return;
+    setQuick(false);
+    setCopied(false);
     report("");
     setImage(undefined);
     show("bar");
@@ -244,12 +293,13 @@ function Studio({ info }: { info: Info }) {
   useEffect(() => {
     if (view !== "thumb" || paused || !source || busy) return;
     if (seconds === 0) {
-      void write(source, target);
+      if (copied) close();
+      else void write(source, target);
       return;
     }
     const id = setTimeout(() => count((n) => n - 1), 1000);
     return () => clearTimeout(id);
-  }, [view, paused, busy, seconds, source, target, write]);
+  }, [view, paused, busy, seconds, source, target, write, copied]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (busy || e.isComposing || e.defaultPrevented || view === "edit")
@@ -267,7 +317,10 @@ function Studio({ info }: { info: Info }) {
       if (e.key === "Escape") {
         e.preventDefault();
         if (view === "options") show("bar");
-        else close();
+        else {
+          lock.current = true;
+          close();
+        }
         return;
       }
       if (
@@ -276,7 +329,8 @@ function Studio({ info }: { info: Info }) {
       )
         return;
       if (e.key === "Enter" && view !== "region") {
-        if (source) void write(source, target);
+        if (view === "thumb" && copied) close();
+        else if (view === "thumb" && source) void write(source, target);
         else void capture();
       }
     };
@@ -299,18 +353,25 @@ function Studio({ info }: { info: Info }) {
   });
   const dismiss = (onClose: () => void = close, disabled = busy) => (
     <button
-      aria-label="取消截屏"
+      aria-label={view === "thumb" && copied ? "关闭缩略图" : "取消截屏"}
       className="dismiss"
-      title="取消截屏 (Esc)"
+      title={view === "thumb" && copied ? "关闭缩略图 (Esc)" : "取消截屏 (Esc)"}
       disabled={disabled}
       onClick={onClose}
     >
       <Icon name="close" />
     </button>
   );
+  if (starting) return null;
   if (view === "region")
     return url ? (
-      <Region url={url} remember={remember} finish={done} back={back} />
+      <Region
+        url={url}
+        quick={quick}
+        remember={!quick && remember}
+        finish={done}
+        back={back}
+      />
     ) : null;
   if (view === "edit")
     return (
@@ -342,6 +403,7 @@ function Studio({ info }: { info: Info }) {
             }
             save={write}
             back={back}
+            retake={() => void capture()}
           />
         )}
       </main>
@@ -355,16 +417,23 @@ function Studio({ info }: { info: Info }) {
       >
         <header>
           <strong onPointerDown={drag}>
-            {paused
-              ? ticket
-                ? "点击图片标注 · 拖放送出"
-                : "点击图片标注"
-              : seconds + " 秒后 · " + labels[target]}
+            {busy
+              ? "处理中…"
+              : copied
+                ? paused
+                  ? "已复制 · 点击图片标注"
+                  : "已复制 · " + seconds + " 秒后关闭"
+                : paused
+                  ? ticket
+                    ? "点击图片标注 · 拖放送出"
+                    : "点击图片标注"
+                  : seconds + " 秒后 · " + labels[target]}
           </strong>
           {dismiss()}
         </header>
         <button
           className="image"
+          disabled={busy}
           title="查看和标注截图"
           onClick={() => show("edit")}
         >
@@ -393,31 +462,33 @@ function Studio({ info }: { info: Info }) {
         {error && <div role="alert">{error}</div>}
         <footer>
           <button onClick={back} disabled={busy}>
+            返回工具栏
+          </button>
+          <button onClick={() => void capture()} disabled={busy}>
             重截
           </button>
-          <button
-            disabled={busy}
-            onClick={() => source && void write(source, "clipboard")}
-          >
-            复制
-          </button>
-          <button
-            disabled={busy}
-            onClick={() => source && void write(source, "save")}
-          >
-            另存为
-          </button>
-          <button
-            className="primary"
-            disabled={busy || !source}
-            onClick={() => source && void write(source, target)}
-          >
-            {target === "origin"
-              ? "送回"
-              : target === "clipboard"
-                ? "复制并关闭"
-                : "保存"}
-          </button>
+          {(["clipboard", "save", target] as const)
+            .filter(
+              (to, index, all) =>
+                all.lastIndexOf(to) === index &&
+                !(copied && to === "clipboard"),
+            )
+            .map((to) => (
+              <button
+                key={to}
+                className={to === target ? "primary" : undefined}
+                disabled={busy || !source}
+                onClick={() => source && void write(source, to)}
+              >
+                {to === "origin"
+                  ? "送回"
+                  : to === "clipboard"
+                    ? "复制"
+                    : to === "save"
+                      ? "另存为"
+                      : "保存"}
+              </button>
+            ))}
         </footer>
       </main>
     );
@@ -449,16 +520,18 @@ function Studio({ info }: { info: Info }) {
               ))}
             </select>
           </label>
-          <label>
-            显示器
-            <select value={screen} onChange={(e) => display(+e.target.value)}>
-              {info.screens.map((s, i) => (
-                <option key={i} value={i}>
-                  {i + 1} · {s.name} {s.size.width}×{s.size.height}
-                </option>
-              ))}
-            </select>
-          </label>
+          {info.screens.length > 1 && (
+            <label>
+              显示器
+              <select value={screen} onChange={(e) => display(+e.target.value)}>
+                {info.screens.map((s, i) => (
+                  <option key={i} value={i}>
+                    {i + 1} · {s.name} {s.size.width}×{s.size.height}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {info.shortcutApp ? (
             <button
               type="button"
@@ -472,12 +545,27 @@ function Studio({ info }: { info: Info }) {
               在独立截屏中设置快捷键…
             </button>
           ) : (
-            <ShortcutField
-              shortcut={shortcut}
-              mac={info.platform === "macos"}
-              report={report}
-              onChange={bind}
-            />
+            <>
+              <ShortcutField
+                pending={binding}
+                wait={setBinding}
+                other={quickShortcut}
+                shortcut={shortcut}
+                mac={info.platform === "macos"}
+                report={report}
+                onChange={bind}
+              />
+              <ShortcutField
+                pending={binding}
+                wait={setBinding}
+                quick
+                other={shortcut}
+                shortcut={quickShortcut}
+                mac={info.platform === "macos"}
+                report={report}
+                onChange={bindQuick}
+              />
+            </>
           )}
           <label>
             截屏后
@@ -487,6 +575,16 @@ function Studio({ info }: { info: Info }) {
               <option value="output">直接输出</option>
             </select>
           </label>
+          {preview && target === "clipboard" && (
+            <label>
+              <input
+                type="checkbox"
+                checked={copyFirst}
+                onChange={(e) => setCopyFirst(e.target.checked)}
+              />
+              立即复制并显示缩略图
+            </label>
+          )}
           {!info.independent && (
             <label>
               <input

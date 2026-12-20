@@ -10,7 +10,8 @@ use tauri::{AppHandle, Manager};
 
 const CAPTURE_ID: &str = "com.ninerings.cross.capture";
 const CROSS_ID: &str = "com.ninerings.fileworkbench";
-const KEY: &str = "capture-shortcut";
+const KEY: &str = super::SHORTCUT_FILES[0];
+const QUICK: &str = super::SHORTCUT_FILES[1];
 
 extern "C" {
     fn cross_capture_running() -> i32;
@@ -58,12 +59,18 @@ fn preferred_key(data: &Path) -> Option<String> {
     (!key.is_empty() && super::validate_shortcut(&key).is_ok()).then_some(key)
 }
 
+fn quick_key(data: &Path) -> Option<String> {
+    std::fs::read_to_string(data.join(CAPTURE_ID).join(QUICK))
+        .ok()
+        .filter(|key| !key.is_empty() && super::validate_shortcut(key).is_ok())
+}
+
 pub(super) fn restore_background(app: &AppHandle) {
     if app
         .path()
         .data_dir()
         .ok()
-        .and_then(|path| preferred_key(&path))
+        .and_then(|path| preferred_key(&path).or_else(|| quick_key(&path)))
         .is_none()
     {
         return;
@@ -78,9 +85,9 @@ pub(super) fn restore_background(app: &AppHandle) {
 
 fn registered(app: &AppHandle) -> bool {
     app.state::<Studio>()
-        .shortcut
+        .shortcuts
         .lock()
-        .is_ok_and(|key| !key.is_empty())
+        .is_ok_and(|keys| keys.iter().any(|key| !key.is_empty()))
 }
 
 pub fn run(context: tauri::Context<tauri::Wry>) {
@@ -99,15 +106,22 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             {
                 eprintln!("Cross Capture shortcut: {error}");
-            } else if let Some(key) = data.parent().and_then(preferred_key) {
-                if let Err(error) =
-                    super::set_shortcut(app.handle(), &key, !data.join(KEY).exists())
-                {
-                    eprintln!("Cross Capture shortcut: {error}");
+            } else if let Some(root) = data.parent() {
+                for (quick, key) in [(false, preferred_key(root)), (true, quick_key(root))] {
+                    if let Some(key) = key {
+                        if let Err(error) = super::set_shortcut(
+                            app.handle(),
+                            &key,
+                            !quick && !data.join(KEY).exists(),
+                            quick,
+                        ) {
+                            eprintln!("Cross Capture shortcut: {error}");
+                        }
+                    }
                 }
             }
             if !background {
-                super::open_independent(app.handle())?;
+                super::open_independent(app.handle(), false)?;
             }
             Ok(())
         })
@@ -131,7 +145,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .expect("failed to start Cross Capture")
         .run(move |app, event| match event {
             tauri::RunEvent::Ready if background && !registered(app) => app.exit(0),
-            tauri::RunEvent::Reopen { .. } => super::present_session(app),
+            tauri::RunEvent::Reopen { .. } => super::present_session(app, false),
             tauri::RunEvent::ExitRequested {
                 api, code: None, ..
             } if registered(app) && app.webview_windows().is_empty() => api.prevent_exit(),
@@ -142,6 +156,22 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quick_binding_is_independent_and_never_migrates_the_toolbar_key() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dir = root.join(CAPTURE_ID);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join(KEY), "Alt+Shift+S").unwrap();
+        assert!(quick_key(root).is_none());
+        std::fs::write(dir.join(QUICK), "Alt+Shift+F8").unwrap();
+        assert_eq!(quick_key(root).as_deref(), Some("Alt+Shift+F8"));
+        for key in ["", "bad"] {
+            std::fs::write(dir.join(QUICK), key).unwrap();
+            assert!(quick_key(root).is_none());
+            assert_eq!(preferred_key(root).as_deref(), Some("Alt+Shift+S"));
+        }
+    }
     #[test]
     fn key_migration_preserves_explicit_disable_and_ignores_invalid_values() {
         let temp = tempfile::tempdir().unwrap();

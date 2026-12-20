@@ -16,23 +16,34 @@ function describe(key: string, mac: boolean) {
 
 export function ShortcutField({
   shortcut,
+  quick = false,
+  other,
+  pending,
+  wait,
   mac,
   report,
   onChange,
 }: {
   shortcut: string;
+  quick?: boolean;
+  other: string;
+  pending: boolean;
+  wait: (value: boolean) => void;
   onChange: (key: string) => void;
   mac: boolean;
   report: (message: string) => void;
 }) {
   const [recording, record] = useState(false);
-  const [pending, wait] = useState(false);
   const change = async (key: string) => {
     record(false);
+    if (key && key === other) {
+      report("两个截屏快捷键不能相同");
+      return;
+    }
     wait(true);
     report("");
     try {
-      await invoke("workbench_capture_shortcut", { key });
+      await invoke("workbench_capture_shortcut", { key, quick });
       onChange(key);
     } catch (error) {
       report("快捷键不可用 · " + String(error));
@@ -76,9 +87,10 @@ export function ShortcutField({
   return (
     <div className="capture-shortcut">
       <label>
-        全局快捷键
+        {quick ? "快速框选" : "全局快捷键"}
         <select
-          aria-label="全局快捷键"
+          aria-label={quick ? "快速框选快捷键" : "全局快捷键"}
+          title={quick ? "直接框选，松开复制并显示缩略图" : "打开截屏工具栏"}
           value={shortcut}
           disabled={pending}
           onChange={(event) => void change(event.target.value)}
@@ -94,7 +106,7 @@ export function ShortcutField({
       </label>
       <button
         type="button"
-        aria-label="录制截屏快捷键"
+        aria-label={quick ? "录制快速框选快捷键" : "录制截屏快捷键"}
         aria-pressed={recording}
         disabled={pending}
         title="按下自定义组合键，Esc 取消"

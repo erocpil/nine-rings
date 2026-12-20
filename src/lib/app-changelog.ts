@@ -1,6 +1,14 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-20",
+    title: "Cross 快速框选",
+    changes: [
+      "在截屏选项中可单独设置快速框选快捷键，松开鼠标即复制选区并显示缩略图。标准截屏也可选择先复制再预览。",
+      "重截可直接沿用当前参数。减少截屏前的等待与工具栏闪现，单屏隐藏显示器选项，修复窗口延迟关闭时可能重复输出的问题。",
+    ],
+  },
+  {
     date: "2026-12-19",
     title: "Cross 界面与独立截屏",
     changes: [

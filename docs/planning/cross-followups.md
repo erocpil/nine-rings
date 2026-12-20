@@ -1,6 +1,6 @@
 # Cross 后续产品优化待办
 
-更新：2026-12-19
+更新：2026-12-20
 
 ## Cross 独立截屏
 
@@ -10,6 +10,8 @@
 - [x] 精确框选、取色、快捷输出、Shift 约束绘制、标注副本、方向键微调和未导出修改保护。交互参考 [Greenshot](https://getgreenshot.org/help/)、[Flameshot](https://flameshot.org/docs/guide/key-bindings/) 与 [macOS 截图](https://support.apple.com/en-us/102646)。
 - [x] macOS 14 及以上系统选屏、独立 Cross Capture 应用与全局快捷键迁移。见[设计与验收边界](../decisions/011-cross-screenshots.md)。
 - [x] macOS 14.8.2 无长期授权时，原生取图模块通过系统选择器读取独立测试窗口并验证尺寸、颜色与停流。
+- [x] 独立快速框选快捷键、松手复制、先复制再预览、倒计时单次输出、直接重截、单屏简化选项和窗口切换优化。见[截屏操作](../features/cross-user-manual.md#截屏与图片附件)。
+- [ ] 后续评估连续截屏与旧缩略图共存、上次区域直接重截，并按原图尺寸测量 PNG 编解码、跨进程传输和内存峰值。
 - [ ] 安装版核对选窗、显示器裁剪、取消和长截图续接。验证内嵌工具和联动会话在不同 macOS 版本中的录屏授权归属，评估固定发布签名。
 - [ ] 实机检查多屏排列、跨窗口拖放、托盘和隐藏窗口、系统快捷键冲突，覆盖 macOS、Windows、X11 和 Wayland。
 

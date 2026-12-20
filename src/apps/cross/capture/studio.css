@@ -128,8 +128,8 @@ header strong {
 }
 .options {
   display: grid;
-  grid-template-columns: 1.1fr 1fr;
-  gap: 10px 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
   padding: 6px 5px 12px;
   border-bottom: 1px solid var(--border);
   align-items: center;
@@ -452,3 +452,7 @@ footer {
 .capture-shortcut label { flex: 1; white-space: nowrap; }
 .capture-shortcut button { padding-inline: 7px; }
 .options > [role="status"]:nth-child(odd) { grid-column: 1 / -1; }
+
+.thumb footer button {
+  padding-inline: clamp(4px, 1.65vw, 8px);
+}

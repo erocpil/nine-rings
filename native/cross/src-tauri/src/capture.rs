@@ -221,12 +221,26 @@ pub async fn workbench_capture(
     hide: bool,
     screen: Option<usize>,
     cursor: Option<bool>,
+    defer_show: Option<bool>,
 ) -> Result<Response, String> {
-    let owner = capture_owner(&window)?;
+    let standalone = window.label().starts_with("cross-capture-");
+    let quick = standalone && panel::take_quick_start(&window)?;
+    let owner = if quick {
+        if mode != Mode::Full
+            || delay != 0
+            || hide
+            || screen != Some(0)
+            || window.is_visible().map_err(|e| e.to_string())?
+        {
+            return Err("快速框选请求已失效，请重新截屏。".into());
+        }
+        None
+    } else {
+        capture_owner(&window)?
+    };
     if ![0, 3, 5, 10].contains(&delay) {
         return Err("无效的截屏延时。".into());
     }
-    let standalone = window.label().starts_with("cross-capture-");
     let display = if standalone {
         let index = screen.unwrap_or_default();
         Some((index, panel::monitor(&window, index)?))
@@ -240,14 +254,27 @@ pub async fn workbench_capture(
     let hide_owner = owner
         .as_ref()
         .filter(|w| hide && w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true));
-    if standalone {
+    if standalone && !quick {
         window.hide().map_err(|e| e.to_string())?;
     }
     let result = async {
         if let Some(w) = hide_owner {
             w.hide().map_err(|e| e.to_string())?;
         }
-        tokio::time::sleep(Duration::from_millis(250 + u64::from(delay) * 1000)).await;
+        // A fresh quick panel has never been visible. The system picker and
+        // an explicit timer already give the compositor time to hide our UI.
+        #[cfg(not(target_os = "macos"))]
+        let picker = false;
+        let wait_ms = if delay > 0 || quick || picker {
+            u64::from(delay) * 1000
+        } else if cfg!(target_os = "macos") {
+            100
+        } else {
+            250
+        };
+        if wait_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+        }
         if window.get_webview_window(window.label()).is_none()
             || owner
                 .as_ref()
@@ -278,7 +305,9 @@ pub async fn workbench_capture(
     if let Some(w) = hide_owner {
         let _ = w.show();
     }
-    if standalone || hide_owner.is_some() {
+    // The new panel presents itself after selecting its destination layout.
+    // Legacy callers and long-capture extensions still need their window back.
+    if (standalone && defer_show != Some(true)) || (!standalone && hide_owner.is_some()) {
         let _ = window.show();
         let _ = window.set_focus();
     }

@@ -20,6 +20,7 @@ struct Session {
     label: String,
     owner: Option<String>,
     toolbar_screen: Option<usize>,
+    quick_start: Option<std::time::Instant>,
     destination: Option<String>,
     appearance: Option<std::collections::BTreeMap<String, String>>,
     drag: Option<(String, Vec<u8>)>,
@@ -31,6 +32,7 @@ impl Session {
             label,
             owner: None,
             toolbar_screen: None,
+            quick_start: None,
             destination: None,
             appearance: None,
             drag: None,
@@ -41,7 +43,7 @@ impl Session {
 #[derive(Default)]
 pub struct Studio {
     current: Mutex<Option<Session>>,
-    shortcut: Mutex<String>,
+    shortcuts: Mutex<[String; 2]>,
     clipboard: Mutex<Option<arboard::Clipboard>>,
 }
 fn err(e: impl ToString) -> String {
@@ -55,6 +57,24 @@ fn session<R>(w: &WebviewWindow, f: impl FnOnce(&Session) -> R) -> Result<R, Str
         .map(f)
         .ok_or("截屏会话已结束".into())
 }
+// Only a native hotkey may start a hidden panel. Never reuse the grant on
+// reload, for a linked session, or for subsequent requests from the page.
+fn consume_launch(s: &mut Session, label: &str) -> bool {
+    s.label == label
+        && s.owner.is_none()
+        && s.quick_start
+            .take()
+            .is_some_and(|start| start.elapsed() < std::time::Duration::from_secs(5))
+}
+
+pub(super) fn take_quick_start(w: &WebviewWindow) -> Result<bool, String> {
+    let studio = w.state::<Studio>();
+    let mut current = studio.current.lock().map_err(err)?;
+    Ok(current
+        .as_mut()
+        .is_some_and(|s| consume_launch(s, w.label())))
+}
+
 pub(super) fn owner(w: &WebviewWindow) -> Result<Option<WebviewWindow>, String> {
     session(w, |s| s.owner.clone())?
         .map(|label| w.get_webview_window(&label).ok_or("来源窗口已关闭".into()))
@@ -97,10 +117,10 @@ pub fn request(app: &AppHandle) {
         }
         return;
     }
-    present_session(app);
+    present_session(app, false);
 }
 
-fn present_session(app: &AppHandle) {
+fn present_session(app: &AppHandle, quick: bool) {
     if super::in_progress() {
         return;
     }
@@ -121,14 +141,14 @@ fn present_session(app: &AppHandle) {
         // WebView2 requires construction outside the event thread.
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            if let Err(error) = open_independent(&app) {
+            if let Err(error) = open_independent(&app, quick) {
                 eprintln!("Independent capture: {error}");
             }
         });
     }
 }
 
-fn open_independent(app: &AppHandle) -> Result<(), String> {
+fn open_independent(app: &AppHandle, quick: bool) -> Result<(), String> {
     let origin = if let Some(host) = app.get_webview_window("main") {
         host.url().map_err(err)?
     } else if tauri::is_dev() {
@@ -147,7 +167,9 @@ fn open_independent(app: &AppHandle) -> Result<(), String> {
         if current.is_some() {
             return Ok(());
         }
-        *current = Some(Session::independent(label.clone()));
+        let mut session = Session::independent(label.clone());
+        session.quick_start = quick.then(std::time::Instant::now);
+        *current = Some(session);
     }
     if let Err(error) = build_panel(app, &label, origin) {
         destroyed(app, &label);
@@ -174,13 +196,14 @@ pub async fn workbench_open_capture(
         let mut current = state.current.lock().map_err(err)?;
         if current.is_some() {
             drop(current);
-            present_session(&app);
+            present_session(&app, false);
             return Ok(Response::new(Vec::new()));
         }
         *current = Some(Session {
             label: label.clone(),
             owner: Some(window.label().into()),
             toolbar_screen: None,
+            quick_start: None,
             destination,
             appearance,
             drag: None,
@@ -236,21 +259,23 @@ pub(super) fn monitor(w: &WebviewWindow, index: usize) -> Result<tauri::Monitor,
 
 #[tauri::command]
 pub async fn workbench_capture_info(window: WebviewWindow) -> Result<serde_json::Value, String> {
-    let (dest, appearance, independent) = session(&window, |s| {
+    let (dest, appearance, independent, quick) = session(&window, |s| {
         (
             s.destination.clone(),
             s.appearance.clone(),
             s.owner.is_none(),
+            s.quick_start.is_some(),
         )
     })?;
     let screens = monitors(&window)?;
-    let shortcut = window
+    let [shortcut, quick_shortcut] = window
         .state::<Studio>()
-        .shortcut
+        .shortcuts
         .lock()
         .map_err(err)?
         .clone();
     Ok(serde_json::json!({
+        "quick": quick, "quickShortcut": quick_shortcut,
         "shortcutApp": uses_capture_tool(),
         "captureApp": window.config().identifier == "com.ninerings.cross.capture",
         "destination":dest, "appearance":appearance, "independent":independent,
@@ -510,17 +535,19 @@ fn validate_shortcut(key: &str) -> Result<(), String> {
     }
 }
 
-fn register_shortcut(app: &AppHandle, key: &str) -> Result<(), String> {
+const SHORTCUT_FILES: [&str; 2] = ["capture-shortcut", "capture-quick-shortcut"];
+
+fn register_shortcut(app: &AppHandle, key: &str, quick: bool) -> Result<(), String> {
     app.global_shortcut()
-        .on_shortcut(key, |app, _, event| {
+        .on_shortcut(key, move |app, _, event| {
             if event.state == ShortcutState::Pressed {
-                request(app)
+                present_session(app, quick)
             }
         })
         .map_err(err)
 }
 
-fn set_shortcut(app: &AppHandle, key: &str, persist: bool) -> Result<(), String> {
+fn set_shortcut(app: &AppHandle, key: &str, persist: bool, quick: bool) -> Result<(), String> {
     validate_shortcut(key)?;
     if app
         .try_state::<tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>>()
@@ -529,7 +556,11 @@ fn set_shortcut(app: &AppHandle, key: &str, persist: bool) -> Result<(), String>
         return Err("此桌面不支持注册全局快捷键".into());
     }
     let state = app.state::<Studio>();
-    let mut old = state.shortcut.lock().map_err(err)?;
+    let mut keys = state.shortcuts.lock().map_err(err)?;
+    if !key.is_empty() && keys[usize::from(!quick)] == key {
+        return Err("两个截屏快捷键不能相同".into());
+    }
+    let old = &mut keys[usize::from(quick)];
     if old.as_str() == key && !persist {
         return Ok(());
     }
@@ -538,7 +569,7 @@ fn set_shortcut(app: &AppHandle, key: &str, persist: bool) -> Result<(), String>
             .path()
             .app_data_dir()
             .map_err(err)?
-            .join("capture-shortcut");
+            .join(SHORTCUT_FILES[usize::from(quick)]);
         let mut staged =
             tempfile::NamedTempFile::new_in(path.parent().ok_or("设置目录不可用")?).map_err(err)?;
         staged.write_all(key.as_bytes()).map_err(err)?;
@@ -548,7 +579,7 @@ fn set_shortcut(app: &AppHandle, key: &str, persist: bool) -> Result<(), String>
     };
     let changed = old.as_str() != key;
     if changed && !key.is_empty() {
-        register_shortcut(app, key)?;
+        register_shortcut(app, key, quick)?;
     }
     if changed && !old.is_empty() {
         if let Err(error) = app.global_shortcut().unregister(old.as_str()) {
@@ -564,7 +595,7 @@ fn set_shortcut(app: &AppHandle, key: &str, persist: bool) -> Result<(), String>
                 if !key.is_empty() {
                     let _ = app.global_shortcut().unregister(key);
                 }
-                if !old.is_empty() && register_shortcut(app, &old).is_err() {
+                if !old.is_empty() && register_shortcut(app, old, quick).is_err() {
                     old.clear();
                 }
             }
@@ -601,29 +632,45 @@ pub fn restore(app: &AppHandle) {
         return;
     }
     if let Ok(path) = app.path().app_data_dir() {
-        if let Ok(key) = std::fs::read_to_string(path.join("capture-shortcut")) {
-            if let Err(error) = set_shortcut(app, &key, false) {
-                eprintln!("Cross capture shortcut: {error}");
+        for (index, file) in SHORTCUT_FILES.iter().enumerate() {
+            if let Ok(key) = std::fs::read_to_string(path.join(file)) {
+                if let Err(error) = set_shortcut(app, &key, false, index == 1) {
+                    eprintln!("Cross capture shortcut: {error}");
+                }
             }
         }
     }
 }
 #[tauri::command]
-pub async fn workbench_capture_shortcut(window: WebviewWindow, key: String) -> Result<(), String> {
+pub async fn workbench_capture_shortcut(
+    window: WebviewWindow,
+    key: String,
+    quick: Option<bool>,
+) -> Result<(), String> {
     session(&window, |_| ())?;
     if uses_capture_tool() {
         return Err("请在 Cross Capture 中设置全局快捷键。".into());
     }
-    save_shortcut(window.app_handle(), &key)
-}
-
-fn save_shortcut(app: &AppHandle, key: &str) -> Result<(), String> {
-    set_shortcut(app, key, true)
+    set_shortcut(window.app_handle(), &key, true, quick.unwrap_or(false))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_fresh_hotkey_panel_can_capture_once_before_focus() {
+        let mut session = Session::independent("panel".into());
+        assert!(!consume_launch(&mut session, "panel"));
+        session.quick_start = Some(std::time::Instant::now());
+        assert!(!consume_launch(&mut session, "another"));
+        assert!(consume_launch(&mut session, "panel"));
+        assert!(!consume_launch(&mut session, "panel"));
+        session.quick_start = Some(std::time::Instant::now() - std::time::Duration::from_secs(6));
+        assert!(!consume_launch(&mut session, "panel"));
+        session.quick_start = Some(std::time::Instant::now());
+        session.owner = Some("main".into());
+        assert!(!consume_launch(&mut session, "panel"));
+    }
     #[test]
     fn independent_capture_has_no_file_receiver_or_origin() {
         let session = Session::independent("cross-capture-independent".into());
