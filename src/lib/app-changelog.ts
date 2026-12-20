@@ -2,9 +2,10 @@
 export const APP_CHANGELOG = [
   {
     date: "2026-12-21",
-    title: "Cross 截屏",
+    title: "Cross 截屏与 Editor 空白文件",
     changes: [
       "修复 macOS 上点击「共享此屏幕」后，系统提示有时会一起出现在截图中的问题。",
+      "Editor 新建空白文件后可直接关闭，撤销回最初的空白也不再提示保存。仍可手动保存空文件。",
     ],
   },
   {

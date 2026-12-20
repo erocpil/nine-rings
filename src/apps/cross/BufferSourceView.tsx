@@ -2,6 +2,7 @@ import { readWorkbenchLinkOrigin } from "./editor-window";
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { WorkbenchSourceView } from "./SourceView";
 import { bufferDocumentPort, createBufferDocumentHost, type BufferRecord } from "./buffer-documents";
+import { registerCloseRequest } from "./native-lifecycle";
 
 type Props = ComponentProps<typeof WorkbenchSourceView> & { bufferId: string };
 export function BufferSourceView(props: Props) {
@@ -13,11 +14,10 @@ export function BufferSourceView(props: Props) {
   useEffect(() => {
     if (!error) return;
     // No editable view was mounted. A window close can keep the native record as-is.
-    closeRequest.current = (afterLeave, _allowDiscard, reason) => {
+    return registerCloseRequest(closeRequest, (afterLeave, _allowDiscard, reason) => {
       if (reason === "replace") onCloseCancelled?.();
       else (afterLeave ?? onClose)("keep");
-    };
-    return () => { closeRequest.current = null; };
+    });
   }, [error, closeRequest, onClose, onCloseCancelled]);
   if (error) return <div className="workbench-source-view"><p role="alert">本机编辑文档读取失败：{error}</p><button className="workbench-source-action" type="button" onClick={() => { setError(""); setAttempt(value => value + 1); }}>重试</button></div>;
   if (!record) return <p role="status">正在恢复本机编辑文档…</p>;

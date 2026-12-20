@@ -16,7 +16,7 @@ import type { WorkbenchRelocationRequest, WorkbenchEditorPort } from "./editor-w
 import type { LinkViewPosition, LinkRequest } from "./link-navigation";
 import { setNavigationSelection } from "../../hooks/useEditorNavigation";
 import { TOOLBAR_PREFERENCES_ERROR } from "./toolbar-preferences";
-import { BufferSaveCancelled, type BufferTarget, type BufferSourceHost } from "./buffer-documents";
+import { BufferSaveCancelled, hasUnsavedSource, type BufferTarget, type BufferSourceHost } from "./buffer-documents";
 import { MoreToolsButton } from "../../components/MoreToolsButton";
 import { useFocusEditorTools } from "../../stores/useFocusEditorTools";
 import { isInputMethodKey, isPrimaryShortcutModifier, SELECT_FOCUSED_CONTENT_EVENT } from "../../lib/shortcuts";
@@ -56,8 +56,8 @@ import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspa
 import { FileBrowserMarkdownMode } from "../../components/FileBrowserMarkdownMode";
 import { FileBrowserFileDetails } from "../../components/FileBrowserFileDetails";
 import type { BrowserDirectoryProvider } from "../../lib/local-files/browser-contract";
-import type { CloseComparison, WorkbenchCloseAction, WorkbenchCloseDecision, WorkbenchCloseRequest, WorkbenchCloseStatus, WorkbenchDiscardPlan } from "./native-lifecycle";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo, useSyncExternalStore, type MutableRefObject, type ReactNode } from "react";
+import { registerCloseRequest, type CloseComparison, type WorkbenchCloseAction, type WorkbenchCloseDecision, type WorkbenchCloseRef, type WorkbenchCloseRequest, type WorkbenchCloseStatus, type WorkbenchDiscardPlan } from "./native-lifecycle";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { EditorState } from "@codemirror/state";
 import { selectAll as selectCodeMirrorDocument } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
@@ -120,14 +120,14 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
   gitStatus?: ReactNode;
   gitLineBlame?: LineBlamePort;
   file: BrowserFileOpen & { relocatedFrom?: string; libraryDocumentId?: string }; host: BufferSourceHost; provider: BrowserDirectoryProvider; onClose: (decision?: WorkbenchCloseDecision) => void;
-  closeRequest: MutableRefObject<WorkbenchCloseRequest | null>;
+  closeRequest: WorkbenchCloseRef;
   onNavigate?: (direction: -1 | 1) => void; previous?: boolean; next?: boolean;
 }) {
   const libraryId = file.libraryDocumentId;
   const library = Boolean(libraryId);
   const host: BufferSourceHost = useMemo(() => libraryId ? createLibrarySource(libraryId, sourceHost) : sourceHost, [libraryId, sourceHost]);
   const libraryEdited = useRef(false);
-  const savedLabel = library ? "已自动保存到 Cross 文档库" : "保存到原文件；不参与数据库备份";
+  const savedLabel = library ? "已自动保存到 Cross 文档库" : untitled ? "空白文档，尚未选择保存位置" : "保存到原文件；不参与数据库备份";
   const typography = useWorkbenchTypography(preferences);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const editorSettings = useWorkbenchEditorSettings(preferences);
@@ -358,7 +358,7 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
   const [draftComparison, setDraftComparison] = useState<{ draft: LocalFileDraft; disk: LocalFileSnapshot }>();
   const comparingDraft = draftComparison?.draft === candidate ? draftComparison : undefined;
   const draftConflicts = Boolean(candidate && base && !matchesDraftBase(candidate, identity, base));
-  const dirty = Boolean(base && (untitled || source !== base.source || renderPending));
+  const dirty = Boolean(base && (renderPending || hasUnsavedSource(untitled, source, base.source)));
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   const change = useCallback((text: string, range?: SourceEditRange, edit = true) => {
     const before = sourceRef.current;
@@ -765,7 +765,10 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
             onCloseCancelled?.();
           }
         });
-      } else if (baseRef.current && (untitled || text !== baseRef.current.source)) setLeave("close");
+      } else if (baseRef.current && hasUnsavedSource(untitled, text, baseRef.current.source)) setLeave("close");
+      // Use the normal deferred removal path. A cancelled batch must keep the
+      // blank tab, while a completed close must not leave a recovery record.
+      else if (untitled && baseRef.current && allowDiscard && !candidate && draftAvailable) finishClose("discard");
       else if (candidate || !draftAvailable) finishClose();
       else void checkpoint().then(() => {
         if (baseRef.current && current() !== baseRef.current.source) setLeave("close");
@@ -822,13 +825,14 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     } };
   }, [candidate, current, handle, host, identity, loading, relocation, resetSource, untitled]);
   useEffect(() => {
+    if (untitled && loading) return;
     const inspect = (): WorkbenchCloseStatus | null => {
       if (!baseRef.current) return null;
       const waiting = loading || busy.current || reading.current || relocation || candidate || leave
         || handle.current?.view.composing || renderedEditor.current?.view.composing;
-      if (waiting) return untitled || sourceRef.current !== baseRef.current.source || renderedFlush.current?.pending() ? "waiting" : null;
+      if (waiting) return hasUnsavedSource(untitled, sourceRef.current, baseRef.current.source) || renderedFlush.current?.pending() ? "waiting" : null;
       try {
-        if (!untitled && current() === baseRef.current.source) return null;
+        if (!hasUnsavedSource(untitled, current(), baseRef.current.source)) return null;
       } catch {
         return "waiting";
       }
@@ -896,17 +900,9 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     };
     const close: WorkbenchCloseRequest = (...args) => requestClose(...args);
     close.batch = { inspect, prepare, planDiscard, compare };
-    closeRequest.current = close;
-    return () => { closeRequest.current = null; };
+    return registerCloseRequest(closeRequest, close);
   }, [accessRoot, accessNode, candidate, changeId, changeStore, checkpoint, closeRequest, current,
     draftAvailable, file.rootId, file.node.id, file.node.name, documentPath, diskChangeId, handle, host, leave, loading, planDiscard, relocation, requestClose, save, untitled]);
-  useEffect(() => {
-    if (!isTauriRuntime() || !active) return;
-    let live = true, dispose: (() => void) | undefined;
-    void import("@tauri-apps/api/event").then(({ listen }) => listen("workbench:close-file", () => { if (live && activeCurrent.current && !document.querySelector("dialog[open], [role=dialog]")) closeRequest.current?.(); }))
-      .then(stop => { if (live) dispose = stop; else stop(); }).catch(cause => { if (live) setError(String(cause)); });
-    return () => { live = false; dispose?.(); };
-  }, [closeRequest, active]);
   const copy = async () => { try { await exportLocalSource(file.node.name, current(), baseRef.current, host.saveCopy); } catch (cause) { setError(String(cause)); } };
   const keepAndLeave = async () => {
     const pending = pendingClose.current;
@@ -987,7 +983,7 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
       setReadonlyFeedback(false);
     }, 650);
   };
-  const canSave = !accessLocked && editable && !saving && (diskChangePending || (dirty && canSaveOriginal));
+  const canSave = !accessLocked && editable && !saving && (diskChangePending || ((dirty || untitled) && canSaveOriginal));
   const toolsPreference = useFocusEditorTools(state => state.expanded);
   const setMoreTools = useFocusEditorTools(state => state.setExpanded);
   const moreTools = toolsPreference ?? true;
@@ -1332,7 +1328,7 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     </WorkspaceDialog>}
     {!loading && base && markdown && renderMounted && <div className="workbench-rendered-session" hidden={!renderMarkdown}>
       <DocumentImageLibraryContext.Provider value={false}>
-        <Suspense fallback={<p role="status">正在加载 Markdown 编辑器…</p>}><MarkdownWorkspace key={renderEpoch} savedLabel={library ? savedLabel : undefined} allowVirtualReading={preferredReadonly && !dirty && !untitled && !candidate && draftAvailable} bindVirtualReader={bindVirtualReader} toolbarPreference={{ expanded: toolsPreference, setExpanded: setMoreTools }} identity={`workbench:${identity}`} editorSessionId={renderedSession.current} onCreateDocument={onCreateDocument} createDocumentLabel="新建文件" onError={setError} modified={dirty} source={source} title={file.node.name} active={active && renderMarkdown} readonly={readonly || !editable || !renderMarkdown || !active} focusMode={false} fontSize={typography.note_font_size} vimModeEnabled={false} useCustomContextMenu={editorSettings.use_custom_context_menu} showStatusBlockNumber={editorSettings.editor_show_status_block_number} highlightActiveLine={editorSettings.highlight_active_line} showLineNumbers={editorSettings.editor_show_line_numbers} onEditorConfigChange={updateEditorSettings} showStatusBar={editorSettings.editor_show_status_bar} defaultCodeBlockWrap cjkLatinSpacing={typography.editor_cjk_spacing} readonlyHeadingFoldInFocusMode={false}
+        <Suspense fallback={<p role="status">正在加载 Markdown 编辑器…</p>}><MarkdownWorkspace key={renderEpoch} savedLabel={library || untitled ? savedLabel : undefined} allowVirtualReading={preferredReadonly && !dirty && !untitled && !candidate && draftAvailable} bindVirtualReader={bindVirtualReader} toolbarPreference={{ expanded: toolsPreference, setExpanded: setMoreTools }} identity={`workbench:${identity}`} editorSessionId={renderedSession.current} onCreateDocument={onCreateDocument} createDocumentLabel="新建文件" onError={setError} modified={dirty} source={source} title={file.node.name} active={active && renderMarkdown} readonly={readonly || !editable || !renderMarkdown || !active} focusMode={false} fontSize={typography.note_font_size} vimModeEnabled={false} useCustomContextMenu={editorSettings.use_custom_context_menu} showStatusBlockNumber={editorSettings.editor_show_status_block_number} highlightActiveLine={editorSettings.highlight_active_line} showLineNumbers={editorSettings.editor_show_line_numbers} onEditorConfigChange={updateEditorSettings} showStatusBar={editorSettings.editor_show_status_bar} defaultCodeBlockWrap cjkLatinSpacing={typography.editor_cjk_spacing} readonlyHeadingFoldInFocusMode={false}
           bookmarks={lineBookmarks.map(item => ({ id: item.id, offset: item.position, line: source.slice(0, item.position).split("\n").length, label: item.label || item.preview }))} onBookmarksChange={items => setLineBookmarks(items.map(item => ({ id: item.id, position: item.offset, label: item.label, preview: item.label })))} onSourceChange={renderedChange} onPending={renderedPending} onRegisterFlush={registerRenderedFlush} onEditorReady={bindRendered} separateTitle afterTitle={renderMarkdown ? diskNoticeSlot : null} statusAlert={renderMarkdown ? statusAlert : undefined} statusActions={renderMarkdown ? statusActions : undefined} titleRevealOnClick={false} onExportMarkdown={copy} onClick={() => {}} onOpenLink={href => void followLink(href)} canOpenLink={canFollowMarkdownLink} bindHeadingNavigation={bindHeadingNavigation} onReadonlyChange={editable && !accessLocked && !diskChangePending && !replacementPending ? setReadonly : undefined} resolveResource={resolveResource} saveStatus={saving ? "saving" : dirty ? "dirty" : "clean"}
           info={titleProperties ? undefined : titleInfo} titleProperties={titleProperties} titleActions={titleActions} panelSideToggle={false} viewToggle={<FileBrowserMarkdownMode rendered onChange={changePreviewMode} />} />
         </Suspense>

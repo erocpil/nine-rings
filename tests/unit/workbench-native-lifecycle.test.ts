@@ -2,6 +2,9 @@ import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   installWorkbenchClose,
+  registerCloseRequest,
+  waitForCloseRequest,
+  type WorkbenchCloseRef,
   type WorkbenchCloseTransport,
 } from "../../src/apps/cross/native-lifecycle";
 import { exportLocalSource } from "../../src/lib/local-files/source-download";
@@ -84,6 +87,36 @@ it("native copy success, cancellation and failure do not fall back to browser do
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+it("keeps an early close on the same tab and ignores stale view cleanup", async () => {
+  vi.useFakeTimers();
+  const ref: WorkbenchCloseRef = { current: null };
+  const other: WorkbenchCloseRef = { current: null };
+  const pending = waitForCloseRequest(ref);
+  registerCloseRequest(other, vi.fn());
+  expect(ref.ready).toBeDefined();
+  const stale = registerCloseRequest(ref, vi.fn());
+  await pending;
+  expect(vi.getTimerCount()).toBe(0);
+  const live = vi.fn();
+  const remove = registerCloseRequest(ref, live);
+  stale();
+  await waitForCloseRequest(ref);
+  expect(ref.current).toBe(live);
+  remove();
+  expect(ref.current).toBeNull();
+});
+it("expires an early close without invoking a late handler", async () => {
+  vi.useFakeTimers();
+  const ref: WorkbenchCloseRef = { current: null };
+  const pending = waitForCloseRequest(ref);
+  await vi.runAllTimersAsync();
+  await pending;
+  expect(ref.ready).toBeUndefined();
+  expect(ref.current).toBeNull();
+  const late = vi.fn();
+  registerCloseRequest(ref, late);
+  expect(late).not.toHaveBeenCalled();
 });
 it("quit needs two presses, expiry and blur reset it; disposal removes both listeners", async () => {
   vi.useFakeTimers();

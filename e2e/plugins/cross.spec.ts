@@ -5884,7 +5884,7 @@ for (const { width, palette, dark } of [{ width: 1280, palette: "light", dark: f
     await open.press("Enter");
     await expect.poll(() => page.evaluate(() => localStorage.getItem("fixture-editor-shown-browser"))).toBe("true");
     await create.click();
-    await expect(page.getByRole("tab", { name: "未保存 未命名", exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "未命名", exact: true })).toBeVisible();
   });
 }
 
@@ -7016,7 +7016,7 @@ test("macOS Cross 编辑器菜单跟随前台视图和焦点，并执行现有�
   expect(await page.evaluate(() => Object.keys((window as any).__editorFixture.records))).toEqual([]);
   await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
   await page.evaluate(() => (window as any).__editorEmit("workbench:new-file"));
-  await expect(page.getByRole("tab", { name: "未保存 未命名", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "未命名", exact: true })).toBeVisible();
 });
 
 test("Editor 应用菜单随活动标签和模式更新，格式命令沿用撤销与只读门禁", async ({ page }) => {
@@ -11457,6 +11457,111 @@ test("逐项退出时取消会保留之前选择放弃的磁盘文件草稿", as
   expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
 });
 
+
+test("Editor 空白未命名文件直接关闭，撤销回空白后也不留下草稿或最近关闭记录", async ({ page }) => {
+  await setupIndependentEditor(page);
+  const create = page.getByRole("button", { name: "新建文件", exact: true });
+  const content = page.locator(".cm-content[contenteditable=true]:visible");
+  const tab = page.getByRole("tab", { name: "未命名", exact: true });
+  const records = () => page.evaluate(() => Object.values((window as any).__editorFixture.records).map((item: any) => item.source));
+  for (const undo of [false, true]) {
+    await create.click();
+    await expect(content).toBeVisible();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("button", { name: "保存文件", exact: true })).toBeEnabled();
+    if (undo) {
+      await replaceSource(content, "temporary");
+      await expect.poll(records).toEqual(["temporary"]);
+      await page.keyboard.press("ControlOrMeta+z");
+      await expect.poll(() => sourceInfo(content).then(info => info.value)).toBe("");
+      await expect(tab).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("ControlOrMeta+w");
+    } else {
+      await tab.hover();
+      await page.getByRole("button", { name: "关闭 未命名", exact: true }).click();
+    }
+    await expect(page.getByRole("tab", { name: /未命名/ })).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect.poll(records).toEqual([]);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fixture-editor-session")!).recent)).toEqual([]);
+  }
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "alpha.c", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /未命名/ })).toHaveCount(0);
+});
+
+for (const restored of [false, true]) test(`Editor 未命名文件加载期间收到原生关闭命令时，等待实际内容就绪 restored=${restored}`, async ({ page }) => {
+  await setupIndependentEditor(page);
+  await page.evaluate(restored => {
+    const internal = (window as any).__TAURI_INTERNALS__, invoke = internal.invoke;
+    const loading = new Promise<void>(resolve => { (window as any).__releaseBuffer = resolve; });
+    internal.invoke = async (command: string, args: any) => {
+      if (command === "workbench_buffer_read") {
+        await loading;
+        if (restored) (window as any).__editorFixture.records[args.id].source = "recovered text";
+      }
+      return invoke(command, args);
+    };
+  }, restored);
+  await page.getByRole("button", { name: "新建文件", exact: true }).click();
+  await expect(page.getByText("正在恢复本机编辑文档…")).toBeVisible();
+  await page.evaluate(() => (window as any).__editorEmit("workbench:close-file"));
+  await page.evaluate(() => (window as any).__releaseBuffer());
+  if (restored) {
+    const leave = page.getByRole("dialog", { name: "未保存的文件编辑", exact: true });
+    await leave.getByRole("button", { name: "取消", exact: true }).click();
+    await expect(page.locator(".cm-content[contenteditable=true]:visible")).toContainText("recovered text");
+    return;
+  }
+  await expect(page.getByRole("tab", { name: /未命名/ })).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__editorFixture.records)).toEqual({});
+});
+
+test("Editor 空白未命名文件可主动保存为空磁盘文件", async ({ page }) => {
+  await setupIndependentEditor(page);
+  await page.getByRole("button", { name: "新建文件", exact: true }).click();
+  await page.evaluate(() => { (window as any).__editorFixture.cancelSave = false; });
+  const content = page.locator(".cm-content[contenteditable=true]:visible");
+  await content.click();
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(page.getByRole("tab", { name: "saved.txt", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__editorFixture.saves)).toEqual(["/chosen/saved.txt"]);
+  await replaceSource(content, "changed");
+  await page.getByRole("button", { name: "关闭当前文件", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "未保存的文件编辑" })).toBeVisible();
+});
+
+test("Editor 退出跳过空白未命名文件，取消不提前清理，保留空格和恢复草稿的关闭确认", async ({ page }) => {
+  await setupIndependentEditor(page);
+  const create = page.getByRole("button", { name: "新建文件", exact: true });
+  const content = page.locator(".cm-content[contenteditable=true]:visible");
+  const stored = () => page.evaluate(() => Object.values((window as any).__editorFixture.records).map((item: any) => item.source));
+  await create.click();
+  await expect(content).toBeEditable();
+  await create.click();
+  await expect(page.getByRole("tab", { name: "未命名 2", exact: true })).toHaveAttribute("aria-selected", "true");
+  await replaceSource(content, " \n");
+  await expect.poll(stored).toEqual(["", " \n"]);
+  const leave = page.getByRole("dialog", { name: "未保存的文件编辑", exact: true });
+  const close = async () => {
+    await page.evaluate(() => (window as any).__editorClose(true));
+    await expect(leave.getByText("未命名 2", { exact: true })).toBeVisible();
+  };
+  await close();
+  await leave.getByRole("button", { name: "取消", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.state.closing)).toBeNull();
+  await expect.poll(stored).toEqual(["", " \n"]);
+  await close();
+  await leave.getByRole("button", { name: "保留草稿后继续", exact: true }).click();
+  await expect.poll(stored).toEqual([" \n"]);
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "未保存 未命名 2", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "未命名", exact: true })).toHaveCount(0);
+  await replaceSource(content, "");
+  await page.getByRole("button", { name: "关闭当前文件", exact: true }).click();
+  await expect(leave).toBeVisible();
+});
 
 for (const viaTab of [false, true]) {
   test(`关闭未命名文档时可取消或丢弃草稿 tab=${viaTab}`, async ({ page }) => {

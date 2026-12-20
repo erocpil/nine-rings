@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   BufferSaveCancelled,
   createBufferDocumentHost,
+  hasUnsavedSource,
   type BufferRecord,
   type BufferDocumentPort,
 } from "../../src/apps/cross/buffer-documents";
@@ -80,6 +81,24 @@ function fixture(path: string | null = null) {
     record: () => record,
   };
 }
+describe("unsaved editor content", () => {
+  it("only skips an untitled prompt when both the original and current text are empty", () => {
+    expect(hasUnsavedSource(true, "", "")).toBe(false);
+    for (const text of [" ", "\n", "restored"]) {
+      expect(hasUnsavedSource(true, text, "")).toBe(true);
+      expect(hasUnsavedSource(true, text, text)).toBe(true);
+      expect(hasUnsavedSource(true, "", text)).toBe(true);
+    }
+  });
+
+  it("compares saved files to their exact source", () => {
+    expect(hasUnsavedSource(false, "", "")).toBe(false);
+    expect(hasUnsavedSource(false, "saved", "saved")).toBe(false);
+    expect(hasUnsavedSource(false, "", "saved")).toBe(true);
+    expect(hasUnsavedSource(false, " ", "")).toBe(true);
+  });
+});
+
 describe("persistent workbench documents", () => {
   it("only requests metadata for a saved buffer using the bound session ID", async () => {
     const untitled = fixture();

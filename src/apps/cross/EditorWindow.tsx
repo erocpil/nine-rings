@@ -17,7 +17,7 @@ import { useEdgeScrollbars } from "../../hooks/useEdgeScrollbars";
 import { useMobileViewport } from "../../hooks/useEdgeDrawer";
 import { EditorFileSwitcher } from "./EditorFileSwitcher";
 import { editorFavoriteId, updateEditorFavorite, useEditorFavorites, type EditorFavorite } from "./editor-favorites";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { protectedPathsOverlap } from "../../lib/local-files/workbench-path-protection";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
@@ -28,7 +28,7 @@ import { useNativeMenuActions } from "../../hooks/useNativeMenuActions";
 import { useReopenClosedTab } from "./useReopenClosedTab";
 import { useWorkbenchAppearance } from "./Palette";
 import type { createWorkbenchHost } from "./host";
-import { hasWorkbenchModal, installWorkbenchClose, type WorkbenchCloseRequest, type WorkbenchCloseDecision, type WorkbenchCloseProof, type WorkbenchDiscardEdits } from "./native-lifecycle";
+import { hasWorkbenchModal, installWorkbenchClose, waitForCloseRequest, type WorkbenchCloseRef, type WorkbenchCloseDecision, type WorkbenchCloseProof, type WorkbenchDiscardEdits } from "./native-lifecycle";
 import { editorSessionKey, editorWindowPort, readWorkbenchLinkOrigin, showWorkbenchManual, watchWorkbenchEditor, type WorkbenchEditorPort, type WorkbenchEditorState } from "./editor-window";
 import { containingDirectory, moveWorkbenchFavorites, moveWorkbenchFilePreferences } from "./file-path-state";
 import { readWorkbenchFileView, useWorkbenchEditorSettings } from "./editor-settings";
@@ -83,7 +83,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     if (propertyTarget && (!propertyFile || !propertyTarget.anchor.isConnected)) closeProperties();
   }, [closeProperties, current, propertyFile, propertyTarget]);
   const [dirty, setDirty] = useState<Record<string, boolean>>({});
-  const closeRefs = useRef(new Map<string, MutableRefObject<WorkbenchCloseRequest | null>>());
+  const closeRefs = useRef(new Map<string, WorkbenchCloseRef>());
   const container = useRef<HTMLDivElement>(null);
   const closing = useRef<{ token: number } | null>(null);
   const preparedQuit = useRef<{ token: number; apply: () => Promise<void> }>();
@@ -303,7 +303,12 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     finally { setProcessingTab(undefined); }
   };
   const requestFileClose = async (id: string, reason?: "replace" | { prepared: WorkbenchCloseProof }) => {
-    const close = closeRefs.current.get(id)?.current;
+    const ref = closeRefs.current.get(id);
+    if (ref && !ref.current && state.files.some(item => item.id === id && item.file.untitled)) {
+      await waitForCloseRequest(ref);
+      if (closeRefs.current.get(id) !== ref) return null;
+    }
+    const close = ref?.current;
     if (!close) throw new Error("文件仍在加载，请稍后重试。");
     try {
       return await new Promise<WorkbenchCloseDecision | null>(resolve => {

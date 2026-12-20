@@ -4,6 +4,13 @@ import type { LocalSourceHost } from "../../lib/local-files/source-host";
 import type { BrowserDirectoryProvider } from "../../lib/local-files/browser-contract";
 import type { LocalFileFingerprint, LocalFileSnapshot } from "../../lib/local-files/file-model";
 import type { LocalDraftPosition } from "../../lib/local-files/recovery";
+
+// An untitled buffer's baseline can be a restored draft. Clearing that draft
+// is an edit, and matching a nonempty baseline still requires a first save.
+export function hasUnsavedSource(untitled: boolean, text: string, baseline: string): boolean {
+  return text !== baseline || (untitled && text.length > 0);
+}
+
 export interface BufferRecord {
   id: string; name: string; source: string; version: number; path: string | null;
   baseSource: string; baseRevision: string; createdAt: number; bom: boolean; lineEnding: LocalFileSnapshot["lineEnding"];

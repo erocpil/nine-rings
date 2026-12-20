@@ -32,6 +32,33 @@ export type WorkbenchCloseRequest = ((
     prepare(action: WorkbenchCloseAction, target?: import("./buffer-documents").BufferTarget): Promise<WorkbenchCloseProof>;
   };
 };
+
+// A tab is visible before its lazy view has read the native buffer. A pending
+// Close belongs to that tab's ref, even if the selected tab changes meanwhile.
+export interface WorkbenchCloseRef {
+  current: WorkbenchCloseRequest | null;
+  ready?: () => void;
+}
+export function registerCloseRequest(ref: WorkbenchCloseRef, request: WorkbenchCloseRequest) {
+  ref.current = request;
+  ref.ready?.();
+  return () => { if (ref.current === request) ref.current = null; };
+}
+export function waitForCloseRequest(ref: WorkbenchCloseRef) {
+  if (ref.current) return Promise.resolve();
+  return new Promise<void>(resolve => {
+    const finish = () => {
+      clearTimeout(timer);
+      delete ref.ready;
+      resolve();
+    };
+    // Close requests are serialized by the window. A stalled load must
+    // release the window without authorizing any removal.
+    const timer = setTimeout(finish, 3000);
+    ref.ready = finish;
+  });
+}
+
 export interface WorkbenchCloseTransport {
   listen(request: () => void): Promise<() => void>;
   listenQuit?(request: () => void): Promise<() => void>;

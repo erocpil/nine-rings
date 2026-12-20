@@ -190,16 +190,6 @@ function Cross() {
   const mediaPreview = Boolean(file && isWorkbenchMedia(file.node.name));
   const menuRole = file && !mediaPreview ? "editor" : "browser";
   useWorkbenchCommandShortcuts(menuRole, cause => setNativeNotice(String(cause)));
-  useEffect(() => {
-    if (menuRole !== "browser" || !isTauriRuntime()) return;
-    let live = true, unlisten: (() => void) | undefined;
-    void import("@tauri-apps/api/event").then(({ listen }) => listen("workbench:close-file", () => {
-      if (!live || hasWorkbenchModal()) return;
-      void Promise.resolve(runNativeMenuAction("workbench.close-file")).catch(cause => setNativeNotice(String(cause)));
-    })).then(stop => { if (live) unlisten = stop; else stop(); })
-      .catch(cause => { if (live) setNativeNotice(String(cause)); });
-    return () => { live = false; unlisten?.(); };
-  }, [menuRole]);
   const { surfaces, count, openDrafts } = useWorkbenchProtection(host, nativeRole);
   const [markdownMoves, setMarkdownMoves] = useState<MarkdownMoveBatch>();
   const [reviewMoves, setReviewMoves] = useState<MarkdownMoveBatch>();
@@ -319,6 +309,13 @@ async function bootstrap() {
     const { listen } = await import("@tauri-apps/api/event");
     try { removeNativeFileEvents.push(await listen("workbench:select-all", selectFocusedContent)); }
     catch (cause) { console.error("Select All menu unavailable", cause); }
+    // Keep Close available while a tab's lazy editor is still mounting.
+    try {
+      removeNativeFileEvents.push(await listen("workbench:close-file", () => {
+        if (!hasWorkbenchModal()) void Promise.resolve(runNativeMenuAction("workbench.close-file"))
+          .catch(cause => nativeError ? nativeError(cause) : console.error(cause));
+      }));
+    } catch (cause) { console.error("Close menu unavailable", cause); }
     const clipboard = host.workspace.fileClipboard;
     if (clipboard) {
       const refresh = () => { void clipboard.refresh().catch(() => { /* A manual paste reads the native state again. */ }); };
