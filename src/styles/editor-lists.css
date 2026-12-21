@@ -247,6 +247,16 @@
   display: block;
 }
 
+/* Grid items keep paragraph margins that an inline bullet paragraph ignores.
+   Let the list own the outer spacing, preserving gaps between paragraphs. */
+:is(.editor-content, .editor-appearance-preview) ol > li > p:first-child {
+  margin-block-start: 0;
+}
+
+:is(.editor-content, .editor-appearance-preview) ol > li > p:last-child {
+  margin-block-end: 0;
+}
+
 :is(.editor-content, .editor-appearance-preview) ol {
   --editor-ordered-marker-inset: max(
     0px,

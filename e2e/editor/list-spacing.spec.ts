@@ -1,6 +1,26 @@
 import { pressLineBoundary } from "../helpers/keyboard";
+import { createBlankDocument, setRenderedFixture } from "../helpers/document";
 import { expect, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
+
+test("有序列表首行对齐块号，单段不增高，多段保留段间距", async ({ page }) => {
+  await createBlankDocument(page);
+  await setRenderedFixture(page, '<ul><li><p>单段</p></li></ul><ol data-list-spread="true"><li><p>单段</p></li><li><p>第一段</p><p>第二段</p></li></ol>');
+  const editor = page.locator(".note-editor:visible .ProseMirror");
+  const unordered = editor.locator(":scope > ul > li");
+  const items = editor.locator(":scope > ol > li");
+  await expect(items).toHaveCount(2);
+  const bullet = (await unordered.boundingBox())!;
+  const single = (await items.first().boundingBox())!;
+  expect(Math.abs(single.height - bullet.height)).toBeLessThanOrEqual(1);
+  const multi = (await items.last().boundingBox())!;
+  const paragraphs = items.last().locator(":scope > p");
+  const first = (await paragraphs.first().boundingBox())!;
+  const last = (await paragraphs.last().boundingBox())!;
+  expect(Math.abs(first.y - multi.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(last.y + last.height - multi.y - multi.height)).toBeLessThanOrEqual(1);
+  expect(last.y - first.y - first.height).toBeGreaterThan(0);
+});
 
 for (const readonly of [false, true]) {
   test(`紧凑列表保留编号列、嵌套及自定义间距 ${readonly ? "只读" : "编辑"}`, async ({ page }) => {

@@ -3,6 +3,7 @@ import { pressLineBoundary } from "../helpers/keyboard";
 import { test, expect, type Page } from "@playwright/test";
 import { createBlankNote } from "../helpers/editor-fixtures";
 import { setRenderedFixture } from "../helpers/document";
+import { pasteEditorText } from "../helpers/source-editor";
 import type { Editor } from "@tiptap/core";
 
 function seedParagraphs(page: Page, lines: string[]) {
@@ -285,7 +286,7 @@ test.describe("编辑器块级 gutter", () => {
 
   test("只有明确的加号按钮会插入段落", async ({ page }) => {
     const editor = await createBlankNote(page);
-    await editor.fill("第一块\n第二块");
+    await seedParagraphs(page, ["第一块", "第二块"]);
     await expect(editor.locator(":scope > p")).toHaveCount(2);
 
     await openEditorSettings(page);
@@ -345,15 +346,7 @@ test.describe("编辑器块级 gutter", () => {
   test("有序与无序列表缩进在块号开关前后保持稳定", async ({ page }) => {
     const editor = await createListFixture(page);
     const markdown = "正文\n\n- 无序项目\n\n1. 有序项目";
-    await editor.evaluate((element, text) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    }, markdown);
+    await pasteEditorText(editor, markdown);
     await expect(editor.locator(":scope > ul")).toHaveCount(1);
     await expect(editor.locator(":scope > ol")).toHaveCount(1);
 
@@ -453,15 +446,7 @@ test.describe("编辑器块级 gutter", () => {
     const editor = await createListFixture(page);
     const markdown = Array.from({ length: 105 }, (_, index) => `${index + 1}. 项目 ${index + 1}`)
       .join("\n");
-    await editor.evaluate((element, text) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    }, markdown);
+    await pasteEditorText(editor, markdown);
     const ordered = editor.locator(":scope > ol");
     await expect(ordered.locator(":scope > li")).toHaveCount(105);
 
