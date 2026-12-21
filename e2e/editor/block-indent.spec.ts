@@ -1,4 +1,5 @@
 import { createBlankNote as createBlankNoteFixture } from "../helpers/editor-fixtures";
+import { toolbarAction } from "../helpers/editor-toolbar";
 import { pressLineBoundary } from "../helpers/keyboard";
 import { test, expect } from "@playwright/test";
 
@@ -41,7 +42,7 @@ test("quote keeps its trailing gap while code frame avoids extra margins", async
     Number.parseFloat(getComputedStyle(element).marginBottom))).toBeGreaterThan(0);
 
   await page.getByRole("button", { name: /引用 \(/ }).click();
-  await page.getByRole("button", { name: /代码块/ }).click();
+  await (await toolbarAction(page, "code")).click();
   await expect(editor.locator(".code-block-wrap")).toHaveCSS("margin-top", "0px");
   await expect(editor.locator(".code-block-wrap")).toHaveCSS("margin-bottom", "0px");
 });

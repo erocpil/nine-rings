@@ -1,7 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { openDocumentSidebar } from "../helpers/workspace";
 
-test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+test.use({
+  viewport: { width: 390, height: 844 },
+  hasTouch: true,
+  // Firefox supports touch at this viewport but rejects mobile emulation.
+  isMobile: async ({ browserName }, use) => { await use(browserName !== "firefox"); },
+});
 
 test("手机首次轻触路径折叠按钮立即展开，连续操作不误选路径或关闭抽屉", async ({ page }) => {
   await page.goto("/");
@@ -22,7 +27,9 @@ test("手机首次轻触路径折叠按钮立即展开，连续操作不误选�
     // Otherwise iOS can use the first touch just to reveal that action.
     await expect(row.locator(".doc-tree-folder-add")).toHaveCSS("opacity", "1");
     await expect(row.locator(".doc-tree-folder-add")).toHaveCSS("pointer-events", "auto");
-    expect((await toggle.boundingBox())!.width).toBeGreaterThanOrEqual(28);
+    // A sliding drawer can project a 28px target as 27.999999px mid-frame.
+    // Keep the minimum hit width and let the translation settle before tapping.
+    await expect.poll(async () => (await toggle.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(28);
     await expect(toggle).toHaveCSS("touch-action", "manipulation");
     await toggle.tap();
     await expect(sidebar.getByRole("button", { name: `折叠目录 ${name}`, exact: true })).toHaveAttribute("aria-expanded", "true");

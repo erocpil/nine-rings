@@ -18,11 +18,11 @@ import { readFileRecoveryDrafts } from "../helpers/local-files";
 import { expectFoldContextSubmenu } from "../helpers/context-submenu";
 import { settingsBackdropFilter } from "../helpers/settings";
 import { clickSourceLineNumber, expectSourceWhitespaceWrapping, pasteEditorText, replaceSource, sourceInfo, selectDocumentLanguage, selectSource, wrappedSourceSample } from "../helpers/source-editor";
-import { expect, test, type BrowserContext, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { errors, expect, test, type BrowserContext, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, open, writeFile, readFile, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { strToU8, zipSync } from "fflate";
 
 // Exercise real native scrollbar hit testing, including edge-only reveal.
@@ -68,6 +68,23 @@ test.beforeAll(async () => {
   await writeFile(join(directory, "sub", "guide.md"), "# Guide\n\nShared browser search target.\n");
 });
 test.afterAll(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
+
+async function chooseFixtureDirectory(scope: Page | Locator) {
+  const picker = scope.getByLabel("选择目录快照", { exact: true });
+  const left = scope.getByRole("region", { name: "左侧目录", exact: true });
+  const selected = left.getByRole("tab", { name: basename(directory), exact: true, selected: true });
+  await expect(selected).toHaveCount(0);
+  const webkit = picker.page().context().browser()?.browserType().name() === "webkit";
+  try {
+    await picker.setInputFiles(directory, webkit ? { timeout: 5_000 } : {});
+  } catch (error) {
+    // Playwright can miss WebKit's directory input event even after the app
+    // processed change. Never import twice or accept a timeout on an empty pane.
+    if (!webkit || !(error instanceof errors.TimeoutError) || !await selected.isVisible()) throw error;
+  }
+  await expect(selected).toBeVisible();
+  await expect(left.getByRole("option", { name: /^alpha\.c\b/ })).toBeVisible();
+}
 
 test("原生退出先提示再确认，菜单监听在 ready 前完成且托盘退出仍走离开门禁", async ({ page }) => {
   await page.addInitScript(() => {
@@ -201,7 +218,7 @@ test("工具栏配置分组图标与 Unicode 持久化，目录区可叠放并�
   await tools.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(page.getByRole("button", { name: "自定义编辑器", exact: true }).locator("img")).toHaveAttribute("src", /^data:image\/png/);
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
-  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(browser);
   const first = browser.getByRole("region", { name: "左侧目录", exact: true });
   await directoryTool(first, "纵向目录数");
   await page.getByRole("menu", { name: "纵向目录数" }).getByRole("menuitemcheckbox", { name: "2 个目录", exact: true }).click();
@@ -422,7 +439,7 @@ test("七种非经典风格独立支持深浅配色，并在浏览、编辑与�
   await page.addInitScript(() => localStorage.setItem("nr:theme", "original-theme"));
   await page.goto("/cross.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
-  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(browser);
   const settings = await openBrowserAppearance(page);
   const style = settings.getByRole("combobox", { name: "界面风格", exact: true });
   const color = settings.getByRole("combobox", { name: "配色", exact: true });
@@ -519,7 +536,7 @@ test("符号链接显示目标状态，内置编辑只打开当前授权根内�
 
 test("双栏浏览通过工具栏返回上一级，列表省略上级目录行", async ({ page }) => {
   await page.goto("/cross.html");
-  await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(page);
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
   const up = left.getByRole("button", { name: "上级目录", exact: true });
   const parentRow = left.getByRole("button", { name: ".. 返回上一级", exact: true });
@@ -913,7 +930,7 @@ test("桌面目录复制、重命名和移动走确认队列，运行中不退�
 test("工作台全选只作用于焦点所在的文件栏或文本框", async ({ page }) => {
   await page.goto("/cross.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
-  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(browser);
   const left = browser.getByRole("region", { name: "左侧目录", exact: true });
   const right = browser.getByRole("region", { name: "右侧目录", exact: true });
   const list = left.getByRole("listbox", { name: "文件列表" });
@@ -986,7 +1003,7 @@ test("独立入口用真实目录快照浏览、预览和返回，不启动数�
   await expect(page).toHaveTitle("Cross");
   await expect(page.getByText("Cross", { exact: true })).toHaveCount(0);
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
-  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(browser);
   const left = browser.getByRole("region", { name: "左侧目录", exact: true });
   await expect(left.getByRole("option", { name: /alpha.c/ })).toBeVisible();
   for (const label of ["复制到另一栏", "移动到另一栏", "新建文件", "新建文件夹", "移入系统回收站"])
@@ -1011,7 +1028,7 @@ test("独立入口用真实目录快照浏览、预览和返回，不启动数�
 test("独立入口复用目录正文搜索与比较，搜索结果可打开并返回", async ({ page }) => {
   await page.goto("/cross.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
-  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(browser);
   const left = browser.getByRole("region", { name: "左侧目录", exact: true });
   await expect(left.getByRole("option", { name: /alpha.c/ })).toBeVisible();
   const right = browser.getByRole("region", { name: "右侧目录", exact: true });
@@ -1049,7 +1066,7 @@ async function expectDraftNoticeTypography(view: Page | Locator) {
 test("共享源码编辑器保留原文、撤销和持久草稿，快照只能导出副本", async ({ page }) => {
   await page.goto("/cross.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
-  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(browser);
   const left = browser.getByRole("region", { name: "左侧目录", exact: true });
   await left.getByRole("option", { name: /alpha.c/ }).dblclick();
   const view = page.getByRole("region", { name: "文件源码工作区", exact: true });
@@ -1143,7 +1160,7 @@ test("授权文件用共享修订协议保存；外部变化拒绝覆盖并保�
 test("草稿事务失败时不能离开编辑器，保留选区、文本和撤销历史", async ({ page }) => {
   await page.goto("/cross.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
-  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(browser);
   await browser.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /alpha.c/ }).dblclick();
   const view = page.getByRole("region", { name: "文件源码工作区", exact: true });
   await view.getByRole("button", { name: "允许编辑", exact: true }).click();
@@ -1173,7 +1190,7 @@ test("草稿事务失败时不能离开编辑器，保留选区、文本和撤�
 test("全文源码查看不再截断快速预览范围，只读也能定位到末尾", async ({ page }) => {
   await page.goto("/cross.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
-  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(browser);
   await browser.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /large.txt/ }).dblclick();
   const view = page.getByRole("region", { name: "文件源码工作区", exact: true });
   const content = view.locator(".cm-content");
@@ -1317,7 +1334,7 @@ test("桌面关闭桥接等待保存决定，取消或草稿失败不退出，�
 test("文件与目录只显示适用的右键操作，Web 快照不显示系统打开和写入命令", async ({ page }) => {
   await page.goto("/cross.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
-  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(browser);
   const left = browser.getByRole("region", { name: "左侧目录", exact: true });
   await left.getByRole("option", { name: /alpha.c/ }).click({ button: "right" });
   const menu = page.getByRole("menu", { name: "文件菜单", exact: true });
@@ -1344,7 +1361,7 @@ test("文件与目录只显示适用的右键操作，Web 快照不显示系统�
 test("独立工作台使用图标工具栏、统一地址栏与列表前的标签，过滤向左展开且 Esc 清除", async ({ page }, testInfo) => {
   await page.goto("/cross.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
-  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(browser);
   const toolbar = browser.getByRole("toolbar", { name: "双栏文件操作", exact: true });
   await expect(browser.locator(".file-browser-heading")).toHaveCount(0);
   const tools = toolbar.getByRole("button");
@@ -1402,7 +1419,7 @@ test("窄窗口的统一地址栏和向左过滤输入框保持在可视区", as
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/cross.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
-  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(browser);
   const left = browser.getByRole("region", { name: "左侧目录", exact: true });
   await expect(left.getByRole("option", { name: /alpha.c/ })).toBeVisible();
   await left.getByRole("button", { name: "过滤名称", exact: true }).click();
@@ -1442,7 +1459,7 @@ test("View 切换当前栏隐藏项，类型表头双向排序，工具栏首次
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu", { name: "View", exact: true })).toHaveCount(0);
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
-  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(browser);
   const left = browser.getByRole("region", { name: "左侧目录", exact: true });
   await expect(left.getByRole("option", { name: /alpha.c/ })).toContainText("C 源码");
   await expect(left.getByRole("option", { name: /^sub/ })).toContainText("文件夹");
@@ -1490,7 +1507,7 @@ test("Cross 应用菜单按任务提供浏览命令，键盘和菜单都作用�
   const item = (popup: Locator, name: string) => popup.getByRole("menuitem", { name, exact: true });
   await expect(item(await menu("Go"), "Parent Folder")).toBeDisabled();
   await page.keyboard.press("Escape");
-  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(browser);
   const left = browser.getByRole("region", { name: "左侧目录", exact: true });
   const right = browser.getByRole("region", { name: "右侧目录", exact: true });
   await expect(left.getByRole("option", { name: /^alpha.c/ })).toBeVisible();
@@ -3153,7 +3170,7 @@ test("ZIP 只读浏览支持目录进入、UTF-8 预览和单项原字节解压"
 
 test("内置用户手册独立打开，窄窗口可跳目录，浏览窗口可继续操作", async ({ page }) => {
   await page.goto("/cross.html");
-  await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(page);
   const opened = page.waitForEvent("popup");
   await page.getByRole("button", { name: "用户手册", exact: true }).click();
   const manualPage = await opened;
@@ -3206,7 +3223,7 @@ test("桌面手册入口调用独立窗口，浏览工具仍可操作", async ({
 
 test("命令面板查找操作和固定、最近目录，并复用写入门禁", async ({ page }) => {
   await page.goto("/cross.html");
-  await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(page);
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
   await left.getByRole("option", { name: /^sub/ }).dblclick();
   const tab = left.getByRole("tab", { name: "sub", exact: true });
@@ -3813,7 +3830,7 @@ test("工具栏工具列表拖拽靠近底边时可滚动至后续工具", async
 
 test("点击列头空白可排序，拖动列边界只调整宽度", async ({ page }) => {
   await page.goto("/cross.html");
-  await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(page);
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
   const right = page.getByRole("region", { name: "右侧目录", exact: true });
   const expectSortHighlight = async (pane: Locator, sorted: Locator) => {
@@ -3948,7 +3965,7 @@ for (const locale of ["en-US", "de-DE"]) test.describe(`日期列测量 ${locale
   test.use({ locale });
   test("修改时间按实际文本收紧，表头行对齐且手动宽度优先", async ({ page }) => {
     await page.goto("/cross.html");
-    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+    await chooseFixtureDirectory(page);
     const left = page.getByRole("region", { name: "左侧目录", exact: true });
     const row = left.getByRole("option", { name: /alpha.c/ });
     await expect(row).toBeVisible();
@@ -4043,7 +4060,7 @@ test("文件与目录路径延迟显示，滚动停止后按光标下的新条�
 
 test("大量目录标签使用4px横向滚动条并保留触控板滚动", async ({ page }) => {
   await page.goto("/cross.html");
-  await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(page);
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
   for (let n = 0; n < 10; n++) await left.getByRole("button", { name: "新建目录标签", exact: true }).click();
   const tabs = left.getByRole("tablist", { name: "左栏目录标签", exact: true });
@@ -4931,7 +4948,7 @@ test("固定导航面板拖拽布局随文件切换与重载恢复，同词仅�
 test("集中快捷键可录制、冲突提示、取消与持久化，操作仍受目录能力约束", async ({ page }) => {
   await page.goto("/cross.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
-  await browser.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(browser);
   const left = browser.getByRole("region", { name: "左侧目录", exact: true });
   const list = left.getByRole("listbox");
   await expect(left.getByRole("option", { name: /alpha.c/ })).toBeVisible();
@@ -8757,7 +8774,7 @@ test("空栏可从目录工具和 View 打开列表设置，刷新仍需目录",
 
 test("列表展示默认值与左右栏覆盖独立持久化，调整行高不重置排序和列宽", async ({ page }) => {
   await page.goto("/cross.html");
-  await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(page);
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
   const right = page.getByRole("region", { name: "右侧目录", exact: true });
   await expect(left.locator(".file-browser-row").first()).toBeVisible();
@@ -8943,7 +8960,7 @@ for (const independent of [false, true]) for (const styled of [false, true]) tes
     await page.getByRole("button", { name: "guide.md", exact: true }).click();
   } else {
     await page.goto("/cross.html");
-    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+    await chooseFixtureDirectory(page);
     const left = page.getByRole("region", { name: "左侧目录", exact: true });
     await left.getByRole("option", { name: /^sub/ }).dblclick();
     await left.getByRole("option", { name: /^guide.md/ }).dblclick();
@@ -10603,7 +10620,7 @@ for (const { width, palette } of [{ width: 1280, palette: "light" }, { width: 39
     await page.setViewportSize({ width, height: 800 });
     await page.addInitScript(palette => localStorage.setItem("cross:palette", palette), palette);
     await page.goto("/cross.html");
-    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+    await chooseFixtureDirectory(page);
     const left = page.getByRole("region", { name: "左侧目录", exact: true });
     await expect(left.getByRole("option", { name: /^alpha.c/ })).toBeVisible();
     for (const [trigger, title] of [["文件列表展示", "文件列表展示"], ["文件浏览快捷键", "文件浏览快捷键"], ["添加工具", "工具栏工具"]]) {
@@ -11181,7 +11198,7 @@ test("编辑器未保存标记、保存反馈和关闭当前文件不挤压正�
 test("Web 编辑器 Command+W 只关闭当前文件预览", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }));
   await page.goto("/cross.html");
-  await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(directory);
+  await chooseFixtureDirectory(page);
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
   await left.getByRole("option", { name: /^alpha.c/ }).dblclick();
   await expect(page.locator(".cm-content:visible")).toBeVisible();
