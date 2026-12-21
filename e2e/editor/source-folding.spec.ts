@@ -296,6 +296,19 @@ test("源码折叠和展开按钮按当前折叠状态互斥高亮", async ({ pa
   await expand.click();
   await expect(expand).toHaveAttribute("aria-pressed", "true");
   await expect(collapse).toHaveAttribute("aria-pressed", "false");
+  await expand.hover();
+  const highlight = toolbar.getByRole("button", { name: "语法高亮", exact: true });
+  const originalStyle = await page.evaluate(() => document.documentElement.dataset.interfaceStyle);
+  for (const style of ["classic", "calm", "calm-compact", "paper", "minimal", "nine-rings", "mono-aware", "yugen", "wabi-sabi"]) {
+    await page.evaluate(style => { document.documentElement.dataset.interfaceStyle = style; }, style);
+    const active = await highlight.evaluate(el => getComputedStyle(el).backgroundColor);
+    await expect(expand, style).toHaveCSS("background-color", active);
+    await expect(collapse, style).not.toHaveCSS("background-color", active);
+  }
+  await page.evaluate(style => {
+    if (style === undefined) delete document.documentElement.dataset.interfaceStyle;
+    else document.documentElement.dataset.interfaceStyle = style;
+  }, originalStyle);
   await toolbar
     .getByRole("button", { name: "选择折叠标题级别", exact: true })
     .click();

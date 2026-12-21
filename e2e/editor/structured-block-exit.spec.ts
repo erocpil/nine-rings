@@ -25,7 +25,8 @@ test.describe("结构块退出行为", () => {
     // 不会在首次打开时同步触发布局读取。
     await expect(editor.locator(".code-block-gutter span")).toHaveCount(0);
 
-    await page.getByRole("button", { name: "显示代码行号", exact: true }).click();
+    await page.getByRole("button", { name: "显示所有代码块的行号", exact: true }).click();
+    await expect(editor.getByRole("button", { name: "隐藏代码行号", exact: true })).toHaveAttribute("aria-pressed", "true");
 
     const gutter = editor.locator(".code-block-gutter");
     await expect(page.locator(".note-editor")).toHaveClass(/show-code-line-numbers/);

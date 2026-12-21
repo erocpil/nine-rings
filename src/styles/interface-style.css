@@ -150,7 +150,7 @@ html:is([data-interface-style="calm"], [data-interface-style="calm-compact"], [d
     .editor-menu .menu-btn,
     .vr-actions button,
     .markdown-source-tools button
-  ):hover:not(:disabled) {
+  ):hover:not(:disabled, .active, [aria-pressed="true"], [aria-expanded="true"]) {
   background: var(--hover-bg);
   border-color: var(--style-rule);
 }

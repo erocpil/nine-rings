@@ -109,7 +109,12 @@ test.describe("手机块级操作", () => {
     await page.locator(".ProseMirror > h2").tap();
     const toolbar = page.getByRole("toolbar", { name: "块级操作" });
     await expect(toolbar).toContainText("2 块");
-    expect(await toolbar.getByRole("button", { name: "复制", exact: true }).evaluate(element => element.nextElementSibling?.getAttribute("aria-label"))).toBe("编辑");
+    const buttons = toolbar.getByRole("button");
+    await expect(buttons.nth(0)).toHaveAccessibleName("复制");
+    await expect(buttons.nth(1)).toHaveAccessibleName("剪切");
+    await expect(buttons.nth(2)).toHaveAccessibleName("编辑");
+    await expect(toolbar.locator('[aria-label="剪切"] + .editor-tool-divider + [aria-label="编辑"]')).toBeVisible();
+    await expect(buttons.nth(-2)).toHaveAccessibleName("删除所选块");
     await toolbar.getByRole("button", { name: "编辑", exact: true }).tap();
     const workspace = page.locator(".block-workspace");
     const content = workspace.locator(".ProseMirror");

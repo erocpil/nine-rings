@@ -124,6 +124,7 @@ const btn = (label: ReactNode, action: () => void, active?: boolean, title?: str
 /** Only group the live buttons. All commands still use the owning editor session. */
 export function EditorToolbarContents({ editor, readonly, history, saveStatus, layout, menus, actions, editorFontSize, onEditorFontSizeChange, showCodeLineNumbers, onCodeLineNumbersChange, selectedTableCellCount }: EditorToolbarProps) {
   const { toolbarRef } = layout;
+  const codeLinesLabel = showCodeLineNumbers ? "隐藏所有代码块的行号" : "显示所有代码块的行号";
   const [lastColor, rememberColor] = useToolbarColor("text", "#d91e18");
   const applyColor = (color: string) => { rememberColor(color); applyToolbarColor(editor, "text", color); };
   const selectionSize = useSelectionFontSize(editor, editorFontSize);
@@ -434,7 +435,8 @@ export function EditorToolbarContents({ editor, readonly, history, saveStatus, l
       {btn(<ToolbarIcon name="fontLarger" />, () => onEditorFontSizeChange(Math.min(32, editorFontSize + 1)), false, "放大字号", editorFontSize >= 32)}
       </span>
       <button className={`menu-btn ${showCodeLineNumbers ? "active" : ""}`} onClick={() => onCodeLineNumbersChange(!showCodeLineNumbers)}
-        title={showCodeLineNumbers ? "隐藏代码行号" : "显示代码行号"} aria-pressed={showCodeLineNumbers} type="button"><ToolbarIcon name="lineNumbers" /></button>
+        title={codeLinesLabel} aria-label={codeLinesLabel}
+        aria-pressed={showCodeLineNumbers} type="button"><ToolbarIcon name="lineNumbers" /></button>
     </EditorToolGroup>
     <EditorToolGroup name="export">
       <div className="toolbar-secondary">
