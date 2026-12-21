@@ -25,14 +25,16 @@ test.describe("响应式编辑器工具栏", () => {
       await expect(toolbar.locator('[data-toolbar-overflow="true"]')).toHaveCount(0);
       await expectNoHorizontalOverflow(page);
       await expect(toolbar).toHaveCSS("scroll-behavior", "auto");
-      if (await toolbar.evaluate(element => element.scrollWidth > element.clientWidth + 10)) {
-        const moved = await toolbar.evaluate(element => {
-          element.scrollLeft = 0;
-          element.scrollLeft = 8;
-          return element.scrollLeft;
-        });
-        expect(moved).toBeGreaterThanOrEqual(7);
-      }
+      // Measure and exercise the same layout. A pending resize can finish
+      // between two browser calls and remove the overflow altogether.
+      const { overflow, moved } = await toolbar.evaluate(element => {
+        const overflow = element.scrollWidth - element.clientWidth;
+        element.scrollLeft = 0;
+        element.scrollLeft = 8;
+        return { overflow, moved: element.scrollLeft };
+      });
+      if (width === 390) expect(overflow).toBeGreaterThan(10);
+      expect(moved).toBeGreaterThanOrEqual(Math.min(8, overflow) - 1);
       if (width > 768) {
         await expect.poll(() => toolbar.evaluate(element => {
           const title = element.closest(".note-editor")!.querySelector(".note-title-row")!;

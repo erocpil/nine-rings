@@ -1,4 +1,5 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { setRenderedFixture } from "./document";
 
 type Action = "code" | "copy" | "paste" | "lineBreak" | "exportMarkdown" | "image" | "table";
 
@@ -20,4 +21,67 @@ export async function toolbarAction(page: Page, action: Action) {
   await expect(direct).toBeVisible();
   await direct.scrollIntoViewIfNeeded();
   return direct;
+}
+
+/** Compare the actual graphics, including inline SVGs, and ignore the
+ * conventional disclosure carets belonging to split controls. */
+export async function expectDistinctTools(toolbar: Locator, includeTitle = false) {
+  const snapshot = await toolbar.evaluateAll((rows, includeTitle) => {
+    const collisions: string[] = [];
+    const graphics = new Map<string, string>();
+    const controls = rows.flatMap(row => row instanceof HTMLButtonElement
+      ? [row] : [...row.querySelectorAll<HTMLButtonElement>("button")]);
+    if (includeTitle) {
+      const title = [...document.querySelectorAll(".document-title-bar")].find(item => item.getClientRects().length);
+      if (title) controls.push(...title.querySelectorAll<HTMLButtonElement>("button"));
+    }
+    for (const control of controls) {
+      if (!control.offsetWidth || control.closest(".menu-dropdown-list")
+        || control.matches(".toolbar-split-caret, .source-fold-level-trigger")) continue;
+      const label = control.getAttribute("aria-label") || control.title || control.innerText;
+      const icon = control.querySelector("svg");
+      if (!icon) continue;
+      const graphic = [...icon.querySelectorAll("path,rect,circle,line,polyline,polygon")]
+        .map(item => item.outerHTML).join("");
+      if (!graphic) continue;
+      const prior = graphics.get(graphic);
+      if (prior) collisions.push(prior + " / " + label);
+      graphics.set(graphic, label);
+    }
+    return { collisions, count: graphics.size };
+  }, includeTitle);
+  expect(snapshot.collisions).toEqual([]);
+  expect(snapshot.count).toBeGreaterThan(4);
+}
+
+export async function expectToolGroups(toolbar: Locator, expected: string[]) {
+  await expect(toolbar).toBeVisible();
+  const groups = await toolbar.locator("[data-editor-tools]:visible").evaluateAll(sections =>
+    sections.map(section => ({
+      id: (section as HTMLElement).dataset.editorTools,
+      name: section.getAttribute("aria-label"),
+      divider: getComputedStyle(section, "::before").content !== "none",
+      buttons: section.querySelectorAll("button").length,
+    })),
+  );
+  expect(groups.map(group => group.id)).toEqual(expected);
+  expect(groups.every((group, index) => group.name && group.buttons && group.divider === (index > 0))).toBe(true);
+  await expectDistinctTools(toolbar, true);
+}
+
+export async function expectStableOutlineTrigger(page: Page, source: Locator) {
+  const outline = page.getByRole("button", { name: "文档目录", exact: true });
+  await expect(source).toBeVisible();
+  const x = (await source.boundingBox())!.x;
+  await setRenderedFixture(page, "<h1>首个标题</h1><p>正文</p>");
+  await expect(outline).toBeEnabled();
+  expect(Math.abs((await source.boundingBox())!.x - x)).toBeLessThanOrEqual(1);
+  const outlineX = (await outline.boundingBox())!.x;
+  await setRenderedFixture(page, "<p>移除最后一个标题</p>");
+  await expect(outline).toBeDisabled();
+  expect(Math.abs((await source.boundingBox())!.x - x)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await outline.boundingBox())!.x - outlineX)).toBeLessThanOrEqual(1);
+  await outline.hover();
+  await source.hover();
+  await expect(page.locator("[data-document-preview], .document-outline-panel")).toHaveCount(0);
 }

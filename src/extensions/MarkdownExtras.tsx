@@ -93,7 +93,7 @@ function DetailsView({ node, editor, getPos }: NodeViewProps) {
         <BlockCopyButton subject="折叠区块" copy={() => copyBlockMarkdown(node)} />
         <button type="button" className="block-workspace-open" title="块模式" aria-label="块模式"
           onMouseDown={event => event.preventDefault()}
-          onClick={event => { event.preventDefault(); event.stopPropagation(); openBlockWorkspace(editor, getPos(), event.currentTarget); }}><ToolbarIcon name="expand" /></button>
+          onClick={event => { event.preventDefault(); event.stopPropagation(); openBlockWorkspace(editor, getPos(), event.currentTarget); }}><ToolbarIcon name="expandDiagonal" /></button>
       </span>
     </summary>
     <NodeViewContent as="div" className="nr-details-content" data-details-content="" />

@@ -418,7 +418,7 @@ function CodeBlockView({ node, editor, updateAttributes, getPos, extension }: No
                 saveBlockWorkspacePreferences({ lineNumbers: !showLineNumbers });
               }}
               title="代码行号（仅改变显示）"
-            ><ToolbarIcon name="listChars" /></button>
+            ><ToolbarIcon name="lineNumbers" /></button>
             <button
               hidden={isRendered && showDiagram}
               className={`code-block-wrap-toggle ${wrapEnabled ? "active" : ""}`}
@@ -436,10 +436,10 @@ function CodeBlockView({ node, editor, updateAttributes, getPos, extension }: No
               aria-label={wrapEnabled ? "关闭代码软换行" : "开启代码软换行"}
               aria-pressed={wrapEnabled}
               title={`视觉软换行：${wrapEnabled ? "开" : "关"}（仅改变显示，不修改代码）`}
-            ><ToolbarIcon name="lineBreak" /></button>
+            ><ToolbarIcon name="wrap" /></button>
             <button type="button" className="block-workspace-open" title={isFlow ? "放大阅读流程块" : "放大阅读代码块"} aria-label={isFlow ? "放大阅读流程块" : "放大阅读代码块"}
               onMouseDown={event => event.preventDefault()}
-              onClick={event => openBlockWorkspace(editor, getPos(), event.currentTarget)}><ToolbarIcon name={isFlow ? "expand" : "expandDiagonal"} /></button>
+              onClick={event => openBlockWorkspace(editor, getPos(), event.currentTarget)}><ToolbarIcon name="expandDiagonal" /></button>
             <button
               className="code-block-collapse-toggle"
               onMouseDown={(event) => event.preventDefault()}

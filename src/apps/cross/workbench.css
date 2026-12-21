@@ -450,7 +450,7 @@ html[data-workbench-palette] .cross-app {
   height: var(--document-tool-icon-size);
 }
 .cross-app .file-browser-path button.btn-icon { padding: 0; }
-html[data-workbench-palette] .cross-app .note-editor :is(.document-toolbar.toolbar-scrollable .menu-btn:not(.toolbar-split-caret), .markdown-source-tools > button:not(.editor-status-select)) {
+html[data-workbench-palette] .cross-app .note-editor :is(.document-toolbar.toolbar-scrollable .menu-btn:not(.toolbar-split-caret), .markdown-source-tools .editor-tool-group > button:not(.editor-status-select)) {
   padding-inline: clamp(0px, calc((var(--document-tool-size) - var(--document-tool-icon-size) - 2px) / 2), 4px);
 }
 .workbench-shell-status { margin-inline-end: 8px; padding: 2px 6px; color: var(--accent); }

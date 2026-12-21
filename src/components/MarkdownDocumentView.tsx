@@ -459,7 +459,7 @@ export function MarkdownDocumentView({ props, render }: { props: NoteEditorProps
   const toggle = <>{hasPreview && <button type="button" className="markdown-view-toggle" disabled={busy}
     title={shortcutTitle("document.source", source === null ? "切换到源码" : "切换到渲染视图")}
     aria-label={source === null ? "源码" : "渲染"}
-    aria-busy={busy} onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} onClick={() => void changeView()}><ToolbarIcon name={source === null ? "code" : "document"} /></button>}
+    aria-busy={busy} onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} onClick={() => void changeView()}><ToolbarIcon name={source === null ? "sourceView" : "eye"} /></button>}
     {props.documentSessions && <BuiltinPluginTools onOpenNote={props.onOpenLinkedNote} sessions={props.documentSessions} active={active} disabled={busy} readonly={Boolean(props.readonly) || source === null && documentLanguage !== "markdown"} onFocusEditor={() => { if (source !== null) viewPosition.sourceHandle?.focus(); else renderedHost.current?.view.focus(); }} context={{ platform: runtimeKind(), view: props.readonly || source === null && documentLanguage !== "markdown" ? "readonly" : source === null ? "render" : "source", documentId: props.noteId }} />}</>;
   return <div className="markdown-document-view" data-tools-hidden={!moreTools || undefined} ref={viewPosition.host}>
     {error && <div role="alert" className="markdown-source-hint">{error}</div>}

@@ -776,7 +776,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     {migrationError && <WorkspaceDialog title="草稿迁移待重试" onClose={retryMigration}><p role="alert">{migrationError}</p><button type="button" onClick={retryMigration}>重试</button></WorkspaceDialog>}
     {error && !migrationError && <WorkspaceDialog title="编辑器操作异常" onClose={() => setError("")}><p role="alert">{error}</p></WorkspaceDialog>}
     <div className="workbench-editor-tabbar">
-      <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title={reviewingGit ? "Close Git Review to use the file tree" : "显示或隐藏文件树"} data-tooltip-always="true" aria-expanded={treeVisible && !reviewingGit} aria-controls="workbench-editor-tree" disabled={reviewingGit} onClick={toggleTree}><ToolbarIcon name="folder" /></button>
+      <button ref={treeToggle} type="button" className="btn-icon workbench-tree-toggle" aria-label="文件树" title={reviewingGit ? "Close Git Review to use the file tree" : "显示或隐藏文件树"} data-tooltip-always="true" aria-expanded={treeVisible && !reviewingGit} aria-controls="workbench-editor-tree" disabled={reviewingGit} onClick={toggleTree}><ToolbarIcon name="folderTree" /></button>
       <EditorFileTabs files={editorTabs} current={selectedTab} previous={state.files.find(file => editorSessionKey(file) === tabAccess.current.previous)?.id} dirty={dirty} changed={pendingDiskChanges} processing={processingTab} widthChars={tabWidth} shrinkShortTabs={shrinkShortTabs} select={select} close={id => closeTabs([id])} closeMany={closeTabs} discard={setDiscard} reorder={reorderTab} reveal={id => { void port.showBrowser(id).catch(report); }} report={report}
         favoriteAction={id => {
           const file = state.files.find(item => item.id === id)?.file;
@@ -784,10 +784,10 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
         }}
         switcherOpen={fileSwitcherOpen} openSwitcher={openFileSwitcher} onHoverProperties={properties.hover} onLeaveProperties={properties.leave} onDismissProperties={properties.dismissHover} onOpenProperties={properties.toggle} />
       <div className="workbench-tab-history" role="group" aria-label="文件标签导航">
-        <button type="button" className="btn-icon" aria-label="上一个访问的文件" title={tabVisit(-1)?.file.node.name || "上一个访问的文件"}
-          disabled={!tabVisit(-1) || visitPending || Boolean(state.closing)} onClick={() => navigateTabVisit(-1)}><ToolbarIcon name="chevronLeft" /></button>
-        <button type="button" className="btn-icon" aria-label="下一个访问的文件" title={tabVisit(1)?.file.node.name || "下一个访问的文件"}
-          disabled={!tabVisit(1) || visitPending || Boolean(state.closing)} onClick={() => navigateTabVisit(1)}><ToolbarIcon name="chevronRight" /></button>
+        <button type="button" className="btn-icon" aria-label="上一个访问的文件" title={["上一个访问的文件", tabVisit(-1)?.file.node.name].filter(Boolean).join(" · ")}
+          disabled={!tabVisit(-1) || visitPending || Boolean(state.closing)} onClick={() => navigateTabVisit(-1)}><ToolbarIcon name="filePrevious" /></button>
+        <button type="button" className="btn-icon" aria-label="下一个访问的文件" title={["下一个访问的文件", tabVisit(1)?.file.node.name].filter(Boolean).join(" · ")}
+          disabled={!tabVisit(1) || visitPending || Boolean(state.closing)} onClick={() => navigateTabVisit(1)}><ToolbarIcon name="fileNext" /></button>
         <button ref={switcherButton} type="button" className="btn-icon" aria-label="切换编辑文件" title="切换编辑文件或打开收藏"
           aria-haspopup="dialog" aria-expanded={fileSwitcherOpen} onClick={event => openFileSwitcher(event.currentTarget)}><ToolbarIcon name="fileStack" /></button>
       </div>

@@ -8,14 +8,6 @@
   }
   html:is([data-interface-style="calm"], [data-interface-style="calm-compact"], [data-interface-style="paper"], [data-interface-style="minimal"], [data-interface-style="nine-rings"], [data-interface-style="mono-aware"], [data-interface-style="yugen"], [data-interface-style="wabi-sabi"])
     .editor-menu
-    .toolbar-history-actions {
-    padding-inline-end: 6px;
-    margin-inline-end: 4px;
-    border-radius: 0;
-    border-inline-end: 1px solid var(--style-rule);
-  }
-  html:is([data-interface-style="calm"], [data-interface-style="calm-compact"], [data-interface-style="paper"], [data-interface-style="minimal"], [data-interface-style="nine-rings"], [data-interface-style="mono-aware"], [data-interface-style="yugen"], [data-interface-style="wabi-sabi"])
-    .editor-menu
     :is(.menu-btn, .toolbar-history-actions button) {
     font-size: 12px;
     font-weight: 400;
@@ -30,7 +22,7 @@
   }
   html:is([data-interface-style="calm"], [data-interface-style="calm-compact"], [data-interface-style="paper"], [data-interface-style="minimal"], [data-interface-style="nine-rings"], [data-interface-style="mono-aware"], [data-interface-style="yugen"], [data-interface-style="wabi-sabi"])
     .editor-menu
-    .menu-btn:is(.active, [aria-expanded="true"]) {
+    .menu-btn:is(.active, [aria-pressed="true"], [aria-expanded="true"]) {
     background: var(--active-bg);
     color: var(--accent);
     border-color: color-mix(in srgb, var(--accent) 32%, transparent);

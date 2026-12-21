@@ -1,5 +1,6 @@
 import { closeDocumentSidebar } from "../helpers/workspace";
 import { createDocumentInWorkspace } from "../helpers/document";
+import { pasteEditorText } from "../helpers/source-editor";
 import { expect, test, type Locator } from "@playwright/test";
 
 test("引用块折叠状态在切换文档后保持", async ({ page }) => {
@@ -63,17 +64,10 @@ test.describe("手机安装版折叠操作", () => {
     await page.setViewportSize({ width: 390, height: 760 });
     await closeDocumentSidebar(page);
     const editor = page.locator(".ProseMirror");
-    await editor.evaluate((element) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", "# 触摸章节\n\n章节正文\n\n> 引用正文\n\n# 末章\n\n末章正文");
-      element.dispatchEvent(new ClipboardEvent("paste", {
-        bubbles: true,
-        cancelable: true,
-        clipboardData,
-      }));
-    });
+    await pasteEditorText(editor, "# 触摸章节\n\n章节正文\n\n> 引用正文\n\n# 末章\n\n末章正文");
 
     const chapterBody = editor.getByText("章节正文", { exact: true });
+    await expect(chapterBody).toBeVisible();
     const chapterBlockIndex = await editor.getByRole("heading", { name: "触摸章节" }).evaluate(
       (heading) => Array.from(heading.parentElement?.children ?? []).indexOf(heading) + 1,
     );

@@ -743,12 +743,12 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
       <button type="button" className="btn-icon" aria-label={expanding ? "停止展开目录" : !directoryMode && expanded.size ? "折叠所有目录" : "展开所有目录"}
         title={expanding ? "停止展开目录" : !directoryMode && expanded.size ? "折叠所有目录" : "展开所有目录"} disabled={!roots.length || directoryMode}
         onClick={() => { if (!expanding && expanded.size) setVisibleExpansion(new Set()); else void expandAll(); }}>
-        <ToolbarIcon name={!directoryMode && expanded.size ? "chevronLeft" : "chevronDown"} />
+        <ToolbarIcon name={expanding ? "stop" : !directoryMode && expanded.size ? "folderCollapse" : "folderExpand"} />
       </button>
       <button type="button" className="btn-icon" aria-label="折叠其它目录" title="折叠其它目录，保留当前路径" disabled={!directory || directoryMode}
         onClick={collapseOthers}><ToolbarIcon name="folderKeep" /></button>
     </>, headingActions)}
-    <div className="workbench-tree-toolbar" data-directory-scope={directoryMode || undefined}>
+    <div className="workbench-tree-toolbar" role="group" aria-label="文件树导航" data-directory-scope={directoryMode || undefined}>
       {(!directoryMode || (browsed && directoryFilterOpen)) && <input ref={browsed ? directoryFilterInput : undefined} id={browsed ? filterId : undefined}
         type="search" aria-label={browsed ? "过滤此目录" : "过滤文件树名称"} placeholder={browsed ? "过滤此目录" : "过滤文件树"}
         value={query} onChange={event => changeQuery(event.target.value)} onKeyDown={event => {
@@ -775,7 +775,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
         disabled={!directoryMode && (!directory || !rootIds.has(directory.rootId))}
         onClick={() => { if (directoryMode) setBrowsing(undefined); else if (directory) browseDirectory(directory.rootId, directory.node); }}
         {...(directory && directoryTitle ? rowMenu({ rootId: directory.rootId, item: { id: directory.node, name: directory.node.slice(directory.node.lastIndexOf("/") + 1) || directoryTitle, directory: true, size: 0 } }) : {})}>
-        <ToolbarIcon name={directoryMode ? "listChars" : "folderKeep"} />
+        <ToolbarIcon name={directoryMode ? "treeReturn" : "folderScope"} />
       </button>
     </div>
     {browsed && directoryName && active && locating && <div ref={directoryPathRow}>

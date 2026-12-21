@@ -50,7 +50,7 @@ export function FocusModeBar({ title, leading, children, target, onOpenPropertie
 
 export function FocusModeIcon({ name }: { name: "outline" | "bookmark" | "tools" | "exit" | "pdf" | "epub" }) {
   const paths: Record<typeof name, ReactNode> = {
-    outline: <><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4 6h.01M4 12h.01M4 18h.01" /></>,
+    outline: <path d="M4 4h16M5 9v10h4m-4-8h4m3 0h8m-8 8h8" />,
     bookmark: <path d="M6 4h12v17l-6-4-6 4z" />,
     tools: <><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14Z" /></>,
     exit: <path d="M9 3v6H3M15 3v6h6M9 21v-6H3M15 21v-6h6" />,

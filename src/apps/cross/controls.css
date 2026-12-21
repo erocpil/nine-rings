@@ -131,10 +131,12 @@ html[data-workbench-palette] :is(.file-browser-actions, .file-browser-pane-tools
 }
 
 /* Split tools use the wrapper for their shared edge. */
-html[data-workbench-palette] .note-editor .editor-menu.document-toolbar :is(.menu-btn:not(.toolbar-split-button *), .toolbar-split-button) {
+html[data-workbench-palette] .note-editor .editor-menu.document-toolbar :is(.menu-btn:not(.toolbar-split-button *), .toolbar-split-button),
+html[data-workbench-palette] .note-editor .markdown-source-tools.document-toolbar :is(.editor-tool-group > button, .markdown-escape-repair-trigger, .source-fold-tool > button) {
   border-radius: var(--cross-radius);
 }
-html[data-workbench-palette] .note-editor .editor-menu.document-toolbar .menu-btn:not(.active, [aria-pressed="true"], [aria-expanded="true"], :hover, .toolbar-split-button *) {
+html[data-workbench-palette] .note-editor .editor-menu.document-toolbar .menu-btn:not(.active, [aria-pressed="true"], [aria-expanded="true"], :hover, .toolbar-split-button *),
+html[data-workbench-palette] .note-editor .markdown-source-tools.document-toolbar :is(.editor-tool-group > button, .markdown-escape-repair-trigger, .source-fold-tool > button):not(.active, [aria-pressed="true"], [aria-expanded="true"], :hover) {
   background-color: transparent;
   border-color: transparent;
 }

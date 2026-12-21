@@ -13,6 +13,7 @@ import { closeHistory } from "@tiptap/pm/history";
 import { OPEN_BLOCK_WORKSPACE, queueBlockWorkspace, takeBlockWorkspace } from "../lib/block-workspace";
 import { clipboardSliceToPlainText, flattenPartialStructuredClipboard } from "../lib/clipboard-plain-text";
 import { copyToClipboard } from "../lib/clipboard";
+import { EditorToolGroup } from "./EditorToolGroup";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { CopyBlockNotice } from "./CopyBlockNotice";
 import "./block-workspace.css";
@@ -493,7 +494,7 @@ export function BlockWorkspace({ source, vimModeEnabled = false, highlightActive
       </div>
       {(saveStatus === "error" || saveStatus === "saving" || saveStatus === "dirty") && <span className="block-workspace-save" data-error={saveStatus === "error"} role="status" title="本机保存状态，不代表已完成备份">{saveStatus === "error" ? "保存失败" : saveStatus === "dirty" && manualSave ? "未保存" : "保存中…"}</span>}
       <div className="block-workspace-actions">
-        {iconButton("复制块", "copy", () => void copy())}
+        {iconButton("复制块", "copyBlock", () => void copy())}
         {!sensitive && !mermaidCodeBlock && iconButton("块内查找", "search", () => { if (flowCodeBlock && !editable) setShowFlowSource(true); setFindOpen(!findOpen); })}
         {canDelete && <>
           <button ref={deleteButton} className="block-workspace-delete" type="button" title="删除此块" aria-label="删除此块"
@@ -531,53 +532,67 @@ export function BlockWorkspace({ source, vimModeEnabled = false, highlightActive
       }}><input aria-label="跳转代码行" placeholder="行号" inputMode="numeric" value={line} onChange={event => setLine(event.target.value)} /><button type="submit">跳转</button></form>
     </div>}
     {editable && editor && <div className="block-workspace-tools" role="toolbar" aria-label="块编辑工具">
-      {iconButton("撤销", "undo", () => { source.commands.undo(); })}
-      {iconButton("重做", "redo", () => { source.commands.redo(); })}
+      <EditorToolGroup name="history">
+        {iconButton("撤销", "undo", () => { source.commands.undo(); })}
+        {iconButton("重做", "redo", () => { source.commands.redo(); })}
+      </EditorToolGroup>
       {rootType !== "codeBlock" && <>
-        <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => editor.chain().focus().toggleBold().run()} title="粗体"><strong>B</strong></button>
-        <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => editor.chain().focus().toggleItalic().run()} title="斜体"><em>I</em></button>
-        <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => editor.chain().focus().toggleStrike().run()} title="删除线"><s>S</s></button>
-        {iconButton("行内代码", "code", () => { editor.chain().focus().toggleCode().run(); })}
-        {iconButton("添加或编辑链接", "link", () => { setInsertKind("link"); setUrl(String(editor.getAttributes("link").href ?? "")); })}
-        {iconButton("移除链接", "erase", () => { editor.chain().focus().unsetLink().run(); })}
-        <span className="block-workspace-select">
-          <select aria-label="段落样式" defaultValue="paragraph" onChange={event => {
-            if (event.target.value === "paragraph") editor.chain().focus().setParagraph().run();
-            else editor.chain().focus().setHeading({ level: Number(event.target.value) as 1 | 2 | 3 | 4 | 5 | 6 }).run();
-          }}><option value="paragraph">正文</option>{[1, 2, 3, 4, 5, 6].map(level => <option key={level} value={level}>H{level}</option>)}</select>
-          <span className="toolbar-dropdown-caret" aria-hidden="true"><DisclosureIcon expanded /></span>
-        </span>
-        {iconButton("插入代码块", "codeBlock", () => { editor.chain().focus().setNode("codeBlock").run(); })}
-        {iconButton("无序列表", "bullet", () => { editor.chain().focus().toggleBulletList().run(); })}
-        {iconButton("有序列表", "ordered", () => { editor.chain().focus().toggleOrderedList().run(); })}
-        {iconButton("块内换行", "lineBreak", () => { editor.chain().focus().setHardBreak().run(); })}
-        {iconButton("插入表格", "table", () => { editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); })}
-        {iconButton("插入图片地址", "image", () => { setInsertKind("image"); setUrl(""); })}
-        {iconButton("上传图片", "plus", () => imageInput.current?.click())}
-        <input ref={imageInput} type="file" accept="image/*" hidden onChange={async event => {
-          const file = event.target.files?.[0]; event.target.value = "";
-          if (!file || !file.type.startsWith("image/")) return;
-          const selection = editor.state.selection.getBookmark();
-          const documentBeforeUpload = editor.state.doc;
-          try {
-            const src = await writeImage(file);
-            if (editor.isDestroyed || !editableRef.current || !source.isEditable) return;
-            if (editor.state.doc !== documentBeforeUpload) { setNotice("图片读取期间内容已改变，请在新位置重新插入。"); return; }
-            editor.view.dispatch(editor.state.tr.setSelection(selection.resolve(editor.state.doc)));
-            editor.chain().focus().setResizableImage({ src }).run();
-          } catch { setNotice("图片插入失败，请重试。"); }
-        }} />
-        <label>文字颜色<input type="color" value={color} onChange={event => { setColor(event.target.value); editor.chain().focus().setColor(event.target.value).run(); }} /></label>
-        {iconButton("清除文字颜色", "erase", () => { editor.chain().focus().unsetColor().run(); })}
-        <span className="block-workspace-select">
-          <select aria-label="文字字号" defaultValue="" onChange={event => preserveReadingPositions(() => editor.chain().focus(undefined, { scrollIntoView: false }).setMark("textStyle", { fontSize: event.target.value || null }).run())}>
-            <option value="">默认字号</option>{[12, 14, 16, 18, 20, 24, 32].map(size => <option key={size} value={size}>{size}</option>)}
-          </select>
-          <span className="toolbar-dropdown-caret" aria-hidden="true"><DisclosureIcon expanded /></span>
-        </span>
+        <EditorToolGroup name="inline">
+          {iconButton("粗体", "bold", () => { editor.chain().focus().toggleBold().run(); })}
+          {iconButton("斜体", "italic", () => { editor.chain().focus().toggleItalic().run(); })}
+          {iconButton("删除线", "strike", () => { editor.chain().focus().toggleStrike().run(); })}
+          {iconButton("行内代码", "code", () => { editor.chain().focus().toggleCode().run(); })}
+          {iconButton("添加或编辑链接", "link", () => { setInsertKind("link"); setUrl(String(editor.getAttributes("link").href ?? "")); })}
+          {iconButton("移除链接", "unlink", () => { editor.chain().focus().unsetLink().run(); })}
+        </EditorToolGroup>
+        <EditorToolGroup name="text">
+          <span className="block-workspace-select">
+            <select aria-label="文字字号" defaultValue="" onChange={event => preserveReadingPositions(() => editor.chain().focus(undefined, { scrollIntoView: false }).setMark("textStyle", { fontSize: event.target.value || null }).run())}>
+              <option value="">默认字号</option>{[12, 14, 16, 18, 20, 24, 32].map(size => <option key={size} value={size}>{size}</option>)}
+            </select>
+            <span className="toolbar-dropdown-caret" aria-hidden="true"><DisclosureIcon expanded /></span>
+          </span>
+          <label>文字颜色<input type="color" value={color} onChange={event => { setColor(event.target.value); editor.chain().focus().setColor(event.target.value).run(); }} /></label>
+          {iconButton("清除文字颜色", "clearColor", () => { editor.chain().focus().unsetColor().run(); })}
+        </EditorToolGroup>
+        <EditorToolGroup name="blocks">
+          <span className="block-workspace-select">
+            <select aria-label="段落样式" defaultValue="paragraph" onChange={event => {
+              if (event.target.value === "paragraph") editor.chain().focus().setParagraph().run();
+              else editor.chain().focus().setHeading({ level: Number(event.target.value) as 1 | 2 | 3 | 4 | 5 | 6 }).run();
+            }}><option value="paragraph">正文</option>{[1, 2, 3, 4, 5, 6].map(level => <option key={level} value={level}>H{level}</option>)}</select>
+            <span className="toolbar-dropdown-caret" aria-hidden="true"><DisclosureIcon expanded /></span>
+          </span>
+          {iconButton("插入代码块", "codeBlock", () => { editor.chain().focus().setNode("codeBlock").run(); })}
+          {iconButton("无序列表", "bullet", () => { editor.chain().focus().toggleBulletList().run(); })}
+          {iconButton("有序列表", "ordered", () => { editor.chain().focus().toggleOrderedList().run(); })}
+        </EditorToolGroup>
       </>}
-      {iconButton("增加缩进", "indent", () => { editor.chain().focus().updateAttributes(rootType, { indent: Math.min(8, Number(editor.state.doc.firstChild?.attrs.indent ?? 0) + 1) }).run(); })}
-      {iconButton("减少缩进", "outdent", () => { editor.chain().focus().updateAttributes(rootType, { indent: Math.max(0, Number(editor.state.doc.firstChild?.attrs.indent ?? 0) - 1) }).run(); })}
+      <EditorToolGroup name="indent">
+        {iconButton("减少缩进", "outdent", () => { editor.chain().focus().updateAttributes(rootType, { indent: Math.max(0, Number(editor.state.doc.firstChild?.attrs.indent ?? 0) - 1) }).run(); })}
+        {iconButton("增加缩进", "indent", () => { editor.chain().focus().updateAttributes(rootType, { indent: Math.min(8, Number(editor.state.doc.firstChild?.attrs.indent ?? 0) + 1) }).run(); })}
+        {rootType !== "codeBlock" && iconButton("块内换行", "lineBreak", () => { editor.chain().focus().setHardBreak().run(); })}
+      </EditorToolGroup>
+      {rootType !== "codeBlock" && (
+        <EditorToolGroup name="insert">
+          {iconButton("插入图片地址", "image", () => { setInsertKind("image"); setUrl(""); })}
+          {iconButton("上传图片", "uploadImage", () => imageInput.current?.click())}
+          {iconButton("插入表格", "table", () => { editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); })}
+          <input ref={imageInput} type="file" accept="image/*" hidden onChange={async event => {
+            const file = event.target.files?.[0]; event.target.value = "";
+            if (!file || !file.type.startsWith("image/")) return;
+            const selection = editor.state.selection.getBookmark();
+            const documentBeforeUpload = editor.state.doc;
+            try {
+              const src = await writeImage(file);
+              if (editor.isDestroyed || !editableRef.current || !source.isEditable) return;
+              if (editor.state.doc !== documentBeforeUpload) { setNotice("图片读取期间内容已改变，请在新位置重新插入。"); return; }
+              editor.view.dispatch(editor.state.tr.setSelection(selection.resolve(editor.state.doc)));
+              editor.chain().focus().setResizableImage({ src }).run();
+            } catch { setNotice("图片插入失败，请重试。"); }
+          }} />
+        </EditorToolGroup>
+      )}
     </div>}
     {insertKind && editable && <form className="block-workspace-options" onSubmit={event => { event.preventDefault(); insertUrl(); }}>
       <input aria-label={insertKind === "link" ? "链接地址" : "图片地址"} placeholder="https://…" value={url} onChange={event => setUrl(event.target.value)} autoFocus />

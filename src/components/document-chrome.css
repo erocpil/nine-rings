@@ -87,7 +87,7 @@
   gap: var(--document-tool-gap);
 }
 :is(.app, .cross-app) .note-editor .document-toolbar.toolbar-scrollable .menu-btn:not(.toolbar-split-caret),
-:is(.app, .cross-app) .note-editor .markdown-source-tools > button {
+:is(.app, .cross-app) .note-editor .markdown-source-tools :is(.editor-tool-group) > button {
   box-sizing: border-box;
   min-width: var(--document-tool-size);
   height: var(--document-tool-size);
@@ -101,6 +101,11 @@
   width: var(--document-tool-icon-size);
   height: var(--document-tool-icon-size);
   flex-shrink: 0;
+}
+/* Keep the narrow option trigger and its command on the same baseline. */
+:is(.app, .cross-app) .note-editor .document-toolbar.toolbar-scrollable .menu-btn.toolbar-split-caret {
+  height: var(--document-tool-size);
+  min-height: var(--document-tool-size);
 }
 
 /* The 24px insertion control is centred at the first block's top edge.
@@ -129,4 +134,30 @@
 .app .document-title-bar .document-title-preview:hover {
   background: transparent;
   background-color: transparent;
+}
+
+/* Keep each command and its drop-down adjacent. Dividers are outside button
+   hit targets and never participate in the keyboard tab order. */
+.editor-tool-group {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: inherit;
+}
+.editor-tool-group:empty { display: none; }
+.editor-tool-group:not(:first-child)::before,
+.editor-tool-divider {
+  content: "";
+  display: block;
+  flex: 0 0 1px;
+  width: 1px;
+  height: 16px;
+  margin-inline: 2px;
+  background: var(--border);
+  pointer-events: none;
+}
+
+button[data-document-panel-trigger="outline"]:disabled {
+  opacity: .45;
+  cursor: default;
 }

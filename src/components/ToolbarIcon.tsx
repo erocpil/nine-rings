@@ -1,6 +1,42 @@
 import type { ReactNode } from "react";
 
 const paths = {
+  sourceView: <path d="M2 4h20v16H2ZM2 8h20M9 11l-3 3 3 3m6-6 3 3-3 3" />,
+  blockActions: <><path d="M3 4h11v6H3ZM3 14h11v6H3Z" /><path strokeWidth="3" d="M20 6h.01M20 12h.01M20 18h.01" /></>,
+  whitespace: <><path d="M3 6h17l-4-4m4 4-4 4M3 15v4h18v-4" /><path strokeWidth="3" d="M12 14h.01" /></>,
+  wordMatches: <><circle cx="7" cy="12" r="4.5" /><path d="M11.5 7.5v9M15 7h6m-6 5h6m-6 5h6" /></>,
+  selectMore: <path d="M3 10V5h5m8 0h5v5m0 4v5h-5m-8 0H3v-5M8 12h8m-4-4v8" />,
+  selectLess: <path d="M3 10V5h5m8 0h5v5m0 4v5h-5m-8 0H3v-5M8 12h8" />,
+  collapseAll: <path d="m8 3 4 4 4-4M3 10h18M3 14h18M8 21l4-4 4 4" />,
+  expandAll: <path d="m8 6 4-4 4 4M3 10h18M3 14h18M8 18l4 4 4-4" />,
+  structurePrevious: <path d="M6 20V4M2 8l4-4 4 4M13 6h8m-5 6h5m-8 6h8" />,
+  structureNext: <path d="M6 4v16m-4-4 4 4 4-4m3-10h8m-5 6h5m-8 6h8" />,
+  structureParent: <path d="M3 4h13M7 9h14M12 15H6v-3l-4 5 4 5v-3h6m4-3h5" />,
+  wordPrevious: <><circle cx="16" cy="12" r="4.5" /><path d="M20.5 7.5v9M9 12H2m4-4-4 4 4 4" /></>,
+  wordNext: <><circle cx="7" cy="12" r="4.5" /><path d="M11.5 7.5v9M15 12h7m-4-4 4 4-4 4" /></>,
+  selectBrackets: <><path d="M6 3Q0 12 6 21M18 3q6 9 0 18" /><rect x="8.5" y="7" width="7" height="10" rx="1" fill="currentColor" stroke="none" /></>,
+  selectQuotes: <path d="M3 4v5m4-5v5m10-5v5m4-5v5M5 14h14M5 18h14" />,
+  selectFunction: <path d="M3 7V3h4m10 0h4v4m0 10v4h-4M7 21H3v-4M16 6h-1q-2 0-2.5 3l-1 6Q11 18 9 18H8m1-7h7" />,
+  repeatEdit: <path d="m16 2 4 4-4 4M20 6H8a5 5 0 0 0-5 5v3m3 7 1-4 7-7 3 3-7 7-4 1ZM15 20h6" />,
+  temporaryMark: <path d="M5 21V3q4-2 8 0t8 0v10q-4 2-8 0t-8 0" />,
+  taskList: <path d="M3 4h7v7H3ZM14 7h7M14 17h7M3 17l2.5 2.5 5-5" />,
+  lineNumbers: <path d="M2 5l2-1v5M2 9h4M2 15c0-3 4-3 4-1 0 1.5-1 2-4 5h4M10 4h11m-11 5h7m-7 5h11m-11 5h7" />,
+  inlinePreview: <><path d="M3 18V5l5 7 5-7v5" /><path d="M10 16q6-9 12 0-6 9-12 0Z" /><circle cx="16" cy="16" r="1" /></>,
+  syntax: <><path d="M7 4H5v5l-2 2 2 2v5h2M17 4h2v5l2 2-2 2v5h-2M10 8h4m-4 5h2M5 21h14" /></>,
+  unlink: <path d="M8 11 5 14a4 4 0 0 0 5 5l3-3m3-3 3-3a4 4 0 0 0-5-5l-3 3M3 3l18 18" />,
+  clearColor: <path d="M6 16 12 3l5 11M8 11h8M3 21h10m3-5 5 5m0-5-5 5" />,
+  uploadImage: <path d="M11 20H3V4h18v7M3 16l5-5 4 4M9 8h.01M18 22v-9m-4 4 4-4 4 4" />,
+  insertBlock: <path d="M3 3h18v7H3ZM3 15v6h9m5-7v8m-4-4h8" />,
+  stop: <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" />,
+  folderScope: <path d="M20 10V7h-9L9 4H3v16h12M22 15H10m4-4-4 4 4 4" />,
+  treeReturn: <path d="M3 3h7v5H3ZM6 8v11h6M6 13h6m0 4h9v4h-9ZM21 12v-2a4 4 0 0 0-4-4h-3m3-3-3 3 3 3" />,
+  markdownFile: <path d="M2 5h20v14H2ZM5 15V9l3 4 3-4v6m6-6v6m-2.5-2.5L17 15l2.5-2.5" />,
+  pdfFile: <path d="M5 3h9l5 5v2M14 3v5h5M3 20v-7h2a2 2 0 0 1 0 4H3m7-4v7h1q3 0 3-3.5T11 13Zm7 7v-7h4m-4 3.5h3" />,
+  convertMarkdown: <path d="M3 14V4l4 6 4-6v10M15 9h6m-3-3 3 3-3 3M3 19h18" />,
+  repairEscapes: <path d="M3 5h4M3 5v14h4M21 5h-4m4 0v14h-4M9 4l6 16" />,
+  fontSmaller: <path d="M2 19 8 5l6 14M4.5 14h7m3-6h7" />,
+  fontLarger: <path d="M2 19 8 5l6 14M4.5 14h7m3-6h7M18 4v8" />,
+  paragraph: <path d="M14 4C4 2 4 16 14 14M14 4v17m4-17v17M12 4h9" />,
   camera: <><path d="M3 7h4l2-3h6l2 3h4v13H3Z" /><circle cx="12" cy="13" r="4" /></>,
   addTool: <><path d="M4 4h16v16H4ZM4 9h16M12 12v5m-2.5-2.5h5" /></>,
   arrowLeft: <path d="M20 12H4m6-6-6 6 6 6" />,
@@ -122,9 +158,9 @@ const paths = {
   listChars: <><circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" /><path d="M9 6h12M9 12h12M9 18h12" /></>,
   sortAlpha: <><path d="M4 17 8 7l4 10M5.5 13h5M16 7h4l-4 5h4M16 17h4" /></>,
   sortSource: <><path d="M3 5h3v4H3zm0 5h3v4H3zm0 5h3v4H3zM10 7h11M10 12h11M10 17h11" /></>,
-  indent: <><path d="M10 5h10M10 12h10M10 19h10m-17-10 3 3-3 3" /></>,
-  outdent: <><path d="M10 5h10M10 12h10M10 19h10m-4-10-3 3 3 3" /></>,
-  autoIndentSelection: <><path d="M10 5h10M10 12h10M10 19h10M3 9l3 3-3 3" /><path d="M6 12h2" strokeDasharray="1 2" /></>,
+  indent: <><path d="M10 5h10M10 12h10M10 19h10M3 9l3 3-3 3" /></>,
+  outdent: <><path d="M10 5h10M10 12h10M10 19h10M6 9l-3 3 3 3" /></>,
+  autoIndentSelection: <><path d="M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5M6 9l3 3-3 3M12 9h6m-6 6h6" /></>,
   autoIndentDocument: <><path d="M5 3h10l4 4v14H5zM15 3v5h4M8 12h8M8 16h8" /><path d="M2 10l2 2-2 2" /></>,
   code: <><path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18" /></>,
   table: <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18M3 15h18" /></>,
@@ -141,5 +177,5 @@ const paths = {
 export const TOOLBAR_ICON_NAMES = Object.keys(paths) as Array<keyof typeof paths>;
 
 export function ToolbarIcon({ name }: { name: keyof typeof paths }) {
-  return <svg className="toolbar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{paths[name]}</svg>;
+  return <svg className="toolbar-icon" data-icon={name} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{paths[name]}</svg>;
 }

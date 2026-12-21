@@ -240,6 +240,9 @@ test(`源码选区折叠菜单锚定实际按钮并保持可操作 readonly=${re
   const hover = page.getByRole("toolbar", { name: "选区编辑工具", exact: true });
   const trigger = hover.getByRole("button", { name: "选择折叠标题级别", exact: true });
   await expect(trigger).toBeVisible();
+  // Selection tools put text editing first. Measure the fold control after
+  // revealing it, in the same on-screen position that receives the click.
+  await trigger.scrollIntoViewIfNeeded();
   const anchor = (await trigger.boundingBox())!;
   await trigger.click();
   const menu = page.getByRole("menu", { name: "折叠标题级别", exact: true });

@@ -2,6 +2,7 @@ import { test, expect, type Page, type TestInfo } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createBlankDocument } from "../helpers/document";
+import { expectDistinctTools, expectStableOutlineTrigger, expectToolGroups } from "../helpers/editor-toolbar";
 import { closeDocumentSidebar } from "../helpers/workspace";
 
 async function openReadonlyFixture(page: Page, testInfo: TestInfo, origin: "database" | "local", longChapter = false) {
@@ -50,6 +51,7 @@ for (const origin of ["database", "local"] as const) test(`只读渲染共享工
   if (await more.getAttribute("aria-expanded") === "false") await more.click();
   const tools = root.getByRole("toolbar", { name: "文档阅读工具", exact: true });
   await expect(tools).toBeVisible();
+  await expectToolGroups(tools, ["find", "fold", "clipboard", "export"]);
   const readingCommands = ["文档查找", "跳转块", "折叠全部标题", "展开全部标题", "复制", "导出 PDF", "导出 HTML"];
   await expect(tools.locator("button")).toHaveCount(readingCommands.length);
   for (const name of readingCommands) await expect(tools.getByRole("button", { name, exact: true })).toBeVisible();
@@ -85,6 +87,8 @@ for (const origin of ["database", "local"] as const) test(`只读渲染共享工
   await page.mouse.move(point.x, point.y);
   const hover = page.getByRole("toolbar", { name: "选区编辑工具", exact: true });
   await expect(hover).toBeVisible();
+  await expectDistinctTools(hover);
+  await expect(hover.getByRole("button").first()).toHaveAccessibleName("复制");
   await page.evaluate(() => { (window as any).copiedDocumentText = ""; });
   await hover.getByRole("button", { name: "复制", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).copiedDocumentText)).toBe("共同正文");
@@ -151,4 +155,28 @@ for (const origin of ["database", "local"] as const) test(`只读长章节从正
   await expect.poll(() => page.evaluate(() => document.getSelection()?.toString() ?? "")).toBe("");
   await heading.dblclick();
   await expect(paragraph).toBeVisible();
+});
+
+test("桌面文档首个标题出现或消失时源码按钮不移位", async ({ page }) => {
+  await createBlankDocument(page, "标题栏稳定");
+  await expectStableOutlineTrigger(page, page.getByRole("button", { name: "源码", exact: true }));
+});
+
+for (const origin of ["database", "local"] as const) test(`共享工具栏在源码与渲染之间保留权限和功能分组：${origin}`, async ({ page }, testInfo) => {
+  await openReadonlyFixture(page, testInfo, origin);
+  const more = page.getByRole("button", { name: "更多工具", exact: true });
+  if (await more.getAttribute("aria-expanded") === "false") await more.click();
+  await page.getByRole("button", { name: origin === "database" ? "源码" : "显示源码", exact: true }).click();
+  const source = page.getByRole("toolbar", { name: "源码编辑工具", exact: true });
+  await expectToolGroups(source, ["find", "fold", "view", "clipboard", "objects", "navigate"]);
+  await expect(source.getByRole("button", { name: "剪切", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: origin === "database" ? "切换为可编辑" : "允许编辑", exact: true }).click();
+  await expect(source.getByRole("button", { name: "剪切", exact: true })).toBeVisible();
+  await expectToolGroups(source, ["find", "fold", "view", "history", "inline", "blocks", "indent", "insert",
+    "clipboard", "objects", "navigate", ...(origin === "database" ? ["format"] : [])]);
+  await page.getByRole("button", { name: "渲染", exact: true }).click();
+  const editable = page.getByRole("toolbar", { name: "文档编辑工具", exact: true });
+  await expectToolGroups(editable, ["find", "history", "inline", "text", "headings", "blocks", "indent", "insert",
+    "clipboard", ...(origin === "database" ? ["references"] : []), "view", "export"]);
+  await expect(page.locator(".ProseMirror:visible")).toContainText("共同正文");
 });

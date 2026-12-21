@@ -18,9 +18,10 @@
 .markdown-cm-source { display: flex; flex-direction: column; overflow: hidden; }
 .markdown-source-tools { position: relative; display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; height: 36px; min-height: 36px; max-height: 36px; box-sizing: border-box; padding: 1px 8px; flex: 0 0 auto; border-bottom: 1px solid var(--border); font-size: 12px; }
 .markdown-source-tools button { padding: 4px 7px; border: 1px solid transparent; border-radius: 4px; background: var(--bg-secondary); color: var(--text); }
-.markdown-source-tools > button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 28px; width: 28px; height: 28px; padding: 4px; }
-.markdown-source-tools > .editor-status-select { flex: 0 0 auto; width: auto; min-width: 0; max-width: none; padding: 4px 7px; gap: 4px; white-space: nowrap; }
-.markdown-source-tools button:hover, .markdown-source-tools button[aria-pressed="true"] { border-color: var(--border); background: var(--bg-active, var(--bg-secondary)); }
+.markdown-source-tools .editor-tool-group > button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 28px; width: 28px; height: 28px; padding: 4px; }
+.markdown-source-tools .editor-tool-group > .editor-status-select { flex: 0 0 auto; width: auto; min-width: 0; max-width: none; padding: 4px 7px; gap: 4px; white-space: nowrap; }
+.markdown-source-tools button:hover:not(:disabled) { background: var(--hover-bg); border-color: var(--border); }
+.markdown-source-tools button:is(.active, [aria-pressed="true"], [aria-expanded="true"]) { background: var(--active-bg); color: var(--accent); border-color: var(--border); }
 .markdown-source-tools button:disabled { opacity: .45; }
 .markdown-source-cursor { margin-left: auto; color: var(--text-secondary); white-space: nowrap; }
 .source-indent-toast {
@@ -60,7 +61,7 @@
   pointer-events: auto;
 }
 .source-indent-toast > button:hover { color: var(--text); background: var(--hover); border-color: var(--border); }
-.markdown-source-tools > .markdown-escape-repair { display: contents; }
+.markdown-source-tools .markdown-escape-repair { display: contents; }
 .markdown-source-tools .markdown-escape-repair-trigger { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-height: 28px; margin: 0; padding: 4px; }
 .markdown-source-tools .markdown-escape-repair-trigger .toolbar-icon { width: 16px; height: 16px; }
 .markdown-source-tools .markdown-escape-repair > section { position: absolute; z-index: 20; top: 100%; left: 0; right: 0; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--bg); box-shadow: 0 6px 16px color-mix(in srgb, var(--text) 10%, transparent); }
@@ -500,5 +501,3 @@ blockquote[data-alert] { border-left-color: var(--accent); }
 .settings-source-shortcut-grid label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
 .settings-source-shortcut-grid select { min-width: 0; max-width: 55%; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 4px; font: inherit; }
 @media (max-width: 768px) { .settings-source-shortcut-grid { grid-template-columns: minmax(0, 1fr); } }
-
-.source-navigation-controls { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; padding-inline: 4px; border-inline: 1px solid var(--border); }

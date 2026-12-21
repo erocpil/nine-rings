@@ -25,7 +25,7 @@ export function BlockquoteToolbar({ text, collapsed, toggle, onOpen, position, a
         <BlockCopyButton subject="引用块" copy={copy} />
         <button type="button" className="block-workspace-open" title="放大阅读引用块" aria-label="放大阅读引用块"
           onMouseDown={event => event.preventDefault()}
-          data-workspace-position={position} onClick={onOpen}><ToolbarIcon name="expand" /></button>
+          data-workspace-position={position} onClick={onOpen}><ToolbarIcon name="expandDiagonal" /></button>
         <button
           type="button"
           className="blockquote-collapse-toggle"

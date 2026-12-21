@@ -1,3 +1,4 @@
+import { EditorToolGroup } from "./EditorToolGroup";
 import { useEffect, useState, type RefObject } from "react";
 import { DocumentToolbar } from "./DocumentChrome";
 import { ToolbarIcon } from "./ToolbarIcon";
@@ -49,63 +50,103 @@ export function DocumentReadingToolbar({
         className="document-reading-tools"
         aria-label="文档阅读工具"
       >
-        <DocumentToolButton id="document.find" label="文档查找" className="menu-btn" command={findCommand} />
-        <DocumentToolButton id="document.jump" label="跳转块" className="menu-btn" command={jumpCommand} />
-        <button
-          type="button"
-          className="menu-btn"
-          aria-label="折叠全部标题"
-          title="折叠全部标题"
-          disabled={collapseCommand.enabled === false}
-          aria-pressed={collapseCommand.checked}
-          onClick={collapseCommand.run}
-        >
-          <ToolbarIcon name="minus" />
-        </button>
-        <button
-          type="button"
-          className="menu-btn"
-          aria-label="展开全部标题"
-          title="展开全部标题"
-          disabled={expandCommand.enabled === false}
-          aria-pressed={expandCommand.checked}
-          onClick={expandCommand.run}
-        >
-          <ToolbarIcon name="plus" />
-        </button>
-        {levels.length > 1 && (
-          <button
-            type="button"
-            className="menu-btn toolbar-split-caret"
-            aria-label="选择标题折叠级别"
-            title="选择标题折叠级别"
-            aria-expanded={!!foldMenu}
-            aria-haspopup="menu"
-            onClick={(event) => {
-              // Selection tools forward the host command; anchor to the visible
-              // invocation button rather than the original toolbar button.
-              const trigger = editorCommandTrigger(event.currentTarget);
-              setFoldMenu((previous) => (previous ? null : trigger));
-            }}
-          >
-            ▾
-          </button>
-        )}
-        {onCopy && (
+        <EditorToolGroup name="find">
+          <DocumentToolButton
+            id="document.find"
+            label="文档查找"
+            className="menu-btn"
+            command={findCommand}
+          />
+          <DocumentToolButton
+            id="document.jump"
+            label="跳转块"
+            className="menu-btn"
+            command={jumpCommand}
+          />
+        </EditorToolGroup>
+        <EditorToolGroup name="fold">
           <button
             type="button"
             className="menu-btn"
-            aria-label="复制"
-            title="复制（⌘C / Ctrl+C）"
-            disabled={!canCopy}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={onCopy}
+            aria-label="折叠全部标题"
+            title="折叠全部标题"
+            disabled={collapseCommand.enabled === false}
+            aria-pressed={collapseCommand.checked}
+            onClick={collapseCommand.run}
           >
-            <ToolbarIcon name="copy" />
+            <ToolbarIcon name="collapseAll" />
           </button>
+          <button
+            type="button"
+            className="menu-btn"
+            aria-label="展开全部标题"
+            title="展开全部标题"
+            disabled={expandCommand.enabled === false}
+            aria-pressed={expandCommand.checked}
+            onClick={expandCommand.run}
+          >
+            <ToolbarIcon name="expandAll" />
+          </button>
+          {levels.length > 1 && (
+            <button
+              type="button"
+              className="menu-btn toolbar-split-caret"
+              aria-label="选择标题折叠级别"
+              title="选择标题折叠级别"
+              aria-expanded={!!foldMenu}
+              aria-haspopup="menu"
+              onClick={(event) => {
+                // Selection tools forward the host command; anchor to the visible
+                // invocation button rather than the original toolbar button.
+                const trigger = editorCommandTrigger(event.currentTarget);
+                setFoldMenu((previous) => (previous ? null : trigger));
+              }}
+            >
+              ▾
+            </button>
+          )}
+        </EditorToolGroup>
+        {onCopy && (
+          <EditorToolGroup name="clipboard">
+            <button
+              type="button"
+              className="menu-btn"
+              aria-label="复制"
+              title="复制（⌘C / Ctrl+C）"
+              disabled={!canCopy}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={onCopy}
+            >
+              <ToolbarIcon name="copy" />
+            </button>
+          </EditorToolGroup>
         )}
-        {onExportPdf && <button type="button" className="menu-btn" aria-label="导出 PDF" title="导出 PDF" onClick={onExportPdf}><ToolbarIcon name="document" /></button>}
-        {onExportHtml && <button type="button" className="menu-btn" aria-label="导出 HTML" title="导出 HTML" onClick={onExportHtml}><ToolbarIcon name="htmlFile" /></button>}
+        {(onExportPdf || onExportHtml) && (
+          <EditorToolGroup name="export">
+            {onExportPdf && (
+              <button
+                type="button"
+                className="menu-btn"
+                aria-label="导出 PDF"
+                title="导出 PDF"
+                onClick={onExportPdf}
+              >
+                <ToolbarIcon name="pdfFile" />
+              </button>
+            )}
+            {onExportHtml && (
+              <button
+                type="button"
+                className="menu-btn"
+                aria-label="导出 HTML"
+                title="导出 HTML"
+                onClick={onExportHtml}
+              >
+                <ToolbarIcon name="htmlFile" />
+              </button>
+            )}
+          </EditorToolGroup>
+        )}
       </DocumentToolbar>
       {foldMenu && (
         <BlockActionMenu

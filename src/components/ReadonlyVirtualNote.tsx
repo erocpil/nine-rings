@@ -40,6 +40,7 @@ import { BLOCK_WORKSPACE_DISPLAY_EVENT } from "../lib/block-display-settings";
 import { Slice } from "@tiptap/pm/model";
 import type { NoteEditorProps } from "./NoteEditor";
 import { FocusModeBar, FocusModeIcon } from "./FocusModeBar";
+import { RenderedOutlineButton } from "./RenderedOutlineButton";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { DocumentTitlePreview } from "./DocumentTitlePreview";
 import { DocumentTitleField } from "./DocumentTitleField";
@@ -1114,22 +1115,12 @@ export function ReadonlyVirtualNote(
         for (let i = 0; i < index; i++) position += doc.child(i).nodeSize;
         const trigger = event.currentTarget;
         setBlockMenu(current => current?.trigger === trigger && current.doc === doc ? null : { position, number: index + 1, trigger, doc });
-      }}><ToolbarIcon name="copy" /></button>}
+      }}><ToolbarIcon name="blockActions" /></button>}
       {props.documentViewToggle}
-      {props.workspaceHost?.pdfExport !== false && <button type="button" title="导出 PDF" aria-label="导出 PDF" onClick={() => exportDocument("pdf")}><ToolbarIcon name="document" /></button>}
-      <button type="button" title="导出 HTML" aria-label="导出 HTML" onClick={() => exportDocument("html")}><ToolbarIcon name="code" /></button>
-      <button
-        ref={outlineTriggerRef}
-        type="button"
-        title="文档目录"
-        aria-label="文档目录"
-        aria-expanded={outlineCommand.checked}
-        onPointerDown={event => desktopPanels.startDockDrag("outline", event.nativeEvent)} data-document-panel-trigger="outline" data-pinned={desktopPanels.pinned("outline")}
-        onPointerEnter={event => desktopPanels.enter("outline", event.pointerType)} onPointerLeave={desktopPanels.leave}
-        onClick={outlineCommand.run}
-      >
-        <FocusModeIcon name="outline" />
-      </button>
+      {props.workspaceHost?.pdfExport !== false && <button type="button" title="导出 PDF" aria-label="导出 PDF" onClick={() => exportDocument("pdf")}><ToolbarIcon name="pdfFile" /></button>}
+      <button type="button" title="导出 HTML" aria-label="导出 HTML" onClick={() => exportDocument("html")}><ToolbarIcon name="htmlFile" /></button>
+      <RenderedOutlineButton trigger={outlineTriggerRef} panels={desktopPanels} command={outlineCommand}
+        mobile={mobileDrawerViewport} />
       <button
         ref={bookmarkTriggerRef}
         type="button"

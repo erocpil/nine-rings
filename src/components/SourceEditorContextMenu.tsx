@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { selectAll, redo, undo, undoDepth, redoDepth, indentMore, indentLess, toggleComment } from "@codemirror/commands";
 import type { EditorView } from "@codemirror/view";
+import { sourceSelectionClipboard } from "../lib/source-selection-clipboard";
 import { copyToClipboard } from "../lib/clipboard";
 import { readClipboardContent } from "../lib/clipboard-content";
 import { markdownHeadingHrefAtLine } from "../lib/local-files/markdown-link-anchors";
@@ -108,19 +109,17 @@ export function SourceEditorContextMenu({ target, close }: {
         const href = markdownHeadingHrefAtLine(snapshot.doc.toString(), heading.from, heading.to);
         if (!href) throw new Error("此标题没有可用的 Markdown 锚点。");
         await copyToClipboard(href, { reportFailure: true });
-      } else if (kind === "copy" || kind === "cut") {
-        await copyToClipboard(line ? `${line.text}\n` : snapshot.doc.sliceString(selection.from, selection.to), { reportFailure: true });
+      } else if (!line && (kind === "copy" || kind === "cut" || kind === "paste")) {
+        await sourceSelectionClipboard(target.view, kind, () => snapshot.active && target.view.state.selection.main.eq(selection));
+      } else if ((kind === "copy" || kind === "cut") && line) {
+        await copyToClipboard(`${line.text}\n`, { reportFailure: true });
         assertCurrent(kind === "cut");
-        if (kind === "cut") {
-          if (line) changeLine("delete");
-          else target.view.dispatch({ changes: { from: selection.from, to: selection.to }, selection: { anchor: selection.from }, userEvent: "input" });
-        }
-      } else {
+        if (kind === "cut") changeLine("delete");
+      } else if (kind === "paste-before" || kind === "paste-after") {
         const { text } = await readClipboardContent();
         assertCurrent(true);
         if (!text) throw new Error("剪贴板中没有可粘贴的文本。");
-        if (kind === "paste") target.view.dispatch({ changes: { from: selection.from, to: selection.to, insert: text }, selection: { anchor: selection.from + text.length }, userEvent: "input" });
-        else changeLine(kind, text);
+        changeLine(kind, text);
       }
       finish();
     } catch (error) {

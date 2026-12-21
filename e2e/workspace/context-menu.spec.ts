@@ -125,11 +125,17 @@ test.describe("正文右键菜单：菜单项显示与禁用", () => {
     await page.mouse.move(rect.x, rect.y);
     const selectionTools = page.locator(".selection-hover-toolbar");
     await expect(selectionTools).toBeVisible();
-    await expect(selectionTools).toHaveCSS("opacity", "0.65");
+    await expect(selectionTools).toHaveCSS("opacity", "1");
+    // Keep an opaque surface even before entering. It must never obscure
+    // the selected text or pinned toolbar on the way to an action.
+    const popup = (await selectionTools.boundingBox())!;
+    const pinned = (await page.locator(".document-toolbar:visible").boundingBox())!;
+    expect(popup.y).toBeGreaterThanOrEqual(pinned.y + pinned.height);
+    expect(rect.x < popup.x || rect.x > popup.x + popup.width || rect.y < popup.y || rect.y > popup.y + popup.height).toBe(true);
     await selectionTools.hover();
     await expect(selectionTools).toHaveCSS("opacity", "1");
     await page.mouse.move(rect.x, rect.y);
-    await expect(selectionTools).toHaveCSS("opacity", "0.65");
+    await expect(selectionTools).toHaveCSS("opacity", "1");
     await page.mouse.click(rect.x, rect.y, { button: "right" });
     await expect(menu(page)).toBeVisible();
     await expect(page.locator(".selection-hover-toolbar")).toHaveCount(0);

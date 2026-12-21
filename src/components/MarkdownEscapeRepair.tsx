@@ -32,7 +32,7 @@ export function MarkdownEscapeRepair({
           setError("");
         }}
       >
-        <ToolbarIcon name="erase" />
+        <ToolbarIcon name="repairEscapes" />
       </button>
       {preview !== null && (
         <section aria-label="转义修复预览">

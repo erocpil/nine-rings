@@ -1,3 +1,4 @@
+import { expectDistinctTools, expectStableOutlineTrigger, expectToolGroups } from "../helpers/editor-toolbar";
 import { expectAppearancePreview } from "../helpers/appearance-preview";
 import { dispatchProtectedBackKeys } from "../helpers/keyboard";
 import { measureReadingOpen, readingSample, verifyReadingEnd, verifySingleStructure, verifySegmentedStructure, verifyStructuredReading } from "../helpers/structured-reading";
@@ -4600,6 +4601,8 @@ test("Markdown 块号菜单与代码、引用、Flow、Mermaid 块模式复用�
     await codeNumber.click(); await menu.getByRole("menuitem", { name: "打开块模式", exact: true }).click();
     workspace = page.getByRole("dialog", { name: "代码块工作区", exact: true });
     await workspace.getByRole("button", { name: "切换到编辑模式", exact: true }).click();
+    await expect(workspace.getByRole("toolbar", { name: "块编辑工具" }).getByRole("button")).toHaveCount(4);
+    await expect(workspace.getByRole("group", { name: "行内格式" })).toHaveCount(0);
     const blockCode = workspace.locator(".cm-content");
     await blockCode.click(); await page.keyboard.press("ControlOrMeta+End"); await page.keyboard.insertText("\n// block edit");
     await expect(workspace.getByRole("status").filter({ hasText: "未保存" })).toBeVisible();
@@ -4608,6 +4611,8 @@ test("Markdown 块号菜单与代码、引用、Flow、Mermaid 块模式复用�
     await rendered.getByRole("button", { name: "放大阅读引用块", exact: true }).click();
     const quote = page.getByRole("dialog", { name: "引用块工作区", exact: true });
     await quote.getByRole("button", { name: "切换到编辑模式", exact: true }).click();
+    await expectToolGroups(quote.getByRole("toolbar", { name: "块编辑工具" }),
+      ["history", "inline", "text", "blocks", "indent", "insert"]);
     await quote.locator(".ProseMirror[contenteditable=true]").click();
     await page.keyboard.press("ControlOrMeta+End"); await page.keyboard.insertText(" quote edit");
     await quote.getByRole("button", { name: "关闭块工作区", exact: true }).click();
@@ -6377,11 +6382,14 @@ test("Editor 只在单目录视图显示上一级，并可编辑路径进入已�
 
   const previousDirectory = tree.getByRole("button", { name: "后退目录", exact: true });
   const nextDirectory = tree.getByRole("button", { name: "前进目录", exact: true });
+  const navigation = page.locator(".workbench-tab-history, .workbench-tree-toggle, .workbench-tree-heading-actions, .workbench-tree-toolbar");
+  await expectDistinctTools(navigation);
   await expect(previousDirectory).toHaveCount(0);
   await expect(nextDirectory).toHaveCount(0);
   await tree.getByRole("button", { name: "浏览此目录", exact: true }).click();
   await expect(previousDirectory).toBeDisabled();
   await expect(nextDirectory).toBeDisabled();
+  await expectDistinctTools(navigation);
   const width = page.getByRole("separator", { name: "文件树宽度" });
   for (let index = 0; index < 5; index++) await width.press("ArrowLeft");
   await expect(width).toHaveAttribute("aria-valuenow", "168");
@@ -12083,6 +12091,131 @@ test("编辑标签拖拽和菜单排序会持久保存，关闭其它标签保�
   await expect(tab("alpha.c")).toHaveAttribute("aria-selected", "true");
 });
 
+test("Editor 首个标题出现或消失时源码按钮不移位", async ({ page }) => {
+  await setupIndependentEditor(page, { "plain.md": "正文" }, "plain.md");
+  await displayWorkbenchPalette(page, "yugen");
+  await expect(page.getByRole("button", { name: "文档目录", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expectStableOutlineTrigger(page, page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }));
+});
+
+for (const readonly of [false, true]) test(`Editor 工具按用途分组，标题、正文与选区命令图形可区分 readonly=${readonly}`, async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "first selected words\n\nsecond paragraph\n" });
+  if (!readonly) await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  const tools = page.locator(".document-toolbar:visible");
+  const shared = ["find", "fold", "view"];
+  const navigation = ["clipboard", "objects", "navigate"];
+  const codeGroups = readonly ? shared : [...shared, "history", "indent"];
+  await expectToolGroups(tools, [...codeGroups, ...navigation, "format"]);
+  await expect(tools.getByRole("button", { name: "选择整个函数", exact: true })).toBeEnabled();
+  const highlight = tools.getByRole("button", { name: "语法高亮", exact: true });
+  await expect(highlight).toHaveAttribute("aria-pressed", "true");
+  await selectDocumentLanguage(page, "");
+  await expectToolGroups(tools, [...codeGroups, ...navigation]);
+  await expect(highlight).toHaveCount(0);
+  await expect(tools.getByRole("button", { name: "选择整个函数", exact: true })).toHaveCount(0);
+  await selectDocumentLanguage(page, "markdown");
+  await expectToolGroups(tools, [...shared, ...(readonly ? [] : ["history", "inline", "blocks", "indent", "insert"]), ...navigation]);
+  await expect(highlight).toHaveAttribute("aria-pressed", "true");
+  const find = tools.locator('[data-editor-tools="find"] button').first();
+  await expect(find).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(highlight).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const mode = page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true });
+  await mode.click();
+  await expect(page.locator(".ProseMirror:visible")).toContainText("first selected words");
+  await expect(find).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expectToolGroups(tools, readonly ? ["find", "fold", "clipboard", "export"]
+    : ["find", "history", "inline", "text", "headings", "blocks", "indent", "insert", "clipboard", "view", "export"]);
+  for (const palette of ["light", "dark", "calm", "calm-compact", "paper", "minimal", "nine-rings", "mono-aware", "yugen", "wabi-sabi"]) {
+    await displayWorkbenchPalette(page, palette);
+    const metrics = await tools.evaluate(el => {
+      const buttons = [...el.querySelectorAll<HTMLElement>("[data-editor-tools] button")].filter(button => button.offsetWidth);
+      const icons = buttons.map(button => button.querySelector(".toolbar-icon")).filter(Boolean);
+      return {
+        lines: new Set(buttons.map(button => Math.round(button.getBoundingClientRect().top + button.offsetHeight / 2))).size,
+        sizes: [...new Set(icons.map(icon => Math.round(icon!.getBoundingClientRect().width)))],
+        overflow: el.scrollHeight - el.clientHeight,
+      };
+    });
+    expect(metrics.lines, palette).toBe(1);
+    expect(metrics.sizes, palette).toEqual([16]);
+    expect(metrics.overflow, palette).toBeLessThanOrEqual(1);
+  }
+  await page.setViewportSize({ width: 840, height: 720 });
+  const first = tools.getByRole("button").first();
+  const last = tools.getByRole("button", { name: "导出 HTML", exact: true });
+  for (const button of [last, first]) {
+    await button.focus();
+    await expect(button).toBeFocused();
+    await expect.poll(() => button.evaluate(element => {
+      const bar = element.closest(".document-toolbar")!.getBoundingClientRect();
+      const rect = element.getBoundingClientRect();
+      return rect.left >= bar.left - 1 && rect.right <= bar.right + 1;
+    })).toBe(true);
+  }
+});
+
+test("源码工具栏和选区共用剪贴板，切换文件或只读状态后不回写旧请求", async ({ page }) => {
+  await page.addInitScript(() => {
+    const fixture = { text: "", delay: false, finish: undefined as undefined | (() => void) };
+    Object.assign(window, { __clipboardFixture: fixture });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: async (text: string) => { fixture.text = text; },
+      readText: async () => {
+        if (fixture.delay) await new Promise<void>(resolve => { fixture.finish = resolve; });
+        return fixture.text;
+      },
+    } });
+  });
+  const original = "alpha();\n";
+  await setupIndependentEditor(page, { "alpha.c": original, "beta.c": "beta();\n" });
+  const source = page.locator(".cm-content:visible");
+  const tools = page.getByRole("toolbar", { name: "源码编辑工具", exact: true });
+  const popup = page.getByRole("toolbar", { name: "选区编辑工具", exact: true });
+  const button = (toolbar: Locator, name: string) => toolbar.getByRole("button", { name, exact: true });
+  await expect(source).toContainText("alpha");
+  await expect(button(tools, "剪切")).toHaveCount(0);
+  await expect(button(tools, "粘贴")).toHaveCount(0);
+  const choose = async () => {
+    await selectSource(source, 0, 5);
+    const rect = (await source.locator(".cm-line").first().boundingBox())!;
+    await page.mouse.move(rect.x + 10, rect.y + rect.height / 2);
+    await expect(popup).toBeVisible();
+    await expect(popup.getByRole("button").first()).toHaveAccessibleName("复制");
+  };
+  await choose();
+  await button(popup, "复制").click();
+  await expect.poll(() => page.evaluate(() => (window as any).__clipboardFixture.text)).toBe("alpha");
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await choose();
+  await button(popup, "剪切").click();
+  await expect.poll(async () => (await sourceInfo(source)).value).toBe("();\n");
+  await button(tools, "粘贴").click();
+  await expect.poll(async () => (await sourceInfo(source)).value).toBe(original);
+  const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  for (const action of ["tab", "readonly"]) {
+    await page.evaluate(() => Object.assign((window as any).__clipboardFixture, { text: "unexpected", delay: true, finish: undefined }));
+    await selectSource(source, 0, 5);
+    await button(tools, "粘贴").click();
+    await expect.poll(() => page.evaluate(() => typeof (window as any).__clipboardFixture.finish)).toBe("function");
+    if (action === "tab") {
+      await tab("beta.c").click();
+      await expect(source).toContainText("beta");
+      await tab("alpha.c").click();
+    } else {
+      await page.getByRole("button", { name: "设为只读", exact: true }).click();
+      await expect(button(tools, "粘贴")).toHaveCount(0);
+      await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+    }
+    await expect(button(tools, "粘贴")).toBeEnabled();
+    await page.evaluate(async () => {
+      (window as any).__clipboardFixture.finish();
+      await new Promise(requestAnimationFrame);
+    });
+    expect((await sourceInfo(source)).value).toBe(original);
+  }
+});
+
 for (const rendered of [false, true]) for (const readonly of [false, true]) test(`独立Editor选区悬浮工具与右键高亮保留 rendered=${rendered} readonly=${readonly}`, async ({ page }) => {
   await setupIndependentEditor(page, { "alpha.c": "first selected words\n\nsecond paragraph\n" });
   if (!readonly) await page.getByRole("button", { name: "允许编辑", exact: true }).click();
@@ -12098,6 +12231,13 @@ for (const rendered of [false, true]) for (const readonly of [false, true]) test
   await page.mouse.move(box.x + 20, box.y + box.height / 2);
   const hover = page.getByRole("toolbar", { name: "选区编辑工具", exact: true });
   await expect(hover).toBeVisible();
+  await expectDistinctTools(hover);
+  await expect(hover.getByRole("button").first()).toHaveAccessibleName(/^复制(?: |$)/);
+  await expect(hover).toHaveCSS("opacity", "1");
+  const fixed = (await page.locator(".document-toolbar:visible").boundingBox())!;
+  const floating = (await hover.boundingBox())!;
+  expect(floating.y).toBeGreaterThanOrEqual(fixed.y + fixed.height);
+  expect(floating.x).toBeGreaterThan(box.x + 20);
   if (rendered && readonly) await expect(hover.getByRole("button", { name: "复制", exact: true })).toBeEnabled();
   // Right-click away from the selection must still operate on that selection.
   await content.locator(rendered ? "p" : ".cm-line").last().click({ button: "right", position: { x: 5, y: 8 } });
@@ -12683,9 +12823,11 @@ test("Editor 标签栏按访问历史前进后退，跳过关闭的文件并保�
   await expect(beta).toHaveAttribute("aria-selected", "true");
   await gamma.click();
   await expect(gamma).toHaveAttribute("aria-selected", "true");
+  await expect(previous).toHaveAttribute("title", "上一个访问的文件 · beta.c");
   await previous.click();
   await expect(beta).toHaveAttribute("aria-selected", "true");
   await expect(next).toBeEnabled();
+  await expect(next).toHaveAttribute("title", "下一个访问的文件 · gamma.c");
   await previous.click();
   await expect(alpha).toHaveAttribute("aria-selected", "true");
   await expect(previous).toBeDisabled();

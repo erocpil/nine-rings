@@ -10,7 +10,7 @@ export function useEditorToolbarMenus() {
   const [colorOpen, setColorOpen] = useState(false);
   const [sizeOpen, setSizeOpen] = useState(false);
   const [headingOpen, setHeadingOpen] = useState(false);
-  const [headingPage, setHeadingPage] = useState(0); // 0=H3-5, 1=H1-2/6
+  const [headingPage, setHeadingPage] = useState(0); // 0=H1–H3, 1=H4–H6
   const [orderedOpen, setOrderedOpen] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
   const [styleOpen, setStyleOpen] = useState(false);

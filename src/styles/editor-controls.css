@@ -123,6 +123,7 @@ details[open] > summary.disclosure-summary > .disclosure-icon { transform: rotat
 }
 
 .editor-menu .menu-btn.active,
+.editor-menu .menu-btn[aria-pressed="true"],
 .editor-menu .menu-btn[aria-expanded="true"] {
   background: var(--active-bg);
   color: var(--accent);
@@ -151,14 +152,6 @@ details[open] > summary.disclosure-summary > .disclosure-icon { transform: rotat
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-.toolbar-history-icon-undo {
-  transform: translateX(3px);
-}
-
-.toolbar-history-icon-redo {
-  transform: translateX(-3px);
 }
 
 .toolbar-secondary {
@@ -1568,7 +1561,8 @@ details[open] > summary.disclosure-summary > .disclosure-icon { transform: rotat
   min-height: 36px;
   padding: 4px;
   margin: 0;
-  background: var(--surface);
+  /* Keep the popup opaque while crossing the gap from the selection. */
+  background: linear-gradient(var(--surface), var(--surface)), var(--bg);
   border: 1px solid var(--border);
   border-radius: 8px;
   box-shadow: 0 6px 20px color-mix(in srgb, var(--text) 18%, transparent);
@@ -1576,17 +1570,9 @@ details[open] > summary.disclosure-summary > .disclosure-icon { transform: rotat
   overflow-y: hidden;
 }
 .selection-hover-toolbar .selection-hover-action { flex-shrink: 0; }
-@media (hover: hover) and (pointer: fine) {
-  .selection-hover-toolbar.editor-menu.toolbar-full {
-    opacity: .65;
-    transition: opacity 120ms ease;
-  }
-  .selection-hover-toolbar.editor-menu.toolbar-full:hover,
-  .selection-hover-toolbar.editor-menu.toolbar-full:focus-within,
-  .selection-hover-toolbar.editor-menu.toolbar-full:has([aria-expanded="true"]) { opacity: 1; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .selection-hover-toolbar.editor-menu.toolbar-full { transition: none; }
+.selection-hover-toolbar .toolbar-icon {
+  width: var(--workbench-toolbar-icon-size, 16px);
+  height: var(--workbench-toolbar-icon-size, 16px);
 }
 
 /* One surface for a command and its compact options button. */

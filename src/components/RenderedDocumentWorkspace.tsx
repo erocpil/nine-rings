@@ -107,6 +107,7 @@ import { observeDocumentRail } from "../lib/document-rail";
 import { EditorContextMenu, type EditorContextPosition } from "./EditorContextMenu";
 import { EditorInsertDialogs } from "./EditorInsertDialogs";
 import { FocusModeBar, FocusModeIcon } from "./FocusModeBar";
+import { RenderedOutlineButton } from "./RenderedOutlineButton";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { BlockWorkspaceHost } from "./BlockWorkspace";
 import { openBlockWorkspace } from "../lib/block-workspace";
@@ -4416,7 +4417,7 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
           {readonlyChangeNotice && <div className="readonly-change-notice" role="status" aria-live="polite"><span>{readonly ? "已设置为只读" : "已设置为可编辑"}</span></div>}
           {saveIssue && <button type="button" className="focus-btn workspace-error-indicator" aria-label="查看保存错误详情" title="查看保存错误详情" onClick={onOpenSaveIssue}><ToolbarIcon name="warning" /></button>}
           {!showLineNumbers && selectedBlockIndexes.size === 0 && (
-            <button type="button" className="focus-btn readonly-copy-block" title="块级操作" aria-label="块级操作" data-title-block-menu="true" aria-haspopup="menu" aria-expanded={blockMenu !== null} onMouseDown={(event) => event.preventDefault()} onClick={event => openCurrentBlockMenu(event.currentTarget)}><ToolbarIcon name="copy" /></button>
+            <button type="button" className="focus-btn readonly-copy-block" title="块级操作" aria-label="块级操作" data-title-block-menu="true" aria-haspopup="menu" aria-expanded={blockMenu !== null} onMouseDown={(event) => event.preventDefault()} onClick={event => openCurrentBlockMenu(event.currentTarget)}><ToolbarIcon name="blockActions" /></button>
           )}
           {pdfExcerptSource && onOpenPdfExcerpt && (
             <button
@@ -4430,24 +4431,8 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
             <button type="button" className="focus-btn pdf-excerpt-source-button" onClick={() => onOpenEpubExcerpt(epubExcerptSource)} title={`返回 ${epubExcerptSource.epubName} · ${epubExcerptSource.chapterTitle}`}>EPUB · {epubExcerptSource.chapter}</button>
           )}
           {documentViewToggle}
-          {documentOutline.length > 0 && (
-            <div className="document-outline-control">
-              <button
-                ref={outlineTriggerRef}
-              onPointerDown={event => desktopPanels.startDockDrag("outline", event.nativeEvent)} data-document-panel-trigger="outline" data-pinned={desktopPanels.pinned("outline") || undefined}
-              onPointerEnter={event => desktopPanels.enter("outline", event.pointerType)} onPointerLeave={desktopPanels.leave}
-                className={`focus-btn document-outline-toggle ${outlineOpen ? "active" : ""}`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  outlineCommand.run();
-                }}
-                title="文档目录"
-                aria-label="文档目录"
-                aria-expanded={outlineCommand.checked}
-                type="button"
-              ><FocusModeIcon name="outline" /></button>
-            </div>
-          )}
+          <RenderedOutlineButton trigger={outlineTriggerRef} panels={desktopPanels} command={outlineCommand}
+            mobile={isMobileToolbarViewport} wrap className={`focus-btn document-outline-toggle ${outlineOpen ? "active" : ""}`} />
           <button
             ref={bookmarkTriggerRef}
             onPointerDown={event => desktopPanels.startDockDrag("bookmark", event.nativeEvent)} data-document-panel-trigger="bookmark" data-pinned={desktopPanels.pinned("bookmark") || undefined}
@@ -4604,22 +4589,8 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
             <button type="button" onClick={() => onOpenEpubExcerpt(epubExcerptSource)} title={`返回 ${epubExcerptSource.epubName} · ${epubExcerptSource.chapterTitle}`} aria-label={`返回 EPUB 第 ${epubExcerptSource.chapter} 章`}><FocusModeIcon name="epub" /><span className="focus-source-position" aria-hidden="true">{epubExcerptSource.chapter}</span></button>
           )}
           {documentViewToggle}
-          {documentOutline.length > 0 && (
-            <button
-              ref={focusOutlineTriggerRef}
-              onPointerDown={event => desktopPanels.startDockDrag("outline", event.nativeEvent)} data-document-panel-trigger="outline" data-pinned={desktopPanels.pinned("outline") || undefined}
-              onPointerEnter={event => desktopPanels.enter("outline", event.pointerType)} onPointerLeave={desktopPanels.leave}
-              type="button"
-              className={outlineOpen ? "active" : undefined}
-              aria-expanded={outlineCommand.checked}
-              onClick={(event) => {
-                event.stopPropagation();
-                outlineCommand.run();
-              }}
-              title="文档目录"
-              aria-label="文档目录"
-            ><FocusModeIcon name="outline" /></button>
-          )}
+          <RenderedOutlineButton trigger={focusOutlineTriggerRef} panels={desktopPanels} command={outlineCommand}
+            mobile={isMobileToolbarViewport} className={outlineOpen ? "active" : undefined} />
           <button
             ref={focusBookmarkTriggerRef}
             onPointerDown={event => desktopPanels.startDockDrag("bookmark", event.nativeEvent)} data-document-panel-trigger="bookmark" data-pinned={desktopPanels.pinned("bookmark") || undefined}
@@ -4634,7 +4605,7 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
             title={bookmarkPanelTotal > 0 ? `${bookmarkPanelLabel}（${bookmarkPanelTotal}）` : "添加书签"}
             aria-label="文档书签"
           ><FocusModeIcon name="bookmark" />{bookmarkPanelTotal > 0 && <span className="focus-bookmark-count" aria-hidden="true">{bookmarkPanelTotal > 99 ? "99+" : bookmarkPanelTotal}</span>}</button>
-          {!showLineNumbers && selectedBlockIndexes.size === 0 && <button type="button" title="块级操作" aria-label="块级操作" data-title-block-menu="true" aria-haspopup="menu" aria-expanded={blockMenu !== null} onMouseDown={(event) => event.preventDefault()} onClick={event => openCurrentBlockMenu(event.currentTarget)}><ToolbarIcon name="copy" /></button>}
+          {!showLineNumbers && selectedBlockIndexes.size === 0 && <button type="button" title="块级操作" aria-label="块级操作" data-title-block-menu="true" aria-haspopup="menu" aria-expanded={blockMenu !== null} onMouseDown={(event) => event.preventDefault()} onClick={event => openCurrentBlockMenu(event.currentTarget)}><ToolbarIcon name="blockActions" /></button>}
           {(
             <><MoreToolsButton expanded={focusToolbarExpanded} title={shortcutTitle("view.tools", "更多工具")} onToggle={() => {
               setOutlineOpen(false);
@@ -4700,6 +4671,7 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
         {!readonly && (<DocumentToolbar
           ref={attachToolbar}
           className="document-editing-tools"
+          aria-label="文档编辑工具"
           onPointerDownCapture={(event) => {
             // Portaled sheets own native touch/scroll handling. React still
             // propagates their events through this toolbar's component tree.
@@ -4824,12 +4796,11 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
           return count > 0 ? <><div className="block-selection-toolbar" role="toolbar" aria-label="块级操作">
             <strong>{count} 块</strong>
             <div className="block-selection-actions"><button type="button" title="复制" aria-label="复制" onClick={() => void copySelectedBlocks()}><ToolbarIcon name="copy" /></button>
-            {count === 1 && workspaceHost?.references !== false && <button type="button" title="复制块引用" aria-label="复制块引用" onClick={() => void copyReference("block", blockRangeAtIndex(selectedIndexes()[0]).from)}><ToolbarIcon name="link" /></button>}
+              {!readonly && <button type="button" title="剪切" aria-label="剪切" onClick={() => void removeSelectedBlocks(true)}><ToolbarIcon name="cut" /></button>}
+            {count === 1 && workspaceHost?.references !== false && <button type="button" title="复制块引用" aria-label="复制块引用" onClick={() => void copyReference("block", blockRangeAtIndex(selectedIndexes()[0]).from)}><ToolbarIcon name="blockReference" /></button>}
             {!readonly && <>
-              <button ref={blockEditButtonRef} type="button" title="编辑" aria-label="编辑" onClick={() => editSelectedBlock(blockEditButtonRef.current)}><ToolbarIcon name="rename" /></button>
-              <button type="button" title="剪切" aria-label="剪切" onClick={() => void removeSelectedBlocks(true)}><ToolbarIcon name="cut" /></button>
-              <button type="button" title="删除所选块" aria-label="删除所选块" onClick={() => void removeSelectedBlocks()}><ToolbarIcon name="trash" /></button>
-              <button type="button" title="清除文字样式" aria-label="清除文字样式" onClick={clearSelectedBlockStyles}><ToolbarIcon name="erase" /></button>
+              <span className="editor-tool-divider" aria-hidden="true" />
+              <button ref={blockEditButtonRef} type="button" title="编辑" aria-label="编辑" onClick={() => editSelectedBlock(blockEditButtonRef.current)}><ToolbarIcon name="edit" /></button>
               <button type="button" title="粗体" aria-label="粗体" onClick={() => formatSelectedBlocks("bold")}><ToolbarIcon name="bold" /></button>
               <button type="button" title="斜体" aria-label="斜体" onClick={() => formatSelectedBlocks("italic")}><ToolbarIcon name="italic" /></button>
               <button type="button" title="引用" aria-label="引用" onClick={() => formatSelectedBlocks("quote")}><ToolbarIcon name="quote" /></button>
@@ -4838,8 +4809,11 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
                 {[12, 14, 16, 18, 20, 24, 32].map((size) => <option key={size} value={`${size}`}>{size}</option>)}
               </select>
               <label className="block-selection-color" title="所选块文字颜色">
-                <ToolbarIcon name="palette" /><input type="color" aria-label="所选块文字颜色" defaultValue="#333333" onChange={(event) => setSelectedBlockColor(event.target.value)} />
+                <ToolbarIcon name="color" /><input type="color" aria-label="所选块文字颜色" defaultValue="#333333" onChange={(event) => setSelectedBlockColor(event.target.value)} />
               </label>
+              <button type="button" title="清除文字样式" aria-label="清除文字样式" onClick={clearSelectedBlockStyles}><ToolbarIcon name="erase" /></button>
+              <span className="editor-tool-divider" aria-hidden="true" />
+              <button type="button" title="删除所选块" aria-label="删除所选块" onClick={() => void removeSelectedBlocks()}><ToolbarIcon name="trash" /></button>
             </>}
             </div><button className="block-selection-close" type="button" title="退出块选择" aria-label="退出块选择" onClick={() => setSelectedBlockIndexes(new Set())}><ToolbarIcon name="close" /></button>
           </div>

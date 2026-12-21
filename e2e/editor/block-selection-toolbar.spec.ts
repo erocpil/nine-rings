@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { createBlankDocument } from "../helpers/document";
+import { expectDistinctTools } from "../helpers/editor-toolbar";
 import { closeDocumentSidebar } from "../helpers/workspace";
 
 for (const width of [390, 1280]) {
@@ -19,6 +20,10 @@ for (const width of [390, 1280]) {
     await editor.getByText("last", { exact: true }).click();
     const toolbar = page.getByRole("toolbar", { name: "块级操作" });
     await expect(toolbar).toContainText("2 块");
+    await expectDistinctTools(toolbar);
+    await expect(toolbar.locator(".editor-tool-divider")).toHaveCount(2);
+    await expect(toolbar.getByRole("button").last()).toHaveAccessibleName("退出块选择");
+    await expect(toolbar.getByRole("button").nth(-2)).toHaveAccessibleName("删除所选块");
     for (const name of ["复制", "编辑", "剪切", "删除所选块", "清除文字样式", "粗体", "斜体", "引用", "退出块选择"]) {
       const button = toolbar.getByRole("button", { name, exact: true });
       await expect(button).toHaveAttribute("title", name);

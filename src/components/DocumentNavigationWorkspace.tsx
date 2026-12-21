@@ -423,7 +423,7 @@ export function DocumentNavigationWorkspace({
         onPointerEnter={event => { if (controller.mode === "compact" || event.pointerType !== "mouse" || matchesOpen) return; cancelMatchesPreview(); matchesTimer.current = setTimeout(() => { dismissPanelPreview(); setMatchesPreview(true); }, 140); }}
         onPointerLeave={leaveMatchesPreview}
         onClick={matchesCommand.run}
-      ><ToolbarIcon name="search" /></button>}
+      ><ToolbarIcon name="wordMatches" /></button>}
     </>
   );
   const renderPanel = (kind: "outline" | "bookmark") => {

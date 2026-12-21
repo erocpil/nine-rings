@@ -1,3 +1,5 @@
+import { EditorToolGroup } from "./EditorToolGroup";
+import { SourceClipboardControls } from "./SourceClipboardControls";
 import { sourceCompositionHistory } from "../lib/source-composition-history";
 import { isPrimaryShortcutModifier } from "../lib/shortcuts";
 import { markdownSourceLinkAt, semanticMarkdownSourceHref } from "../lib/markdown-source-link";
@@ -5,7 +7,7 @@ import { DocumentToolButton } from "./DocumentToolButton";
 import { editorSessionMenuActions } from "../lib/editor-session-commands";
 import { SOURCE_SHORTCUT_EVENT, sourceNavigationKeybindings } from "../lib/source-navigation-shortcuts";
 import { SourceNavigationControls } from "./SourceNavigationControls";
-import { sourceNavigationExtension } from "../lib/source-navigation-actions";
+import { sourceNavigationExtension, repeatSourceEdit } from "../lib/source-navigation-actions";
 import { expandSourceSelection, shrinkSourceSelection, jumpSourceBracket, jumpSourceWord } from "../lib/source-structural-navigation";
 import { DocumentToolbar } from "./DocumentChrome";
 import { EditorStatusSelect } from "./EditorStatusSelect";
@@ -150,7 +152,7 @@ import {
   toggleSourcePanel,
   closeSourcePanels,
 } from "../lib/source-search";
-import { formatSourceLines, insertSourceBlock } from "../lib/source-editing";
+import { formatSourceLines, insertSourceBlock, type SourceLineFormat } from "../lib/source-editing";
 import { SourceEditorHandle } from "../lib/source-editor-handle";
 import {
   BLOCK_WORKSPACE_DISPLAY_EVENT,
@@ -1054,9 +1056,11 @@ export function MarkdownSourceEditor({
     aria-label="源码 Vim 模式" aria-pressed={sourceVim}
     title={sourceVim ? `Vim ${sourceVimMode}；点击关闭` : "开启源码 Vim 模式"}
     onMouseDown={event => event.preventDefault()} onClick={toggleSourceVim}>V</button>;
-  const insertBlock = (kind: "code" | "table" | "rule") => run(v => {
+  const applyBlock = (kind: SourceLineFormat | "code" | "table" | "rule") => run(v => {
     if (v.composing) return false;
-    const spec = insertSourceBlock(v.state, kind);
+    const spec = kind === "code" || kind === "table" || kind === "rule"
+      ? insertSourceBlock(v.state, kind)
+      : formatSourceLines(v.state, kind);
     if (!spec) return false;
     v.dispatch(spec);
     v.focus();
@@ -1360,283 +1364,301 @@ export function MarkdownSourceEditor({
       role="toolbar"
       aria-label="源码编辑工具"
     >
-      <DocumentToolButton id="document.find" label={findLabel} command={findCommand} announceExpanded />
-      <DocumentToolButton id="document.jump" label="跳转行" command={jumpCommand} announceExpanded />
-      {markupMode ? (
-        [true, false].map((collapse) => (
-          <span className="source-fold-tool" key={String(collapse)}>
-            <button
-              type="button"
-              title={collapse ? "折叠全部" : "展开全部"}
-              aria-label={collapse ? "折叠全部" : "展开全部"}
-              aria-pressed={(collapse ? collapseCommand : expandCommand).checked}
-              onClick={(collapse ? collapseCommand : expandCommand).run}
-            >
-              <ToolbarIcon name={collapse ? "folderCollapse" : "folderKeep"} />
-            </button>
-            <button
-              type="button"
-              className="source-fold-level-trigger"
-              title={collapse ? "选择折叠标题级别" : "选择展开标题级别"}
-              aria-label={collapse ? "选择折叠标题级别" : "选择展开标题级别"}
-              aria-haspopup="menu"
-              aria-expanded={foldMenu?.collapse === collapse}
-              onClick={(event) => {
-                if (view.current) closeSourcePanels(view.current);
-                setGutterMenu(null);
-                const trigger = editorCommandTrigger(event.currentTarget);
-                setFoldMenu((previous) =>
-                  previous?.collapse === collapse
-                    ? null
-                    : { trigger, collapse },
-                );
-              }}
-            >
-              <svg
-                className="source-fold-level-icon"
-                viewBox="0 0 10 6"
-                aria-hidden="true"
+      <EditorToolGroup name="find">
+        <DocumentToolButton id="document.find" label={findLabel} command={findCommand} announceExpanded />
+        <DocumentToolButton id="document.jump" label="跳转行" command={jumpCommand} announceExpanded />
+      </EditorToolGroup>
+      <EditorToolGroup name="fold">
+        {markupMode ? (
+          [true, false].map((collapse) => (
+            <span className="source-fold-tool" key={String(collapse)}>
+              <button
+                type="button"
+                title={collapse ? "折叠全部" : "展开全部"}
+                aria-label={collapse ? "折叠全部" : "展开全部"}
+                aria-pressed={(collapse ? collapseCommand : expandCommand).checked}
+                onClick={(collapse ? collapseCommand : expandCommand).run}
               >
-                <path d="M1 1h8L5 5z" fill="currentColor" />
-              </svg>
+                <ToolbarIcon name={collapse ? "collapseAll" : "expandAll"} />
+              </button>
+              <button
+                type="button"
+                className="source-fold-level-trigger"
+                title={collapse ? "选择折叠标题级别" : "选择展开标题级别"}
+                aria-label={collapse ? "选择折叠标题级别" : "选择展开标题级别"}
+                aria-haspopup="menu"
+                aria-expanded={foldMenu?.collapse === collapse}
+                onClick={(event) => {
+                  if (view.current) closeSourcePanels(view.current);
+                  setGutterMenu(null);
+                  const trigger = editorCommandTrigger(event.currentTarget);
+                  setFoldMenu((previous) =>
+                    previous?.collapse === collapse
+                      ? null
+                      : { trigger, collapse },
+                  );
+                }}
+              >
+                <svg
+                  className="source-fold-level-icon"
+                  viewBox="0 0 10 6"
+                  aria-hidden="true"
+                >
+                  <path d="M1 1h8L5 5z" fill="currentColor" />
+                </svg>
+              </button>
+            </span>
+          ))
+        ) : (
+          <span className="source-fold-tool">
+            <button
+              type="button"
+              title={tools.folded ? "展开全部" : "折叠全部"}
+              aria-label={tools.folded ? "展开全部" : "折叠全部"}
+              aria-pressed={tools.folded}
+              onClick={(tools.folded ? expandCommand : collapseCommand).run}
+            >
+              <ToolbarIcon
+                name={tools.folded ? "expandAll" : "collapseAll"}
+              />
             </button>
           </span>
-        ))
-      ) : (
-        <span className="source-fold-tool">
-          <button
-            type="button"
-            title={tools.folded ? "展开全部" : "折叠全部"}
-            aria-label={tools.folded ? "展开全部" : "折叠全部"}
-            aria-pressed={tools.folded}
-            onClick={(tools.folded ? expandCommand : collapseCommand).run}
-          >
-            <ToolbarIcon
-              name={tools.folded ? "folderKeep" : "folderCollapse"}
-            />
-          </button>
-        </span>
-      )}
-      {foldMenu && (
-        <BlockActionMenu
-          trigger={foldMenu.trigger}
-          placement="below"
-          title={foldMenu.collapse ? "折叠标题级别" : "展开标题级别"}
-          onClose={() => setFoldMenu(null)}
-          actions={[
-            {
-              label: foldMenu.collapse ? "折叠全部" : "展开全部",
-              run: (foldMenu.collapse ? collapseCommand : expandCommand).run,
-            },
-            ...Array.from({ length: 6 }, (_, i) => ({
-              label: foldMenu.collapse
-                ? `折叠 H${i + 1} 及更深标题`
-                : `展开至 H${i + 1}`,
-              run: () =>
-                run((view) => {
-                  foldViewportRestore.current = null;
-                  const effects = sourceHeadingFoldEffects(
-                    view.state,
-                    i + 1,
-                    foldMenu.collapse,
-                  );
-                  if (!effects) return false;
-                  view.dispatch({ effects });
-                  return true;
-                }),
-            })),
-          ]}
-        />
-      )}
-      <button type="button" title="软换行" aria-label="软换行" aria-pressed={preferences.wrap !== false}
-        onClick={() => saveBlockWorkspacePreferences({ wrap: preferences.wrap === false })}>
-        <ToolbarIcon name="wrap" />
-      </button>
-      <button type="button" title="语法高亮" aria-label="语法高亮" aria-pressed={preferences.sourceSyntaxHighlighting !== false}
-        onClick={() => saveBlockWorkspacePreferences({ sourceSyntaxHighlighting: preferences.sourceSyntaxHighlighting === false })}>
-        <ToolbarIcon name="highlight" />
-      </button>
-      {markupMode && <button type="button" title="源码微渲染" aria-label="源码微渲染" aria-pressed={preferences.sourceMicroRendering === true}
-        onClick={() => saveBlockWorkspacePreferences({ sourceMicroRendering: preferences.sourceMicroRendering !== true })}>
-        <ToolbarIcon name="font" />
-      </button>}
-      {!statusBar.visible && <><SourceWhitespaceToggle />{vimControl}</>}
+        )}
+        {foldMenu && (
+          <BlockActionMenu
+            trigger={foldMenu.trigger}
+            placement="below"
+            title={foldMenu.collapse ? "折叠标题级别" : "展开标题级别"}
+            onClose={() => setFoldMenu(null)}
+            actions={[
+              {
+                label: foldMenu.collapse ? "折叠全部" : "展开全部",
+                run: (foldMenu.collapse ? collapseCommand : expandCommand).run,
+              },
+              ...Array.from({ length: 6 }, (_, i) => ({
+                label: foldMenu.collapse
+                  ? `折叠 H${i + 1} 及更深标题`
+                  : `展开至 H${i + 1}`,
+                run: () =>
+                  run((view) => {
+                    foldViewportRestore.current = null;
+                    const effects = sourceHeadingFoldEffects(
+                      view.state,
+                      i + 1,
+                      foldMenu.collapse,
+                    );
+                    if (!effects) return false;
+                    view.dispatch({ effects });
+                    return true;
+                  }),
+              })),
+            ]}
+          />
+        )}
+      </EditorToolGroup>
+      <EditorToolGroup name="view">
+        <button type="button" title="软换行" aria-label="软换行" aria-pressed={preferences.wrap !== false}
+          onClick={() => saveBlockWorkspacePreferences({ wrap: preferences.wrap === false })}>
+          <ToolbarIcon name="wrap" />
+        </button>
+        {documentLanguage && <button type="button" title="语法高亮" aria-label="语法高亮" aria-pressed={preferences.sourceSyntaxHighlighting !== false}
+          onClick={() => saveBlockWorkspacePreferences({ sourceSyntaxHighlighting: preferences.sourceSyntaxHighlighting === false })}>
+          <ToolbarIcon name="syntax" />
+        </button>}
+        {markupMode && <button type="button" title="源码微渲染" aria-label="源码微渲染" aria-pressed={preferences.sourceMicroRendering === true}
+          onClick={() => saveBlockWorkspacePreferences({ sourceMicroRendering: preferences.sourceMicroRendering !== true })}>
+          <ToolbarIcon name="inlinePreview" />
+        </button>}
+        {!statusBar.visible && <><SourceWhitespaceToggle />{vimControl}</>}
+      </EditorToolGroup>
       {!readonly && (
         <>
-          <button
-            type="button"
-            title={shortcutTitle("edit.undo", "撤销")}
-            aria-label="撤销"
-            disabled={!undoCommand.enabled}
-            onClick={undoCommand.run}
-          >
-            <ToolbarIcon name="undo" />
-          </button>
-          <button
-            type="button"
-            title={shortcutTitle("edit.redo", "重做")}
-            aria-label="重做"
-            disabled={!redoCommand.enabled}
-            onClick={redoCommand.run}
-          >
-            <ToolbarIcon name="redo" />
-          </button>
+          <EditorToolGroup name="history">
+            <button
+              type="button"
+              title={shortcutTitle("edit.undo", "撤销")}
+              aria-label="撤销"
+              disabled={!undoCommand.enabled}
+              onClick={undoCommand.run}
+            >
+              <ToolbarIcon name="undo" />
+            </button>
+            <button
+              type="button"
+              title={shortcutTitle("edit.redo", "重做")}
+              aria-label="重做"
+              disabled={!redoCommand.enabled}
+              onClick={redoCommand.run}
+            >
+              <ToolbarIcon name="redo" />
+            </button>
+            <button type="button" aria-label="重复上次简单编辑" title="重复上次简单编辑"
+              disabled={editingReadonly || tools.selection} onMouseDown={event => event.preventDefault()}
+              onClick={() => run(v => {
+                const done = repeatSourceEdit(v);
+                if (!done) setSourceMessage("没有可安全重复的编辑。");
+                v.focus();
+                return done;
+              })}><ToolbarIcon name="repeatEdit" /></button>
+          </EditorToolGroup>
           {markupMode && (
             <>
-              <button
-                type="button"
-                title={shortcutTitle("format.bold", "加粗")}
-                aria-label="加粗"
-                aria-pressed={formats.bold}
-                className={formats.bold ? "active" : undefined}
-                disabled={editingReadonly || formats.codeblock || formats.code}
-                onClick={() => run((v) => wrapSelection(v, "**"))}
-              >
-                <ToolbarIcon name="bold" />
-              </button>
-              <button
-                type="button"
-                title={shortcutTitle("format.italic", "斜体")}
-                aria-label="斜体"
-                aria-pressed={formats.italic}
-                className={formats.italic ? "active" : undefined}
-                disabled={editingReadonly || formats.codeblock || formats.code}
-                onClick={() => run((v) => wrapSelection(v, "*"))}
-              >
-                <ToolbarIcon name="italic" />
-              </button>
-              <button
-                type="button"
-                title={shortcutTitle("format.strike", "删除线")}
-                aria-label="删除线"
-                aria-pressed={formats.strike}
-                className={formats.strike ? "active" : undefined}
-                disabled={editingReadonly || formats.codeblock || formats.code}
-                onClick={() => run((v) => wrapSelection(v, "~~"))}
-              >
-                <ToolbarIcon name="strike" />
-              </button>
-              <button
-                type="button"
-                title={shortcutTitle("format.code", "行内代码")}
-                aria-label="行内代码"
-                aria-pressed={formats.code}
-                className={formats.code ? "active" : undefined}
-                disabled={editingReadonly || formats.codeblock}
-                onClick={() => run((v) => wrapSelection(v, "`"))}
-              >
-                <ToolbarIcon name="code" />
-              </button>
-              <button
-                type="button"
-                title={shortcutTitle("format.link", "链接")}
-                aria-label="链接"
-                aria-pressed={formats.link}
-                className={formats.link ? "active" : undefined}
-                disabled={editingReadonly || formats.codeblock || formats.code}
-                onClick={() => run((v) => wrapSelection(v, "[", "](https://)"))}
-              >
-                <ToolbarIcon name="link" />
-              </button>
-              {(
-                [
-                  ["代码块", "codeBlock", "codeblock", "code", "format.codeblock"],
-                  ["引用", "quote", "quote", "quote", "format.quote"],
-                  ["无序列表", "bullet", "bullet", "bullet", "format.bullet"],
-                  ["有序列表", "ordered", "ordered", "ordered", "format.ordered"],
-                  ["待办列表", "check", "todo", "task", "format.todo"],
-                  ["表格", "table", "table", "table", null],
-                  ["分隔线", "horizontalRule", "rule", "rule", null],
-                ] as const
-              ).map(([label, icon, format, kind, shortcut]) => {
-                const insert = kind === "code" || kind === "table" || kind === "rule";
-                return <button
-                  key={kind}
+              <EditorToolGroup name="inline">
+                <button
                   type="button"
-                  title={shortcut ? shortcutTitle(shortcut, label) : label}
-                  aria-label={label}
-                  aria-pressed={formats[format]}
-                  className={formats[format] ? "active" : undefined}
-                  disabled={editingReadonly || (!insert && formats.codeblock)}
-                  onClick={() =>
-                    insert ? insertBlock(kind) : run((v) => {
-                      if (v.composing) return false;
-                      const spec = formatSourceLines(v.state, kind);
-                      if (!spec) return false;
-                      v.dispatch(spec);
-                      v.focus();
-                      return true;
-                    })
-                  }
+                  title={shortcutTitle("format.bold", "加粗")}
+                  aria-label="加粗"
+                  aria-pressed={formats.bold}
+                  className={formats.bold ? "active" : undefined}
+                  disabled={editingReadonly || formats.codeblock || formats.code}
+                  onClick={() => run((v) => wrapSelection(v, "**"))}
                 >
-                  <ToolbarIcon name={icon} />
-                </button>;
-              })}
+                  <ToolbarIcon name="bold" />
+                </button>
+                <button
+                  type="button"
+                  title={shortcutTitle("format.italic", "斜体")}
+                  aria-label="斜体"
+                  aria-pressed={formats.italic}
+                  className={formats.italic ? "active" : undefined}
+                  disabled={editingReadonly || formats.codeblock || formats.code}
+                  onClick={() => run((v) => wrapSelection(v, "*"))}
+                >
+                  <ToolbarIcon name="italic" />
+                </button>
+                <button
+                  type="button"
+                  title={shortcutTitle("format.strike", "删除线")}
+                  aria-label="删除线"
+                  aria-pressed={formats.strike}
+                  className={formats.strike ? "active" : undefined}
+                  disabled={editingReadonly || formats.codeblock || formats.code}
+                  onClick={() => run((v) => wrapSelection(v, "~~"))}
+                >
+                  <ToolbarIcon name="strike" />
+                </button>
+                <button
+                  type="button"
+                  title={shortcutTitle("format.code", "行内代码")}
+                  aria-label="行内代码"
+                  aria-pressed={formats.code}
+                  className={formats.code ? "active" : undefined}
+                  disabled={editingReadonly || formats.codeblock}
+                  onClick={() => run((v) => wrapSelection(v, "`"))}
+                >
+                  <ToolbarIcon name="code" />
+                </button>
+                <button
+                  type="button"
+                  title={shortcutTitle("format.link", "链接")}
+                  aria-label="链接"
+                  aria-pressed={formats.link}
+                  className={formats.link ? "active" : undefined}
+                  disabled={editingReadonly || formats.codeblock || formats.code}
+                  onClick={() => run((v) => wrapSelection(v, "[", "](https://)"))}
+                >
+                  <ToolbarIcon name="link" />
+                </button>
+              </EditorToolGroup>
+              <EditorToolGroup name="blocks">
+                {(
+                  [
+                    ["代码块", "codeBlock", "codeblock", "code", "format.codeblock"],
+                    ["引用", "quote", "quote", "quote", "format.quote"],
+                    ["无序列表", "bullet", "bullet", "bullet", "format.bullet"],
+                    ["有序列表", "ordered", "ordered", "ordered", "format.ordered"],
+                    ["待办列表", "taskList", "todo", "task", "format.todo"],
+                  ] as const
+                ).map(([label, icon, format, kind, shortcut]) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    title={shortcutTitle(shortcut, label)}
+                    aria-label={label}
+                    aria-pressed={formats[format]}
+                    className={formats[format] ? "active" : undefined}
+                    disabled={editingReadonly || (kind !== "code" && formats.codeblock)}
+                    onClick={() => applyBlock(kind)}
+                  >
+                    <ToolbarIcon name={icon} />
+                  </button>
+                ))}
+              </EditorToolGroup>
             </>
           )}
-          <SourceNavigationControls editorRef={view} onMessage={setSourceMessage} />
-          {([
-            ["扩大结构选区", "expand", expandSourceSelection],
-            ["缩小结构选区", "compress", shrinkSourceSelection],
-            ["跳转配对括号", "brackets", jumpSourceBracket],
-            ["上一处同词", "chevronLeft", (v: EditorView) => jumpSourceWord(v, -1)],
-            ["下一处同词", "chevronRight", (v: EditorView) => jumpSourceWord(v, 1)],
-          ] as const).map(([title, icon, command]) => <button key={title} type="button" title={title} aria-label={title.split(" · ")[0]} onMouseDown={event => event.preventDefault()} onClick={() => run(command)}><ToolbarIcon name={icon} /></button>)}
-          <button
-            type="button"
-            title="增加缩进"
-            aria-label="增加缩进"
-            disabled={editingReadonly}
-            onClick={() =>
-              run((v) => !v.composing && !v.state.readOnly && indentMore(v))
-            }
-          >
-            <ToolbarIcon name="indent" />
-          </button>
-          <button
-            type="button"
-            title="减少缩进"
-            aria-label="减少缩进"
-            disabled={editingReadonly}
-            onClick={() =>
-              run((v) => !v.composing && !v.state.readOnly && indentLess(v))
-            }
-          >
-            <ToolbarIcon name="outdent" />
-          </button>
-          <button
-            type="button"
-            title="自动缩进选区"
-            aria-label="自动缩进选区"
-            disabled={editingReadonly || !tools.selection}
-            onClick={() => autoIndent("selection")}
-          >
-            <ToolbarIcon name="autoIndentSelection" />
-          </button>
-          <button
-            type="button"
-            title="自动缩进全文"
-            aria-label="自动缩进全文"
-            disabled={editingReadonly}
-            onClick={() => autoIndent("document")}
-          >
-            <ToolbarIcon name="autoIndentDocument" />
-          </button>
-          {escapeRepair}
+          <EditorToolGroup name="indent">
+            <button
+              type="button"
+              title="减少缩进"
+              aria-label="减少缩进"
+              disabled={editingReadonly}
+              onClick={() =>
+                run((v) => !v.composing && !v.state.readOnly && indentLess(v))
+              }
+            >
+              <ToolbarIcon name="outdent" />
+            </button>
+            <button
+              type="button"
+              title="增加缩进"
+              aria-label="增加缩进"
+              disabled={editingReadonly}
+              onClick={() =>
+                run((v) => !v.composing && !v.state.readOnly && indentMore(v))
+              }
+            >
+              <ToolbarIcon name="indent" />
+            </button>
+            <button
+              type="button"
+              title="自动缩进选区"
+              aria-label="自动缩进选区"
+              disabled={editingReadonly || !tools.selection}
+              onClick={() => autoIndent("selection")}
+            >
+              <ToolbarIcon name="autoIndentSelection" />
+            </button>
+            <button
+              type="button"
+              title="自动缩进全文"
+              aria-label="自动缩进全文"
+              disabled={editingReadonly}
+              onClick={() => autoIndent("document")}
+            >
+              <ToolbarIcon name="autoIndentDocument" />
+            </button>
+          </EditorToolGroup>
+          {markupMode && (
+            <EditorToolGroup name="insert">
+              {([["表格", "table", "table"], ["分隔线", "rule", "horizontalRule"]] as const).map(([label, kind, icon]) => (
+                <button key={kind} type="button" title={label} aria-label={label}
+                  aria-pressed={formats[kind]} className={formats[kind] ? "active" : undefined}
+                  disabled={editingReadonly} onClick={() => applyBlock(kind)}>
+                  <ToolbarIcon name={icon} />
+                </button>
+              ))}
+            </EditorToolGroup>
+          )}
         </>
       )}
-      <SourceFormattingControls
-        editorRef={view}
-        sessionKey={session}
-        language={documentLanguage}
-        readonly={editingReadonly}
-        active={documentActive}
-        hasSelection={tools.selection}
-        onMessage={(message, action) => {
-          setSourceMessageAction(action ? { ...action, message } : null);
-          setSourceMessage(message);
-        }}
-      />
+      <SourceClipboardControls editorRef={view} readonly={readonly} locked={editingDisabled} active={documentActive}
+        hasSelection={tools.selection} onMessage={setSourceMessage} />
+      <SourceNavigationControls editorRef={view} withSyntax={Boolean(documentLanguage)} onMessage={setSourceMessage} />
+      <EditorToolGroup name="format">
+        {!readonly && escapeRepair}
+        <SourceFormattingControls
+          editorRef={view}
+          sessionKey={session}
+          language={documentLanguage}
+          readonly={editingReadonly}
+          active={documentActive}
+          hasSelection={tools.selection}
+          onMessage={(message, action) => {
+            setSourceMessageAction(action ? { ...action, message } : null);
+            setSourceMessage(message);
+          }}
+        />
+      </EditorToolGroup>
       {!duplicateCursorPosition && (
         <span className="markdown-source-cursor" aria-label="光标位置">
           Ln {cursor.line}, Col {cursor.column}
@@ -1675,7 +1697,8 @@ export function MarkdownSourceEditor({
             sourceSyntaxHighlighting:
               preferences.sourceSyntaxHighlighting === false,
           }),
-        checked: preferences.sourceSyntaxHighlighting !== false,
+        checked: Boolean(documentLanguage) && preferences.sourceSyntaxHighlighting !== false,
+        enabled: Boolean(documentLanguage),
       },
       "source.micro": {
         run: () =>
@@ -1691,8 +1714,8 @@ export function MarkdownSourceEditor({
       "source.jump-bracket": { run: () => run(jumpSourceBracket) },
       "source.previous-word": { run: () => run(v => jumpSourceWord(v, -1)) },
       "source.next-word": { run: () => run(v => jumpSourceWord(v, 1)) },
-      "format.insert-table": { run: () => insertBlock("table"), enabled: markupMode && !editingReadonly },
-      "format.insert-rule": { run: () => insertBlock("rule"), enabled: markupMode && !editingReadonly },
+      "format.insert-table": { run: () => applyBlock("table"), enabled: markupMode && !editingReadonly },
+      "format.insert-rule": { run: () => applyBlock("rule"), enabled: markupMode && !editingReadonly },
       ...Object.fromEntries(
         [
           ["bold", "**"],
@@ -1717,15 +1740,7 @@ export function MarkdownSourceEditor({
         (["quote", "bullet", "ordered", "task"] as const).map((kind) => [
           `format.${kind === "task" ? "todo" : kind}`,
           {
-            run: () =>
-              run((v) => {
-                if (v.composing) return false;
-                const spec = formatSourceLines(v.state, kind);
-                if (!spec) return false;
-                v.dispatch(spec);
-                v.focus();
-                return true;
-              }),
+            run: () => applyBlock(kind),
             enabled: markupMode && !editingReadonly && !formats.codeblock,
             shortcut: formatShortcutEnabled,
             checked: formats[kind === "task" ? "todo" : kind],
@@ -1761,7 +1776,7 @@ export function MarkdownSourceEditor({
           markupMode && !editingReadonly && !formats.codeblock && !formats.code,
       },
       "format.codeblock": {
-        run: () => insertBlock("code"),
+        run: () => applyBlock("code"),
         shortcut: formatShortcutEnabled,
         enabled: markupMode && !editingReadonly,
         checked: formats.codeblock,

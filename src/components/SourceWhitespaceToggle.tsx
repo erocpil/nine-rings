@@ -32,7 +32,7 @@ export function SourceWhitespaceToggle({ className = "" }: { className?: string 
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => saveBlockWorkspacePreferences({ sourceWhitespace: !enabled })}
     >
-      <ToolbarIcon name="listChars" />
+      <ToolbarIcon name="whitespace" />
     </button>
   );
 }

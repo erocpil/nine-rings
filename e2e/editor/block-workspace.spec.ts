@@ -1,4 +1,4 @@
-import { toolbarAction } from "../helpers/editor-toolbar";
+import { expectDistinctTools, toolbarAction } from "../helpers/editor-toolbar";
 import { expectCompactCodeActions } from "../helpers/document";
 import { pressLineBoundary } from "../helpers/keyboard";
 import { expect, test, type Page } from "@playwright/test";
@@ -676,7 +676,16 @@ test("引用编辑复用格式工具，显示偏好在重新打开后保留", as
   await fixture(page);
   await page.getByRole("button", { name: "放大阅读引用块" }).click();
   const dialog = page.getByRole("dialog", { name: "引用块工作区" });
+  const tools = dialog.getByRole("toolbar", { name: "块编辑工具" });
+  await expect(tools).toHaveCount(0);
   await dialog.getByRole("button", { name: "切换到编辑模式", exact: true }).click();
+  await expect(tools).toBeVisible();
+  await expectDistinctTools(tools);
+  expect(await tools.getByRole("group").evaluateAll(groups => groups.map(group => group.getAttribute("aria-label"))))
+    .toEqual(["编辑历史", "行内格式", "字号与颜色", "块与列表", "缩进与换行", "插入内容"]);
+  expect(await tools.getByRole("group", { name: "插入内容" }).getByRole("button").evaluateAll(buttons =>
+    buttons.map(button => button.getAttribute("aria-label")),
+  )).toEqual(["插入图片地址", "上传图片", "插入表格"]);
   await dialog.locator(".ProseMirror p").first().click();
   await dialog.getByLabel("段落样式").selectOption("2");
   await expect(dialog.locator("h2")).toHaveText("引用第一段");

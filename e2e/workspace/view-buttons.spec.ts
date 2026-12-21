@@ -158,8 +158,8 @@ for (const width of [1440, 390]) {
           await action("样式", name, title);
           await expect(editor.locator(tag)).toHaveCount(0);
         }
-        for (const level of [3, 4, 5, 1, 2, 6]) {
-          if (level === 1) await page.getByTitle("H1–2 H6", { exact: true }).click();
+        for (const level of [1, 2, 3, 4, 5, 6]) {
+          if (level === 4) await page.getByTitle("显示 H4–H6", { exact: true }).click();
           await page.getByRole("button", { name: `标题 ${level}`, exact: true }).click();
           await expect(editor.locator(`h${level}`)).toHaveText("按钮功能正文");
         }

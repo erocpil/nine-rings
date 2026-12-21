@@ -3,6 +3,7 @@ import {
   invokeEditorCommand,
 } from "../lib/editor-command-surface";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { selectionGroupOrder } from "./EditorToolGroup";
 import { createPortal } from "react-dom";
 
 interface Hover {
@@ -33,7 +34,8 @@ export function SelectionHoverToolbar() {
         host.current?.contains(target) ||
         target.closest(".menu-dropdown-list:popover-open, .block-action-menu"),
       );
-    const hasOpenSubmenu = () => Boolean(host.current?.querySelector('[aria-expanded="true"]'));
+    const hasOpenSubmenu = () =>
+      Boolean(host.current?.querySelector('[aria-expanded="true"]'));
     const hide = () => {
       clear();
       // Closing this transient surface dismisses its submenus, not independent
@@ -112,18 +114,33 @@ export function SelectionHoverToolbar() {
             inside = range.isPointInRange(caret.offsetNode, caret.offset);
         }
       }
-      if (!inside || !range || !toolbar || toolbar.closest("[inert]")) {
+      // Hit-testing a blank line tail can return the last selected caret
+      // (notably in Gecko). Keep that whitespace available for deselection.
+      const rect = inside && range ? range.getBoundingClientRect() : null;
+      if (
+        !rect ||
+        x < rect.left - 1 ||
+        x > rect.right + 1 ||
+        y < rect.top - 1 ||
+        y > rect.bottom + 1 ||
+        !range ||
+        !toolbar ||
+        toolbar.closest("[inert]")
+      ) {
         if (!hideTimer)
           hideTimer = window.setTimeout(() => {
             // A leave deadline can beat the next animation frame under load.
             // Recheck the latest pointer before dismissing a surface it entered.
-            if (hasOpenSubmenu() || withinHoverSurface(document.elementFromPoint(x, y))) clear();
+            if (
+              hasOpenSubmenu() ||
+              withinHoverSurface(document.elementFromPoint(x, y))
+            )
+              clear();
             else hide();
           }, 160);
         return;
       }
       clear();
-      const rect = range.getBoundingClientRect();
       const next = {
         toolbar,
         range: range.cloneRange(),
@@ -133,7 +150,10 @@ export function SelectionHoverToolbar() {
       setHover((current) =>
         current?.toolbar === toolbar &&
         current.left === next.left &&
-        current.top === next.top
+        current.top === next.top &&
+        current.range.compareBoundaryPoints(Range.START_TO_START, range) ===
+          0 &&
+        current.range.compareBoundaryPoints(Range.END_TO_END, range) === 0
           ? current
           : next,
       );
@@ -154,7 +174,8 @@ export function SelectionHoverToolbar() {
     document.addEventListener("focusin", focus);
     const selectionChanged = () => {
       if (
-        document.getSelection()?.isCollapsed && !hasOpenSubmenu() &&
+        document.getSelection()?.isCollapsed &&
+        !hasOpenSubmenu() &&
         !(
           document.activeElement instanceof Element &&
           document.activeElement.closest(
@@ -241,22 +262,69 @@ export function SelectionHoverToolbar() {
     if (!container || !hover) return;
     const clones = new Map<HTMLButtonElement, HTMLButtonElement>();
     const groups = new Map<Element, HTMLDivElement>();
+    const dividers = new Map<string, HTMLSpanElement>();
     const position = () => {
       // Measure actual themed buttons, split groups and gaps; a button count
       // alone cannot account for differing labels, fonts or custom controls.
-      const rect = container.getBoundingClientRect();
-      container.style.left = `${Math.max(8, Math.min(hover.left, window.innerWidth - rect.width - 8))}px`;
+      const height = container.getBoundingClientRect().height;
       const selection = hover.range.getBoundingClientRect();
-      const top =
-        selection.top >= rect.height + 12
-          ? selection.top - rect.height - 6
-          : selection.bottom + 4;
-      container.style.top = `${Math.max(8, Math.min(top, window.innerHeight - rect.height - 8))}px`;
+      const above = selection.top - height - 6;
+      const below = selection.bottom + 6;
+      const fixed = hover.toolbar.getBoundingClientRect();
+      const roomAbove = above >= 8 && (!fixed.height || above >= fixed.bottom);
+      // Beside a short first line keeps both the pinned tools and the start
+      // of the next line clickable. Leave room for the primary commands.
+      const side = selection.right + 8;
+      const available = window.innerWidth - 8 - side;
+      const beside =
+        !roomAbove && available >= 320 && selection.height <= height * 2;
+      container.style.maxWidth = beside ? `${Math.min(900, available)}px` : "";
+      const width = container.getBoundingClientRect().width;
+      const left = beside
+        ? side
+        : Math.min(hover.left, window.innerWidth - width - 8);
+      const top = roomAbove
+        ? above
+        : beside
+          ? Math.max(
+              fixed.bottom + 4,
+              selection.top + (selection.height - height) / 2,
+            )
+          : below + height <= window.innerHeight - 8
+            ? below
+            : above;
+      container.style.left = `${Math.max(8, left)}px`;
+      container.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
     };
     const refresh = () => {
       const next: HTMLButtonElement[] = [];
       const children: HTMLElement[] = [];
-      for (const command of readEditorCommands(hover.toolbar)) {
+      const commands = readEditorCommands(hover.toolbar).map((command) => {
+        const section =
+          command.source.closest<HTMLElement>("[data-editor-tools]")?.dataset
+            .editorTools ?? "";
+        const rank = selectionGroupOrder.indexOf(section);
+        return {
+          command,
+          section,
+          rank: rank < 0 ? selectionGroupOrder.length : rank,
+        };
+      });
+      let previous: string | undefined;
+      for (const { command, section } of commands.sort(
+        (a, b) => a.rank - b.rank,
+      )) {
+        if (previous !== undefined && section !== previous) {
+          let divider = dividers.get(section);
+          if (!divider) {
+            divider = document.createElement("span");
+            divider.className = "editor-tool-divider";
+            divider.setAttribute("aria-hidden", "true");
+            dividers.set(section, divider);
+          }
+          children.push(divider);
+        }
+        previous = section;
         const original = command.source;
         let button = clones.get(original);
         if (!button) {
@@ -330,6 +398,9 @@ export function SelectionHoverToolbar() {
           group.remove();
           groups.delete(owner);
         }
+      for (const divider of dividers.values()) {
+        if (!children.includes(divider)) divider.remove();
+      }
       children.forEach((child, index) => {
         if (container.children[index] !== child)
           container.insertBefore(child, container.children[index] ?? null);
@@ -352,6 +423,7 @@ export function SelectionHoverToolbar() {
         "style",
         "title",
         "aria-label",
+        "data-editor-tools",
         "hidden",
       ],
     });

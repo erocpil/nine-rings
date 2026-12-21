@@ -1,6 +1,6 @@
 import "./document-chrome.css";
 import { ToolbarIcon } from "./ToolbarIcon";
-import { forwardRef, type HTMLAttributes } from "react";
+import { forwardRef, useEffect, useRef, type HTMLAttributes } from "react";
 
 /** Source adapters supply title/permissions/actions; placement and typography
  * belong to common chrome rather than a database or disk-specific container. */
@@ -17,9 +17,11 @@ export const DocumentToolbar = forwardRef<
   HTMLDivElement,
   HTMLAttributes<HTMLDivElement> & { kind?: "source" | "document" }
 >(function DocumentToolbar(
-  { className = "", kind = "document", onFocus, ...props },
+  { className = "", kind = "document", onFocus, onBlur, ...props },
   ref,
 ) {
+  const sizing = useRef<ResizeObserver>();
+  useEffect(() => () => sizing.current?.disconnect(), []);
   return (
     <div
       role="toolbar"
@@ -28,15 +30,28 @@ export const DocumentToolbar = forwardRef<
       className={`document-toolbar ${kind === "source" ? "" : "editor-menu"} toolbar-full toolbar-scrollable ${className}`}
       onFocus={(event) => {
         onFocus?.(event);
+        sizing.current?.disconnect();
         const toolbar = event.currentTarget;
         const target = event.target;
         if (event.defaultPrevented || target === toolbar || !toolbar.contains(target)
-          || target.closest(".menu-dropdown-list") || toolbar.scrollWidth <= toolbar.clientWidth) return;
-        const control = target.getBoundingClientRect();
-        const left = toolbar.getBoundingClientRect().left + toolbar.clientLeft;
-        const right = left + toolbar.clientWidth;
-        if (control.left < left) toolbar.scrollLeft += control.left - left;
-        else if (control.right > right) toolbar.scrollLeft += control.right - right;
+          || target.closest(".menu-dropdown-list")) return;
+        // The document rail may settle one frame after a resize or dock change.
+        // Only follow the focused control, never an ordinary wheel/track drag.
+        const reveal = () => {
+          if (document.activeElement !== target || toolbar.scrollWidth <= toolbar.clientWidth) return;
+          const control = target.getBoundingClientRect();
+          const left = toolbar.getBoundingClientRect().left + toolbar.clientLeft;
+          const right = left + toolbar.clientWidth;
+          if (control.left < left) toolbar.scrollLeft += control.left - left;
+          else if (control.right > right) toolbar.scrollLeft += control.right - right;
+        };
+        reveal();
+        sizing.current = new ResizeObserver(reveal);
+        sizing.current.observe(toolbar);
+      }}
+      onBlur={(event) => {
+        sizing.current?.disconnect();
+        onBlur?.(event);
       }}
     />
   );
