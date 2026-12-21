@@ -173,6 +173,38 @@ for (const readonly of [false, true]) {
   });
 }
 
+test("松手后迟到的末格文字选区不会替换整格选择，下一次操作仍可选字", async ({ page }) => {
+  await createBlankDocument(page);
+  await setRenderedFixture(page, "<table><tbody><tr><td>口语 Part 1</td><td>直接回应熟悉话题</td></tr></tbody></table>");
+  const body = page.locator(".ProseMirror:visible");
+  const cells = body.locator("td");
+  const end = (await cells.last().boundingBox())!;
+  await cells.first().hover();
+  await page.mouse.down();
+  await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 12 });
+  const selected = body.locator(".selectedCell");
+  await expect(selected).toHaveCount(2);
+  await cells.last().evaluate(cell => {
+    const doc = cell.ownerDocument;
+    // The table plugin has already registered its document mouseup handler.
+    // Reproduce a delayed browser selectionchange after it ends the drag.
+    doc.addEventListener("mouseup", () => {
+      const text = cell.querySelector("p")!.firstChild!;
+      doc.getSelection()!.setBaseAndExtent(text, 0, text, 4);
+      doc.dispatchEvent(new Event("selectionchange"));
+      doc.documentElement.dataset.replayedSelection = "true";
+    }, { once: true });
+  });
+  await page.mouse.up();
+  await expect(page.locator("html")).toHaveAttribute("data-replayed-selection", "true");
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(selected).toHaveText(["口语 Part 1", "直接回应熟悉话题"]);
+  await cells.last().click();
+  await expect(selected).toHaveCount(0);
+  await page.keyboard.press("Shift+ArrowLeft");
+  await expect.poll(() => page.evaluate(() => document.getSelection()?.toString().length)).toBe(1);
+});
+
 test("悬停选区展示全部宿主工具，移走收回，文字背景可撤销", async ({ page }) => {
   await createBlankDocument(page);
   const editor = page.locator(".ProseMirror");

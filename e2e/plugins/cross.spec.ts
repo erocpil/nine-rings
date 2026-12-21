@@ -7828,12 +7828,13 @@ test("磁盘 Markdown 只读和编辑时末行下方的留白不参与选择", a
   await expectRenderedTailSelection(last);
 });
 
-test("独立编辑器只读 Markdown 跨单元格拖动后保留整格高亮", async ({ page }) => {
+for (const readonly of [true, false]) test(`独立编辑器${readonly ? "只读" : "可编辑"} Markdown 跨单元格拖动后保留整格高亮`, async ({ page }) => {
   await setupIndependentEditor(page, { "tables.md": [
     "# Tables", "", "| First table start | Right |", "| --- | --- |", "| Bottom | End |",
   ].join("\n") }, "tables.md");
   const body = page.locator(".ProseMirror:visible");
-  await expect(body).toHaveAttribute("contenteditable", "false");
+  if (!readonly) await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expect(body).toHaveAttribute("contenteditable", String(!readonly));
   const point = (text: string, offset: number) => body.getByText(text, { exact: true }).evaluate((element, offset) => {
     const range = new Range();
     range.setStart(element.firstChild!, offset);
