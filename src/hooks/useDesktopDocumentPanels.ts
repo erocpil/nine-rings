@@ -5,7 +5,7 @@ import type { DocumentWorkspaceOrigin } from "../lib/document-workspace-layout";
 import { updateCompactPanel, updatePanelDock } from "../lib/panel-preferences";
 import { usePanelPreferences } from "../components/PanelPreferencesContext";
 import { useDocumentActive } from "../components/RetainedDocument";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { DocumentDockFileTreeContext } from "../components/DocumentDockFileTree";
 import { useWorkspaceLayout } from "./useWorkspaceLayout";
 import {
@@ -210,7 +210,8 @@ export function useDesktopDocumentPanels(
     },
     [dismiss, dock, dockActive, showDockPanel, layout, mode, origin, compact.active, outlineEnabled, port],
   );
-  useEffect(() => {
+  // Clear the old panel before a newly enabled trigger resumes its hover.
+  useLayoutEffect(() => {
     dismiss();
     return cancel;
   }, [enabled, mode, outlineEnabled, dismiss, cancel]);

@@ -71,10 +71,18 @@ export async function expectToolGroups(toolbar: Locator, expected: string[]) {
 
 export async function expectStableOutlineTrigger(page: Page, source: Locator) {
   const outline = page.getByRole("button", { name: "文档目录", exact: true });
+  const preview = page.locator("[data-document-preview]");
   await expect(source).toBeVisible();
+  await expect(outline).toBeDisabled();
   const x = (await source.boundingBox())!.x;
+  // Arrive before the heading index is available and leave the pointer still.
+  await outline.hover();
   await setRenderedFixture(page, "<h1>首个标题</h1><p>正文</p>");
   await expect(outline).toBeEnabled();
+  await expect(preview).toBeVisible();
+  await expect(preview).toContainText("首个标题");
+  await source.hover();
+  await expect(preview).toHaveCount(0);
   expect(Math.abs((await source.boundingBox())!.x - x)).toBeLessThanOrEqual(1);
   const outlineX = (await outline.boundingBox())!.x;
   await setRenderedFixture(page, "<p>移除最后一个标题</p>");
@@ -83,5 +91,9 @@ export async function expectStableOutlineTrigger(page: Page, source: Locator) {
   expect(Math.abs((await outline.boundingBox())!.x - outlineX)).toBeLessThanOrEqual(1);
   await outline.hover();
   await source.hover();
+  await setRenderedFixture(page, "<h1>移出后添加</h1><p>正文</p>");
+  await expect(outline).toBeEnabled();
+  // Check absence after the 140 ms hover delay, while the button stays enabled.
+  await page.waitForTimeout(280);
   await expect(page.locator("[data-document-preview], .document-outline-panel")).toHaveCount(0);
 }

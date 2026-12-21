@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import type { useDesktopDocumentPanels } from "../hooks/useDesktopDocumentPanels";
 import { FocusModeIcon } from "./FocusModeBar";
 
@@ -24,6 +24,15 @@ export function RenderedOutlineButton({
   className?: string;
   wrap?: boolean;
 }) {
+  // Enabling a stationary button does not dispatch another pointerenter.
+  // Respect the same hover delay and docking rules as an ordinary entry.
+  const waitingForHeadings = useRef(false);
+  useEffect(() => {
+    if (!command.enabled || !waitingForHeadings.current) return;
+    waitingForHeadings.current = false;
+    if (trigger.current?.matches(":hover")) panels.enter("outline", "mouse");
+  }, [command.enabled, panels, trigger]);
+
   if (mobile && !command.enabled) return null;
   const button = (
     <button
@@ -40,9 +49,13 @@ export function RenderedOutlineButton({
         if (command.enabled) panels.startDockDrag("outline", event.nativeEvent);
       }}
       onPointerEnter={(event) => {
+        waitingForHeadings.current = !command.enabled && event.pointerType === "mouse";
         if (command.enabled) panels.enter("outline", event.pointerType);
       }}
-      onPointerLeave={panels.leave}
+      onPointerLeave={(event) => {
+        waitingForHeadings.current = false;
+        panels.leave(event);
+      }}
       onClick={(event) => {
         event.stopPropagation();
         command.run();

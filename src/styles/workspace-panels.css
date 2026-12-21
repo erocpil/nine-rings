@@ -2040,6 +2040,8 @@ button.doc-tree-toggle:focus-visible {
 }
 
 .doc-tree-name {
+  -webkit-user-select: none;
+  user-select: none;
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
