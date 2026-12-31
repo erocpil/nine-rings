@@ -12473,6 +12473,45 @@ for (const [format, filename, raw] of [
   });
 }
 
+test("独立 Editor 预览较高 Mermaid 图时可平移看到底部", async ({ page }) => {
+  const raw = [
+    "flowchart TB",
+    ...Array.from({ length: 18 }, (_, index) => `  N${index}[Node ${index}] --> N${index + 1}[Node ${index + 1}]`),
+    "  N18[Last Bottom Node]",
+  ].join("\n");
+  await setupIndependentEditor(page, { "tall.mmd": raw }, "tall.mmd");
+  const workspace = page.getByRole("region", { name: "文件源码工作区" });
+  await workspace.getByRole("button", { name: "切换到 Mermaid 渲染", exact: true }).click();
+  const preview = workspace.getByLabel("Mermaid 渲染", { exact: true });
+  const viewport = preview.locator(".mermaid-diagram-viewport");
+  await expect(viewport.locator("svg")).toBeVisible();
+  const lastVisible = () => preview.evaluate(root => {
+    const frame = root.querySelector(".mermaid-diagram-viewport")!.getBoundingClientRect();
+    const last = [...root.querySelectorAll("text, .nodeLabel, span")]
+      .find(element => /Last Bottom Node/.test(element.textContent || ""));
+    if (!last) return false;
+    const box = last.getBoundingClientRect();
+    const visibleTop = Math.max(frame.top, 0);
+    const visibleBottom = Math.min(frame.bottom, window.innerHeight);
+    return box.bottom <= visibleBottom + 2 && box.top >= visibleTop - 2 && box.bottom > visibleTop && box.top < visibleBottom;
+  });
+  await expect.poll(lastVisible).toBe(false);
+  for (let step = 0; step < 80; step++) {
+    if (await lastVisible()) break;
+    await viewport.evaluate(element => {
+      const box = element.getBoundingClientRect();
+      element.dispatchEvent(new WheelEvent("wheel", {
+        deltaY: 120,
+        clientX: box.left + box.width / 2,
+        clientY: box.top + box.height / 2,
+        bubbles: true,
+        cancelable: true,
+      }));
+    });
+  }
+  await expect.poll(lastVisible).toBe(true);
+});
+
 test("Markdown 源码和渲染在只读与编辑下共用分隔线并使用滚动条实际占宽", async ({ page }) => {
   await setupIndependentEditor(page, { "guide.md": "# Heading\n\nFirst paragraph\n" });
   await page.getByRole("tab", { name: "guide.md", exact: true }).click();
