@@ -2120,6 +2120,237 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    fn set_named_save_test_attribute(path: &Path, name: &std::ffi::CStr, value: &[u8]) {
+        use std::os::fd::AsRawFd;
+        let file = fs::File::open(path).unwrap();
+        assert_eq!(
+            unsafe {
+                libc::fsetxattr(
+                    file.as_raw_fd(),
+                    name.as_ptr(),
+                    value.as_ptr().cast(),
+                    value.len(),
+                    0,
+                    0,
+                )
+            },
+            0,
+            "{}",
+            std::io::Error::last_os_error()
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    fn named_save_test_attribute(path: &Path, name: &std::ffi::CStr) -> Option<Vec<u8>> {
+        use std::os::fd::AsRawFd;
+        let file = fs::File::open(path).unwrap();
+        let length = unsafe {
+            libc::fgetxattr(
+                file.as_raw_fd(),
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                0,
+                0,
+                libc::XATTR_SHOWCOMPRESSION,
+            )
+        };
+        if length < 0 {
+            let error = std::io::Error::last_os_error();
+            assert_eq!(error.raw_os_error(), Some(libc::ENOATTR), "{error}");
+            return None;
+        }
+        let mut value = vec![0; length as usize];
+        let read = unsafe {
+            libc::fgetxattr(
+                file.as_raw_fd(),
+                name.as_ptr(),
+                value.as_mut_ptr().cast(),
+                value.len(),
+                0,
+                libc::XATTR_SHOWCOMPRESSION,
+            )
+        };
+        assert_eq!(read, length, "{}", std::io::Error::last_os_error());
+        Some(value)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn chflags(path: &Path, flags: &str) {
+        assert!(std::process::Command::new("/usr/bin/chflags")
+            .args([flags])
+            .arg(path)
+            .status()
+            .unwrap()
+            .success());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_save_preserves_external_provenance_and_text_encoding() {
+        let cases: &[(&std::ffi::CStr, &[u8])] = &[
+            (
+                c"com.apple.provenance",
+                b"\x01\x02\x00W7\xcbN\x86\xc9\xce\x86",
+            ),
+            (c"com.apple.TextEncoding", b"utf-8;134217984"),
+            (
+                c"com.apple.lastuseddate#PS",
+                b"\xcf\x0a\x12k\x00\x00\x00\x00\xac\xc8\x91.\x00\x00\x00\x00",
+            ),
+        ];
+        for (name, value) in cases {
+            let fixture = TransferFixture::new();
+            let target = fixture.target();
+            fs::write(&target, b"original").unwrap();
+            set_named_save_test_attribute(&target, name, value);
+            let metadata = SaveMetadata::read(&target).unwrap();
+            let revision = save_digest(&target).unwrap();
+            write_selected_file(&target, "edited", &revision, false, "lf").unwrap();
+            assert_eq!(fs::read(&target).unwrap(), b"edited");
+            assert_eq!(SaveMetadata::read(&target).unwrap(), metadata);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_save_allows_system_added_provenance() {
+        use std::os::fd::AsRawFd;
+        use std::process::Command;
+
+        if let Ok(target) = std::env::var("NR_SAVE_PROVENANCE_TARGET") {
+            let path = PathBuf::from(target);
+            let snapshot = read_selected_file(&path).unwrap();
+            write_selected_file(&path, "edited-by-probe", &snapshot.revision, false, "lf").unwrap();
+            return;
+        }
+
+        let fixture = TransferFixture::new();
+        let tagged = fixture.0.join("provenance-writer");
+        fs::copy(std::env::current_exe().unwrap(), &tagged).unwrap();
+        let provenance = b"\x01\x02\x00W7\xcbN\x86\xc9\xce\x86";
+        let tagged_file = fs::File::open(&tagged).unwrap();
+        assert_eq!(
+            unsafe {
+                libc::fsetxattr(
+                    tagged_file.as_raw_fd(),
+                    c"com.apple.provenance".as_ptr(),
+                    provenance.as_ptr().cast(),
+                    provenance.len(),
+                    0,
+                    0,
+                )
+            },
+            0,
+            "{}",
+            std::io::Error::last_os_error()
+        );
+
+        let save_with_system_provenance = |target: &Path, original_provenance: Option<&[u8]>| {
+            fs::write(target, b"original").unwrap();
+            if let Some(value) = original_provenance {
+                set_named_save_test_attribute(target, c"com.apple.provenance", value);
+            }
+            assert_eq!(
+                named_save_test_attribute(target, c"com.apple.provenance").as_deref(),
+                original_provenance
+            );
+            let status = Command::new(&tagged)
+                .args([
+                    "local_files::tests::macos_save_allows_system_added_provenance",
+                    "--exact",
+                    "--nocapture",
+                ])
+                .env("NR_SAVE_PROVENANCE_TARGET", target)
+                .status()
+                .unwrap();
+            assert!(
+                status.success(),
+                "tagged save failed for {}",
+                target.display()
+            );
+            assert_eq!(fs::read(target).unwrap(), b"edited-by-probe");
+            assert_eq!(
+                named_save_test_attribute(target, c"com.apple.provenance").as_deref(),
+                Some(provenance.as_slice())
+            );
+        };
+
+        let added = fixture.0.join("dest/added-provenance");
+        save_with_system_provenance(&added, None);
+
+        let restamped = fixture.0.join("dest/restamped-provenance");
+        save_with_system_provenance(&restamped, Some(b"\x01\x02\x00\xc0V\xcf](\x19\x19J"));
+
+        let unrelated = fixture.target();
+        fs::write(&unrelated, b"original").unwrap();
+        set_named_save_test_attribute(&unrelated, c"com.ninerings.test", b"keep-me");
+        let revision = save_digest(&unrelated).unwrap();
+        write_selected_file(&unrelated, "edited", &revision, false, "lf").unwrap();
+        assert_eq!(
+            named_save_test_attribute(&unrelated, c"com.ninerings.test").as_deref(),
+            Some(b"keep-me".as_slice())
+        );
+        assert_eq!(
+            named_save_test_attribute(&unrelated, c"com.apple.provenance"),
+            None
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_save_refuses_native_flags_and_names_them() {
+        use std::os::macos::fs::MetadataExt;
+
+        let refuse = |target: &Path, flag: &str, cleanup: Option<&str>| {
+            let original = fs::read(target).unwrap();
+            let snapshot = read_selected_file(target).unwrap();
+            let error = match write_selected_file(target, "edited", &snapshot.revision, false, "lf")
+            {
+                Ok(_) => panic!("save should refuse flagged files"),
+                Err(error) => error,
+            };
+            assert!(
+                error.contains("无法保留文件元数据") && error.contains(flag),
+                "{error}"
+            );
+            assert_eq!(fs::read(target).unwrap(), original);
+            if let Some(cleanup) = cleanup {
+                chflags(target, cleanup);
+            }
+        };
+
+        let hidden = TransferFixture::new();
+        let hidden_target = hidden.target();
+        fs::write(&hidden_target, b"original").unwrap();
+        chflags(&hidden_target, "hidden");
+        refuse(&hidden_target, "hidden", Some("nohidden"));
+
+        let locked = TransferFixture::new();
+        let locked_target = locked.target();
+        fs::write(&locked_target, b"original").unwrap();
+        chflags(&locked_target, "uchg");
+        refuse(&locked_target, "uchg", Some("nouchg"));
+
+        let compressed = TransferFixture::new();
+        let source = compressed.0.join("compress-src");
+        let compressed_target = compressed.target();
+        fs::write(&source, "compress-me\n".repeat(8000)).unwrap();
+        assert!(std::process::Command::new("/usr/bin/ditto")
+            .args(["--hfsCompression"])
+            .arg(&source)
+            .arg(&compressed_target)
+            .status()
+            .unwrap()
+            .success());
+        assert_ne!(
+            fs::metadata(&compressed_target).unwrap().st_flags() & 0x20,
+            0,
+            "ditto should mark the fixture compressed"
+        );
+        refuse(&compressed_target, "compressed", None);
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     fn macos_metadata_race_at_exchange_keeps_displaced_file_with_its_attributes() {
         use std::cell::RefCell;
