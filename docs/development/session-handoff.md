@@ -1,6 +1,6 @@
 # 开发会话交接
 
-更新于 2026-12-20。开始任务前以当前分支、工作区和代码核对本页。按当前请求和相关待办确定下一步。
+更新于 2026-12-31。开始任务前以当前分支、工作区和代码核对本页。按当前请求和相关待办确定下一步。编写本页时检出为 `main`，HEAD `f6945d9f`（2026-12-21 09:49:11 +0800）。开始前再复核当前提交。
 
 ## 开始顺序
 
@@ -10,6 +10,29 @@
 4. 先实现用户指定任务；提交／推送以当前授权为准。本文不授权远端写入、发布、备份清理或真实用户数据操作。
 
 ## 最近交付
+
+### 2026-12-21 共享编辑器、Cross 文件浏览与截屏
+
+以下覆盖上次交接提交 `383f78ac` 之后、截至 `f6945d9f` 的 19 个提交。行为以当前源码和既有契约为准。测试数量来自 2026-12-21 写入提交或[验证记录](../validation/e2e-repair-progress.md)的当时证据，本次交接更新未复跑。未列出通过数量的条目，表示提交说明和该记录没有给出该项数字。不要把各批定向结果相加当作当前全量通过。针对性 E2E、模拟 Tauri 桥接和安装版验收分开看。原生输入法、系统截屏选择器、不同应用的滚动节奏，以及 Windows／Linux 安装版仍需实机验收。
+
+- `fa5e5b58`：macOS 14 及以上未长期授权时，全屏、区域、快速框选、长截图续接和冻结选窗在选屏前通过 `native/cross/src-tauri/src/capture/picker.m` 的 `excludedBundleIDs` 排除 `com.apple.controlcenter`。系统单窗和已授权直接截屏不受影响。见[截屏决策](../decisions/011-cross-screenshots.md)。`native/cross/src-tauri/tests/picker-lifecycle.m` 覆盖两种选屏入口的排除项和单窗边界。决策记录当时用静止纯色区域核对第一帧；未覆盖正式安装版或其它 macOS 版本。
+- `325b95b5`：Cross 未命名文档仅在打开与关闭时正文都为空字符串时免保存确认。空格、换行和恢复的非空草稿仍按未保存处理。首次手动保存允许空文件。关闭确认由活动标签接收；未命名文档仍在加载时等该标签读完再判断，超时保留记录。入口在 `src/apps/cross/buffer-documents.ts` 的 `hasUnsavedSource` 和 `src/apps/cross/native-lifecycle.ts` 的 `waitForCloseRequest`。契约见[共享 Cross 决策](../decisions/003-shared-cross.md)和[用户手册](../features/cross-user-manual.md)。提交含 `tests/unit/workbench-buffer-documents.test.ts`、`workbench-native-lifecycle.test.ts` 和 Cross 定向用例；通过数量未写入验证记录。Cross 浏览器用例使用模拟 Tauri 桥接。
+- `14a05f92`：切换编辑文件时，已打开和收藏共用固定的左上角与宽度，搜索时也不跳动。入口在 `src/components/FileBrowserCommandPalette.tsx` 和 `src/styles/file-browser-command-palette.css`。提交含 Cross 定向用例，通过数量未写入验证记录。
+- `ce5af3cb`：双栏「显示列」按钮只占表头，末列可用到右侧边距。入口在 `src/components/FileBrowserColumnHeaders.tsx` 和 `src/lib/local-files/browser-preferences.ts` 的 `BROWSER_LAST_HEADER_INSET`。提交含 `tests/unit/file-browser-preferences.test.ts` 和 Cross 定向用例，通过数量未写入验证记录。
+- `d0138224`：选中文件或目录后再双击仍会打开。慢速二次点击才进入改名，等待在 `src/hooks/useInlineFileRename.ts`。Editor 文件树改名和取消时由 `src/apps/cross/EditorDirectoryTree.tsx` 的 `treeScroll` 保留滚动位置。提交含 Cross 定向用例，通过数量未写入验证记录。
+- `4f5a8bad`：Cross Editor 设置按用途分成「外观与排版」「文件标签」「保存」「面板与布局」「编辑行为」和桌面版「集成」。首页可搜索并直接修改选项，Esc 返回分类。入口在 `src/apps/cross/EditorSettings.tsx` 和共享的 `src/components/EditorSettingsGroups.tsx`。九环设置页仍使用分组跳转和搜索。提交含 Cross 定向用例，通过数量未写入验证记录。
+- `51a5f7fc`、`42b90ba8`：排版回归改用兼容 Firefox 的粘贴事件。九环和 Cross 的排版预览共用一份 Markdown 示例，用单个按钮在渲染与源码间切换。入口在 `src/components/EditorAppearancePanel.tsx` 和 `src/components/EditorAppearancePreview.tsx`。提交含 `e2e/helpers/appearance-preview.ts` 和相关用例，通过数量未写入验证记录。
+- `ebbe777a`：框选后可直接准备长截图。连续接拍识别固定栏，按原图比例检查接缝，支持重拍本段和调整重叠。入口在 `src/apps/cross/capture/stitch.ts`、`alignment.ts` 和 `StitchControls.tsx`。决策记录回归使用带固定栏、动态区域和滚动条的合成图；真实系统选择器与不同应用的滚动节奏另行验收。提交含 `tests/unit/cross-capture-stitch.test.ts` 和 Cross 定向用例，通过数量未写入验证记录。Cross 生产预览使用模拟 Tauri 桥接。
+- `4b84f52c`：源码一次组词提交可与前次编辑分开撤销。`src/lib/source-composition-history.ts` 的 `sourceCompositionHistory` 由 `MarkdownSourceEditor` 装配。`e2e/editor/source-selection-theme.spec.ts` 用模拟 `CompositionEvent` 覆盖。这不能代替 macOS 原生输入法和 iOS 真机键盘验收。通过数量未写入验证记录。
+- `c60cdce3`：截屏标注缩放中心按可见画布计算，并覆盖占位滚动条。当时 GitHub Linux Chromium 两次报告约 10.9 像素偏差；按可见区域中心计算后，最大化前后误差为 0.5 像素，仍要求小于 3 像素。Cross 生产预览使用模拟 Tauri 桥接，三种浏览器各重复 3 次 3 个用例，当时 27 项通过。见[验证记录](../validation/e2e-repair-progress.md)。
+- `7e411181`：只读折叠测试改用共享的跨浏览器粘贴准备正文，并保留只读编辑器阻止默认粘贴的断言。当时同一组局部阅读、标题折叠、触摸和专注模式回归 87 项通过；另跑粘贴、排版与共享工具栏 128 项通过，22 项依赖原生剪贴板权限的用例按浏览器能力跳过。见[验证记录](../validation/e2e-repair-progress.md)。
+- `6e521c9e`：语法缩进和折叠测试等待 CodeMirror 发布完整语法树。辅助方法在 `tests/helpers/parsed-source-state.ts`。当时两个单测文件 9 项和三引擎缩进回归 39 项通过，并记录全量 `npm run check`（306 个文件、3019 项 Vitest）通过。见[验证记录](../validation/e2e-repair-progress.md)。
+- `e671329c`：Nine Rings 与 Cross Editor 按用途整理渲染、源码、选区和块工具栏。源码剪贴板命令复核文档、选区和编辑权限，入口在 `src/lib/source-selection-clipboard.ts` 和 `src/components/SourceClipboardControls.tsx`。桌面目录入口在 `src/components/RenderedOutlineButton.tsx`，首个标题出现时源码按钮保持原位。当时记录：源码剪贴板 17 个单元用例，该模块语句、分支、函数及行覆盖率 100%；全量 `npm run check` 通过，含 306 个文件的 3019 项 Vitest；两套前端生产构建通过。Cross 生产预览使用模拟 Tauri 桥接，Chromium 和 WebKit 分别通过当时完整的 476 项。九环三引擎工具栏定向回归当时 544 项通过，另 2 项系统剪贴板检查按既有规则在 Firefox 和 WebKit 跳过，对应检查在 Chromium 通过。见[验证记录](../validation/e2e-repair-progress.md)。未替代安装版 GUI。
+- `217c932b`：目录索引就绪后，若鼠标仍悬停则恢复预览；新索引启用前清理旧面板定时器。Firefox 下文档树名称默认不可选，重命名输入框仍可选。入口在 `RenderedOutlineButton.tsx` 和 `src/hooks/useDesktopDocumentPanels.ts`。当时三引擎导航、停靠和菜单回归 132 项通过；3 个失败场景及新增标题索引回归在 Chromium 各重复 5 次，共 20 项通过。Cross 生产预览模拟 Tauri 桥接，三引擎面板与工具栏定向回归当时 39 项通过。见[验证记录](../validation/e2e-repair-progress.md)。
+- `68481b66`：全局行号按钮改为「显示所有代码块的行号」或「隐藏所有代码块的行号」，入口在 `src/components/EditorToolbarContents.tsx`。悬停底色不再盖住源码折叠按钮的选中状态。当时核对经典和八个非经典样式，三引擎相关用例 117 项通过；补充样式检查后的四个失败用例在三个引擎复跑 12 项通过。见[验证记录](../validation/e2e-repair-progress.md)。
+- `735d1543`：同一表格内拖过多个单元格后松手，保留整格高亮，下一次可正常选字。`src/extensions/ReleasedCellSelection.ts` 由 `ContentSizedTable` 装配。当时九环表格、工具栏、选区与导航组合回归在三引擎共 198 项通过；Cross 生产构建使用模拟 Tauri 桥，覆盖可编辑与只读等场景，当时 48 项通过。`ReleasedCellSelection` 单元测试当时记录该模块语句、分支、函数和行覆盖率 100%。见[验证记录](../validation/e2e-repair-progress.md)。
+- `cf29db49`：块间距检查改用工具栏命令定位代码块，避免模糊查找误命中。手机抽屉等待实际可点击宽度后再操作。Cross WebKit 目录快照改为核验同名活动标签和目标文件，而不是只等 input 事件。当时上述两项在三个引擎各重复 5 次，30 项通过；三引擎相关用例 87 项通过。见[验证记录](../validation/e2e-repair-progress.md)。
+- `f6945d9f`：有序列表用网格排列编号与正文。单段列表项与无序列表项行高一致，首行和块号对齐，多段列表项仍保留段间距。入口在 `src/styles/editor-lists.css`，契约见[Markdown 编辑说明](../features/markdown-editing-plan.md)。提交含 `e2e/editor/list-spacing.spec.ts` 及相关用例，通过数量未写入验证记录。
 
 后续顺序见 [Cross 下一阶段](../planning/cross-followups.md#下一阶段2026-12-17)。磁盘 Markdown 的局部阅读门槛见 `src/lib/readonly-rendering.ts` 的 `shouldWindowLocalReading` 和[首屏测量](../features/large-document-performance.md)。单个大块仍整块挂载。系统剪贴板、打印和读屏软件保留安装版验收。Cross 已接入[多窗口分组恢复](../decisions/008-cross-editor-windows.md)，外接屏热插拔和其它桌面系统的定位仍需实测。保留云盘、远端挂载、Linux 监听配额和系统异常退出的实机验收。[打开文件跨卷移动](../planning/cross-open-file-cross-volume.md)仍是设计稿，当前需先保存并关闭标签。
 
@@ -148,7 +171,7 @@ Cross Editor 在 `src/apps/cross/useEditorDraftCheckpoint.ts` 处理连续输入
 
 ## 验证基线与命令
 
-`20473822` 本地通过 `npm run check`（类型、ESLint、格式、既有脚本、Vitest、覆盖率及 IPC；Vitest 262 文件／2725 项）、`npm run build` 和 `npm run build:cross`。这是当时结果，不是新修改后的保证。
+`20473822` 本地通过 `npm run check`（类型、ESLint、格式、既有脚本、Vitest、覆盖率及 IPC；Vitest 262 文件／2725 项）、`npm run build` 和 `npm run build:cross`。这是当时结果，不是新修改后的保证。2026-12-21 批次中记录的 `npm run check`（306 个文件、3019 项 Vitest）和各批定向 E2E 同样是当时证据。本次交接更新未复跑这些命令。
 
 折叠设置回归：
 
@@ -165,7 +188,7 @@ Playwright 独立套件使用不同输出目录；并发使用默认 `test-resul
 
 建议新会话开场：
 
-> 继续 Nine Rings／Cross。先读 AGENTS.md、nine-rings-development skill 和 docs/development/session-handoff.md，核对分支与工作区；上次功能提交 20473822。下一项任务：……。提交／推送要求：……。
+> 继续 Nine Rings／Cross。先读 AGENTS.md、nine-rings-development skill 和 docs/development/session-handoff.md，核对当前分支、工作区与提交；编写本页时 HEAD 为 f6945d9f，开始前再复核。下一项任务：……。提交／推送要求：……。
 
 ### 2026-12-18 Cross 异常退出和截屏复验
 
