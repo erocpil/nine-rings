@@ -563,6 +563,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       setReplacingTab(id);
       try {
         const target = node.link ? await workbenchFiles.resolveLink(rootId, node.id) : node;
+        if (target.directory) throw new Error("请在文件树中打开此目录");
         const path = await workbenchFiles.displayPath(rootId, target.id);
         if (path === (activeFile.file.remotePath ?? activeFile.file.bufferPath ?? activeFile.id)) return;
         if (await port.focusOtherWindow?.(rootId, target.id)) return;
@@ -576,6 +577,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       }
     } else {
       const target = node.link ? await workbenchFiles.resolveLink(rootId, node.id) : node;
+      if (target.directory) throw new Error("请在文件树中打开此目录");
       await port.openTreeFile(rootId, target.id);
     }
     if (mobile) {

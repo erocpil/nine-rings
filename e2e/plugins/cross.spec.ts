@@ -480,7 +480,9 @@ test("符号链接显示目标状态，内置编辑只打开当前授权根内�
         if (command === "workbench_window_role") return "browser";
         if (command === "local_files_roots") return [{ id: "links-root", name: "Links" }];
         if (command === "local_files_display_path") return "/fixture";
-        if (command === "local_files_list") return { next: null, nodes: [target, { id: "folder", name: "folder", directory: true, size: 0 }, ...(args.options?.includeLinks ? [
+        if (command === "local_files_list") return args.node === "folder"
+          ? { next: null, nodes: [{ id: "folder/inside.md", name: "inside.md", directory: false, size: 4 }] }
+          : { next: null, nodes: [target, { id: "folder", name: "folder", directory: true, size: 0 }, ...(args.options?.includeLinks ? [
           { ...target, id: "alias.md", name: "alias.md", link: "file" },
           { ...target, id: "missing.md", name: "missing.md", link: "missing" },
           { ...target, id: "outside.md", name: "outside.md", link: "outside-root" },
@@ -488,6 +490,7 @@ test("符号链接显示目标状态，内置编辑只打开当前授权根内�
         ] : [])] };
         if (command === "local_files_resolve_link") {
           if (args.node === "alias.md") return target;
+          if (args.node === "sub-link") return { id: "folder", name: "folder", directory: true, size: 0 };
           throw new Error("符号链接的目标超出当前授权目录");
         }
         if (command === "workbench_open_editor") opened.push(args.node);
@@ -531,6 +534,9 @@ test("符号链接显示目标状态，内置编辑只打开当前授权根内�
   await expect.poll(() => page.evaluate(() => (window as any).__openedLinkNodes)).toEqual(["actual.md", "actual.md"]);
   await left.getByRole("option", { name: /^outside\.md/ }).dblclick();
   await expect(page.getByRole("alert")).toContainText("目标超出当前授权目录");
+  expect(await page.evaluate(() => (window as any).__openedLinkNodes.length)).toBe(2);
+  await directoryLink.dblclick();
+  await expect(left.getByRole("option", { name: /^inside\.md/ })).toBeVisible();
   expect(await page.evaluate(() => (window as any).__openedLinkNodes.length)).toBe(2);
 });
 
@@ -12472,6 +12478,45 @@ for (const [format, filename, raw] of [
     expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
   });
 }
+
+test("独立 Editor 预览较高 Mermaid 图时可平移看到底部", async ({ page }) => {
+  const raw = [
+    "flowchart TB",
+    ...Array.from({ length: 18 }, (_, index) => `  N${index}[Node ${index}] --> N${index + 1}[Node ${index + 1}]`),
+    "  N18[Last Bottom Node]",
+  ].join("\n");
+  await setupIndependentEditor(page, { "tall.mmd": raw }, "tall.mmd");
+  const workspace = page.getByRole("region", { name: "文件源码工作区" });
+  await workspace.getByRole("button", { name: "切换到 Mermaid 渲染", exact: true }).click();
+  const preview = workspace.getByLabel("Mermaid 渲染", { exact: true });
+  const viewport = preview.locator(".mermaid-diagram-viewport");
+  await expect(viewport.locator("svg")).toBeVisible();
+  const lastVisible = () => preview.evaluate(root => {
+    const frame = root.querySelector(".mermaid-diagram-viewport")!.getBoundingClientRect();
+    const last = [...root.querySelectorAll("text, .nodeLabel, span")]
+      .find(element => /Last Bottom Node/.test(element.textContent || ""));
+    if (!last) return false;
+    const box = last.getBoundingClientRect();
+    const visibleTop = Math.max(frame.top, 0);
+    const visibleBottom = Math.min(frame.bottom, window.innerHeight);
+    return box.bottom <= visibleBottom + 2 && box.top >= visibleTop - 2 && box.bottom > visibleTop && box.top < visibleBottom;
+  });
+  await expect.poll(lastVisible).toBe(false);
+  for (let step = 0; step < 80; step++) {
+    if (await lastVisible()) break;
+    await viewport.evaluate(element => {
+      const box = element.getBoundingClientRect();
+      element.dispatchEvent(new WheelEvent("wheel", {
+        deltaY: 120,
+        clientX: box.left + box.width / 2,
+        clientY: box.top + box.height / 2,
+        bubbles: true,
+        cancelable: true,
+      }));
+    });
+  }
+  await expect.poll(lastVisible).toBe(true);
+});
 
 test("Markdown 源码和渲染在只读与编辑下共用分隔线并使用滚动条实际占宽", async ({ page }) => {
   await setupIndependentEditor(page, { "guide.md": "# Heading\n\nFirst paragraph\n" });
