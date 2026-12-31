@@ -26,6 +26,14 @@ import { useWindowSelection } from "./WindowSelection";
 import { CaptureIcon as Icon, IndependentCapture } from "./CaptureIcon";
 import { useCaptureTheme } from "./CaptureTheme";
 import { measureCaptureOptionsHeight } from "./toolbar-size";
+import {
+  captureOptionsHeightChanged,
+  captureOptionsMeasuring,
+  captureOptionsMounted,
+  captureToolbarBusy,
+  captureToolbarShowsOptions,
+  type CaptureToolbarPhase,
+} from "./options-layout";
 import "./studio.css";
 import "../controls.css";
 import "./independent.css";
@@ -157,8 +165,41 @@ function OptionGroup({ children, ...props }: ComponentProps<"div">) {
 function Studio({ info }: { info: Info }) {
   const themeControl = useCaptureTheme(info.independent === true);
   const windowSelection = useWindowSelection(info.platform === "macos");
-  const [view, show] = useState<View>("bar"),
+  const [view, setView] = useState<View>("bar"),
     [screen, display] = useState(0);
+  const [toolbarPhase, setToolbarPhase] = useState<CaptureToolbarPhase>("bar");
+  const viewRef = useRef(view);
+  const phaseRef = useRef(toolbarPhase);
+  viewRef.current = view;
+  phaseRef.current = toolbarPhase;
+  const show = (next: View) => {
+    const currentView = viewRef.current;
+    const phase = phaseRef.current;
+    if (next === "options") {
+      if (currentView !== "bar" && currentView !== "options") setView("bar");
+      setToolbarPhase((current) =>
+        current === "options" || current === "measuring" ? current : "measuring",
+      );
+      return;
+    }
+    if (next === "bar") {
+      if (
+        currentView === "options" ||
+        phase === "options" ||
+        phase === "measuring" ||
+        phase === "closing"
+      ) {
+        setToolbarPhase(phase === "measuring" ? "bar" : "closing");
+        if (phase === "measuring") setView("bar");
+        return;
+      }
+      setToolbarPhase("bar");
+      setView("bar");
+      return;
+    }
+    setToolbarPhase("bar");
+    setView(next);
+  };
   const [quick, setQuick] = useState(Boolean(info.quick && info.independent));
   const [starting, setStarting] = useState(quick);
   const [quickShortcut, bindQuick] = useState(info.quickShortcut ?? "");
@@ -243,38 +284,169 @@ function Studio({ info }: { info: Info }) {
   const [revision, refresh] = useState(0);
   const ready =
     !starting && (view === "bar" || view === "options" || Boolean(url));
+  const optionsMounted = captureOptionsMounted(toolbarPhase);
+  const optionsMeasuring = captureOptionsMeasuring(toolbarPhase);
+  const optionsChrome = captureToolbarShowsOptions(toolbarPhase);
+  const laidOutOptionsHeight = useRef(0);
+  const laidOutOptionsBody = useRef(0);
   useLayoutEffect(() => {
     if (!ready) return;
-    const height =
-      view === "options" ? measureCaptureOptionsHeight() : undefined;
-    void layout(view, screen, height).catch((e) => {
+    let cancelled = false;
+    const fail = (e: unknown) => {
+      if (cancelled) return;
       report(message(e));
       if (screen) display(0);
-      else if (view !== "options") {
+      else if (toolbarPhase === "measuring") setToolbarPhase("bar");
+      else if (view !== "options" && toolbarPhase !== "closing") {
         setQuick(false);
         setImage(undefined);
         show("options");
       } else close();
-    });
-  }, [view, screen, ready, revision, error, mode, binding]);
+    };
+    if (view !== "bar" && view !== "options") {
+      void layout(view, screen).catch(fail);
+      return () => {
+        cancelled = true;
+      };
+    }
+    if (toolbarPhase === "measuring") {
+      const height = measureCaptureOptionsHeight();
+      void layout("options", screen, height)
+        .then(() => {
+          if (cancelled) return;
+          laidOutOptionsHeight.current = height;
+          const measured = document.querySelector(
+            "main.studio > .options, main.studio > .cross-screen-access",
+          );
+          if (measured instanceof HTMLElement) {
+            const previous = measured.style.cssText;
+            measured.style.flex = "0 0 auto";
+            measured.style.height = "max-content";
+            measured.style.maxHeight = "none";
+            measured.style.overflow = "visible";
+            laidOutOptionsBody.current = measured.getBoundingClientRect().height;
+            measured.style.cssText = previous;
+          } else laidOutOptionsBody.current = 0;
+          setToolbarPhase("options");
+          setView("options");
+        })
+        .catch(fail);
+      return () => {
+        cancelled = true;
+      };
+    }
+    if (toolbarPhase === "closing") {
+      void layout("bar", screen)
+        .then(() => {
+          if (cancelled) return;
+          laidOutOptionsHeight.current = 0;
+          laidOutOptionsBody.current = 0;
+          setToolbarPhase("bar");
+          setView("bar");
+        })
+        .catch(fail);
+      return () => {
+        cancelled = true;
+      };
+    }
+    if (toolbarPhase === "bar") {
+      void layout("bar", screen).catch(fail);
+      return () => {
+        cancelled = true;
+      };
+    }
+    const height = measureCaptureOptionsHeight();
+    if (!captureOptionsHeightChanged(laidOutOptionsHeight.current, height)) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const body = document.querySelector(
+      "main.studio > .options, main.studio > .cross-screen-access",
+    );
+    const previous = body instanceof HTMLElement ? body.style.cssText : "";
+    const lock = laidOutOptionsBody.current;
+    if (body instanceof HTMLElement && lock > 0) {
+      body.style.flex = "0 0 auto";
+      body.style.height = `${lock}px`;
+      body.style.maxHeight = `${lock}px`;
+      body.style.overflow = "hidden";
+    }
+    void layout("options", screen, height)
+      .then(() => {
+        if (body instanceof HTMLElement) {
+          body.style.cssText = previous;
+          const cssText = body.style.cssText;
+          body.style.flex = "0 0 auto";
+          body.style.height = "max-content";
+          body.style.maxHeight = "none";
+          body.style.overflow = "visible";
+          laidOutOptionsBody.current = body.getBoundingClientRect().height;
+          body.style.cssText = cssText;
+        }
+        if (cancelled) return;
+        laidOutOptionsHeight.current = height;
+      })
+      .catch((e) => {
+        if (body instanceof HTMLElement) body.style.cssText = previous;
+        fail(e);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, screen, ready, revision, error, mode, binding, toolbarPhase]);
   useEffect(() => {
-    if (!ready || view !== "options") return;
+    if (!ready || toolbarPhase !== "options") return;
     const body = document.querySelector(
       "main.studio > .options, main.studio > .cross-screen-access",
     );
     if (!(body instanceof HTMLElement)) return;
+    const unconstrainedBody = () => {
+      const previous = body.style.cssText;
+      body.style.flex = "0 0 auto";
+      body.style.height = "max-content";
+      body.style.maxHeight = "none";
+      body.style.overflow = "visible";
+      const next = body.getBoundingClientRect().height;
+      body.style.cssText = previous;
+      return next;
+    };
     let last = measureCaptureOptionsHeight();
+    let lastBody = unconstrainedBody();
+    let pending = false;
+    const restore = (cssText: string) => {
+      body.style.cssText = cssText;
+      lastBody = unconstrainedBody();
+    };
     const sync = () => {
+      if (pending) return;
       const height = measureCaptureOptionsHeight();
-      if (height === last) return;
-      last = height;
-      void layout("options", screen, height).catch((e) => report(message(e)));
+      if (!captureOptionsHeightChanged(last, height)) return;
+      pending = true;
+      const previous = body.style.cssText;
+      body.style.flex = "0 0 auto";
+      body.style.height = `${lastBody}px`;
+      body.style.maxHeight = `${lastBody}px`;
+      body.style.overflow = "hidden";
+      void layout("options", screen, height)
+        .then(() => {
+          last = height;
+          laidOutOptionsHeight.current = height;
+          restore(previous);
+        })
+        .catch((e) => {
+          restore(previous);
+          report(message(e));
+        })
+        .finally(() => {
+          pending = false;
+        });
     };
     const observer = new ResizeObserver(sync);
     observer.observe(body);
     for (const child of body.children) observer.observe(child);
     return () => observer.disconnect();
-  }, [ready, view, screen, error, mode, binding]);
+  }, [ready, toolbarPhase, screen, error, mode, binding]);
   useEffect(() => {
     for (const [k, v] of Object.entries({
       delay,
@@ -430,7 +602,7 @@ function Studio({ info }: { info: Info }) {
       }
       if (e.key === "Escape") {
         e.preventDefault();
-        if (view === "options") show("bar");
+        if (optionsChrome) show("bar");
         else {
           lock.current = true;
           close();
@@ -656,9 +828,15 @@ function Studio({ info }: { info: Info }) {
   );
   return (
     <main className="studio">
-      {view === "options" && error === screenAccessRequired && <ScreenAccess />}
-      {view === "options" && error !== screenAccessRequired && (
-        <section className="options">
+      {optionsMounted && error === screenAccessRequired && (
+        <ScreenAccess measure={optionsMeasuring} />
+      )}
+      {optionsMounted && error !== screenAccessRequired && (
+        <section
+          className={
+            optionsMeasuring ? "options capture-options-measure" : "options"
+          }
+        >
           {themeControl}
           <OptionGroup
             className="capture-fields"
@@ -792,7 +970,7 @@ function Studio({ info }: { info: Info }) {
               disabled={busy}
               aria-pressed={mode === m}
               title={[
-                view === "options"
+                optionsChrome
                   ? "仅切换方式，点「截屏」开始"
                   : "直接开始" + modes[m] + "截屏",
                 m === "window" && windowSelection.hint,
@@ -804,7 +982,7 @@ function Studio({ info }: { info: Info }) {
                 choose(m);
                 // Pass the clicked mode through both acquisition and cropping,
                 // before React has committed the new toolbar selection.
-                if (view === "bar") void capture(m);
+                if (!optionsChrome) void capture(m);
               }}
             >
               <Icon name={m} />
@@ -813,12 +991,12 @@ function Studio({ info }: { info: Info }) {
           ))}
         </div>
         <button
-          aria-expanded={view === "options"}
-          disabled={busy}
+          aria-expanded={optionsChrome}
+          disabled={busy || captureToolbarBusy(toolbarPhase)}
           title="调整截屏方式和输出选项"
           onClick={() => {
             report("");
-            show(view === "options" ? "bar" : "options");
+            show(optionsChrome ? "bar" : "options");
           }}
         >
           <Icon name="more" />
