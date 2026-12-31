@@ -1,6 +1,6 @@
 # Cross 图标
 
-独立应用使用用户提供的 FKFl4.jpg，原图保存在 source.jpg；不再引用 Nine Rings 图标。
+独立应用使用用户确认的布偶猫照片，原图保存在 source.jpg；不再引用 Nine Rings 图标。
 
 在仓库根目录重新生成桌面图标：
 
