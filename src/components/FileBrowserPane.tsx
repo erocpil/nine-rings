@@ -478,6 +478,17 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   } }));
   const openItem = (item: FileNode, system = false) => {
     if (item.directory) { navigate(item.id); return; }
+    if (item.link === "directory") {
+      void (async () => {
+        try {
+          if (!provider.resolveLink) throw new Error("当前文件来源不支持符号链接");
+          const target = await provider.resolveLink(rootId, item.id, new AbortController().signal);
+          if (target.directory && !target.link) { navigate(target.id); return; }
+          onOpen(rootId, root?.name ?? rootId, item, compact ? (treeView ? nodes.filter(row => browserItemParent(row.id) === browserItemParent(item.id)) : nodes) : undefined);
+        } catch (reason) { setError(String(reason)); }
+      })();
+      return;
+    }
     if (workspace.zipArchive && !item.link && /\.zip$/i.test(item.name)) { onOpen(rootId, root?.name ?? rootId, item); return; }
     if (!item.link && system && compact && workspace.externalOpen && !root?.remoteHost) {
       workspace.assertActive();

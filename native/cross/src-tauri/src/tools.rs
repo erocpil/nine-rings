@@ -20,12 +20,10 @@ pub struct Job {
     error: Option<String>,
 }
 impl ToolJobs {
+    /// Quit waits for a live process. A finished job must not keep the exit
+    /// guard just because a leftover stdout/stderr reader has not returned.
     pub fn active(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap()
-            .values()
-            .any(|job| !job.done || (job.shell_pid.is_some() && job.readers > 0))
+        self.0.lock().unwrap().values().any(|job| !job.done)
     }
     #[cfg(test)]
     pub fn busy(&self) -> bool {
@@ -532,6 +530,51 @@ mod tests {
             assert!(start.elapsed().as_secs() < 3);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn finished_shell_releases_exit_guard_while_reader_stays_open() {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let child = Command::new("/bin/sh")
+            .args(["-c", "sleep 30 & printf ready"])
+            .process_group(0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let jobs = super::ToolJobs::default();
+        let map = jobs.0.lock().unwrap();
+        super::register_capture(child, &jobs, map, true);
+        let start = std::time::Instant::now();
+        loop {
+            let snapshot = jobs.0.lock().unwrap();
+            let job = snapshot.values().next().unwrap();
+            if job.done && job.stdout == b"ready" {
+                assert!(job.readers > 0);
+                break;
+            }
+            drop(snapshot);
+            assert!(start.elapsed().as_secs() < 3);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!jobs.active());
+        let pid = jobs
+            .0
+            .lock()
+            .unwrap()
+            .values()
+            .next()
+            .unwrap()
+            .shell_pid
+            .unwrap();
+        super::stop_shell_tree(pid).unwrap();
+        let start = std::time::Instant::now();
+        while jobs.busy() {
+            assert!(start.elapsed().as_secs() < 3);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!jobs.active());
     }
 
     #[test]
