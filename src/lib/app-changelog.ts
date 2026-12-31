@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-31",
+    title: "独立 Mermaid 预览",
+    changes: [
+      "单独预览较高的 Mermaid 图时，可以平移或滚动到图的底部。",
+    ],
+  },
+  {
     date: "2026-12-21",
     title: "共享编辑工具、Cross 文件浏览与截屏",
     changes: [
