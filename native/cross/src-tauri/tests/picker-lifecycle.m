@@ -59,7 +59,8 @@ static NSDictionary *ownedWindow(CGRect bounds, int layer, NSString *bundle) {
 
 static BOOL shiftedLayout = NO;
 static BOOL stubLayoutShifted(CGRect display) {
-    return shiftedLayout && !CGRectIsEmpty(display);
+    (void)display;
+    return shiftedLayout;
 }
 
 static NSEvent *key(NSString *characters, NSEventModifierFlags flags) {
@@ -207,15 +208,22 @@ static void testPickerShift(void) {
     NSDictionary *flush = windowInfo(CGRectMake(0, 38, 1200, 762), 0, 1);
     NSDictionary *inset = windowInfo(CGRectMake(0, 86, 1200, 714), 0, 1);
     NSDictionary *dialog = windowInfo(CGRectMake(360, 220, 480, 280), 0, 1);
+    NSDictionary *smallInset = windowInfo(CGRectMake(360, 86, 480, 280), 0, 1);
     NSDictionary *bar = ownedWindow(CGRectMake(0, 38, 1200, 48), 25, @"com.apple.controlcenter");
     NSDictionary *menuExtra = ownedWindow(CGRectMake(980, 0, 40, 38), 25, @"com.apple.controlcenter");
     assert(!displayPickerShifted(@[menu, flush], display));
     assert(displayPickerShifted(@[menu, inset], display));
     assert(!displayPickerShifted(@[menu, dialog], display));
+    assert(displayPickerShifted(@[menu, smallInset], display));
+    assert(displayPickerShifted(@[menu, dialog, smallInset], display));
     assert(displayPickerShifted(@[menu, flush, bar], display));
     assert(!displayPickerShifted(@[menu, flush, menuExtra], display));
-    assert(!displayPickerShifted(@[menu, inset], CGRectNull));
-    assert(!displayPickerShifted(@[inset], display));
+    assert(displayPickerShifted(@[menu, inset], CGRectNull));
+    assert(!displayPickerShifted(@[menu, flush], CGRectNull));
+    assert(displayPickerShifted(@[inset], display));
+    assert(!displayPickerShifted(@[flush], display));
+    assert(displayPickerShifted(@[smallInset], display));
+    assert(!displayPickerShifted(@[dialog], display));
     assert(displayPickerShifted(@[inset, bar], display));
 }
 
@@ -287,11 +295,34 @@ static void testFrame(void) {
         [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
     }
     assert(count == before + 1 && last == 0 && probe.stops == 1 && probe.removals == 1);
+
+    // A missing display rect must not skip the inset wait.
+    CrossPicker *unknown = request();
+    StreamProbe *unknownProbe = [StreamProbe new];
+    SCStream *unknownStream = (SCStream *)unknownProbe;
+    unknown.selected = YES;
+    unknown.stream = unknownStream;
+    unknown.display = CGRectNull;
+    layoutShiftedOverride = stubLayoutShifted;
+    shiftedLayout = YES;
+    [unknown stream:unknownStream didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
+    assert(count == before + 1 && unknownProbe.stops == 0 && unknown.stream == unknownStream);
+    shiftedLayout = NO;
+    [unknown stream:unknownStream didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
+    layoutShiftedOverride = NULL;
+    shiftedLayout = NO;
+    assert(unknownProbe.stops == 1 && unknownProbe.removals == 1 && unknown.stream == nil);
+    deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (count == before + 1 && deadline.timeIntervalSinceNow > 0) {
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    }
+    assert(count == before + 2 && last == 0);
+
     CrossPicker *cancel = request();
     cancel.selected = YES;
     cancel.stream = stream;
     cross_cancel_picker("qa");
-    assert(count == before + 2 && last == 1 && probe.stops == 2 && probe.removals == 2);
+    assert(count == before + 3 && last == 1 && probe.stops == 2 && probe.removals == 2);
 
     CrossPicker *stopped = request();
     stopped.selected = YES;
@@ -299,14 +330,14 @@ static void testFrame(void) {
     NSError *userStop = [NSError errorWithDomain:SCStreamErrorDomain code:SCStreamErrorUserStopped userInfo:nil];
     [stopped stream:stream didStopWithError:userStop];
     [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
-    assert(count == before + 3 && last == 1 && probe.stops == 3 && probe.removals == 3);
+    assert(count == before + 4 && last == 1 && probe.stops == 3 && probe.removals == 3);
 
     CrossPicker *matching = request();
     matching.selected = YES;
     matching.stream = stream;
     [matching contentSharingPicker:SCContentSharingPicker.sharedPicker didCancelForStream:stream];
     [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
-    assert(count == before + 4 && last == 1 && probe.stops == 4 && probe.removals == 4);
+    assert(count == before + 5 && last == 1 && probe.stops == 4 && probe.removals == 4);
 
     // The selected display disappeared. There must be no uncropped success.
     CrossPicker *frozen = request();
@@ -314,16 +345,19 @@ static void testFrame(void) {
     frozen.display = CGRectNull;
     frozen.selected = YES;
     frozen.stream = stream;
+    layoutShiftedOverride = stubLayoutShifted;
+    shiftedLayout = NO;
     [frozen stream:stream didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
+    layoutShiftedOverride = NULL;
     assert(frozen.previous == nil && frozen.stream == nil);
     CFRelease(sample);
     deadline = [NSDate dateWithTimeIntervalSinceNow:10];
-    while (count == before + 4 && deadline.timeIntervalSinceNow > 0) {
+    while (count == before + 5 && deadline.timeIntervalSinceNow > 0) {
         [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
     }
-    assert(count == before + 5 && last == 8 && probe.stops == 5 && probe.removals == 5);
+    assert(count == before + 6 && last == 8 && probe.stops == 5 && probe.removals == 5);
     cross_pick_frame("test", 3, 0, &count, complete);
-    assert(count == before + 6 && last == 5 && current == nil);
+    assert(count == before + 7 && last == 5 && current == nil);
 }
 
 int main(void) {

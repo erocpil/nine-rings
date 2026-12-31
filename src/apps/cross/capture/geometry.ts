@@ -51,6 +51,17 @@ export function pixel(
     ),
   };
 }
+// Bump when a still's layout contract changes so a box drawn on an older
+// capture of the same pixel size cannot restore onto a later image.
+export const REGION_MEMORY_EPOCH = 1;
+export function regionMemoryKey(width: number, height: number) {
+  return (
+    "cross:capture-region:" + REGION_MEMORY_EPOCH + ":" + width + "x" + height
+  );
+}
+export function rememberedRegion(box: Box) {
+  return JSON.stringify({ ...box, epoch: REGION_MEMORY_EPOCH });
+}
 export function restoreBox(
   raw: string | null,
   width: number,
@@ -60,6 +71,7 @@ export function restoreBox(
     const b = JSON.parse(raw ?? "null");
     if (
       b &&
+      b.epoch === REGION_MEMORY_EPOCH &&
       [b.x, b.y, b.w, b.h].every(Number.isSafeInteger) &&
       b.x >= 0 &&
       b.y >= 0 &&
@@ -68,7 +80,7 @@ export function restoreBox(
       b.x + b.w <= width &&
       b.y + b.h <= height
     )
-      return b;
+      return { x: b.x, y: b.y, w: b.w, h: b.h };
   } catch {
     /* corrupt preference */
   }
