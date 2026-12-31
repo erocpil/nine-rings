@@ -131,6 +131,43 @@ it("rejects work before access and rejects late host results after revocation", 
   ).rejects.toThrow("revoked");
 });
 
+it("opens a resolved in-grant directory link only as a directory, not as a file", async () => {
+  const { port } = host("one");
+  const folder = {
+    id: "docs",
+    name: "docs",
+    size: 0,
+    directory: true,
+  };
+  port.files.resolveLink = vi.fn(async (_rootId: string, node: string) => {
+    if (node === "docs-link") return folder;
+    throw new Error("符号链接的目标超出当前授权目录");
+  });
+  const provider = createBrowserDirectoryProvider(port);
+  const signal = new AbortController().signal;
+  await expect(
+    provider.resolveLink!("one", "docs-link", signal),
+  ).resolves.toEqual(folder);
+  await expect(
+    provider.open(
+      "one",
+      "Root",
+      {
+        id: "docs-link",
+        name: "docs-link",
+        size: 0,
+        directory: false,
+        link: "directory",
+      },
+      signal,
+    ),
+  ).rejects.toThrow("目录链接");
+  expect(port.open).not.toHaveBeenCalled();
+  await expect(
+    provider.resolveLink!("one", "outside-link", signal),
+  ).rejects.toThrow("超出当前授权目录");
+});
+
 it("does not turn an accepted open into a failure when it deactivates the caller", async () => {
   const { port, revoke } = host("one"),
     provider = createBrowserDirectoryProvider(port);

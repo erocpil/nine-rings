@@ -400,6 +400,84 @@ it("a running native call stays busy after stop until it finishes; a queued job 
   expect(host.notify).toHaveBeenCalledOnce();
   host.dispose();
 });
+it("a failed job settles, but a paused queue still blocks quit while later jobs stay queued", async () => {
+  const host = setup();
+  host.files.transfer.mockRejectedValueOnce(new Error("disk failure"));
+  host.queue.enqueue(host.operation, "folder");
+  await vi.waitFor(() =>
+    expect(host.queue.getSnapshot()[0].status).toBe("failed"),
+  );
+  expect(host.queue.isPaused()).toBe(true);
+  expect(host.busy()).toBe(false);
+  expect(() => host.assertIdle()).not.toThrow();
+
+  host.queue.resume();
+  host.files.transfer.mockRejectedValueOnce(new Error("disk failure"));
+  host.queue.enqueue(host.operation, "folder");
+  host.queue.enqueue({ ...host.operation, nodes: ["second"] }, "second");
+  await vi.waitFor(() =>
+    expect(host.queue.getSnapshot()[1].status).toBe("failed"),
+  );
+  expect(host.queue.isPaused()).toBe(true);
+  expect(host.queue.getSnapshot()[2].status).toBe("queued");
+  expect(host.busy()).toBe(true);
+  expect(() => host.assertIdle()).toThrow("目录操作因失败已暂停");
+  expect(() => host.assertQuitIdle()).not.toThrow();
+  host.queue.stop(host.queue.getSnapshot()[2].id);
+  expect(host.queue.getSnapshot()[2].status).toBe("stopped");
+  expect(host.busy()).toBe(false);
+  expect(() => host.assertIdle()).not.toThrow();
+  host.dispose();
+});
+it("a paused failed move after the source tab closed must not block quit forever", async () => {
+  const host = setup(async (_, node) => "/root/" + node, true);
+  try {
+    vi.mocked(host.drafts.list).mockResolvedValue([
+      { identity: "root:folder" },
+    ] as Awaited<ReturnType<LocalDraftStore["list"]>>);
+    host.files.relocateOpen.mockRejectedValueOnce(
+      new Error("MOVE_RELOCATION_NOT_WRITTEN: 来源标签已关闭"),
+    );
+    host.queue.enqueue({ ...host.operation, kind: "move" }, "");
+    host.queue.enqueue({ ...host.operation, nodes: ["second"] }, "second");
+    await vi.waitFor(() =>
+      expect(host.queue.getSnapshot()[0].status).toBe("failed"),
+    );
+    expect(host.files.relocateOpen).toHaveBeenCalled();
+    expect(host.queue.getSnapshot()[0].error).toMatch(
+      /来源标签已关闭|恢复草稿/,
+    );
+    expect(host.queue.isPaused()).toBe(true);
+    expect(host.queue.getSnapshot()[1].status).toBe("queued");
+    expect(host.busy()).toBe(true);
+    expect(() => host.assertIdle()).toThrow("目录操作因失败已暂停");
+    expect(() => host.assertQuitIdle()).not.toThrow();
+  } finally {
+    host.dispose();
+  }
+});
+it("an in-flight directory write still blocks quit", async () => {
+  const host = setup();
+  let finish: (() => void) | undefined;
+  try {
+    host.files.transfer.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = () => resolve("dest/folder");
+        }),
+    );
+    host.queue.enqueue(host.operation, "folder");
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    expect(host.queue.getSnapshot()[0].status).toBe("running");
+    expect(() => host.assertQuitIdle()).toThrow("目录操作尚未结束");
+    finish!();
+    await vi.waitFor(() => expect(host.busy()).toBe(false));
+    expect(() => host.assertQuitIdle()).not.toThrow();
+  } finally {
+    finish?.();
+    host.dispose();
+  }
+});
 
 it("canonical path protection permits unrelated drafts and catches overlapping roots", async () => {
   for (const related of [false, true]) {
@@ -593,6 +671,56 @@ it("never migrates over a destination draft, even with a live source", async () 
   expect(host.files.transfer).not.toHaveBeenCalled();
   host.dispose();
 });
+it("retries an ordinary move after the source tab closes and relocation reports it missing", async () => {
+  const host = setup(async (root, node) => `/fixture/${root}/${node}`);
+  host.files.transfer
+    .mockRejectedValueOnce(new Error("PATH_IN_USE: 文件仍在编辑器中打开"))
+    .mockResolvedValueOnce("dest/folder");
+  host.files.relocateOpen.mockRejectedValueOnce(
+    new Error("MOVE_RELOCATION_NOT_WRITTEN: 来源标签已关闭，请重试普通移动"),
+  );
+  host.queue.enqueue(
+    {
+      ...host.operation,
+      kind: "move",
+      targetRootId: "root",
+      targetRootName: "Root",
+    },
+    "",
+  );
+  await vi.waitFor(() =>
+    expect(host.queue.getSnapshot()[0].status).toBe("completed"),
+  );
+  expect(host.files.transfer).toHaveBeenCalledTimes(2);
+  expect(host.files.relocateOpen).toHaveBeenCalledOnce();
+  expect(host.notify).toHaveBeenCalledWith({
+    kind: "move",
+    rootId: "root",
+    node: "folder",
+    targetRootId: "root",
+    targetNode: "dest/folder",
+  });
+  host.dispose();
+});
+
+it("keeps an open editor protected when ordinary retry still sees PATH_IN_USE", async () => {
+  const host = setup(async (root, node) => `/fixture/${root}/${node}`);
+  host.files.move.mockRejectedValue(
+    new Error("PATH_IN_USE: 文件仍在编辑器中打开"),
+  );
+  host.files.relocateOpen.mockRejectedValueOnce(
+    new Error("MOVE_RELOCATION_NOT_WRITTEN: 来源标签已关闭，请重试普通移动"),
+  );
+  host.queue.enqueue({ ...host.operation, kind: "rename" }, "renamed");
+  await vi.waitFor(() =>
+    expect(host.queue.getSnapshot()[0].status).toBe("failed"),
+  );
+  expect(host.files.move).toHaveBeenCalledTimes(2);
+  expect(host.files.relocateOpen).toHaveBeenCalledOnce();
+  expect(host.queue.getSnapshot()[0].error).toContain("PATH_IN_USE");
+  host.dispose();
+});
+
 it("batch rename uses editor receipts per owner and ordinary moves only for clean closed files", async () => {
   const host = setup(async (root, node) => `/fixture/${root}/${node}`);
   vi.mocked(host.drafts.list).mockResolvedValue([

@@ -74,7 +74,7 @@ impl SaveMetadata {
             return Err(io::Error::other("文件权限位不同"));
         }
         let actual = platform::Metadata::read(file)?;
-        if actual != self.extra {
+        if !self.extra.matches_overwrite(&actual) {
             #[cfg(target_os = "macos")]
             let detail = self.extra.mismatch(&actual);
             #[cfg(target_os = "linux")]

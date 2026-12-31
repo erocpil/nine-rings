@@ -20,6 +20,10 @@ pub(super) fn clear_inherited_acl(file: &File) -> io::Result<()> {
 }
 
 impl Metadata {
+    pub(super) fn matches_overwrite(&self, actual: &Self) -> bool {
+        self == actual
+    }
+
     pub(super) fn read(file: &File) -> io::Result<Self> {
         let fd = file.as_raw_fd();
         let stat = file.metadata()?;
