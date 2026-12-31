@@ -4,7 +4,8 @@ import { createPortal } from "react-dom";
 import { BLOCK_WORKSPACE_DISPLAY_EVENT } from "../lib/block-display-settings";
 import { diagramWheelDelta, pinchScale, pinchView, touchCenter, wheelZoomFactor } from "../lib/diagram-gesture";
 import { renderMermaid } from "../lib/mermaid-render";
-import { constrainPanAxis } from "../lib/pan-boundary";
+import { constrainPanRange, contentPanRange } from "../lib/pan-boundary";
+import "./block-workspace.css";
 
 export type MermaidViewTransform = { scale: number; x: number; y: number };
 type PointerPosition = { x: number; y: number };
@@ -39,14 +40,28 @@ export function MermaidDiagram({ source, interactive = false, initialView = defa
     if (interactive) {
       const viewport = viewportRef.current;
       const svg = viewport?.querySelector("svg");
-      if (viewport && svg) {
-        // SVG client size excludes our transform. Allow panning only over the
-        // overflow, keeping smaller diagrams centered in the viewport.
-        const width = svg.clientWidth * next.scale;
-        const height = svg.clientHeight * next.scale;
-        const limitX = Math.max(0, (width - viewport.clientWidth) / 2);
-        const limitY = Math.max(0, (height - viewport.clientHeight) / 2);
-        next = { ...next, x: constrainPanAxis(viewRef.current.x, next.x, limitX), y: constrainPanAxis(viewRef.current.y, next.y, limitY) };
+      const canvas = svg?.parentElement;
+      if (viewport && svg && canvas) {
+        // Layout size ignores the canvas transform. Measure the rest offset so a
+        // tall diagram that starts at the top can still pan far enough to show
+        // its lower edge; smaller diagrams stay locked at the origin.
+        const currentScale = viewRef.current.scale || 1;
+        const svgBox = svg.getBoundingClientRect();
+        const canvasBox = canvas.getBoundingClientRect();
+        // WebKit's SVG client size can exceed the painted box after scaling.
+        // Use the transformed border box so pan stops when the painted edge
+        // meets the viewport.
+        const width = (currentScale && svgBox.width ? svgBox.width / currentScale : 0) || svg.clientWidth;
+        const height = (currentScale && svgBox.height ? svgBox.height / currentScale : 0) || svg.clientHeight;
+        const startX = currentScale ? (svgBox.left - canvasBox.left) / currentScale : 0;
+        const startY = currentScale ? (svgBox.top - canvasBox.top) / currentScale : 0;
+        const rangeX = contentPanRange(startX, width, viewport.clientWidth, next.scale);
+        const rangeY = contentPanRange(startY, height, viewport.clientHeight, next.scale);
+        next = {
+          ...next,
+          x: constrainPanRange(viewRef.current.x, next.x, rangeX.min, rangeX.max),
+          y: constrainPanRange(viewRef.current.y, next.y, rangeY.min, rangeY.max),
+        };
       }
     }
     viewRef.current = next;
@@ -292,6 +307,8 @@ export function MermaidDiagram({ source, interactive = false, initialView = defa
     if (!interactive || !viewportRef.current || !result.svg) return;
     const observer = new ResizeObserver(() => applyView(viewRef.current));
     observer.observe(viewportRef.current);
+    const svg = viewportRef.current.querySelector("svg");
+    if (svg) observer.observe(svg);
     return () => observer.disconnect();
   }, [interactive, result.svg, applyView]);
 
