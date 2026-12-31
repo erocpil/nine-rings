@@ -300,10 +300,7 @@ pub async fn workbench_capture_info(window: WebviewWindow) -> Result<serde_json:
 }
 
 fn options_panel_height(height: Option<u32>) -> i32 {
-    height
-        .filter(|value| *value >= 84)
-        .unwrap_or(326)
-        .min(4096) as i32
+    height.filter(|value| *value >= 84).unwrap_or(326).min(4096) as i32
 }
 
 // Preserve the lower edge of a dragged toolbar while the options open upward.
