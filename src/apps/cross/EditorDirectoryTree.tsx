@@ -515,16 +515,37 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     if (!next.delete(key)) next.add(key);
     return next;
   });
+  const expandResolvedDirectory = (nextRootId: string, node: string) => {
+    const parts = node ? node.split("/") : [];
+    setExpanded(previous => {
+      const next = new Set(previous);
+      next.add(directoryKey(nextRootId, ""));
+      for (let index = 0; index < parts.length; index++)
+        next.add(directoryKey(nextRootId, parts.slice(0, index + 1).join("/")));
+      return next;
+    });
+  };
   const open = async (rootId: string, node: FileNode, mode: "open" | "replace" | "newWindow") => {
-    if (openingRef.current || (node.link && node.link !== "file")) return;
+    if (openingRef.current || (node.link && node.link !== "file" && node.link !== "directory")) return;
     openingRef.current = true;
     setOpening(true);
     setError("");
     try {
+      if (node.link === "directory") {
+        const target = await workbenchFiles.resolveLink(rootId, node.id);
+        if (target.directory && !target.link) {
+          if (browsed) browseDirectory(rootId, target.id);
+          else expandResolvedDirectory(rootId, target.id);
+          return;
+        }
+        if (mode === "newWindow") await workspace.openInNewEditor?.(rootId, target);
+        else await onOpen(rootId, target, mode === "replace");
+        return;
+      }
       if (mode === "newWindow") await workspace.openInNewEditor?.(rootId, node);
       else await onOpen(rootId, node, mode === "replace");
     }
-    catch (cause) { setError(`无法打开文件：${String(cause)}`); }
+    catch (cause) { setError(`无法打开：${String(cause)}`); }
     finally { openingRef.current = false; setOpening(false); }
   };
 
@@ -684,7 +705,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
           {editingRow(entry, icon) ?? <button type="button" className="workbench-tree-row workbench-tree-file" data-tree-path={path} data-remote={isRemoteRoot(rootId) || undefined}
             aria-current={selection?.rootId === rootId && selection.node === child.id ? "true" : undefined}
             title={child.link ? `${child.id} · ${localFileLinkLabel[child.link]}` : child.id}
-            aria-disabled={child.link && child.link !== "file" ? true : undefined}
+            aria-disabled={child.link && child.link !== "file" && child.link !== "directory" ? true : undefined}
             onClick={event => {
               if (slowRename(event, entry)) return;
               rename.cancel();

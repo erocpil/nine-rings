@@ -79,12 +79,20 @@ export function createBrowserDirectoryProvider(host: BrowserDirectoryHost): Brow
       check(signal);
       return value;
     },
+    async resolveLink(rootId, node, signal) {
+      check(signal);
+      if (!host.files.resolveLink) throw new Error("当前文件来源不支持符号链接");
+      const target = await host.files.resolveLink(rootId, node);
+      check(signal);
+      return target;
+    },
     async open(rootId, rootName, node, signal, location, siblings) {
       check(signal);
       if (node.link) {
         if (!host.files.resolveLink) throw new Error("当前文件来源不支持符号链接");
         const target = await host.files.resolveLink(rootId, node.id);
         check(signal);
+        if (target.directory) throw new Error("请在目录列表中打开此目录链接");
         await host.open({ rootId, rootName, node: target }, signal);
         return;
       }

@@ -1632,21 +1632,26 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn visible_links_only_resolve_to_ordinary_files_in_the_grant() {
+    fn visible_links_resolve_only_inside_the_grant() {
         use std::os::unix::fs::symlink;
         let fixture = TransferFixture::new();
         let root = fixture.0.join("dest");
         fs::create_dir(root.join("sub")).unwrap();
+        fs::write(root.join("sub").join("inside.md"), "nested").unwrap();
         fs::write(root.join("target.md"), "document").unwrap();
         fs::write(fixture.0.join("outside.md"), "outside").unwrap();
+        fs::create_dir(fixture.0.join("outside-dir")).unwrap();
         symlink("sub/../target.md", root.join("alias.md")).unwrap();
         symlink(root.join("target.md"), root.join("absolute.md")).unwrap();
         symlink("../outside.md", root.join("outside-link.md")).unwrap();
         symlink("missing.md", root.join("missing-link.md")).unwrap();
         symlink("sub", root.join("directory-link")).unwrap();
+        symlink("../outside-dir", root.join("outside-dir-link")).unwrap();
         symlink("alias.md", root.join("chain.md")).unwrap();
         symlink("loop.md", root.join("loop.md")).unwrap();
+        symlink("dir-loop", root.join("dir-loop")).unwrap();
         symlink("directory-link/../target.md", root.join("indirect.md")).unwrap();
+        symlink("target.md", root.join("file-as-dir-link")).unwrap();
         assert!(list(&root, "", 0)
             .unwrap()
             .nodes
@@ -1669,12 +1674,41 @@ mod tests {
         assert_eq!(status("outside-link.md"), Some(FileLink::OutsideRoot));
         assert_eq!(status("missing-link.md"), Some(FileLink::Missing));
         assert_eq!(status("directory-link"), Some(FileLink::Directory));
+        assert_eq!(status("outside-dir-link"), Some(FileLink::OutsideRoot));
         assert_eq!(status("chain.md"), Some(FileLink::Unsupported));
         assert_eq!(status("loop.md"), Some(FileLink::Unsupported));
+        assert_eq!(status("dir-loop"), Some(FileLink::Unsupported));
         assert_eq!(status("indirect.md"), Some(FileLink::Unsupported));
+        assert_eq!(status("file-as-dir-link"), Some(FileLink::File));
         let (target, _) = resolve_file_link(&root, "alias.md").unwrap();
         assert_eq!(target, "target.md");
         assert_eq!(read(&root, &target).unwrap().source, "document");
+        let (directory, meta) = resolve_file_link(&root, "directory-link").unwrap();
+        assert_eq!(directory, "sub");
+        assert!(meta.is_dir());
+        assert_eq!(
+            list_with_options(&root, &directory, 0, &options)
+                .unwrap()
+                .nodes
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
+            ["inside.md"]
+        );
+        assert!(list_with_options(&root, "directory-link", 0, &options).is_err());
+        assert!(read(&root, "directory-link").is_err());
+        assert_eq!(
+            resolve_file_link(&root, "outside-dir-link").unwrap_err(),
+            FileLink::OutsideRoot
+        );
+        assert_eq!(
+            resolve_file_link(&root, "dir-loop").unwrap_err(),
+            FileLink::Unsupported
+        );
+        assert_eq!(
+            resolve_file_link(&root, "file-as-dir-link").unwrap().0,
+            "target.md"
+        );
         assert!(read(&root, "alias.md").is_err());
         assert!(move_entry(&root, "alias.md", "", "other.md").is_err());
         fs::remove_file(root.join("alias.md")).unwrap();
@@ -1683,6 +1717,16 @@ mod tests {
             resolve_file_link(&root, "alias.md").unwrap_err(),
             FileLink::OutsideRoot
         );
+        fs::remove_file(root.join("directory-link")).unwrap();
+        symlink("target.md", root.join("directory-link")).unwrap();
+        assert_eq!(
+            resolve_file_link(&root, "directory-link").unwrap().0,
+            "target.md"
+        );
+        assert!(!resolve_file_link(&root, "directory-link")
+            .unwrap()
+            .1
+            .is_dir());
     }
 
     #[test]

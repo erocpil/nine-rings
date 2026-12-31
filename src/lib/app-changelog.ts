@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-31",
+    title: "打开授权范围内的目录符号链接",
+    changes: [
+      "Cross 和 Nine Rings 可以打开指向当前授权目录内真实目录的符号链接，并浏览该实际目录。越界、循环或目标不是可浏览目录的链接仍会拒绝。",
+    ],
+  },
+  {
     date: "2026-12-21",
     title: "共享编辑工具、Cross 文件浏览与截屏",
     changes: [
