@@ -1,8 +1,8 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
-                        date: "2026-12-31",
-    title: "独立 Mermaid 预览、磁盘保存与退出；Cross 选屏截图；Cross Capture 选项面板；渲染正文四击选区；Cross 关闭标签后的文件移动；打开授权范围内的目录符号链接",
+    date: "2026-12-31",
+    title: "编辑、保存、退出、截屏与文件浏览修复",
     changes: [
       "单独预览较高的 Mermaid 图时，可以平移或滚动到图的底部。",
       "macOS 覆盖保存仍拒绝带有原生标志的文件，失败提示会写出具体标志，例如 compressed、hidden 或 uchg。",
