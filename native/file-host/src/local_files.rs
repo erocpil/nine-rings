@@ -2076,6 +2076,118 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    fn set_named_save_test_attribute(path: &Path, name: &std::ffi::CStr, value: &[u8]) {
+        use std::os::fd::AsRawFd;
+        let file = fs::File::open(path).unwrap();
+        assert_eq!(
+            unsafe {
+                libc::fsetxattr(
+                    file.as_raw_fd(),
+                    name.as_ptr(),
+                    value.as_ptr().cast(),
+                    value.len(),
+                    0,
+                    0,
+                )
+            },
+            0,
+            "{}",
+            std::io::Error::last_os_error()
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    fn chflags(path: &Path, flags: &str) {
+        assert!(std::process::Command::new("/usr/bin/chflags")
+            .args([flags])
+            .arg(path)
+            .status()
+            .unwrap()
+            .success());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_save_preserves_external_provenance_and_text_encoding() {
+        let cases: &[(&std::ffi::CStr, &[u8])] = &[
+            (
+                c"com.apple.provenance",
+                b"\x01\x02\x00W7\xcbN\x86\xc9\xce\x86",
+            ),
+            (c"com.apple.TextEncoding", b"utf-8;134217984"),
+            (
+                c"com.apple.lastuseddate#PS",
+                b"\xcf\x0a\x12k\x00\x00\x00\x00\xac\xc8\x91.\x00\x00\x00\x00",
+            ),
+        ];
+        for (name, value) in cases {
+            let fixture = TransferFixture::new();
+            let target = fixture.target();
+            fs::write(&target, b"original").unwrap();
+            set_named_save_test_attribute(&target, name, value);
+            let metadata = SaveMetadata::read(&target).unwrap();
+            let revision = save_digest(&target).unwrap();
+            write_selected_file(&target, "edited", &revision, false, "lf").unwrap();
+            assert_eq!(fs::read(&target).unwrap(), b"edited");
+            assert_eq!(SaveMetadata::read(&target).unwrap(), metadata);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_save_refuses_native_flags_and_names_them() {
+        use std::os::macos::fs::MetadataExt;
+
+        let refuse = |target: &Path, flag: &str, cleanup: Option<&str>| {
+            let original = fs::read(target).unwrap();
+            let snapshot = read_selected_file(target).unwrap();
+            let error = match write_selected_file(target, "edited", &snapshot.revision, false, "lf")
+            {
+                Ok(_) => panic!("save should refuse flagged files"),
+                Err(error) => error,
+            };
+            assert!(
+                error.contains("无法保留文件元数据") && error.contains(flag),
+                "{error}"
+            );
+            assert_eq!(fs::read(target).unwrap(), original);
+            if let Some(cleanup) = cleanup {
+                chflags(target, cleanup);
+            }
+        };
+
+        let hidden = TransferFixture::new();
+        let hidden_target = hidden.target();
+        fs::write(&hidden_target, b"original").unwrap();
+        chflags(&hidden_target, "hidden");
+        refuse(&hidden_target, "hidden", Some("nohidden"));
+
+        let locked = TransferFixture::new();
+        let locked_target = locked.target();
+        fs::write(&locked_target, b"original").unwrap();
+        chflags(&locked_target, "uchg");
+        refuse(&locked_target, "uchg", Some("nouchg"));
+
+        let compressed = TransferFixture::new();
+        let source = compressed.0.join("compress-src");
+        let compressed_target = compressed.target();
+        fs::write(&source, "compress-me\n".repeat(8000)).unwrap();
+        assert!(std::process::Command::new("/usr/bin/ditto")
+            .args(["--hfsCompression"])
+            .arg(&source)
+            .arg(&compressed_target)
+            .status()
+            .unwrap()
+            .success());
+        assert_ne!(
+            fs::metadata(&compressed_target).unwrap().st_flags() & 0x20,
+            0,
+            "ditto should mark the fixture compressed"
+        );
+        refuse(&compressed_target, "compressed", None);
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     fn macos_metadata_race_at_exchange_keeps_displaced_file_with_its_attributes() {
         use std::cell::RefCell;

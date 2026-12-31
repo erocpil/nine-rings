@@ -49,7 +49,10 @@ impl Metadata {
         libc_result(unsafe { libc::fstat(fd, stat.as_mut_ptr()) })?;
         let stat = unsafe { stat.assume_init() };
         if stat.st_flags != 0 {
-            return Err(io::Error::other("文件带有原生标志，无法安全替换"));
+            return Err(io::Error::other(format!(
+                "文件带有原生标志 {}，无法安全替换",
+                describe_native_flags(stat.st_flags)
+            )));
         }
         Ok(Self {
             owner: (stat.st_uid, stat.st_gid),
@@ -147,6 +150,39 @@ impl Metadata {
     }
 }
 
+fn describe_native_flags(flags: u32) -> String {
+    // Darwin sys/stat.h. Keep refusal; only name the bits that blocked replacement.
+    const KNOWN: &[(u32, &str)] = &[
+        (0x0000_0001, "nodump"),
+        (0x0000_0002, "uchg"),
+        (0x0000_0004, "uappnd"),
+        (0x0000_0008, "opaque"),
+        (0x0000_0020, "compressed"),
+        (0x0000_0040, "tracked"),
+        (0x0000_0080, "datavault"),
+        (0x0000_8000, "hidden"),
+        (0x0001_0000, "archived"),
+        (0x0002_0000, "schg"),
+        (0x0004_0000, "sappnd"),
+        (0x0008_0000, "restricted"),
+        (0x0010_0000, "sunlnk"),
+        (0x0080_0000, "firmlink"),
+        (0x4000_0000, "dataless"),
+    ];
+    let mut names = Vec::new();
+    let mut rest = flags;
+    for &(bit, name) in KNOWN {
+        if flags & bit != 0 {
+            names.push(name.to_owned());
+            rest &= !bit;
+        }
+    }
+    if rest != 0 {
+        names.push(format!("0x{rest:x}"));
+    }
+    names.join("、")
+}
+
 fn acl(fd: libc::c_int) -> io::Result<Option<Vec<u8>>> {
     let acl = unsafe { acl_get_fd_np(fd, ACL_TYPE_EXTENDED) };
     if acl.is_null() {
@@ -226,5 +262,15 @@ mod tests {
         assert_eq!(original.mismatch(&changed), "访问控制列表（ACL）");
         changed.owner.1 = 99;
         assert_eq!(original.mismatch(&changed), "所有者或所属组");
+    }
+
+    #[test]
+    fn macos_native_flag_diagnostics_name_the_blocking_bits() {
+        assert_eq!(describe_native_flags(0x20), "compressed");
+        assert_eq!(describe_native_flags(0x8000), "hidden");
+        assert_eq!(describe_native_flags(0x2), "uchg");
+        assert_eq!(describe_native_flags(0x4000_0000), "dataless");
+        assert_eq!(describe_native_flags(0x20 | 0x8000), "compressed、hidden");
+        assert_eq!(describe_native_flags(0x100), "0x100");
     }
 }

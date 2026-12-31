@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-31",
+    title: "磁盘保存失败原因",
+    changes: [
+      "macOS 覆盖保存仍拒绝带有原生标志的文件，失败提示会写出具体标志，例如 compressed、hidden 或 uchg。",
+    ],
+  },
+  {
     date: "2026-12-21",
     title: "共享编辑工具、Cross 文件浏览与截屏",
     changes: [
