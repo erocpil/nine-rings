@@ -1,8 +1,8 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
-                date: "2026-12-31",
-    title: "独立 Mermaid 预览、磁盘保存与退出；Cross 选屏截图；Cross Capture 选项面板；渲染正文四击选区",
+                    date: "2026-12-31",
+    title: "独立 Mermaid 预览、磁盘保存与退出；Cross 选屏截图；Cross Capture 选项面板；渲染正文四击选区；Cross 关闭标签后的文件移动",
     changes: [
       "单独预览较高的 Mermaid 图时，可以平移或滚动到图的底部。",
       "macOS 覆盖保存仍拒绝带有原生标志的文件，失败提示会写出具体标志，例如 compressed、hidden 或 uchg。",
@@ -12,6 +12,7 @@ export const APP_CHANGELOG = [
       "区域截屏不再把旧底图上记住的选区套到后来同尺寸的新画面上。只有小窗口、测不到菜单栏或显示器范围未知时，也会继续等待下移布局恢复。",
       "展开截屏「选项」时，窗口高度跟随当前选项内容，复选框和底部控件之间不再留出空白。",
       "在代码块末行四击时，选区只保留该行或当前块，不再带上下方空行。引用、标题、段落和列表的末行同样如此。",
+      "关闭来源标签后，Cross 会改走普通移动，不再因“来源标签已关闭”永久失败。仍打开的编辑标签和未处理草稿继续阻止移动。",
     ],
   },
   {

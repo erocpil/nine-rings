@@ -671,6 +671,56 @@ it("never migrates over a destination draft, even with a live source", async () 
   expect(host.files.transfer).not.toHaveBeenCalled();
   host.dispose();
 });
+it("retries an ordinary move after the source tab closes and relocation reports it missing", async () => {
+  const host = setup(async (root, node) => `/fixture/${root}/${node}`);
+  host.files.transfer
+    .mockRejectedValueOnce(new Error("PATH_IN_USE: 文件仍在编辑器中打开"))
+    .mockResolvedValueOnce("dest/folder");
+  host.files.relocateOpen.mockRejectedValueOnce(
+    new Error("MOVE_RELOCATION_NOT_WRITTEN: 来源标签已关闭，请重试普通移动"),
+  );
+  host.queue.enqueue(
+    {
+      ...host.operation,
+      kind: "move",
+      targetRootId: "root",
+      targetRootName: "Root",
+    },
+    "",
+  );
+  await vi.waitFor(() =>
+    expect(host.queue.getSnapshot()[0].status).toBe("completed"),
+  );
+  expect(host.files.transfer).toHaveBeenCalledTimes(2);
+  expect(host.files.relocateOpen).toHaveBeenCalledOnce();
+  expect(host.notify).toHaveBeenCalledWith({
+    kind: "move",
+    rootId: "root",
+    node: "folder",
+    targetRootId: "root",
+    targetNode: "dest/folder",
+  });
+  host.dispose();
+});
+
+it("keeps an open editor protected when ordinary retry still sees PATH_IN_USE", async () => {
+  const host = setup(async (root, node) => `/fixture/${root}/${node}`);
+  host.files.move.mockRejectedValue(
+    new Error("PATH_IN_USE: 文件仍在编辑器中打开"),
+  );
+  host.files.relocateOpen.mockRejectedValueOnce(
+    new Error("MOVE_RELOCATION_NOT_WRITTEN: 来源标签已关闭，请重试普通移动"),
+  );
+  host.queue.enqueue({ ...host.operation, kind: "rename" }, "renamed");
+  await vi.waitFor(() =>
+    expect(host.queue.getSnapshot()[0].status).toBe("failed"),
+  );
+  expect(host.files.move).toHaveBeenCalledTimes(2);
+  expect(host.files.relocateOpen).toHaveBeenCalledOnce();
+  expect(host.queue.getSnapshot()[0].error).toContain("PATH_IN_USE");
+  host.dispose();
+});
+
 it("batch rename uses editor receipts per owner and ordinary moves only for clean closed files", async () => {
   const host = setup(async (root, node) => `/fixture/${root}/${node}`);
   vi.mocked(host.drafts.list).mockResolvedValue([
