@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-31",
+    title: "渲染正文四击选区",
+    changes: [
+      "在代码块末行四击时，选区只保留该行或当前块，不再带上下方空行。引用、标题、段落和列表的末行同样如此。",
+    ],
+  },
+  {
     date: "2026-12-21",
     title: "共享编辑工具、Cross 文件浏览与截屏",
     changes: [
