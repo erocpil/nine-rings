@@ -299,6 +299,10 @@ pub async fn workbench_capture_info(window: WebviewWindow) -> Result<serde_json:
     }))
 }
 
+fn options_panel_height(height: Option<u32>) -> i32 {
+    height.filter(|value| *value >= 84).unwrap_or(326).min(4096) as i32
+}
+
 // Preserve the lower edge of a dragged toolbar while the options open upward.
 fn anchored_edge(start: i32, old: u32, new: u32, origin: i32, limit: u32) -> i32 {
     let target = i64::from(start) + i64::from(old) - i64::from(new);
@@ -311,6 +315,7 @@ pub async fn workbench_capture_layout(
     window: WebviewWindow,
     view: String,
     screen: usize,
+    height: Option<u32>,
 ) -> Result<(), String> {
     session(&window, |_| ())?;
     match view.as_str() {
@@ -326,7 +331,7 @@ pub async fn workbench_capture_layout(
     let factor = m.scale_factor();
     let (w, h) = match view.as_str() {
         "bar" => (594, 84),
-        "options" => (594, 326),
+        "options" => (594, options_panel_height(height)),
         "thumb" => (382, 208),
         "edit" => (1140, 800),
         "region" => (i32::MAX, i32::MAX),
@@ -701,6 +706,13 @@ mod tests {
         assert!(
             session.owner.is_none() && session.reply.is_none() && session.destination.is_none()
         );
+    }
+    #[test]
+    fn options_panel_follows_measured_height_within_toolbar_bounds() {
+        assert_eq!(options_panel_height(None), 326);
+        assert_eq!(options_panel_height(Some(279)), 279);
+        assert_eq!(options_panel_height(Some(40)), 326);
+        assert_eq!(options_panel_height(Some(9000)), 4096);
     }
     #[test]
     fn toolbar_stays_at_its_dragged_edge_and_clamps_to_work_area() {
