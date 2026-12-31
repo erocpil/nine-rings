@@ -422,11 +422,61 @@ it("a failed job settles, but a paused queue still blocks quit while later jobs 
   expect(host.queue.getSnapshot()[2].status).toBe("queued");
   expect(host.busy()).toBe(true);
   expect(() => host.assertIdle()).toThrow("目录操作因失败已暂停");
+  expect(() => host.assertQuitIdle()).not.toThrow();
   host.queue.stop(host.queue.getSnapshot()[2].id);
   expect(host.queue.getSnapshot()[2].status).toBe("stopped");
   expect(host.busy()).toBe(false);
   expect(() => host.assertIdle()).not.toThrow();
   host.dispose();
+});
+it("a paused failed move after the source tab closed must not block quit forever", async () => {
+  const host = setup(async (_, node) => "/root/" + node, true);
+  try {
+    vi.mocked(host.drafts.list).mockResolvedValue([
+      { identity: "root:folder" },
+    ] as Awaited<ReturnType<LocalDraftStore["list"]>>);
+    host.files.relocateOpen.mockRejectedValueOnce(
+      new Error("MOVE_RELOCATION_NOT_WRITTEN: 来源标签已关闭"),
+    );
+    host.queue.enqueue({ ...host.operation, kind: "move" }, "");
+    host.queue.enqueue({ ...host.operation, nodes: ["second"] }, "second");
+    await vi.waitFor(() =>
+      expect(host.queue.getSnapshot()[0].status).toBe("failed"),
+    );
+    expect(host.files.relocateOpen).toHaveBeenCalled();
+    expect(host.queue.getSnapshot()[0].error).toMatch(
+      /来源标签已关闭|恢复草稿/,
+    );
+    expect(host.queue.isPaused()).toBe(true);
+    expect(host.queue.getSnapshot()[1].status).toBe("queued");
+    expect(host.busy()).toBe(true);
+    expect(() => host.assertIdle()).toThrow("目录操作因失败已暂停");
+    expect(() => host.assertQuitIdle()).not.toThrow();
+  } finally {
+    host.dispose();
+  }
+});
+it("an in-flight directory write still blocks quit", async () => {
+  const host = setup();
+  let finish: (() => void) | undefined;
+  try {
+    host.files.transfer.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = () => resolve("dest/folder");
+        }),
+    );
+    host.queue.enqueue(host.operation, "folder");
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    expect(host.queue.getSnapshot()[0].status).toBe("running");
+    expect(() => host.assertQuitIdle()).toThrow("目录操作尚未结束");
+    finish!();
+    await vi.waitFor(() => expect(host.busy()).toBe(false));
+    expect(() => host.assertQuitIdle()).not.toThrow();
+  } finally {
+    finish?.();
+    host.dispose();
+  }
 });
 
 it("canonical path protection permits unrelated drafts and catches overlapping roots", async () => {

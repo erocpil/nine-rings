@@ -135,12 +135,17 @@ export function createWorkbenchOperations(host: Pick<BrowserOperationHost<Browse
     });
   const queue = new BrowserOperationQueueCore({ assertActive, execute });
   const busy = () => queue.getSnapshot().some(job => !browserJobSettled(job));
+  // Paused leftover queued jobs are abandoned until the user resumes or stops
+  // them. They are not an in-flight write, so they must not pin quit forever.
+  const holdsQuit = () => queue.getSnapshot().some(job =>
+    job.status === "running" || job.status === "waiting" || (job.status === "queued" && !queue.isPaused()));
   const idleMessage = () => queue.isPaused()
     ? "目录操作因失败已暂停，仍有未结束任务。请在操作队列中停止或继续后再打开文件或退出。"
     : "目录操作尚未结束，请在操作队列中等待完成或停止，再打开文件或退出。";
   const assertIdle = () => { if (disposed) throw new Error("工作台已关闭"); if (busy()) throw new Error(idleMessage()); };
+  const assertQuitIdle = () => { if (disposed) throw new Error("工作台已关闭"); if (holdsQuit()) throw new Error(idleMessage()); };
   return {
-    queue, busy, assertIdle, assertPathClean: clean,
+    queue, busy, holdsQuit, assertIdle, assertQuitIdle, assertPathClean: clean,
     subscribeDraftBlocks(listener: (block: WorkbenchDraftBlock) => void) {
       draftBlockListeners.add(listener);
       return () => { draftBlockListeners.delete(listener); };
