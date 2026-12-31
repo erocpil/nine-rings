@@ -480,7 +480,9 @@ test("符号链接显示目标状态，内置编辑只打开当前授权根内�
         if (command === "workbench_window_role") return "browser";
         if (command === "local_files_roots") return [{ id: "links-root", name: "Links" }];
         if (command === "local_files_display_path") return "/fixture";
-        if (command === "local_files_list") return { next: null, nodes: [target, { id: "folder", name: "folder", directory: true, size: 0 }, ...(args.options?.includeLinks ? [
+        if (command === "local_files_list") return args.node === "folder"
+          ? { next: null, nodes: [{ id: "folder/inside.md", name: "inside.md", directory: false, size: 4 }] }
+          : { next: null, nodes: [target, { id: "folder", name: "folder", directory: true, size: 0 }, ...(args.options?.includeLinks ? [
           { ...target, id: "alias.md", name: "alias.md", link: "file" },
           { ...target, id: "missing.md", name: "missing.md", link: "missing" },
           { ...target, id: "outside.md", name: "outside.md", link: "outside-root" },
@@ -488,6 +490,7 @@ test("符号链接显示目标状态，内置编辑只打开当前授权根内�
         ] : [])] };
         if (command === "local_files_resolve_link") {
           if (args.node === "alias.md") return target;
+          if (args.node === "sub-link") return { id: "folder", name: "folder", directory: true, size: 0 };
           throw new Error("符号链接的目标超出当前授权目录");
         }
         if (command === "workbench_open_editor") opened.push(args.node);
@@ -531,6 +534,9 @@ test("符号链接显示目标状态，内置编辑只打开当前授权根内�
   await expect.poll(() => page.evaluate(() => (window as any).__openedLinkNodes)).toEqual(["actual.md", "actual.md"]);
   await left.getByRole("option", { name: /^outside\.md/ }).dblclick();
   await expect(page.getByRole("alert")).toContainText("目标超出当前授权目录");
+  expect(await page.evaluate(() => (window as any).__openedLinkNodes.length)).toBe(2);
+  await directoryLink.dblclick();
+  await expect(left.getByRole("option", { name: /^inside\.md/ })).toBeVisible();
   expect(await page.evaluate(() => (window as any).__openedLinkNodes.length)).toBe(2);
 });
 

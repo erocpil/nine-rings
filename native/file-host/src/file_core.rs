@@ -312,10 +312,7 @@ pub(crate) fn resolve_file_link(
     let actual = checked_path(root, &relative(&resolved)?).map_err(|_| FileLink::Unsupported)?;
     let target_node = relative(&actual)?;
     let meta = fs::symlink_metadata(actual).map_err(|_| FileLink::Unsupported)?;
-    if meta.is_dir() {
-        return Err(FileLink::Directory);
-    }
-    if !meta.is_file() || is_link(&meta) {
+    if is_link(&meta) || (!meta.is_dir() && !meta.is_file()) {
         return Err(FileLink::Unsupported);
     }
     Ok((target_node, meta))
@@ -689,10 +686,11 @@ pub(crate) fn list_with_options(
             .take(200)
             .map(|mut entry| {
                 if entry.link.is_some() {
-                    entry.link = Some(
-                        resolve_file_link(root, &entry.id)
-                            .map_or_else(|error| error, |_| FileLink::File),
-                    );
+                    entry.link = Some(match resolve_file_link(root, &entry.id) {
+                        Ok((_, meta)) if meta.is_dir() => FileLink::Directory,
+                        Ok(_) => FileLink::File,
+                        Err(error) => error,
+                    });
                 }
                 entry
             })
