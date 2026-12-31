@@ -17,6 +17,7 @@ import { ContentSizedTable, AlignedTableCell, AlignedTableHeader } from "./Conte
 import { CodeBlockLineNumbers } from "./CodeBlockLineNumbers";
 import { CollapsibleBlockquote, blockquoteFoldTransactionMeta } from "./CollapsibleBlockquote";
 import { BlockIndent } from "./BlockIndent";
+import { LastLineQuadrupleClick } from "./LastLineQuadrupleClick";
 import { StandaloneStrongLabel } from "./StandaloneStrongLabel";
 
 /** The document schema and NodeViews are independent of storage and editability.
@@ -35,7 +36,7 @@ export function documentRenderingExtensions({ lineNumbers = false, defaultWrap =
     ContentSizedTable.configure({ resizable: true, handleWidth: 8, cellMinWidth: 48, lastColumnResizable: true, allowTableNodeSelection: true }),
     TableRow, AlignedTableHeader, AlignedTableCell,
     CodeBlockLineNumbers.configure({ lineNumbersEnabled: lineNumbers, defaultWrap }),
-    CollapsibleBlockquote, BlockIndent, StandaloneStrongLabel,
+    CollapsibleBlockquote, BlockIndent, LastLineQuadrupleClick, StandaloneStrongLabel,
   ];
 }
 
