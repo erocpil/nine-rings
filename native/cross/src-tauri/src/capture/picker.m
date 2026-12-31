@@ -32,6 +32,7 @@ API_AVAILABLE(macos(14.0))
 @end
 
 static CrossPicker *current API_AVAILABLE(macos(14.0));
+static BOOL (*layoutShiftedOverride)(CGRect display);
 
 // Encode only a validated, complete video frame. No audio or recording output.
 static NSData *encodeImage(CGImageRef image) {
@@ -57,6 +58,94 @@ static NSData *encodeCrop(CGImageRef image, CGRect crop) {
     NSData *png = encodeImage(selected);
     CGImageRelease(selected);
     return png;
+}
+
+static BOOL readWindowBounds(NSDictionary *window, CGRect *bounds) {
+    NSDictionary *info = window[(__bridge NSString *)kCGWindowBounds];
+    return [info isKindOfClass:NSDictionary.class] &&
+        CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info, bounds);
+}
+
+static NSString *windowBundleID(NSDictionary *window) {
+    NSString *marked = window[@"CrossCaptureBundleID"];
+    if ([marked isKindOfClass:NSString.class]) return marked;
+    NSNumber *pid = window[(__bridge NSString *)kCGWindowOwnerPID];
+    if (![pid isKindOfClass:NSNumber.class]) return nil;
+    return [NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue].bundleIdentifier;
+}
+
+// The system display picker can inset windows under a top bar. Detect that
+// shifted layout from window geometry only; do not read titles or pixels.
+static BOOL displayPickerShifted(NSArray<NSDictionary *> *windows, CGRect display) {
+    if (CGRectIsEmpty(display) || CGRectIsNull(display)) return NO;
+    CGFloat menuBottom = CGRectGetMinY(display);
+    BOOL haveMenu = NO;
+    for (NSDictionary *window in windows) {
+        NSNumber *layer = window[(__bridge NSString *)kCGWindowLayer];
+        CGRect bounds;
+        if (layer.integerValue != kCGMainMenuWindowLevel || !readWindowBounds(window, &bounds)) continue;
+        CGRect visible = CGRectIntersection(display, bounds);
+        if (CGRectIsEmpty(visible)) continue;
+        haveMenu = YES;
+        menuBottom = MAX(menuBottom, CGRectGetMaxY(visible));
+    }
+    if (!haveMenu) {
+        for (NSScreen *screen in NSScreen.screens) {
+            CGDirectDisplayID number = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+            if (!CGRectEqualToRect(CGDisplayBounds(number), display)) continue;
+            haveMenu = YES;
+            menuBottom = CGRectGetMinY(display) + (NSMaxY(screen.frame) - NSMaxY(screen.visibleFrame));
+            break;
+        }
+    }
+    for (NSDictionary *window in windows) {
+        NSNumber *layer = window[(__bridge NSString *)kCGWindowLayer];
+        NSNumber *alpha = window[(__bridge NSString *)kCGWindowAlpha];
+        CGRect bounds;
+        if (!layer || (alpha && alpha.doubleValue <= 0) || !readWindowBounds(window, &bounds)) continue;
+        CGRect visible = CGRectIntersection(display, bounds);
+        if (CGRectIsEmpty(visible)) continue;
+        CGFloat barLimit = haveMenu ? menuBottom + 2 : CGRectGetMinY(display) + 80;
+        if ([windowBundleID(window) isEqualToString:@"com.apple.controlcenter"] &&
+            CGRectGetWidth(visible) >= CGRectGetWidth(display) * 0.6 &&
+            CGRectGetMinY(visible) <= barLimit &&
+            CGRectGetHeight(visible) >= 20 && CGRectGetHeight(visible) <= 160) {
+            return YES;
+        }
+        if (layer.integerValue != 0) continue;
+        BOOL zoomed = CGRectGetWidth(visible) >= CGRectGetWidth(display) * 0.8 &&
+            CGRectGetHeight(visible) >= CGRectGetHeight(display) * 0.55;
+        // Without a menu-bar measurement, a flush zoomed window would look inset.
+        if (haveMenu && zoomed && CGRectGetMinY(visible) > menuBottom + 12) return YES;
+    }
+    return NO;
+}
+
+static CGRect displayBoundsForFilter(SCContentFilter *filter) API_AVAILABLE(macos(14.0)) {
+    CGRect rect = filter.contentRect;
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150200
+    if (@available(macOS 15.2, *)) {
+        SCDisplay *display = filter.includedDisplays.firstObject;
+        if (display) return CGDisplayBounds(display.displayID);
+    }
+#endif
+    uint32_t count = 0;
+    if (CGGetActiveDisplayList(0, NULL, &count) != kCGErrorSuccess || count == 0) return rect;
+    CGDirectDisplayID ids[count];
+    if (CGGetActiveDisplayList(count, ids, &count) != kCGErrorSuccess) return rect;
+    for (uint32_t i = 0; i < count; ++i) {
+        CGRect bounds = CGDisplayBounds(ids[i]);
+        if (CGRectEqualToRect(bounds, rect)) return bounds;
+    }
+    return rect;
+}
+
+static BOOL liveDisplayPickerShifted(CGRect display) {
+    if (layoutShiftedOverride) return layoutShiftedOverride(display);
+    if (CGRectIsEmpty(display) || CGRectIsNull(display)) return NO;
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    return windows && displayPickerShifted(windows, display);
 }
 
 @implementation CrossPicker
@@ -139,6 +228,9 @@ static NSData *encodeCrop(CGImageRef image, CGRect crop) {
     NSArray *attachments = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
     NSNumber *status = [attachments.firstObject objectForKey:SCStreamFrameInfoStatus];
     if (!status || status.integerValue != SCFrameStatusComplete) return;
+    // Keep the picker stream until the selected display is no longer inset by
+    // the system sharing bar. The first complete frame can still show that shift.
+    if (self.target != CrossPickerWindow && liveDisplayPickerShifted(self.display)) return;
     CVPixelBufferRef pixels = CMSampleBufferGetImageBuffer(sample);
     if (!pixels) return;
     size_t width = CVPixelBufferGetWidth(pixels), height = CVPixelBufferGetHeight(pixels);
@@ -208,6 +300,9 @@ static NSData *encodeCrop(CGImageRef image, CGRect crop) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self != current || self.selected) return;
         self.selected = YES;
+        if (self.target != CrossPickerWindow) {
+            self.display = displayBoundsForFilter(filter);
+        }
         if (self.target == CrossPickerFrozenWindow) {
             self.display = filter.contentRect;
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150200

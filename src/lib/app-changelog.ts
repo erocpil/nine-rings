@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-31",
+    title: "Cross 选屏截图",
+    changes: [
+      "修复 macOS 系统选屏后，顶部共享提示把窗口下移时，截图仍冻住下移画面、窗口不再贴着菜单栏的问题。",
+    ],
+  },
+  {
     date: "2026-12-21",
     title: "共享编辑工具、Cross 文件浏览与截屏",
     changes: [
