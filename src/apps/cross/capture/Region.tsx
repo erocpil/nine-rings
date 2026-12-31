@@ -5,6 +5,8 @@ import {
   resizeBox,
   frame,
   pixel,
+  regionMemoryKey,
+  rememberedRegion,
   restoreBox,
   toPNG,
   type Box,
@@ -51,7 +53,7 @@ export function Region({
     toggle(!loupe);
   };
   const key = (i: HTMLImageElement) =>
-    "cross:capture-region:" + i.naturalWidth + "x" + i.naturalHeight;
+    regionMemoryKey(i.naturalWidth, i.naturalHeight);
   const confirm = async (action?: RegionAction, selection = box) => {
     const box = selection;
     const image = img.current;
@@ -66,7 +68,7 @@ export function Region({
         .drawImage(image, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
       const blob = await toPNG(canvas);
       if (!img.current) return;
-      if (remember) localStorage.setItem(key(image), JSON.stringify(box));
+      if (remember) localStorage.setItem(key(image), rememberedRegion(box));
       finish(
         blob,
         {

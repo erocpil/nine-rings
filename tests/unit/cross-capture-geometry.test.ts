@@ -5,6 +5,8 @@ import {
   arrowDelta,
   frame,
   pixel,
+  regionMemoryKey,
+  rememberedRegion,
   restoreBox,
 } from "../../src/apps/cross/capture/geometry";
 describe("独立截屏选区", () => {
@@ -43,17 +45,28 @@ describe("独立截屏选区", () => {
     });
   });
   it("忽略损坏、越界、零面积和非整数的旧选区", () => {
-    expect(restoreBox(JSON.stringify(box), 50, 50)).toEqual(box);
+    expect(restoreBox(rememberedRegion(box), 50, 50)).toEqual(box);
     for (const value of [
       null,
       "{}",
       "bad",
-      JSON.stringify({ ...box, w: 41 }),
-      JSON.stringify({ ...box, y: -1 }),
-      JSON.stringify({ ...box, x: 0.5 }),
-      JSON.stringify({ ...box, h: 0 }),
+      JSON.stringify({ ...box, w: 41, epoch: 1 }),
+      JSON.stringify({ ...box, y: -1, epoch: 1 }),
+      JSON.stringify({ ...box, x: 0.5, epoch: 1 }),
+      JSON.stringify({ ...box, h: 0, epoch: 1 }),
     ])
       expect(restoreBox(value, 50, 50)).toBeUndefined();
+  });
+  it("旧尺寸键或缺少当前捕获标记的选区不能恢复到同尺寸底图", () => {
+    expect(regionMemoryKey(1200, 800)).toBe("cross:capture-region:1:1200x800");
+    expect(regionMemoryKey(1200, 800)).not.toBe(
+      "cross:capture-region:1200x800",
+    );
+    expect(restoreBox(JSON.stringify(box), 50, 50)).toBeUndefined();
+    expect(
+      restoreBox(JSON.stringify({ ...box, epoch: 0 }), 50, 50),
+    ).toBeUndefined();
+    expect(restoreBox(rememberedRegion(box), 50, 50)).toEqual(box);
   });
   it("按原图像素而非 CSS 像素裁剪并约束指针越界", () => {
     const img = {

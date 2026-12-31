@@ -74,10 +74,27 @@ static NSString *windowBundleID(NSDictionary *window) {
     return [NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue].bundleIdentifier;
 }
 
+// Typical menu-bar height when the selected display has no measured menu.
+// Flush windows sit just below this band; a sharing-bar inset pushes them further.
+static const CGFloat kPickerFallbackMenuHeight = 38;
+static const CGFloat kPickerShiftSlop = 12;
+static const CGFloat kPickerShiftBand = 160;
+
+static CGRect resolvedPickerDisplay(CGRect display) {
+    if (!CGRectIsEmpty(display) && !CGRectIsNull(display)) return display;
+    uint32_t count = 0;
+    if (CGGetActiveDisplayList(0, NULL, &count) != kCGErrorSuccess || count != 1) return display;
+    CGDirectDisplayID identifier = 0;
+    if (CGGetActiveDisplayList(1, &identifier, &count) != kCGErrorSuccess || count != 1) return display;
+    return CGDisplayBounds(identifier);
+}
+
 // The system display picker can inset windows under a top bar. Detect that
 // shifted layout from window geometry only; do not read titles or pixels.
 static BOOL displayPickerShifted(NSArray<NSDictionary *> *windows, CGRect display) {
-    if (CGRectIsEmpty(display) || CGRectIsNull(display)) return NO;
+    display = resolvedPickerDisplay(display);
+    // An unknown display cannot prove the layout has returned to the menu bar.
+    if (CGRectIsEmpty(display) || CGRectIsNull(display)) return YES;
     CGFloat menuBottom = CGRectGetMinY(display);
     BOOL haveMenu = NO;
     for (NSDictionary *window in windows) {
@@ -98,6 +115,12 @@ static BOOL displayPickerShifted(NSArray<NSDictionary *> *windows, CGRect displa
             break;
         }
     }
+    if (!haveMenu) {
+        haveMenu = YES;
+        menuBottom = CGRectGetMinY(display) + kPickerFallbackMenuHeight;
+    }
+    BOOL sawContent = NO;
+    CGFloat topmost = CGFLOAT_MAX;
     for (NSDictionary *window in windows) {
         NSNumber *layer = window[(__bridge NSString *)kCGWindowLayer];
         NSNumber *alpha = window[(__bridge NSString *)kCGWindowAlpha];
@@ -105,20 +128,24 @@ static BOOL displayPickerShifted(NSArray<NSDictionary *> *windows, CGRect displa
         if (!layer || (alpha && alpha.doubleValue <= 0) || !readWindowBounds(window, &bounds)) continue;
         CGRect visible = CGRectIntersection(display, bounds);
         if (CGRectIsEmpty(visible)) continue;
-        CGFloat barLimit = haveMenu ? menuBottom + 2 : CGRectGetMinY(display) + 80;
+        CGFloat barLimit = menuBottom + 2;
         if ([windowBundleID(window) isEqualToString:@"com.apple.controlcenter"] &&
             CGRectGetWidth(visible) >= CGRectGetWidth(display) * 0.6 &&
             CGRectGetMinY(visible) <= barLimit &&
-            CGRectGetHeight(visible) >= 20 && CGRectGetHeight(visible) <= 160) {
+            CGRectGetHeight(visible) >= 20 && CGRectGetHeight(visible) <= kPickerShiftBand) {
             return YES;
         }
         if (layer.integerValue != 0) continue;
+        sawContent = YES;
+        topmost = MIN(topmost, CGRectGetMinY(visible));
         BOOL zoomed = CGRectGetWidth(visible) >= CGRectGetWidth(display) * 0.8 &&
             CGRectGetHeight(visible) >= CGRectGetHeight(display) * 0.55;
-        // Without a menu-bar measurement, a flush zoomed window would look inset.
-        if (haveMenu && zoomed && CGRectGetMinY(visible) > menuBottom + 12) return YES;
+        if (zoomed && CGRectGetMinY(visible) > menuBottom + kPickerShiftSlop) return YES;
     }
-    return NO;
+    // Small windows do not meet the zoomed-size test. If every content window
+    // sits inside the sharing-bar band below the menu, the layout is still inset.
+    return sawContent && topmost > menuBottom + kPickerShiftSlop &&
+        topmost <= menuBottom + kPickerShiftBand;
 }
 
 static CGRect displayBoundsForFilter(SCContentFilter *filter) API_AVAILABLE(macos(14.0)) {
@@ -142,10 +169,11 @@ static CGRect displayBoundsForFilter(SCContentFilter *filter) API_AVAILABLE(maco
 
 static BOOL liveDisplayPickerShifted(CGRect display) {
     if (layoutShiftedOverride) return layoutShiftedOverride(display);
-    if (CGRectIsEmpty(display) || CGRectIsNull(display)) return NO;
+    display = resolvedPickerDisplay(display);
+    if (CGRectIsEmpty(display) || CGRectIsNull(display)) return YES;
     NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
         kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
-    return windows && displayPickerShifted(windows, display);
+    return !windows || displayPickerShifted(windows, display);
 }
 
 @implementation CrossPicker
