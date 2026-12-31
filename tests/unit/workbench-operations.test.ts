@@ -400,6 +400,34 @@ it("a running native call stays busy after stop until it finishes; a queued job 
   expect(host.notify).toHaveBeenCalledOnce();
   host.dispose();
 });
+it("a failed job settles, but a paused queue still blocks quit while later jobs stay queued", async () => {
+  const host = setup();
+  host.files.transfer.mockRejectedValueOnce(new Error("disk failure"));
+  host.queue.enqueue(host.operation, "folder");
+  await vi.waitFor(() =>
+    expect(host.queue.getSnapshot()[0].status).toBe("failed"),
+  );
+  expect(host.queue.isPaused()).toBe(true);
+  expect(host.busy()).toBe(false);
+  expect(() => host.assertIdle()).not.toThrow();
+
+  host.queue.resume();
+  host.files.transfer.mockRejectedValueOnce(new Error("disk failure"));
+  host.queue.enqueue(host.operation, "folder");
+  host.queue.enqueue({ ...host.operation, nodes: ["second"] }, "second");
+  await vi.waitFor(() =>
+    expect(host.queue.getSnapshot()[1].status).toBe("failed"),
+  );
+  expect(host.queue.isPaused()).toBe(true);
+  expect(host.queue.getSnapshot()[2].status).toBe("queued");
+  expect(host.busy()).toBe(true);
+  expect(() => host.assertIdle()).toThrow("目录操作因失败已暂停");
+  host.queue.stop(host.queue.getSnapshot()[2].id);
+  expect(host.queue.getSnapshot()[2].status).toBe("stopped");
+  expect(host.busy()).toBe(false);
+  expect(() => host.assertIdle()).not.toThrow();
+  host.dispose();
+});
 
 it("canonical path protection permits unrelated drafts and catches overlapping roots", async () => {
   for (const related of [false, true]) {

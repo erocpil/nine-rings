@@ -29,6 +29,7 @@ import { useReopenClosedTab } from "./useReopenClosedTab";
 import { useWorkbenchAppearance } from "./Palette";
 import type { createWorkbenchHost } from "./host";
 import { hasWorkbenchModal, installWorkbenchClose, waitForCloseRequest, type WorkbenchCloseRef, type WorkbenchCloseDecision, type WorkbenchCloseProof, type WorkbenchDiscardEdits } from "./native-lifecycle";
+import { workbenchNativeCloseBlock } from "./operations";
 import { editorSessionKey, editorWindowPort, readWorkbenchLinkOrigin, showWorkbenchManual, watchWorkbenchEditor, type WorkbenchEditorPort, type WorkbenchEditorState } from "./editor-window";
 import { containingDirectory, moveWorkbenchFavorites, moveWorkbenchFilePreferences } from "./file-path-state";
 import { readWorkbenchFileView, useWorkbenchEditorSettings } from "./editor-settings";
@@ -340,7 +341,8 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       return;
     }
     if (request.phase && request.phase !== "review") return;
-    if (tabClosing.current || host.operations.busy()) { void port.finish(request.token, true).catch(report); return; }
+    const blocked = workbenchNativeCloseBlock(tabClosing.current, host.operations.assertIdle);
+    if (blocked) { report(blocked); void port.finish(request.token, true).catch(report); return; }
     const ids = state.files.map(file => file.id);
     closing.current = request;
     reviewClose(ids, reviewed => {

@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-31",
+    title: "Cross 退出与后台任务",
+    changes: [
+      "Cross 在目录操作失败并暂停后，若只剩已结束任务，可以退出。命令行工具进程已经结束后，不再因为输出读取未关闭而一直拦住退出。编辑器因后台任务取消关闭时会显示原因。仍有写入、排队任务或正在运行的工具时，退出继续等待。",
+    ],
+  },
+  {
     date: "2026-12-21",
     title: "共享编辑工具、Cross 文件浏览与截屏",
     changes: [

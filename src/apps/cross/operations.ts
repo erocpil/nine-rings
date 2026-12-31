@@ -14,6 +14,15 @@ export interface WorkbenchDraftBlock {
 }
 export interface BlockedPath { rootId: string; node: string }
 
+export const WORKBENCH_TAB_CLOSING = "编辑器正在关闭文件，请稍后再关闭或退出。";
+
+/** Native close must cancel visibly when directory work or a tab close is still in flight. */
+export function workbenchNativeCloseBlock(tabClosing: boolean, assertIdle: () => void) {
+  if (tabClosing) return WORKBENCH_TAB_CLOSING;
+  try { assertIdle(); }
+  catch (cause) { return String(cause); }
+}
+
 /** Open editor paths are protected natively. Recovery drafts are checked by
  * canonical path here and never silently moved or discarded. */
 export function createWorkbenchOperations(host: Pick<BrowserOperationHost<BrowserOperationLease>, "assertActive" | "files" | "notify"> & Partial<Pick<BrowserOperationHost<BrowserOperationLease>, "reconcileMove">> & { transfers?: DirectorySyncPort; resolvePath?: (rootId: string, node: string) => Promise<string> }, drafts: LocalDraftStore) {
@@ -126,7 +135,10 @@ export function createWorkbenchOperations(host: Pick<BrowserOperationHost<Browse
     });
   const queue = new BrowserOperationQueueCore({ assertActive, execute });
   const busy = () => queue.getSnapshot().some(job => !browserJobSettled(job));
-  const assertIdle = () => { if (disposed) throw new Error("工作台已关闭"); if (busy()) throw new Error("目录操作尚未结束，请在操作队列中等待完成或停止，再打开文件或退出。"); };
+  const idleMessage = () => queue.isPaused()
+    ? "目录操作因失败已暂停，仍有未结束任务。请在操作队列中停止或继续后再打开文件或退出。"
+    : "目录操作尚未结束，请在操作队列中等待完成或停止，再打开文件或退出。";
+  const assertIdle = () => { if (disposed) throw new Error("工作台已关闭"); if (busy()) throw new Error(idleMessage()); };
   return {
     queue, busy, assertIdle, assertPathClean: clean,
     subscribeDraftBlocks(listener: (block: WorkbenchDraftBlock) => void) {
