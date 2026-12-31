@@ -51,6 +51,17 @@ static NSDictionary *windowInfo(CGRect bounds, int layer, double alpha) {
              (__bridge NSString *)kCGWindowBounds:CFBridgingRelease(CGRectCreateDictionaryRepresentation(bounds))};
 }
 
+static NSDictionary *ownedWindow(CGRect bounds, int layer, NSString *bundle) {
+    NSMutableDictionary *info = [windowInfo(bounds, layer, 1) mutableCopy];
+    info[@"CrossCaptureBundleID"] = bundle;
+    return info;
+}
+
+static BOOL shiftedLayout = NO;
+static BOOL stubLayoutShifted(CGRect display) {
+    return shiftedLayout && !CGRectIsEmpty(display);
+}
+
 static NSEvent *key(NSString *characters, NSEventModifierFlags flags) {
     return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
         timestamp:0 windowNumber:0 context:nil characters:characters charactersIgnoringModifiers:characters
@@ -190,6 +201,24 @@ static void testFocusHandoff(void) {
     assert(count == before + 2 && last == 9 && !current && !stalled.panel);
 }
 
+static void testPickerShift(void) {
+    CGRect display = CGRectMake(0, 0, 1200, 800);
+    NSDictionary *menu = windowInfo(CGRectMake(0, 0, 1200, 38), 24, 1);
+    NSDictionary *flush = windowInfo(CGRectMake(0, 38, 1200, 762), 0, 1);
+    NSDictionary *inset = windowInfo(CGRectMake(0, 86, 1200, 714), 0, 1);
+    NSDictionary *dialog = windowInfo(CGRectMake(360, 220, 480, 280), 0, 1);
+    NSDictionary *bar = ownedWindow(CGRectMake(0, 38, 1200, 48), 25, @"com.apple.controlcenter");
+    NSDictionary *menuExtra = ownedWindow(CGRectMake(980, 0, 40, 38), 25, @"com.apple.controlcenter");
+    assert(!displayPickerShifted(@[menu, flush], display));
+    assert(displayPickerShifted(@[menu, inset], display));
+    assert(!displayPickerShifted(@[menu, dialog], display));
+    assert(displayPickerShifted(@[menu, flush, bar], display));
+    assert(!displayPickerShifted(@[menu, flush, menuExtra], display));
+    assert(!displayPickerShifted(@[menu, inset], CGRectNull));
+    assert(!displayPickerShifted(@[inset], display));
+    assert(displayPickerShifted(@[inset, bar], display));
+}
+
 API_AVAILABLE(macos(14.0))
 static void testPickerConfiguration(void) {
     CrossPickerTarget displays[] = { CrossPickerDisplay, CrossPickerFrozenWindow };
@@ -242,7 +271,15 @@ static void testFrame(void) {
     [capture stream:stream didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
     assert(count == before && probe.stops == 0);
     info[SCStreamFrameInfoStatus] = @(SCFrameStatusComplete);
+    capture.display = CGRectMake(0, 0, 1200, 800);
+    layoutShiftedOverride = stubLayoutShifted;
+    shiftedLayout = YES;
     [capture stream:stream didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
+    assert(count == before && probe.stops == 0 && capture.stream == stream);
+    shiftedLayout = NO;
+    [capture stream:stream didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
+    layoutShiftedOverride = NULL;
+    shiftedLayout = NO;
     assert(probe.stops == 1 && probe.removals == 1 && capture.stream == nil);
     [capture stream:stream didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10];
@@ -316,6 +353,7 @@ int main(void) {
             assert(count == 4 && last == 2);
             testWindowSelection();
             testFocusHandoff();
+            testPickerShift();
             testPickerConfiguration();
             testFrame();
             puts("Native picker lifecycle, single-frame PNG, window selection, focus, cancellation and pixel crops passed");
