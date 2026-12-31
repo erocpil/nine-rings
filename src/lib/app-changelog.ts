@@ -2,10 +2,12 @@
 export const APP_CHANGELOG = [
   {
     date: "2026-12-31",
-    title: "独立 Mermaid 预览、渲染正文四击选区",
+    title: "独立 Mermaid 预览、渲染正文四击选区、磁盘保存失败原因",
     changes: [
       "单独预览较高的 Mermaid 图时，可以平移或滚动到图的底部。",
       "在代码块末行四击时，选区只保留该行或当前块，不再带上下方空行。引用、标题、段落和列表的末行同样如此。",
+      "macOS 覆盖保存仍拒绝带有原生标志的文件，失败提示会写出具体标志，例如 compressed、hidden 或 uchg。",
+      "macOS 覆盖保存不再因为系统写入 com.apple.provenance 而失败。其它无法保留的元数据变化仍会拒绝覆盖。",
     ],
   },
   {
