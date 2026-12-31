@@ -86,7 +86,7 @@ function Cross() {
   const [toolContext, setToolContext] = useState<BrowserToolContext | null>(null);
   const [customTools, setCustomTools] = useState(() => { try { return parseWorkbenchTools(host.workspace.settings.getItem(TOOLS_KEY)); } catch { return []; } });
   useEffect(() => {
-    const guard = (event: BeforeUnloadEvent) => { if (host.operations.busy()) { event.preventDefault(); event.returnValue = ""; } };
+    const guard = (event: BeforeUnloadEvent) => { if (host.operations.holdsQuit()) { event.preventDefault(); event.returnValue = ""; } };
     window.addEventListener("beforeunload", guard);
     return () => window.removeEventListener("beforeunload", guard);
   }, []);
@@ -172,7 +172,7 @@ function Cross() {
   const reopenClosedTab = useReopenClosedTab(() => false, cause => setNativeNotice(String(cause)));
   nativeError = cause => setNativeNotice(`桌面窗口操作失败：${String(cause)}`);
   nativeClose = confirm => {
-    try { host.operations.assertIdle(); } catch (cause) { setNativeNotice(String(cause)); return; }
+    try { host.operations.assertQuitIdle(); } catch (cause) { setNativeNotice(String(cause)); return; }
     if (file && !isWorkbenchMedia(file.node.name)) {
       if (closeSource.current) closeSource.current(confirm);
       else setNativeNotice("文件工作区正在加载，请稍后再关闭窗口。");
