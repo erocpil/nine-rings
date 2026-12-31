@@ -11,6 +11,7 @@ use std::{
 };
 
 const QUARANTINE: &CStr = c"com.apple.quarantine";
+const PROVENANCE: &[u8] = b"com.apple.provenance";
 const ACL_TYPE_EXTENDED: libc::c_int = 0x100;
 
 unsafe extern "C" {
@@ -49,7 +50,10 @@ impl Metadata {
         libc_result(unsafe { libc::fstat(fd, stat.as_mut_ptr()) })?;
         let stat = unsafe { stat.assume_init() };
         if stat.st_flags != 0 {
-            return Err(io::Error::other("文件带有原生标志，无法安全替换"));
+            return Err(io::Error::other(format!(
+                "文件带有原生标志 {}，无法安全替换",
+                describe_native_flags(stat.st_flags)
+            )));
         }
         Ok(Self {
             owner: (stat.st_uid, stat.st_gid),
@@ -126,6 +130,12 @@ impl Metadata {
         .map_err(|e| io::Error::other(format!("无法原样保留隔离属性 com.apple.quarantine（{e}）")))
     }
 
+    pub(super) fn matches_overwrite(&self, actual: &Self) -> bool {
+        self.owner == actual.owner
+            && self.acl == actual.acl
+            && saved_attributes_match(&self.attributes, &actual.attributes)
+    }
+
     pub(super) fn mismatch(&self, actual: &Self) -> String {
         if self.owner != actual.owner {
             return "所有者或所属组".into();
@@ -140,11 +150,73 @@ impl Metadata {
                 (None, Some(_)) => "新增",
                 _ => "内容不同",
             };
+            if name.as_slice() == PROVENANCE && provenance_change_allowed(self, actual) {
+                continue;
+            }
             let label = String::from_utf8_lossy(name);
             return format!("扩展属性 {label:?} {difference}");
         }
         "文件元数据".into()
     }
+}
+
+fn provenance_change_allowed(expected: &Metadata, actual: &Metadata) -> bool {
+    // The writing app may attach or restamp this tracking attribute.
+    // Dropping an original provenance record is still a mismatch.
+    actual.attributes.contains_key(PROVENANCE) || !expected.attributes.contains_key(PROVENANCE)
+}
+
+fn saved_attributes_match(
+    expected: &BTreeMap<Vec<u8>, [u8; 32]>,
+    actual: &BTreeMap<Vec<u8>, [u8; 32]>,
+) -> bool {
+    for (name, value) in expected {
+        if name.as_slice() == PROVENANCE {
+            if !actual.contains_key(name) {
+                return false;
+            }
+            continue;
+        }
+        if actual.get(name) != Some(value) {
+            return false;
+        }
+    }
+    actual
+        .keys()
+        .all(|name| expected.contains_key(name) || name.as_slice() == PROVENANCE)
+}
+
+fn describe_native_flags(flags: u32) -> String {
+    // Darwin sys/stat.h. Keep refusal; only name the bits that blocked replacement.
+    const KNOWN: &[(u32, &str)] = &[
+        (0x0000_0001, "nodump"),
+        (0x0000_0002, "uchg"),
+        (0x0000_0004, "uappnd"),
+        (0x0000_0008, "opaque"),
+        (0x0000_0020, "compressed"),
+        (0x0000_0040, "tracked"),
+        (0x0000_0080, "datavault"),
+        (0x0000_8000, "hidden"),
+        (0x0001_0000, "archived"),
+        (0x0002_0000, "schg"),
+        (0x0004_0000, "sappnd"),
+        (0x0008_0000, "restricted"),
+        (0x0010_0000, "sunlnk"),
+        (0x0080_0000, "firmlink"),
+        (0x4000_0000, "dataless"),
+    ];
+    let mut names = Vec::new();
+    let mut rest = flags;
+    for &(bit, name) in KNOWN {
+        if flags & bit != 0 {
+            names.push(name.to_owned());
+            rest &= !bit;
+        }
+    }
+    if rest != 0 {
+        names.push(format!("0x{rest:x}"));
+    }
+    names.join("、")
 }
 
 fn acl(fd: libc::c_int) -> io::Result<Option<Vec<u8>>> {
@@ -226,5 +298,52 @@ mod tests {
         assert_eq!(original.mismatch(&changed), "访问控制列表（ACL）");
         changed.owner.1 = 99;
         assert_eq!(original.mismatch(&changed), "所有者或所属组");
+    }
+
+    #[test]
+    fn macos_overwrite_allows_system_provenance_without_hiding_other_attributes() {
+        let provenance = PROVENANCE.to_vec();
+        let other = b"com.ninerings.test".to_vec();
+        let original = Metadata {
+            owner: (501, 20),
+            acl: None,
+            attributes: BTreeMap::from([(other.clone(), [42; 32])]),
+        };
+        let mut saved = original.clone();
+        saved.attributes.insert(provenance.clone(), [7; 32]);
+        assert!(original.matches_overwrite(&saved));
+        saved.attributes.insert(provenance.clone(), [9; 32]);
+        assert!(original.matches_overwrite(&saved));
+
+        let mut missing = saved.clone();
+        missing.attributes.remove(&other);
+        assert!(!original.matches_overwrite(&missing));
+        assert!(original.mismatch(&missing).contains("缺少"));
+
+        let mut extra = saved.clone();
+        extra
+            .attributes
+            .insert(b"com.ninerings.other".to_vec(), [1; 32]);
+        assert!(!original.matches_overwrite(&extra));
+        assert!(original.mismatch(&extra).contains("新增"));
+
+        let mut tracked = original.clone();
+        tracked.attributes.insert(provenance.clone(), [3; 32]);
+        let mut dropped = tracked.clone();
+        dropped.attributes.remove(&provenance);
+        assert!(!tracked.matches_overwrite(&dropped));
+        assert!(tracked.mismatch(&dropped).contains("缺少"));
+        dropped.attributes.insert(provenance, [8; 32]);
+        assert!(tracked.matches_overwrite(&dropped));
+    }
+
+    #[test]
+    fn macos_native_flag_diagnostics_name_the_blocking_bits() {
+        assert_eq!(describe_native_flags(0x20), "compressed");
+        assert_eq!(describe_native_flags(0x8000), "hidden");
+        assert_eq!(describe_native_flags(0x2), "uchg");
+        assert_eq!(describe_native_flags(0x4000_0000), "dataless");
+        assert_eq!(describe_native_flags(0x20 | 0x8000), "compressed、hidden");
+        assert_eq!(describe_native_flags(0x100), "0x100");
     }
 }
