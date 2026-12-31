@@ -720,7 +720,22 @@ export function LocalFilesPanel({ active, onBack, onCloseFiles }: {
                     void run(childKey, async () => {
                       // File bytes are read by the host renderer only after its save/navigation gate.
                       const target = child.link ? await localFileService.resolveLink(rootId, child.id) : child;
-                      if (mounted.current && version === revision.current.value && sequence === treeOpenSequence.current) openFile(rootId, target.id, target.name);
+                      if (!(mounted.current && version === revision.current.value && sequence === treeOpenSequence.current)) return;
+                      if (target.directory) {
+                        const parts = target.id ? target.id.split("/") : [];
+                        setExpanded(current => {
+                          const next = new Set(current);
+                          next.add(`${rootId}:`);
+                          for (let index = 0; index < parts.length; index++) next.add(`${rootId}:${parts.slice(0, index + 1).join("/")}`);
+                          return next;
+                        });
+                        for (let index = 0; index <= parts.length; index++) {
+                          const ancestor = parts.slice(0, index).join("/");
+                          if (!pages[`${rootId}:${ancestor}`]) readBranch(rootId, ancestor);
+                        }
+                        return;
+                      }
+                      openFile(rootId, target.id, target.name);
                     });
                 }}
               >

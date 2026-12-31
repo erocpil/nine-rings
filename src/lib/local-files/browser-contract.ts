@@ -40,6 +40,7 @@ export interface BrowserDirectoryProvider {
   page(rootId: string, node: string, offset: number, options: LocalFileListOptions, signal: AbortSignal): Promise<FilePage>;
   details?(rootId: string, node: string, signal: AbortSignal): Promise<LocalFileDetails>;
   properties(rootId: string, node: string, signal: AbortSignal): Promise<LocalFileFingerprint>;
+  resolveLink?(rootId: string, node: string, signal: AbortSignal): Promise<FileNode>;
   open(rootId: string, rootName: string, node: FileNode, signal: AbortSignal, location?: BrowserTextLocation, siblings?: readonly FileNode[]): Promise<void>;
   openMarkdownLink(rootId: string, from: string, href: string, signal: AbortSignal): Promise<void>;
 }
