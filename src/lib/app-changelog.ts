@@ -1,6 +1,13 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2026-12-31",
+    title: "Cross 关闭标签后的文件移动",
+    changes: [
+      "关闭来源标签后，Cross 会改走普通移动，不再因“来源标签已关闭”永久失败。仍打开的编辑标签和未处理草稿继续阻止移动。",
+    ],
+  },
+  {
     date: "2026-12-21",
     title: "共享编辑工具、Cross 文件浏览与截屏",
     changes: [
