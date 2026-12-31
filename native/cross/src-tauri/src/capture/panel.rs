@@ -107,9 +107,17 @@ pub fn destroyed(app: &AppHandle, label: &str) {
         }
     }
 }
+fn panel_needs_focus(visible: bool) -> bool {
+    !visible
+}
+
 fn show_panel(window: &WebviewWindow) -> tauri::Result<()> {
+    let visible = window.is_visible()?;
     window.show()?;
-    window.set_focus()
+    if panel_needs_focus(visible) {
+        window.set_focus()?;
+    }
+    Ok(())
 }
 
 pub fn request(app: &AppHandle) {
@@ -310,6 +318,190 @@ fn anchored_edge(start: i32, old: u32, new: u32, origin: i32, limit: u32) -> i32
     target.clamp(min, min + i64::from(limit.saturating_sub(new))) as i32
 }
 
+struct PanelLayout {
+    width: u32,
+    height: u32,
+    fallback: tauri::PhysicalPosition<i32>,
+    retain: bool,
+    origin_x: i32,
+    origin_y: i32,
+    area_width: u32,
+    area_height: u32,
+    toolbar: bool,
+    region: bool,
+    independent: bool,
+}
+
+fn toolbar_destination(
+    window: &WebviewWindow,
+    layout: &PanelLayout,
+) -> tauri::PhysicalPosition<i32> {
+    if !layout.retain {
+        return layout.fallback;
+    }
+    match (window.outer_position(), window.outer_size()) {
+        (Ok(at), Ok(size)) => tauri::PhysicalPosition::new(
+            anchored_edge(
+                at.x,
+                layout.width,
+                layout.width,
+                layout.origin_x,
+                layout.area_width,
+            ),
+            anchored_edge(
+                at.y,
+                size.height,
+                layout.height,
+                layout.origin_y,
+                layout.area_height,
+            ),
+        ),
+        _ => layout.fallback,
+    }
+}
+
+// Convert Tauri's top-left physical rectangle into a Cocoa frame. Matches tao's
+// main-display flip so the landed window agrees with outer_position().
+#[cfg(any(test, target_os = "macos"))]
+fn cocoa_frame_from_top_left(
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    scale: f64,
+    main_display_height: f64,
+) -> (f64, f64, f64, f64) {
+    let scale = if scale.is_finite() && scale > 0. {
+        scale
+    } else {
+        1.
+    };
+    let logical_x = f64::from(x) / scale;
+    let logical_y = f64::from(y) / scale;
+    let logical_w = f64::from(width) / scale;
+    let logical_h = f64::from(height) / scale;
+    let cocoa_top = main_display_height - logical_y;
+    (logical_x, cocoa_top - logical_h, logical_w, logical_h)
+}
+
+fn apply_panel_frame(
+    window: &WebviewWindow,
+    width: u32,
+    height: u32,
+    destination: tauri::PhysicalPosition<i32>,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        apply_macos_panel_frame(window, width, height, destination)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        apply_windows_panel_frame(window, width, height, destination)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        window
+            .set_size(tauri::PhysicalSize::new(width, height))
+            .map_err(err)?;
+        window.set_position(destination).map_err(err)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_main_display_height() -> f64 {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGMainDisplayID() -> u32;
+        fn CGDisplayPixelsHigh(display: u32) -> usize;
+    }
+    unsafe { CGDisplayPixelsHigh(CGMainDisplayID()) as f64 }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_panel_frame(
+    window: &WebviewWindow,
+    width: u32,
+    height: u32,
+    destination: tauri::PhysicalPosition<i32>,
+) -> Result<(), String> {
+    use objc2_app_kit::NSWindow;
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    let scale = window.scale_factor().map_err(err)?;
+    let (x, y, w, h) = cocoa_frame_from_top_left(
+        destination.x,
+        destination.y,
+        width,
+        height,
+        scale,
+        macos_main_display_height(),
+    );
+    let native = unsafe { &*window.ns_window().map_err(err)?.cast::<NSWindow>() };
+    native.setFrame_display(
+        NSRect {
+            origin: NSPoint { x, y },
+            size: NSSize {
+                width: w,
+                height: h,
+            },
+        },
+        true,
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_panel_frame(
+    window: &WebviewWindow,
+    width: u32,
+    height: u32,
+    destination: tauri::PhysicalPosition<i32>,
+) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+    let hwnd = window.hwnd().map_err(err)?;
+    let ok = unsafe {
+        SetWindowPos(
+            hwnd.0 as _,
+            std::ptr::null_mut(),
+            destination.x,
+            destination.y,
+            width as i32,
+            height as i32,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
+    if ok == 0 {
+        Err("无法更新截屏窗口位置".into())
+    } else {
+        Ok(())
+    }
+}
+
+async fn commit_panel_layout(window: &WebviewWindow, layout: PanelLayout) -> Result<(), String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let panel = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let destination = if layout.toolbar {
+                toolbar_destination(&panel, &layout)
+            } else {
+                layout.fallback
+            };
+            let applied = apply_panel_frame(&panel, layout.width, layout.height, destination);
+            #[cfg(target_os = "macos")]
+            if layout.independent {
+                super::macos::style_panel(&panel, layout.toolbar, layout.region);
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (layout.independent, layout.toolbar, layout.region);
+            }
+            let shown = applied.and_then(|()| show_panel(&panel).map_err(err));
+            let _ = tx.send(shown);
+        })
+        .map_err(err)?;
+    rx.await.map_err(err)?
+}
+
 #[tauri::command]
 pub async fn workbench_capture_layout(
     window: WebviewWindow,
@@ -354,7 +546,7 @@ pub async fn workbench_capture_layout(
         (area.height - height).saturating_sub(gap)
     };
     let toolbar = matches!(view.as_str(), "bar" | "options");
-    let (retain, _independent) = {
+    let (retain, independent) = {
         let state = window.state::<Studio>();
         let mut current = state.current.lock().map_err(err)?;
         let session = current
@@ -366,27 +558,24 @@ pub async fn workbench_capture_layout(
         session.edit_restore = None;
         (retain, session.owner.is_none())
     };
-    let mut destination = tauri::PhysicalPosition::new(pos.x + dx as i32, pos.y + dy as i32);
-    if retain {
-        if let (Ok(at), Ok(size)) = (window.outer_position(), window.outer_size()) {
-            destination.x = anchored_edge(at.x, width, width, pos.x, area.width);
-            destination.y = anchored_edge(at.y, size.height, height, pos.y, area.height);
-        }
-    }
-    window
-        .set_size(tauri::PhysicalSize::new(width, height))
-        .map_err(err)?;
-    window.set_position(destination).map_err(err)?;
-    let panel = window.clone();
-    window
-        .run_on_main_thread(move || {
-            #[cfg(target_os = "macos")]
-            if _independent {
-                super::macos::style_panel(&panel, toolbar, region);
-            }
-            let _ = show_panel(&panel);
-        })
-        .map_err(err)
+    let destination = tauri::PhysicalPosition::new(pos.x + dx as i32, pos.y + dy as i32);
+    commit_panel_layout(
+        &window,
+        PanelLayout {
+            width,
+            height,
+            fallback: destination,
+            retain,
+            origin_x: pos.x,
+            origin_y: pos.y,
+            area_width: area.width,
+            area_height: area.height,
+            toolbar,
+            region,
+            independent,
+        },
+    )
+    .await
 }
 
 // A drag carries a random one-use ticket, never a local path or data URL.
@@ -721,6 +910,24 @@ mod tests {
         assert_eq!(anchored_edge(50, 84, 326, 20, 900), 20);
         assert_eq!(anchored_edge(-1100, 168, 652, -1200, 1200), -1200);
         assert_eq!(anchored_edge(980, 326, 84, 0, 960), 876);
+    }
+    #[test]
+    fn cocoa_frame_keeps_the_toolbar_bottom_when_options_open_upward() {
+        let (x, y, w, h) = cocoa_frame_from_top_left(100, 500, 594, 84, 1., 900.);
+        assert_eq!((x, y, w, h), (100., 316., 594., 84.));
+        let opened = cocoa_frame_from_top_left(100, 258, 594, 326, 1., 900.);
+        assert_eq!(opened, (100., 316., 594., 326.));
+        assert_eq!(y, opened.1);
+        let closed = cocoa_frame_from_top_left(100, 500, 594, 84, 1., 900.);
+        assert_eq!(closed, (100., 316., 594., 84.));
+        assert_eq!(closed.1, opened.1);
+        let retina = cocoa_frame_from_top_left(200, 1000, 1188, 168, 2., 900.);
+        assert_eq!(retina, (100., 316., 594., 84.));
+    }
+    #[test]
+    fn panel_focus_follows_hidden_to_shown_only() {
+        assert!(panel_needs_focus(false));
+        assert!(!panel_needs_focus(true));
     }
     #[test]
     fn shortcut_format_keeps_presets_and_rejects_malformed_input() {

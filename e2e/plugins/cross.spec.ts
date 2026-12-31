@@ -17185,6 +17185,7 @@ async function setupCaptureStudio(page: Page, destination: string | null = "保�
         case "workbench_capture_layout":
           shot.layout.push(args);
           if (args.view.startsWith("edit-") && shot.resizeError) throw shot.resizeError;
+          if (shot.holdLayout) await new Promise(resolve => { shot.resumeLayout = resolve; });
           return;
         case "workbench_capture_shortcut": if (shot.holdBinding) await new Promise(r=>{shot.resumeBinding=r;}); if (shot.conflict) throw "已被占用"; shot[args.quick ? "quickShortcut" : "shortcut"]=args.key;return;
         case "workbench_capture_stage": shot.ticket=args.ticket;return;
@@ -18799,6 +18800,42 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
+test("独立截屏展开选项前先完成窗口布局，收起时先缩回工具栏再卸下选项", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { __independentCapture: true, __captureApp: true, __singleDisplay: true });
+  });
+  await setupCaptureStudio(page, null);
+  await page.setViewportSize({ width: 594, height: 84 });
+  await page.evaluate(() => { (window as any).__studio.holdLayout = true; });
+  const option = page.getByRole("button", { name: "选项", exact: true });
+  await option.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__studio.layout.at(-1)?.view)).toBe("options");
+  await expect(page.locator(".options")).toHaveCount(1);
+  await expect(page.locator(".options")).toBeHidden();
+  await expect(page.locator(".bar")).toBeVisible();
+  expect(await page.locator(".bar").evaluate(bar => bar.getBoundingClientRect().height)).toBe(62);
+  await page.evaluate(() => {
+    const shot = (window as any).__studio;
+    shot.holdLayout = false;
+    shot.resumeLayout?.();
+  });
+  await expect(page.locator(".options")).toBeVisible();
+  const height = await page.evaluate(() => (window as any).__studio.layout.at(-1).height as number);
+  await page.setViewportSize({ width: 594, height });
+  await page.evaluate(() => { (window as any).__studio.holdLayout = true; });
+  await option.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__studio.layout.at(-1)?.view)).toBe("bar");
+  await expect(page.locator(".options")).toBeVisible();
+  await page.evaluate(() => {
+    const shot = (window as any).__studio;
+    shot.holdLayout = false;
+    shot.resumeLayout?.();
+  });
+  await expect(page.locator(".options")).toHaveCount(0);
+  await page.setViewportSize({ width: 594, height: 84 });
+  await expect(page.locator(".bar")).toBeVisible();
+});
+
 test("独立截屏展开选项时按内容收紧，复选框与底部控件之间不留空高", async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window, { __independentCapture: true, __captureApp: true, __singleDisplay: true });
@@ -18809,6 +18846,7 @@ test("独立截屏展开选项时按内容收紧，复选框与底部控件之�
   const height = await page.evaluate(() => (window as any).__studio.layout.at(-1).height as number);
   expect(height).toBeGreaterThan(84);
   expect(height).toBeLessThan(326);
+  await expect(page.locator(".options")).toBeVisible();
   await page.setViewportSize({ width: 594, height });
   const gap = await page.evaluate(() => {
     const toggles = document.querySelector(".capture-toggles")!.getBoundingClientRect();
@@ -18852,6 +18890,7 @@ test("独立截屏不操作来源窗口，展开选项时工具栏尺寸及按�
   expect(collapsed.gap).toBeLessThanOrEqual(8);
   expect(collapsed.height).toBe(62);
   await option.click();
+  await expect(page.locator(".options")).toBeVisible();
   await page.setViewportSize({ width: 594, height: 326 });
   await expect.poll(geometry).toEqual(collapsed);
   await expect(page.getByLabel("显示器")).toHaveAttribute("title", /Display 1.*1200×800/);

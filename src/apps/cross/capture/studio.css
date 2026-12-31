@@ -41,6 +41,20 @@ main {
   gap: 9px;
   overflow: auto;
   border: 1px solid var(--border);
+  position: relative;
+}
+/* Measure options without putting them into the 84px toolbar flow. */
+.capture-options-measure {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 10px;
+  visibility: hidden;
+  pointer-events: none;
+  flex: none;
+  height: max-content;
+  max-height: 0;
+  overflow: hidden;
 }
 button,
 select {
