@@ -234,7 +234,6 @@ html[data-cc-scheme] .capture-shortcut button:hover { color: var(--accent); }
 }
 .capture-toggles label { cursor: pointer; }
 .capture-hint {
-  margin-top: auto;
   gap: 12px;
 }
 html[data-cc-scheme] .capture-hint > button {

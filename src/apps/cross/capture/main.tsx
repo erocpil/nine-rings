@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -24,6 +25,7 @@ import { ShortcutField } from "./ShortcutField";
 import { useWindowSelection } from "./WindowSelection";
 import { CaptureIcon as Icon, IndependentCapture } from "./CaptureIcon";
 import { useCaptureTheme } from "./CaptureTheme";
+import { measureCaptureOptionsHeight } from "./toolbar-size";
 import "./studio.css";
 import "../controls.css";
 import "./independent.css";
@@ -54,7 +56,12 @@ const modes: Record<Mode, string> = {
 const layout = (
   view: View | "close" | "drag" | "edit-maximize" | "edit-restore",
   screen: number,
-) => invoke("workbench_capture_layout", { view, screen });
+  height?: number,
+) =>
+  invoke(
+    "workbench_capture_layout",
+    height ? { view, screen, height } : { view, screen },
+  );
 const close = () => void layout("close", 0).catch(() => window.close());
 const drag = (e: React.PointerEvent) => {
   if (e.button === 0) void layout("drag", 0);
@@ -236,9 +243,11 @@ function Studio({ info }: { info: Info }) {
   const [revision, refresh] = useState(0);
   const ready =
     !starting && (view === "bar" || view === "options" || Boolean(url));
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ready) return;
-    void layout(view, screen).catch((e) => {
+    const height =
+      view === "options" ? measureCaptureOptionsHeight() : undefined;
+    void layout(view, screen, height).catch((e) => {
       report(message(e));
       if (screen) display(0);
       else if (view !== "options") {
@@ -247,7 +256,25 @@ function Studio({ info }: { info: Info }) {
         show("options");
       } else close();
     });
-  }, [view, screen, ready, revision]);
+  }, [view, screen, ready, revision, error, mode, binding]);
+  useEffect(() => {
+    if (!ready || view !== "options") return;
+    const body = document.querySelector(
+      "main.studio > .options, main.studio > .cross-screen-access",
+    );
+    if (!(body instanceof HTMLElement)) return;
+    let last = measureCaptureOptionsHeight();
+    const sync = () => {
+      const height = measureCaptureOptionsHeight();
+      if (height === last) return;
+      last = height;
+      void layout("options", screen, height).catch((e) => report(message(e)));
+    };
+    const observer = new ResizeObserver(sync);
+    observer.observe(body);
+    for (const child of body.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, [ready, view, screen, error, mode, binding]);
   useEffect(() => {
     for (const [k, v] of Object.entries({
       delay,

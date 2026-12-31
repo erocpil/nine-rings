@@ -18793,6 +18793,36 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
+test("独立截屏展开选项时按内容收紧，复选框与底部控件之间不留空高", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { __independentCapture: true, __captureApp: true, __singleDisplay: true });
+  });
+  await setupCaptureStudio(page, null);
+  await page.getByRole("button", { name: "选项", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__studio.layout.at(-1))).toMatchObject({ view: "options" });
+  const height = await page.evaluate(() => (window as any).__studio.layout.at(-1).height as number);
+  expect(height).toBeGreaterThan(84);
+  expect(height).toBeLessThan(326);
+  await page.setViewportSize({ width: 594, height });
+  const gap = await page.evaluate(() => {
+    const toggles = document.querySelector(".capture-toggles")!.getBoundingClientRect();
+    const hint = document.querySelector(".capture-hint")!.getBoundingClientRect();
+    const bar = document.querySelector(".bar")!.getBoundingClientRect();
+    return {
+      afterToggles: hint.top - toggles.bottom,
+      afterHint: bar.top - hint.bottom,
+      overflow: document.querySelector(".options")!.scrollHeight - document.querySelector(".options")!.clientHeight,
+    };
+  });
+  expect(gap.afterToggles).toBeLessThanOrEqual(10);
+  expect(gap.afterHint).toBeLessThanOrEqual(20);
+  expect(gap.overflow).toBeLessThanOrEqual(0);
+  await expect(page.getByLabel("立即复制并显示缩略图")).toBeVisible();
+  await expect(page.getByRole("button", { name: "读取剪贴板图片" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "截屏", exact: true })).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("未授权时由系统选屏或选窗 · Esc 取消");
+});
+
 test("独立截屏不操作来源窗口，展开选项时工具栏尺寸及按钮位置固定", async ({ page }) => {
   await page.addInitScript(() => {
     (window as any).__independentCapture = true;
