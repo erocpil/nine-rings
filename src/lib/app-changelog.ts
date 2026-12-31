@@ -5,6 +5,7 @@ export const APP_CHANGELOG = [
     title: "磁盘保存失败原因",
     changes: [
       "macOS 覆盖保存仍拒绝带有原生标志的文件，失败提示会写出具体标志，例如 compressed、hidden 或 uchg。",
+      "macOS 覆盖保存不再因为系统写入 com.apple.provenance 而失败。其它无法保留的元数据变化仍会拒绝覆盖。",
     ],
   },
   {
