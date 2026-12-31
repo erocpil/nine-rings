@@ -92,9 +92,21 @@ export function createBrowserOperationRunner<Lease extends BrowserOperationLease
                 return target;
               }
               catch (cause) {
-                if (requiresEditor && /MOVE_RELOCATION_NOT_WRITTEN: (?:PATH_IN_USE:|来源标签已关闭)/.test(String(cause))) {
-                  // A closed tab cannot adopt a recovery draft. Restore the
-                  // normal draft diagnostic, including its recovery action.
+                if (/MOVE_RELOCATION_NOT_WRITTEN: 来源标签已关闭/.test(String(cause))) {
+                  // Native relocation cannot see a closed source tab. Retry the
+                  // ordinary write; drafts still block, and an open editor still
+                  // fails closed through PATH_IN_USE.
+                  await host.assertPathClean(operation.rootId, node);
+                  try { return await write(); }
+                  catch (retryError) {
+                    if (operation.kind === "move" && /^(?:Error: )?MOVE_COPY_PUBLISHED:/.test(String(retryError))) {
+                      host.notify({ kind: "refresh", rootId, node, targetRootId, targetNode: [parent, targetName].filter(Boolean).join("/") });
+                    }
+                    throw retryError;
+                  }
+                }
+                if (requiresEditor && /MOVE_RELOCATION_NOT_WRITTEN: PATH_IN_USE:/.test(String(cause))) {
+                  // A live draft still cannot fall back to an ordinary write.
                   await host.assertPathClean(operation.rootId, node);
                 }
                 if (/MOVE_RELOCATION_PUBLISHED:/.test(String(cause))) {
