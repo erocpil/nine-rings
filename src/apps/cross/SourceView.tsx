@@ -998,7 +998,7 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
   const canSave = !accessLocked && editable && !saving && (diskChangePending || ((dirty || untitled) && canSaveOriginal));
   const toolsPreference = useFocusEditorTools(state => state.expanded);
   const setMoreTools = useFocusEditorTools(state => state.setExpanded);
-  const moreTools = toolsPreference ?? true;
+  const moreTools = toolsPreference ?? false;
   const canToggleReadonly = editable && !accessLocked && !diskChangePending && !replacementPending;
   const toggleReadonly = () => setReadonly(value => !value);
   const showSettings = () => setSettingsOpen(true);
@@ -1029,6 +1029,7 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     "workbench.sync-preview": { run: () => split.setSync(!split.sync), enabled: splitVisible, checked: splitVisible && split.sync },
   }, active && Boolean(base) && !loading);
   const [navigationTarget, setNavigationTarget] = useState<HTMLSpanElement | null>(null);
+  const [primaryToolsTarget, setPrimaryToolsTarget] = useState<HTMLSpanElement | null>(null);
   const accessToggle = <DocumentAccessToggle readonly={readonly} aria-label={readonly ? "允许编辑" : "设为只读"} title={readonly ? "允许编辑" : "设为只读"} disabled={!canToggleReadonly} onClick={toggleReadonly} />;
   const unsupported = !base && /TEXT_ENCODING:|UTF-8|二进制/.test(error);
   const cannotReinterpret = dirty || candidate || !draftAvailable ? "请先保存未提交的修改或处理草稿，再切换读取编码。"
@@ -1187,13 +1188,13 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     };
   };
   const titleActions = <>
-    {allowPicture && <ScreenshotButton key={identity} prepare={prepareImageReceiver}
-      destination={folder ? `保存到 ${folder}/ 并插入相对链接` : "内嵌到 Markdown · 文档上限 4 MiB"} />}
-    <button className="btn-icon" type="button" aria-label="编辑器设置" title="编辑器设置" onClick={showSettings}><ToolbarIcon name="sliders" /></button>
     {onNavigate && <><button className="btn-icon" type="button" aria-label="上一文件" title="上一文件（←，只读预览）" disabled={!previous} onClick={() => requestClose(() => onNavigate(-1))}><ToolbarIcon name="filePrevious" /></button><button className="btn-icon" type="button" aria-label="下一文件" title="下一文件（→，只读预览）" disabled={!next} onClick={() => requestClose(() => onNavigate(1))}><ToolbarIcon name="fileNext" /></button></>}
     <button className="btn-icon" type="button" aria-label={library ? "保存到文档库" : "保存文件"} title={library ? "保存到 Cross 文档库（⌘/Ctrl+S）" : accessLocked ? "此目录已设置为只读" : diskChangePending ? "保存前处理磁盘变更（⌘/Ctrl+S）" : "保存文件（⌘/Ctrl+S）"} disabled={!canSave} onClick={() => void saveCurrent()}><ToolbarIcon name="save" /></button>
     {headerActions}
     <EditorTitleMore>
+      {allowPicture && <ScreenshotButton key={identity} prepare={prepareImageReceiver}
+        destination={folder ? `保存到 ${folder}/ 并插入相对链接` : "内嵌到 Markdown · 文档上限 4 MiB"} />}
+      <button className="btn-icon" type="button" aria-label="编辑器设置" title="编辑器设置" onClick={showSettings}><ToolbarIcon name="sliders" /></button>
       {historyControls}
       {canCheckLinks && <button type="button" className="btn-icon" aria-label="检查文档链接" title="检查文档链接" disabled={!base || loading} onClick={checkLinks}><ToolbarIcon name="linkCheck" /></button>}
       <button className="btn-icon" type="button" aria-label="导出副本" title="导出副本" disabled={loading || !base} onClick={() => void copy()}><ToolbarIcon name="download" /></button>
@@ -1279,7 +1280,9 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
       {markdown && <FileBrowserMarkdownMode rendered={renderMarkdown} disabled={!base} onChange={changePreviewMode} />}
       {!markdown && previewAvailable && <FileBrowserMarkdownMode format={diagramFormat} rendered={showDiagram} disabled={!base} onChange={changeDiagramPreview} />}
       {base && splitAvailable && <DocumentPreviewControls state={split} iconButtons />}
-      <span ref={setNavigationTarget} className="workbench-navigation-actions" />{showSource && <MoreToolsButton className="btn-icon" expanded={moreTools} onToggle={() => setMoreTools(!moreTools)} />}
+      <span ref={setNavigationTarget} className="workbench-navigation-actions" />
+      {showSource && !moreTools && <span ref={setPrimaryToolsTarget} className="document-primary-tools" />}
+      {showSource && <MoreToolsButton className="btn-icon" expanded={moreTools} onToggle={() => setMoreTools(!moreTools)} />}
       {titleActions}
     </DocumentTitleBar>}
     {!renderMarkdown && diskNoticeSlot}
@@ -1351,7 +1354,7 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
         </Suspense>
       </DocumentImageLibraryContext.Provider>
     </div>}
-    {!loading && base && sourceMounted && <div className="local-file-editor-shell workbench-source-session" style={{ "--editor-font-family": blockFontFamily(typography.source_font_family), "--editor-source-font-family": blockFontFamily(typography.source_font_family) } as React.CSSProperties} hidden={!showSource}><DocumentNavigationWorkspace origin="local" active={active && showSource} revision={sourceNavigation} bookmarkItems={lineBookmarks.map(item => ({ ...item, offset: item.position, blockNumber: source.slice(0, item.position).split("\n").length }))} sourceHandle={position.sourceHandle} onJump={offset => { handle.current?.setSelectionRange(offset, offset); handle.current?.scrollToOffset(offset, true); }} onToggleBookmark={offset => setLineBookmarks(items => items.some(item => item.position === offset) ? items.filter(item => item.position !== offset) : [...items, { id: crypto.randomUUID(), position: offset, label: "", preview: source.slice(offset, offset + 80) }])} onRemoveBookmark={id => setLineBookmarks(items => items.filter(item => item.id !== id))} onRenameBookmark={(id, label) => setLineBookmarks(items => items.map(item => item.id === id ? { ...item, label } : item))}>{controls => <>{showSource && navigationTarget && createPortal(controls, navigationTarget)}<DocumentActiveBoundary active={active && showSource}><DocumentSourceSurface key={renderEpoch} editor={{ value: sourceProjection.current, readonly: readonly || Boolean(relocation) || !editable || !showSource || !active, areaRef: handle, session, onChange: change, fontSize: typography.note_font_size, highlightActiveLine: editorSettings.highlight_active_line, showLineNumbers: editorSettings.editor_show_line_numbers, onEditorConfigChange: updateEditorSettings, showStatusBar: editorSettings.editor_show_status_bar, contextMenuEnabled: editorSettings.use_custom_context_menu, onCreateDocument, createDocumentLabel: "新建文件", documentLanguage: language, documentLanguageValue: languageOverride ?? AUTO_DOCUMENT_LANGUAGE, documentLanguageOptions: library ? undefined : documentLanguageViewOptions(detectedLanguage), onDocumentLanguageChange: library ? undefined : changeFileLanguage, saveStatus: saving ? "saving" : dirty ? "dirty" : "clean", savedLabel, navigation: null, statusAlert: showSource ? statusAlert : undefined, statusActions: showSource ? sourceStatusActions : undefined, lineMarks,
+    {!loading && base && sourceMounted && <div className="local-file-editor-shell workbench-source-session" style={{ "--editor-font-family": blockFontFamily(typography.source_font_family), "--editor-source-font-family": blockFontFamily(typography.source_font_family) } as React.CSSProperties} hidden={!showSource}><DocumentNavigationWorkspace origin="local" active={active && showSource} revision={sourceNavigation} bookmarkItems={lineBookmarks.map(item => ({ ...item, offset: item.position, blockNumber: source.slice(0, item.position).split("\n").length }))} sourceHandle={position.sourceHandle} onJump={offset => { handle.current?.setSelectionRange(offset, offset); handle.current?.scrollToOffset(offset, true); }} onToggleBookmark={offset => setLineBookmarks(items => items.some(item => item.position === offset) ? items.filter(item => item.position !== offset) : [...items, { id: crypto.randomUUID(), position: offset, label: "", preview: source.slice(offset, offset + 80) }])} onRemoveBookmark={id => setLineBookmarks(items => items.filter(item => item.id !== id))} onRenameBookmark={(id, label) => setLineBookmarks(items => items.map(item => item.id === id ? { ...item, label } : item))}>{controls => <>{showSource && navigationTarget && createPortal(controls, navigationTarget)}<DocumentActiveBoundary active={active && showSource}><DocumentSourceSurface key={renderEpoch} primaryToolsTarget={primaryToolsTarget} editor={{ value: sourceProjection.current, readonly: readonly || Boolean(relocation) || !editable || !showSource || !active, areaRef: handle, session, onChange: change, fontSize: typography.note_font_size, highlightActiveLine: editorSettings.highlight_active_line, showLineNumbers: editorSettings.editor_show_line_numbers, onEditorConfigChange: updateEditorSettings, showStatusBar: editorSettings.editor_show_status_bar, contextMenuEnabled: editorSettings.use_custom_context_menu, onCreateDocument, createDocumentLabel: "新建文件", documentLanguage: language, documentLanguageValue: languageOverride ?? AUTO_DOCUMENT_LANGUAGE, documentLanguageOptions: library ? undefined : documentLanguageViewOptions(detectedLanguage), onDocumentLanguageChange: library ? undefined : changeFileLanguage, saveStatus: saving ? "saving" : dirty ? "dirty" : "clean", savedLabel, navigation: null, statusAlert: showSource ? statusAlert : undefined, statusActions: showSource ? sourceStatusActions : undefined, lineMarks,
       onReady: bindHandle, onOpenLink: href => void followLink(href), canOpenLink: canFollowMarkdownLink,
     }} renderContent={editor => <DocumentImageLibraryContext.Provider value={false}><DocumentResourceContext.Provider value={resolveResource}>
       <MarkdownSplitPreview enabled={splitVisible} sync={split.sync} revision={sourceNavigation} sourceEditor={position.sourceHandle}

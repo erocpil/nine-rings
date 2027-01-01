@@ -80,7 +80,8 @@ export function MarkdownDocumentView({ props, render }: { props: NoteEditorProps
   }, [languageOverrideIdentity, props.readonly, storedDocumentLanguage]);
   const moreToolsPreference = useFocusEditorTools(state => state.expanded);
   const setMoreTools = useFocusEditorTools(state => state.setExpanded);
-  const moreTools = moreToolsPreference ?? !props.focusMode;
+  const moreTools = moreToolsPreference ?? false;
+  const [primaryToolsTarget, setPrimaryToolsTarget] = useState<HTMLSpanElement | null>(null);
   const workspaceHost: RenderedWorkspaceHost = {
     origin: "database",
     ...props.workspaceHost,
@@ -528,6 +529,7 @@ export function MarkdownDocumentView({ props, render }: { props: NoteEditorProps
           onClick={() => props.onReadonlyChange?.(!props.readonly)} />}
         {sourceTitle}
         {toggle}
+        {!moreTools && <span ref={setPrimaryToolsTarget} className="document-primary-tools" />}
         {(!props.readonly || source !== null) && <MoreToolsButton className="markdown-view-toggle" title={shortcutTitle("view.tools", "更多工具")} expanded={moreTools} onToggle={() => setMoreTools(!moreTools)} />}
         {!mobile && hasPreview && <DocumentPreviewControls state={previewState} />}
         {controls}
@@ -535,7 +537,7 @@ export function MarkdownDocumentView({ props, render }: { props: NoteEditorProps
         {mobile && props.onFocusModeChange && <button type="button" className="focus-btn document-focus-toggle" aria-label={props.focusMode ? "退出专注模式" : "专注模式"}
           onClick={() => props.onFocusModeChange?.(!props.focusMode)}><ToolbarIcon name={props.focusMode ? "compress" : "expand"} /></button>}
       </DocumentTitleBar>
-      <DocumentSourceSurface editor={{
+      <DocumentSourceSurface primaryToolsTarget={primaryToolsTarget} editor={{
         contextMenuEnabled: true,
         onToggleLineBookmark: offset => mutateSourceBookmark(session => { session.toggleBookmarkAt(offset); }),
         documentLanguage, documentLanguageValue: languageSelectionValue, documentLanguageOptions: languageOptions,

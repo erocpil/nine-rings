@@ -1,10 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { createBlankDocument } from "../helpers/document";
+import { ensureEditorToolsExpanded } from "../helpers/editor-toolbar";
 import { replaceSource, selectDocumentLanguage, selectSource, sourceInfo } from "../helpers/source-editor";
 
 for (const readonly of [false, true]) test(`源码折叠展开恢复行列，主动移动光标优先 readonly=${readonly}`, async ({ page }) => {
   await createBlankDocument(page, "源码折叠位置");
   await selectDocumentLanguage(page, "c");
+  await ensureEditorToolsExpanded(page);
   const area = page.getByRole("textbox", { name: "C/C++ 源码", exact: true });
   const text = "int main() {\n  first();\n  second();\n  return 0;\n}\n// outside\n" + "// padding\n".repeat(100);
   await replaceSource(area, text);
@@ -51,6 +53,7 @@ for (const readonly of [false, true]) test(`源码折叠展开恢复行列，主
 test("Markdown 标题折叠使用相同的光标恢复规则", async ({ page }) => {
   await createBlankDocument(page, "标题折叠光标");
   await page.getByRole("button", { name: "源码", exact: true }).click();
+  await ensureEditorToolsExpanded(page);
   const area = page.getByRole("textbox", { name: "Markdown 源码", exact: true });
   const text = "# One\n\nparagraph\nmore text\n\n# Two\n\nother\n";
   await replaceSource(area, text);

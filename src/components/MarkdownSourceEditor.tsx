@@ -318,6 +318,7 @@ export function MarkdownSourceEditor({
   lineMarks,
   escapeRepair,
   toolbarTarget,
+  primaryToolsTarget,
   statusTarget,
   statusAlert,
   statusActions,
@@ -352,6 +353,7 @@ export function MarkdownSourceEditor({
   lineMarks?: readonly SourceLineMark[];
   escapeRepair?: ReactNode;
   toolbarTarget?: HTMLElement | null;
+  primaryToolsTarget?: HTMLElement | null;
   statusTarget?: HTMLElement | null;
   statusAlert?: ReactNode;
   statusActions?: ReactNode;
@@ -1358,6 +1360,12 @@ export function MarkdownSourceEditor({
   const redoCommand = { run: () => run(redo), enabled: !editingReadonly && tools.redo };
   const collapseCommand = { run: () => run(collapseAllSource), checked: tools.folded };
   const expandCommand = { run: () => run(expandAllSource), checked: !tools.folded };
+  const titleFind = primaryToolsTarget
+    ? createPortal(
+        <DocumentToolButton id="document.find" label={findLabel} className="btn-icon document-primary-find" command={findCommand} announceExpanded />,
+        primaryToolsTarget,
+      )
+    : null;
   const toolbar = (
     <DocumentToolbar kind="source"
       className="markdown-source-tools"
@@ -1365,7 +1373,7 @@ export function MarkdownSourceEditor({
       aria-label="源码编辑工具"
     >
       <EditorToolGroup name="find">
-        <DocumentToolButton id="document.find" label={findLabel} command={findCommand} announceExpanded />
+        {!primaryToolsTarget && <DocumentToolButton id="document.find" label={findLabel} command={findCommand} announceExpanded />}
         <DocumentToolButton id="document.jump" label="跳转行" command={jumpCommand} announceExpanded />
       </EditorToolGroup>
       <EditorToolGroup name="fold">
@@ -2001,6 +2009,7 @@ export function MarkdownSourceEditor({
         });
       }}
     >
+      {titleFind}
       {toolbarTarget ? createPortal(toolbar, toolbarTarget) : toolbar}
       <div ref={host} className="markdown-cm-host" />
       {sourceContextMenu && (

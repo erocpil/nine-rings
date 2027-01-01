@@ -5,11 +5,11 @@ import {
 import { useSyncExternalStore } from "react";
 import {
   statusDisplays,
-  STATUS_ITEMS,
+  DEFAULT_STATUS_DISPLAY,
 } from "../lib/plugin-system/status-display";
 const readFocusPreference = () =>
   blockWorkspacePreferences().statusBarInFocus !== false;
-const readTotalsPreference = () => blockWorkspacePreferences().statusBarTotals !== false;
+const readTotalsPreference = () => blockWorkspacePreferences().statusBarTotals === true;
 function subscribeFocusPreference(listener: () => void) {
   window.addEventListener(BLOCK_WORKSPACE_DISPLAY_EVENT, listener);
   window.addEventListener("storage", listener);
@@ -31,7 +31,7 @@ export function useStatusBarDisplay(enabled: boolean, focusMode = false) {
   const hostShowTotals = useSyncExternalStore(subscribeFocusPreference, readTotalsPreference);
   const showTotals = display ? display.showTotals !== false : hostShowTotals;
   const visible = (display?.visible ?? enabled) && (!focusMode || showInFocus);
-  const items = display?.items ?? STATUS_ITEMS;
+  const items = display?.items ?? DEFAULT_STATUS_DISPLAY.items;
   return {
     display,
     visible,

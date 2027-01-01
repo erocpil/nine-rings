@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createBlankDocument } from "../helpers/document";
+import { ensureEditorToolsExpanded } from "../helpers/editor-toolbar";
 import { replaceSource, selectSource, sourceInfo, selectDocumentLanguage } from "../helpers/source-editor";
 
 const jumpShortcut = process.platform === "darwin" ? "Meta+g" : "Control+g";
@@ -35,6 +36,7 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     if (width === 390) await page.getByRole("button", { name: "隐藏侧栏", exact: true }).click();
     await page.getByRole("button", { name: "源码", exact: true }).click();
+    await ensureEditorToolsExpanded(page);
     const area = page.getByRole("textbox", { name: "Markdown 源码", exact: true });
     const text = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\n");
     await replaceSource(area, text);

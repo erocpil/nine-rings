@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createBlankDocument, measureDocumentRail } from "../helpers/document";
+import { ensureEditorToolsExpanded } from "../helpers/editor-toolbar";
 import {
   replaceSource,
   selectDocumentLanguage,
@@ -34,6 +35,7 @@ test("源码标题级别菜单保留源码与只读保护，并排工具栏无�
   await page.setViewportSize({ width: 1000, height: 850 });
   await createBlankDocument(page);
   await page.getByRole("button", { name: "源码", exact: true }).click();
+  await ensureEditorToolsExpanded(page);
   const area = page.getByRole("textbox", {
     name: "Markdown 源码",
     exact: true,

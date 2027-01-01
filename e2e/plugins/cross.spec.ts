@@ -5302,6 +5302,12 @@ test("目录快速预览后台递归并更新列表大小，切换、关闭和�
 async function setupIndependentEditor(page: Page, sources: Record<string, string> = { "alpha.c": "int alpha(void) { return 1; }\n", "beta.c": "int beta(void) { return 2; }\n" }, initial = "alpha.c", images: Record<string, string> = {}, macMenu = false, treePageSize = 1, nativeWatches = false) {
   await page.addInitScript(({ sources, initial, images, macMenu, treePageSize, nativeWatches }) => {
     if (macMenu) Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+    // Most Editor regressions exercise the expanded toolbar. Opt into the
+    // production default (collapsed) with fixture-editor-tools=collapsed.
+    if (localStorage.getItem("fixture-editor-tools") !== "collapsed"
+      && !localStorage.getItem("cross:standalone-editor:cross:editor-toolbar")) {
+      localStorage.setItem("cross:standalone-editor:cross:editor-toolbar", JSON.stringify({ expanded: true }));
+    }
     Object.assign(sources, JSON.parse(localStorage.getItem("fixture-editor-disk-on-reload") ?? "{}"));
     let next = 1;
     const callbacks = new Map<number, (event: unknown) => void>();
@@ -11534,10 +11540,13 @@ test("块号与行号设置同步保留的文件会话，不清空编辑状态",
 });
 
 test("Cross 更多工具跨源码与渲染保持相同状态和高亮背景", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("fixture-editor-tools", "collapsed"));
   await setupIndependentEditor(page, { "alpha.c": "## Heading\n\nParagraph\n" });
   await expect(page.getByRole("button", { name: "文件格式", exact: true })).toBeEnabled();
   await selectDocumentLanguage(page, "markdown");
   const tools = page.getByRole("button", { name: "更多工具", exact: true });
+  await expect(tools).toHaveAttribute("aria-pressed", "false");
+  await tools.click();
   await expect(tools).toHaveAttribute("aria-pressed", "true");
   const sourceColor = await tools.evaluate(element => getComputedStyle(element).backgroundColor);
   expect(sourceColor).not.toBe("rgba(0, 0, 0, 0)");
@@ -12607,6 +12616,7 @@ test("启动恢复与权限窗口返回不凭空添加目录标签，显式新�
 });
 
 test("Editor工具栏开关与更多工具在源码、渲染、文件切换和重启后恢复", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("fixture-editor-tools", "collapsed"));
   await setupIndependentEditor(page, { "alpha.c": "# Heading\n\nfirst paragraph\n", "beta.c": "int beta;\n" });
   await expect(page.getByRole("button", { name: "文件格式", exact: true })).toBeVisible();
   await selectDocumentLanguage(page, "markdown");
@@ -12614,6 +12624,9 @@ test("Editor工具栏开关与更多工具在源码、渲染、文件切换和�
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
   const more = page.getByRole("button", { name: "更多工具", exact: true });
   const toolbar = page.getByRole("toolbar", { name: "源码编辑工具", exact: true });
+  await expect(more).toHaveAttribute("aria-pressed", "false");
+  await more.click();
+  await expect(toolbar).toBeVisible();
   await toolbar.getByRole("button", { name: "软换行", exact: true }).click();
   await toolbar.getByRole("button", { name: "语法高亮", exact: true }).click();
   await toolbar.getByRole("button", { name: "源码微渲染", exact: true }).click();

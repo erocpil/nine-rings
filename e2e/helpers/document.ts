@@ -102,6 +102,14 @@ export async function createDocumentInWorkspace(
     .poll(() => page.evaluate(() => localStorage.getItem("nr:lastNote")))
     .not.toBe(previousNoteId);
   await expect(page.locator(".ProseMirror")).toHaveText("");
+  // Production chrome defaults to collapsed tools; expand for regressions that
+  // exercise the full toolbar. Specs that assert the collapsed default still
+  // click “更多工具” themselves.
+  const more = page.getByRole("button", { name: "更多工具", exact: true });
+  if ((await more.count()) > 0 && (await more.getAttribute("aria-pressed")) !== "true") {
+    await more.click();
+    await expect(more).toHaveAttribute("aria-pressed", "true");
+  }
 }
 
 /** Check persisted content, not a saved badge left over from the previous edit. */
