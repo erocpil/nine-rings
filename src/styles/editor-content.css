@@ -1,11 +1,27 @@
 /* ──── 高亮当前行 ──── */
 
 .ProseMirror-activeline {
-  background: color-mix(in srgb, var(--activeline-bg) 55%, transparent);
-  border-radius: 3px;
+  --activeline-pad-block: 3px;
+  --activeline-pad-inline: 7px;
+  /* Expand the wash beyond the text box without shrinking content or fighting
+     more-specific paragraph/heading margin rules. */
+  position: relative;
+  isolation: isolate;
+  border-radius: 6px;
+  background: transparent;
 }
 
-.no-active-line .ProseMirror-activeline {
+.ProseMirror-activeline::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--activeline-pad-block)) calc(-1 * var(--activeline-pad-inline));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--activeline-bg) 55%, transparent);
+  pointer-events: none;
+  z-index: -1;
+}
+
+.no-active-line .ProseMirror-activeline::before {
   background: transparent;
 }
 
@@ -418,7 +434,8 @@
 }
 .show-line-numbers .ProseMirror > pre.ProseMirror-activeline,
 .show-line-numbers .ProseMirror .code-block-wrap.ProseMirror-activeline .code-block-inner pre {
-  background: color-mix(in srgb, var(--activeline-bg) 55%, transparent);
+  /* Current-block wash is painted by .ProseMirror-activeline::before. */
+  background: none;
 }
 .show-line-numbers .ProseMirror > pre code,
 .show-line-numbers .ProseMirror > .code-block-wrap .code-block-inner pre code {
