@@ -398,6 +398,24 @@ test("虚拟只读当前块高亮不占块间距，表格 wash 外扩且不越�
     expect(paragraphGap.washBottom).toBeLessThanOrEqual(paragraphGap.nextTop + 0.5);
 
     const table = page.locator('.vr-row .tableWrapper').first();
+    const before = await table.evaluate(el => {
+      const grid = el.querySelector("table")!.getBoundingClientRect();
+      return {
+        top: grid.top,
+        left: grid.left,
+        padBlock: Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-block")),
+        padInline: Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-inline")),
+        extendTop: grid.top - el.getBoundingClientRect().top,
+        extendLeft: grid.left - el.getBoundingClientRect().left,
+        overflowY: getComputedStyle(el).overflowY,
+      };
+    });
+    expect(before.padBlock).toBe(3);
+    expect(before.padInline).toBe(7);
+    expect(before.extendTop).toBeGreaterThanOrEqual(3);
+    expect(before.extendLeft).toBeGreaterThanOrEqual(7);
+    expect(before.overflowY).toBe("hidden");
+
     await table.click();
     await expect(table).toHaveClass(/\bProseMirror-activeline\b/);
     const tableMetrics = await table.evaluate(el => {
@@ -409,15 +427,13 @@ test("虚拟只读当前块高亮不占块间距，表格 wash 外扩且不越�
         bottom: wash.bottom,
         left: wash.left,
         right: wash.right,
+        gridTop: grid.top,
+        gridLeft: grid.left,
         overflowY: getComputedStyle(el).overflowY,
-        padBlock: Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-block")),
-        padInline: Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-inline")),
         extendTop: grid.top - wrap.top,
         extendLeft: grid.left - wrap.left,
       };
     });
-    expect(tableMetrics.padBlock).toBe(3);
-    expect(tableMetrics.padInline).toBe(7);
     expect(tableMetrics.top).toBe("0px");
     expect(tableMetrics.bottom).toBe("0px");
     expect(tableMetrics.left).toBe("0px");
@@ -425,6 +441,8 @@ test("虚拟只读当前块高亮不占块间距，表格 wash 外扩且不越�
     expect(tableMetrics.overflowY).toBe("hidden");
     expect(tableMetrics.extendTop).toBeGreaterThanOrEqual(3);
     expect(tableMetrics.extendLeft).toBeGreaterThanOrEqual(7);
+    expect(Math.abs(tableMetrics.gridTop - before.top)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(tableMetrics.gridLeft - before.left)).toBeLessThanOrEqual(0.5);
   }
 });
 

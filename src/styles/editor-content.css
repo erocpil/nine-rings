@@ -26,19 +26,9 @@
 }
 
 /* Tables keep overflow-x scrolling. Negative ::before insets would compute
-   overflow-y to auto and clip/grow past the grid, so expand the wrapper
-   padding instead and keep the wash flush to that padded box. */
-.editor-content .ProseMirror > .tableWrapper.ProseMirror-activeline,
-.editor-content .vr-block > .tableWrapper.ProseMirror-activeline {
-  --activeline-pad-block: 3px;
-  --activeline-pad-inline: 7px;
-  /* Keep style-driven block margins; only cancel the extra inline padding. */
-  margin-inline: calc(-1 * var(--activeline-pad-inline));
-  padding: calc(1px + var(--activeline-pad-block)) calc(2px + var(--activeline-pad-inline));
-  overflow-x: auto;
-  overflow-y: hidden;
-  border-radius: 6px;
-}
+   overflow-y to auto and clip the wash, so the wrapper always reserves the
+   activeline pad. Activating then only paints ::before and must not retune
+   margin/padding, or the grid jumps. */
 .editor-content .ProseMirror > .tableWrapper.ProseMirror-activeline::before,
 .editor-content .vr-block > .tableWrapper.ProseMirror-activeline::before {
   inset: 0;
@@ -476,14 +466,22 @@
 
 /* ── Markdown / TipTap 表格 ── */
 .editor-content .tableWrapper {
+  --activeline-pad-block: 3px;
+  --activeline-pad-inline: 7px;
   width: fit-content;
   max-width: calc(100% - 4px);
   box-sizing: content-box;
-  margin: 8px 0;
-  /* Leave room for collapsed borders and WebKit's intrinsic-width rounding. */
-  padding: 1px 2px;
+  /* Keep the 8px block rhythm; pull inline by the wash pad so the grid's
+     content edge stays aligned with neighboring blocks whether or not the
+     activeline class is present. */
+  margin-block: 8px;
+  margin-inline: calc(-1 * var(--activeline-pad-inline));
+  /* Leave room for collapsed borders / WebKit rounding, plus activeline pad. */
+  padding: calc(1px + var(--activeline-pad-block)) calc(2px + var(--activeline-pad-inline));
   /* 表格通常应随正文宽度重排；这里保留滚动仅作为浏览器无法断行时的兜底。 */
   overflow-x: auto;
+  overflow-y: hidden;
+  border-radius: 6px;
 }
 
 /* 宽表格仍使用原生水平滚动条，但缩小轨道高度，减少对正文的占用。 */
