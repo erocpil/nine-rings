@@ -7,7 +7,8 @@ import { EditorStatusBar } from "../../components/EditorStatusBar";
 import { useDiskChanges } from "../../hooks/useDiskChange";
 import { DiskChanges } from "../../lib/local-files/disk-changes";
 import { LinkHistory, type LinkDestination, type LinkRequest, type LinkViewPosition } from "./link-navigation";
-import type { LocalMarkdownLink } from "../../lib/local-files/markdown-links";
+import { isMarkdownDocumentNode, type LocalMarkdownLink } from "../../lib/local-files/markdown-links";
+import { isWorkbenchMedia } from "./preview-navigation";
 import { distinguishEditorTabs, EditorFileTabs } from "./EditorFileTabs";
 import { EditorCloseBatch } from "./EditorCloseBatch";
 import { validateDiscardPlans, type CloseBatchDecision, type CloseBatchRow } from "./close-batch";
@@ -437,11 +438,18 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   const followLink = async (item: typeof state.files[number], target: LocalMarkdownLink & { sameFile: boolean; rootId: string }, position: LinkViewPosition) => {
     if (closing.current) throw new Error("请先完成或取消关闭确认");
     const same = target.sameFile;
+    const name = target.node.slice(target.node.lastIndexOf("/") + 1);
+    if (!same && isWorkbenchMedia(name)) {
+      if (isRemoteRoot(target.rootId) || !host.workspace.externalOpen) throw new Error("请在文件浏览窗口预览此类型的文件。");
+      const opened = await host.workspace.externalOpen.open(target.rootId, target.node, false);
+      if (!opened) throw new Error("未能使用系统应用打开附件");
+      return;
+    }
     if (!same && !port.followLink) throw new Error("当前窗口无法打开本地链接");
     if (linkInFlight.current) return;
     linkInFlight.current = true;
     try {
-      const id = same ? item.id : await port.followLink!(item.id, target.rootId, target.node, target.fragment);
+      const id = same ? item.id : await port.followLink!(item.id, target.rootId, target.node, isMarkdownDocumentNode(target.node) ? target.fragment : undefined);
       if (!id) return; // The owning window handles its own fragment and history.
       const destination = { file: id, fragment: target.fragment, start: same && !target.fragment };
       history.current.record({ file: item.id, position }, destination, sameFile);

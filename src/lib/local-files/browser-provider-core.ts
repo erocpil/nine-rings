@@ -2,7 +2,7 @@ import { browserPreviewKind, previewDiskVersion, QUICK_TEXT_PREVIEW_BYTES, QUICK
 import type { BrowserDirectoryHost, BrowserDirectoryProvider, BrowserPreview } from "./browser-contract";
 import { MAX_SOURCE_BYTES } from "./file-model";
 import type { LocalFileListOptions } from "./tree";
-import { localMarkdownLink } from "./markdown-links";
+import { localAuthorizedFileLink } from "./markdown-links";
 
 /** One read/preview/compare implementation for every application host. */
 export function createBrowserDirectoryProvider(host: BrowserDirectoryHost): BrowserDirectoryProvider {
@@ -100,10 +100,11 @@ export function createBrowserDirectoryProvider(host: BrowserDirectoryHost): Brow
     },
     async openMarkdownLink(rootId, from, href, signal) {
       check(signal);
-      const { node, fragment } = localMarkdownLink(from, href);
+      const { node, fragment } = localAuthorizedFileLink(from, href);
       if (fragment && fragment.length > 4096) throw new Error("标题或锚点过长");
       const details = await host.files.stat(rootId, node);
       check(signal);
+      if (details.directory) throw new Error("文档内跳转只能打开文件");
       await host.open({
         rootId, rootName: "本地文件",
         node: { ...details, id: node, name: node.split("/").pop()!, directory: false },

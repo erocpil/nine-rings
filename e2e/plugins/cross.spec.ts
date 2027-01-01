@@ -1009,6 +1009,70 @@ test("待修 Markdown 引用按授权根保留，重启后仍可预览余项并�
   expect(await page.evaluate(() => (window as any).__linkBatchTree["stale.md"].content)).toContain("再次外部编辑");
 });
 
+test("报告中的相对附件链接在授权根内打开预览或文本，越界与缺失给出提示", async ({ page }) => {
+  await page.addInitScript(() => {
+    const tree: Record<string, { directory: boolean; content?: string; bytes?: number[] }> = {
+      "guide.md": { directory: false, content: "# Guide\n\n[日志](./run.log)\n\n[结果](./result.pdf)\n\n[缺失](./missing.pdf)\n\n[越界](../secret.pdf)\n" },
+      "run.log": { directory: false, content: "experiment ok\n" },
+      "result.pdf": { directory: false, bytes: [0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34] },
+    };
+    (window as any).__attachmentTree = tree;
+    (window as any).__TAURI_INTERNALS__ = {
+      transformCallback() { return 1; },
+      unregisterCallback() {},
+      async invoke(command: string, args: any = {}) {
+        if (command === "plugin:event|listen" || command === "plugin:event|unlisten" || command === "workbench_ready" || command === "workbench_set_view_menu") return;
+        if (command === "workbench_window_role") return;
+        if (command === "local_files_roots") return [{ id: "native-root", name: "Native" }];
+        if (command === "local_files_display_path") return `/fixture/${args.node ?? ""}`;
+        if (command === "local_files_stat") {
+          const entry = tree[args.node];
+          if (!entry || entry.directory) throw new Error("文件不存在");
+          return { size: entry.content?.length ?? entry.bytes?.length ?? 0, modifiedMs: 10 };
+        }
+        if (command === "local_files_read") {
+          const entry = tree[args.node];
+          if (!entry?.content) throw new Error("TEXT_ENCODING: 文件不是有效的 UTF-8 文本");
+          return { source: entry.content, revision: "r1", bom: false, lineEnding: "lf", size: entry.content.length, modifiedMs: 10, encoding: "utf-8" };
+        }
+        if (command === "local_files_list") {
+          return { nodes: Object.entries(tree).filter(([path]) => !path.includes("/")).map(([id, value]) => ({ id, name: id, directory: value.directory, size: value.content?.length ?? value.bytes?.length ?? 0, modifiedMs: 10 })), next: null };
+        }
+        if (command === "local_files_read_pdf_preview") {
+          const entry = tree[args.node];
+          if (!entry?.bytes) throw new Error("文件不存在");
+          return entry.bytes;
+        }
+        if (command === "local_files_open_external") return false;
+        throw new Error("Unexpected command: " + command);
+      },
+    };
+  });
+  await page.goto("/cross.html");
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const openGuidePreview = async () => {
+    await left.getByRole("option", { name: /^guide\.md/ }).click();
+    const previewButton = page.getByRole("button", { name: "快速预览", exact: true });
+    if (await previewButton.getAttribute("aria-pressed") !== "true") await previewButton.click();
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    await expect(preview.getByRole("link", { name: "日志", exact: true })).toBeVisible();
+    return preview;
+  };
+  let preview = await openGuidePreview();
+  await preview.getByRole("link", { name: "日志", exact: true }).click();
+  await expect(page.getByRole("region", { name: "文件源码工作区", exact: true }).locator(".cm-content")).toContainText("experiment ok");
+  await page.getByRole("button", { name: "返回文件浏览", exact: true }).click();
+  preview = await openGuidePreview();
+  await preview.getByRole("link", { name: "结果", exact: true }).click();
+  await expect(page.getByRole("region", { name: "快速预览", exact: true })).toContainText("result.pdf");
+  await page.getByRole("button", { name: "返回文件浏览", exact: true }).click();
+  preview = await openGuidePreview();
+  await preview.getByRole("link", { name: "缺失", exact: true }).click();
+  await expect(preview.getByRole("status")).toContainText("文件不存在");
+  await preview.getByRole("link", { name: "越界", exact: true }).click();
+  await expect(preview.getByRole("status")).toContainText("授权目录");
+});
+
 test("工作台全选只作用于焦点所在的文件栏或文本框", async ({ page }) => {
   await page.goto("/cross.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });

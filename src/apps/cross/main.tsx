@@ -125,9 +125,22 @@ function Cross() {
       presentLink(file, destination);
       return;
     }
+    const name = target.node.slice(target.node.lastIndexOf("/") + 1);
+    if (isWorkbenchMedia(name)) {
+      const details = await host.workspace.provider.properties(file.rootId, target.node, new AbortController().signal);
+      const next = { rootId: file.rootId, rootName: file.rootName, node: {
+        id: target.node, name, directory: false, size: details.size, modifiedMs: details.modifiedMs,
+      } };
+      leave(() => {
+        linkHistory.current.record({ file, position }, { file: next }, sameLinkFile);
+        setLinkRequest(undefined);
+        setFile(next);
+      });
+      return;
+    }
     const snapshot = await host.source.read(file.rootId, target.node);
     const next = { rootId: file.rootId, rootName: file.rootName, node: {
-      id: target.node, name: target.node.slice(target.node.lastIndexOf("/") + 1), directory: false,
+      id: target.node, name, directory: false,
       size: snapshot.size, modifiedMs: snapshot.modifiedMs,
     } };
     leave(() => {

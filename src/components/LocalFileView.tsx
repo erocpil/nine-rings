@@ -1,5 +1,6 @@
 import { markdownAnchorOffsets } from "../lib/local-files/markdown-link-anchors";
-import { canFollowMarkdownLink, localMarkdownLink } from "../lib/local-files/markdown-links";
+import { canFollowMarkdownLink, isMarkdownDocumentNode, localAuthorizedFileLink } from "../lib/local-files/markdown-links";
+import { browserPreviewKind } from "../lib/local-files/browser-preview";
 import { isPrimaryShortcutModifier } from "../lib/shortcuts";
 import { MoreToolsButton } from "./MoreToolsButton";
 import { useLocalFileDetails } from "../hooks/useLocalFileDetails";
@@ -36,7 +37,7 @@ import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState, use
 import { isLocalOperationLocked, subscribeLocalOperationLocks } from "../lib/local-files/operation-lock";
 import type { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { localFileService, resolveRelativeNode, type LocalFileSnapshot } from "../lib/local-files/service";
+import { localFileService, type LocalFileSnapshot } from "../lib/local-files/service";
 import { readLocalDraft, removeLocalDraft, writeLocalDraft } from "../lib/local-files/recovery";
 import { localFileSessions, localFileSessionEpoch, registerLocalFileCheckpoint, registerLocalFileSaver, setLocalFileDirty } from "../lib/local-files/session";
 import { localFileIdentity, readRecentLocalFiles } from "../lib/local-files/recent";
@@ -679,14 +680,20 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
   const openMarkdownLink = async (href: string) => {
     setLinkError("");
     try {
-      const target = localMarkdownLink(data.nodeId, href);
+      const target = localAuthorizedFileLink(data.nodeId, href);
       if (target.node === data.nodeId) {
         if (target.fragment) jumpToFragment(target.fragment);
         else scrollLocalDocumentTo("top");
         return;
       }
       await localFileService.stat(data.rootId, target.node);
-      openLocalFileView({ rootId: data.rootId, nodeId: target.node, name: target.node.split("/").pop()!, headingFragment: target.fragment });
+      const name = target.node.split("/").pop()!;
+      if (browserPreviewKind(name) !== "text") {
+        const opened = await localFileService.openExternal(data.rootId, target.node, false);
+        if (!opened) throw new Error("请使用系统默认应用打开此附件，或在文件浏览中预览");
+        return;
+      }
+      openLocalFileView({ rootId: data.rootId, nodeId: target.node, name, headingFragment: isMarkdownDocumentNode(target.node) ? target.fragment : undefined });
     } catch (cause) { setLinkError(String(cause)); }
   };
   const openRelative = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -695,17 +702,8 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
     if (!anchor || !event.currentTarget.contains(anchor)) return;
     const href = anchor.getAttribute("href") ?? "";
     if (!href || !canOpenFileLink(href)) return;
-    if (!href.startsWith("#") && !/\.(?:md|markdown)(?:[?#]|$)/i.test(href)) {
-      if (href.startsWith("/")) return;
-      event.preventDefault(); event.stopPropagation();
-      try {
-        const nodeId = resolveRelativeNode(data.nodeId, href);
-        openLocalFileView({ rootId: data.rootId, nodeId, name: nodeId.split("/").pop()! });
-      } catch (cause) { setLinkError(String(cause)); }
-      return;
-    }
     event.preventDefault();
-    if (!readOnly && !isPrimaryShortcutModifier(event)) return;
+    if (!href.startsWith("#") && !readOnly && !isPrimaryShortcutModifier(event)) return;
     event.stopPropagation();
     void openMarkdownLink(href);
   };

@@ -10,7 +10,7 @@ import { useLibraryAutosave } from "./library/useLibraryAutosave";
 import { isLocalFileReadOnly, subscribeLocalFileAccess } from "../../lib/local-files/access";
 import { MarkdownLinkCheckDialog } from "./MarkdownLinkCheckDialog";
 import { applyMarkdownLinkEdits } from "../../lib/local-files/markdown-link-repair";
-import { canFollowMarkdownLink, localMarkdownLink, type LocalMarkdownLink } from "../../lib/local-files/markdown-links";
+import { canFollowMarkdownLink, localAuthorizedFileLink, type LocalMarkdownLink } from "../../lib/local-files/markdown-links";
 import { markdownAnchorOffsets } from "../../lib/local-files/markdown-link-anchors";
 import type { WorkbenchRelocationRequest, WorkbenchEditorPort } from "./editor-window";
 import type { LinkViewPosition, LinkRequest } from "./link-navigation";
@@ -1087,7 +1087,7 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     try {
       if (persistDocument && !linkOrigin && !href.startsWith("#")) throw new Error("当前文档没有可用于跳转的授权目录");
       const from = linkOrigin?.node ?? file.node.id;
-      const target = localMarkdownLink(from, href);
+      const target = localAuthorizedFileLink(from, href);
       if (target.node !== from && !onFollowFile) throw new Error("当前文档没有可用于跳转的授权目录");
       if (onFollowFile) await onFollowFile({ ...target, sameFile: target.node === from, rootId: linkOrigin?.rootId ?? file.rootId }, capturePosition(), next => {
         if (mounted.current && activeCurrent.current) requestClose(next);
