@@ -8,10 +8,10 @@ import { appendLocalFileNodes, localFileListKey, type ListedFilePage, type Local
 
 const EMPTY = { expanded: new Set<string>(), children: {} as Record<string, ListedFilePage> };
 
-export function useFileBrowserTree({ enabled, visible, busy, rootId, node, roots, nodes, options, provider, supportsChanges, revision, onError }: {
+export function useFileBrowserTree({ enabled, visible, busy, rootId, node, roots, nodes, options, provider, supportsChanges, revision, onError, onAutoRefreshRecovered }: {
   enabled: boolean; visible: boolean; busy: boolean; rootId: string; node: string; roots: FileRoot[]; nodes: FileNode[];
   options: LocalFileListOptions; provider: BrowserDirectoryProvider; supportsChanges: (rootId: string) => boolean;
-  revision: string; onError: (message: string) => void;
+  revision: string; onError: (message: string) => void; onAutoRefreshRecovered?: () => void;
 }) {
   const scope = useMemo(() => ({ rootId, node, provider, enabled }), [rootId, node, provider, enabled]);
   const base = `${rootId}:${node}`;
@@ -57,7 +57,7 @@ export function useFileBrowserTree({ enabled, visible, busy, rootId, node, roots
   }), [provider, supportsChanges]);
 
   const { reload } = useLocalFileTree({ directory, active: visible && enabled, ready: enabled && Boolean(rootId),
-    roots, expanded: watched, pages, options, busy: busy || expanding || requests.size > 0, baseDirectory: base, setPages, onError });
+    roots, expanded: watched, pages, options, busy: busy || expanding || requests.size > 0, baseDirectory: base, setPages, onError, onAutoRefreshRecovered });
   const previousRefresh = useRef({ revision, options });
   const reading = busy || expanding || requests.size > 0;
   useEffect(() => {

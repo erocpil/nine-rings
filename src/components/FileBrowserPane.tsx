@@ -30,6 +30,7 @@ import { useFileBrowserHost } from "./FileBrowserHost";
 import type { BrowserOperation } from "../lib/local-files/browser-operation-contract";
 import { FileBrowserColumnHeaders } from "./FileBrowserColumnHeaders";
 import { useFileBrowserTree } from "../hooks/useFileBrowserTree";
+import { AUTO_REFRESH_ERROR_PREFIX } from "../lib/local-files/auto-refresh-errors";
 import { useFileBrowserRefresh } from "../hooks/useFileBrowserRefresh";
 import { browserRefreshScroll, browserRefreshSelection, readBrowserPage, readBrowserPages } from "../lib/local-files/browser-refresh";
 import { SCREENSHOT_DRAG_TYPE, BROWSER_DRAG_TYPE } from "../lib/local-files/browser-drag";
@@ -133,16 +134,24 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
   const [paging, setPaging] = useState(false), [autoFailed, setAutoFailed] = useState(false);
   const [menu, setMenu] = useState<{ target: NotesMenuTarget; item: FileNode; selection: string[]; path: string | null } | null>(null);
   const [backgroundMenu, setBackgroundMenu] = useState<NotesMenuTarget | null>(null);
-  const { message, showMessage } = useTransientMessage();
+  const { message, showMessage, clearMessage } = useTransientMessage();
   const clipboard = useBrowserFileClipboard(workspace, onClipboardPasteQueued, showMessage);
   const treeView = compact && pane.view === "tree";
   const supportsChanges = useCallback((id: string) => workspace.supportsDirectoryChanges(id), [workspace]);
-  const showTreeError = useCallback((message: string) => showMessage(message, "error"), [showMessage]);
+  const treeMessage = useRef<string | null>(null);
+  treeMessage.current = message;
+  const showTreeError = useCallback((text: string) => {
+    // Keep permanent authorization / missing-path failures until recovery or navigation.
+    showMessage(text, /请重新授权|已不存在或无法打开|请手动刷新或关闭标签/.test(text) ? 0 : "error");
+  }, [showMessage]);
+  const clearTreeAutoRefreshError = useCallback(() => {
+    if (treeMessage.current?.startsWith(AUTO_REFRESH_ERROR_PREFIX)) clearMessage();
+  }, [clearMessage]);
   const key = JSON.stringify([rootId, node, listOptions, refresh, revision, revealNode]);
   const loadedKey = useRef("");
   const listedLocation = useRef<{ rootId: string; node: string } | null>(null);
   const tree = useFileBrowserTree({ enabled: treeView, visible: visible && Boolean(root), busy: refreshPaused || loading || loadedKey.current !== key || Boolean(menu),
-    rootId, node, roots, nodes: rootNodes, options: listOptions, provider, supportsChanges, revision: `${revision}:${refresh}`, onError: showTreeError });
+    rootId, node, roots, nodes: rootNodes, options: listOptions, provider, supportsChanges, revision: `${revision}:${refresh}`, onError: showTreeError, onAutoRefreshRecovered: clearTreeAutoRefreshError });
   const nodes = tree.nodes;
   const clipboardTarget = (parent = node) => root && !root.remoteHost ? { rootId, rootName: root.name, parent } : null;
   const clipboardSource = (selection: readonly string[]) => {

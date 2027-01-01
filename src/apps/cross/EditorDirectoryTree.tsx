@@ -10,6 +10,7 @@ import { FileBrowserQueueDialog } from "../../components/FileBrowserQueueDialog"
 import { ParentDirectoryButton } from "../../components/ParentDirectoryButton";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { useLocalFileTree } from "../../hooks/useLocalFileTree";
+import { clearMatchingAutoRefreshError } from "../../lib/local-files/auto-refresh-errors";
 import { useTransientMessage } from "../../hooks/useTransientMessage";
 import { copyToClipboard } from "../../lib/clipboard";
 import { isLocalFileReadOnly, isLocalFileTreeReadOnly, setLocalFileReadOnly } from "../../lib/local-files/access";
@@ -184,7 +185,11 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     : !browsed || browsedKey === parentKey ? directoryPath : undefined;
   const directoryTitle = directory && (absoluteDirectoryPath ?? [roots.find(root => root.id === directory.rootId)?.name, directory.node].filter(Boolean).join("/"));
   const extraDirectory = browsedKey && pages[browsedKey]?.listingKey === listingKey ? browsedKey : undefined;
-  const { readPage, reload } = useLocalFileTree({ directory: workbenchFiles, active, ready, roots, expanded: directoryMode ? noExpandedDirectories : expanded, pages, options, busy: opening, extraDirectory, setPages, onError: setError });
+  const { readPage, reload } = useLocalFileTree({
+    directory: workbenchFiles, active, ready, roots, expanded: directoryMode ? noExpandedDirectories : expanded, pages, options, busy: opening, extraDirectory, setPages,
+    onError: setError,
+    onAutoRefreshRecovered: () => setError(current => clearMatchingAutoRefreshError(current)),
+  });
   const readTreePage = useCallback((rootId: string, node: string, offset = 0) => {
     const key = `${listingKey}\0${directoryKey(rootId, node)}\0${offset}`;
     const existing = pendingReads.get(key);
