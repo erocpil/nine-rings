@@ -9,6 +9,7 @@ import {
   localFileService,
   fileSegments,
   decodeSource,
+  decodeSourceAuto,
   MAX_SOURCE_BYTES,
 } from "../../src/lib/local-files/service";
 import * as environment from "../../src/lib/runtime";
@@ -128,6 +129,10 @@ it("rejects escapes, binary data, invalid UTF-8 and over-budget files, preservin
   expect(() => decodeSource(new Uint8Array([0, 1]))).toThrow();
   expect(() => decodeSource(new Uint8Array([255]))).toThrow();
   expect(() => decodeSource(new Uint8Array(MAX_SOURCE_BYTES + 1))).toThrow();
+  expect(decodeSourceAuto(new Uint8Array([0xff, 0xfe, 0x61, 0x00]))).toEqual({ source: "a", encoding: "utf-16le", bom: true });
+  expect(decodeSourceAuto(new Uint8Array([0xfe, 0xff, 0x00, 0x61]))).toEqual({ source: "a", encoding: "utf-16be", bom: true });
+  expect(decodeSourceAuto(new Uint8Array([0xef, 0xbb, 0xbf, 0x61]))).toEqual({ source: "a", encoding: "utf-8", bom: true });
+  expect(() => decodeSourceAuto(new Uint8Array([0, 0x61]))).toThrow();
 });
 it("metadata sorting happens before paging without reading snapshot bodies", async () => {
   activate();

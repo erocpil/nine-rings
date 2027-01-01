@@ -17,8 +17,10 @@ import {
   setLocalFileDirty,
 } from "../../src/lib/local-files/session";
 import { matchLocalSource } from "../../src/lib/local-files/search-matches";
+import { searchLocalFiles } from "../../src/lib/local-files/search";
 import { findTextMatches } from "../../src/lib/search-matching";
 import { migrateLocalFilePathState } from "../../src/lib/local-files/path-state";
+import type { LocalFileSnapshot } from "../../src/lib/local-files/file-model";
 const draft = {
   identity: "root:src/a.c",
   source: "changed",
@@ -172,4 +174,60 @@ it("groups search results by actual source line, preserves offsets and applies w
   const limited = await matchLocalSource("a\n".repeat(700), "a", {});
   expect(limited.rows).toHaveLength(500);
   expect(limited.limited).toBe(true);
+});
+
+it("directory content search reads with auto encoding and reports skip reasons without TEXT_ENCODING prefix", async () => {
+  class InlineSearchWorker {
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onerror: ((event: ErrorEvent) => void) | null = null;
+    postMessage(message: { id: number; source: string; query: string; options: object }) {
+      void matchLocalSource(message.source, message.query, message.options).then(result => {
+        this.onmessage?.({ data: { id: message.id, result } } as MessageEvent);
+      }, error => {
+        this.onmessage?.({ data: { id: message.id, error: String(error) } } as MessageEvent);
+      });
+    }
+    terminate() {}
+    addEventListener() {}
+    removeEventListener() {}
+  }
+  vi.stubGlobal("Worker", InlineSearchWorker);
+  const encodings: Array<string | undefined> = [];
+  const files = {
+    async list() {
+      return {
+        nodes: [
+          { id: "utf8.txt", name: "utf8.txt", directory: false, size: 12, modifiedMs: 1 },
+          { id: "legacy.txt", name: "legacy.txt", directory: false, size: 4, modifiedMs: 1 },
+          { id: "utf16.txt", name: "utf16.txt", directory: false, size: 12, modifiedMs: 1 },
+        ],
+        next: null,
+      };
+    },
+    async stat(_rootId: string, node: string) {
+      return { size: node === "legacy.txt" ? 4 : 12, modifiedMs: 1 };
+    },
+    async readSnapshot(_rootId: string, node: string, encoding?: string): Promise<LocalFileSnapshot> {
+      encodings.push(encoding);
+      if (node === "legacy.txt") throw new Error("TEXT_ENCODING: 文件不是有效的 UTF-8 文本，请选择文件编码");
+      if (node === "utf16.txt" && encoding !== "auto") throw new Error("TEXT_ENCODING: 需要自动识别");
+      const source = node === "utf16.txt" ? "needle utf16" : "needle utf8";
+      return { source, revision: node, bom: node === "utf16.txt", lineEnding: "lf", modifiedMs: 1, size: source.length, encoding: node === "utf16.txt" ? "utf-16le" : "utf-8" };
+    },
+  };
+  const hits: Array<{ node: string; from: number }> = [];
+  const progress = await searchLocalFiles(
+    [{ id: "root", name: "Root" }],
+    "needle",
+    {},
+    false,
+    new AbortController().signal,
+    (_progress, rows) => { hits.splice(0, hits.length, ...rows.map(row => ({ node: row.node, from: row.from }))); },
+    undefined,
+    files,
+  );
+  expect(encodings.every(value => value === "auto")).toBe(true);
+  expect(hits.map(hit => hit.node).sort()).toEqual(["utf16.txt", "utf8.txt"]);
+  expect(progress.skipped).toBe(1);
+  expect(progress.issues).toEqual(["legacy.txt：文件不是有效的 UTF-8 文本，请选择文件编码"]);
 });

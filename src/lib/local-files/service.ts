@@ -15,6 +15,14 @@ export { fileSegments, MAX_SOURCE_BYTES } from "./file-model";
 export type { FileRoot, FileNode, FilePage, LocalFileSnapshot, LocalFileFingerprint, LocalFileDigest, SaveAsResult } from "./file-model";
 
 export { resolveRelativeNode } from "./file-model";
+function rejectControlCharacters(source: string) {
+  for (let index = 0; index < source.length; index++) {
+    const code = source.charCodeAt(index);
+    if (code === 127 || (code < 32 && ![9, 10, 11, 12, 13].includes(code)))
+      throw new Error("这是二进制或不支持的文本文件");
+  }
+}
+
 export function decodeSource(bytes: Uint8Array): string {
   if (bytes.length > MAX_SOURCE_BYTES)
     throw new Error("本地文件最多打开 4 MiB");
@@ -25,12 +33,30 @@ export function decodeSource(bytes: Uint8Array): string {
   } catch {
     throw new Error("文件不是有效的 UTF-8 文本");
   }
-  for (let index = 0; index < source.length; index++) {
-    const code = source.charCodeAt(index);
-    if (code === 127 || (code < 32 && ![9, 10, 11, 12, 13].includes(code)))
-      throw new Error("这是二进制或不支持的文本文件");
-  }
+  rejectControlCharacters(source);
   return source;
+}
+
+/** Align browser auto reads with native TextEncoding::Auto: UTF-8 and BOM UTF-16 only. */
+export function decodeSourceAuto(bytes: Uint8Array): { source: string; encoding: "utf-8" | "utf-16le" | "utf-16be"; bom: boolean } {
+  if (bytes.length > MAX_SOURCE_BYTES)
+    throw new Error("本地文件最多打开 4 MiB");
+  const utf16le = bytes[0] === 0xff && bytes[1] === 0xfe;
+  const utf16be = bytes[0] === 0xfe && bytes[1] === 0xff;
+  const utf8Bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  if (utf16le || utf16be) {
+    let source: string;
+    try {
+      source = new TextDecoder(utf16le ? "utf-16le" : "utf-16be", { fatal: true }).decode(bytes);
+    } catch {
+      throw new Error("TEXT_ENCODING: 文件不是有效的 UTF-16 文本");
+    }
+    if (source.charCodeAt(0) === 0xfeff) source = source.slice(1);
+    rejectControlCharacters(source);
+    return { source, encoding: utf16le ? "utf-16le" : "utf-16be", bom: true };
+  }
+  const content = utf8Bom ? bytes.subarray(3) : bytes;
+  return { source: decodeSource(content), encoding: "utf-8", bom: utf8Bom };
 }
 interface FileHandle {
   kind: "file";
@@ -549,9 +575,14 @@ export const localFileService = {
       bytes = new Uint8Array(await file.arrayBuffer());
     }
     check();
-    const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
-    const content = bom ? bytes.subarray(3) : bytes;
-    const sourceRaw = decodeSource(content);
+    const decoded = encoding === "auto"
+      ? decodeSourceAuto(bytes)
+      : (() => {
+          const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+          const content = bom ? bytes.subarray(3) : bytes;
+          return { source: decodeSource(content), encoding: "utf-8" as const, bom };
+        })();
+    const sourceRaw = decoded.source;
     const withoutCrLf = sourceRaw.replace(/\r\n/g, "");
     const kinds = Number(sourceRaw.includes("\r\n")) + Number(withoutCrLf.includes("\n")) + Number(withoutCrLf.includes("\r"));
     const lineEnding = kinds > 1 ? "mixed" : sourceRaw.includes("\r\n") ? "crlf" : sourceRaw.includes("\r") ? "cr" : "lf";
@@ -569,7 +600,7 @@ export const localFileService = {
         modifiedMs = (await (await dir.getFileHandle(parts[parts.length - 1]!)).getFile()).lastModified;
       } else modifiedMs = entry?.files?.get(node)?.lastModified ?? 0;
     } catch { /* file may disappear between the read and its timestamp */ }
-    return { source, revision, bom, lineEnding, modifiedMs, size: bytes.byteLength };
+    return { source, revision, bom: decoded.bom, lineEnding, modifiedMs, size: bytes.byteLength, encoding: decoded.encoding };
   },
   async stat(rootId: string, node: string): Promise<LocalFileFingerprint> {
     const check = guard(); fileSegments(node);
