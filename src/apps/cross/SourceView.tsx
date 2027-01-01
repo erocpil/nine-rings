@@ -1315,11 +1315,11 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
       <p role="alert">{linkNotice.message}</p>
       {linkNotice.offerStart && <button type="button" onClick={() => { setLinkNotice(undefined); goToFileStart(); }}>打开文件开头</button>}
     </WorkspaceDialog>}
-    {remoteInsertion && active && <WorkspaceDialog title="插入远程文档" onClose={() => setRemoteInsertion(undefined)}>
+    {remoteInsertion && active && <WorkspaceDialog title="插入远程文档" className="workbench-leave-dialog" onClose={() => setRemoteInsertion(undefined)}>
       <p>截图将内嵌到 {file.node.name}，保存时会发送到 SSH 主机。自动保存也会发送此图片。</p>
-      <div className="workbench-leave-actions">
-        <button type="button" onClick={() => setRemoteInsertion(undefined)}>取消</button>
-        <button type="button" disabled={!allowPicture} onClick={() => {
+      <div className="workbench-dialog-actions">
+        <button type="button" data-dialog-cancel="" onClick={() => setRemoteInsertion(undefined)}>取消</button>
+        <button type="button" className="workbench-close-batch-primary" disabled={!allowPicture} onClick={() => {
           setRemoteInsertion(undefined);
           void remoteInsertion().catch(cause => setNotice(String(cause)));
         }}>确认插入</button>
@@ -1364,14 +1364,15 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     </DocumentResourceContext.Provider></DocumentImageLibraryContext.Provider>} /></DocumentActiveBoundary></>}</DocumentNavigationWorkspace></div>}
     {(statusAlert || statusActions) && (loading || !base) && <EditorStatusBar enabled={false} className="workbench-disk-status-fallback" statusAlert={statusAlert} statusActions={statusActions} />}
     {settingsOpen && active && <WorkbenchEditorSettingsDialog typography={typography} config={editorSettings} standalone={preferences !== settings} store={preferences} workspaceSettings={settings} onClose={() => setSettingsOpen(false)} />}
-    {leave && <WorkspaceDialog title={library ? "未保存的文档库编辑" : "未保存的文件编辑"} onClose={cancelLeave}>
+    {leave && <WorkspaceDialog title={library ? "未保存的文档库编辑" : "未保存的文件编辑"} className="workbench-leave-dialog" onClose={cancelLeave}>
       {leave === "close" && <p className="workbench-leave-file"><strong>{file.node.name}</strong>{!untitled && documentPath && documentPath !== file.node.name && <><br />{documentPath}</>}</p>}
       {discardUntitled && <p>丢弃后，本机草稿也会删除。</p>}
       {error && <p role="alert">{error}</p>}
       <p>{library ? "保存会更新 Cross 文档库，保留草稿可稍后继续编辑。放弃修改会清除当前草稿。" : untitled ? "首次保存时选择文件位置。保留草稿后，可以在本机继续编辑。" : "保存会写入原文件。保留草稿可在本机继续编辑。放弃修改会清除本次未保存内容和对应草稿。"}</p>
-      <div className="workbench-leave-actions">
+      <div className="workbench-dialog-actions">
         {diskChangePending && <p>磁盘版本有变更。可以保留草稿或放弃本次修改。保存前请先处理磁盘变更。</p>}
-        <button type="button" disabled={discarding || diskChangePending || saving || !host.canSaveOriginal(file.rootId)} onClick={() => {
+        <button type="button" data-dialog-cancel="" disabled={discarding || saving} onClick={cancelLeave}>取消</button>
+        <button type="button" className="workbench-close-batch-primary" disabled={discarding || diskChangePending || saving || !host.canSaveOriginal(file.rootId)} onClick={() => {
           void save(leave === "close" && !active ? setError : undefined).then(clean => {
             if (!clean) return;
             setLeave(null);
@@ -1387,7 +1388,6 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
           setLeave(null);
           finishClose("discard");
         }}>丢弃内容并继续</button>}
-        <button type="button" disabled={discarding || saving} onClick={cancelLeave}>取消</button>
       </div>
     </WorkspaceDialog>}
   </section></EditorFoldIconContext.Provider>;

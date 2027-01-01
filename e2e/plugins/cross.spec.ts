@@ -13767,7 +13767,7 @@ test("Editor 批量关闭集中保存未命名文件，一次选目录，核验�
   await page.evaluate(() => (window as any).__editorClose());
   const summary = page.getByRole("dialog", { name: "有 2 个文件尚未保存" });
   await summary.getByRole("button", { name: "集中保存未命名文件…" }).click();
-  const submit = summary.getByRole("button", { name: "按所选方式继续" });
+  const submit = summary.getByRole("button", { name: "按所选继续" });
   const first = summary.getByRole("textbox", { name:"文件名 1" });
   const second = summary.getByRole("textbox", { name:"文件名 2" });
   await first.fill("Å.txt");
@@ -13810,7 +13810,7 @@ test("Editor 批量关闭混合处理，保存失败时只重试待处理文件�
   await choose("a.c").selectOption("save");
   await choose("b.c").selectOption("discard");
   const confirm = summary.getByRole("checkbox", { name: /确认关闭时放弃/ });
-  const submit = summary.getByRole("button", { name:"按所选方式继续" });
+  const submit = summary.getByRole("button", { name:"按所选继续" });
   await expect(submit).toBeDisabled();
   await confirm.check();
   await choose("未命名").selectOption("discard");
@@ -13851,7 +13851,7 @@ test("Editor 批量关闭混合处理，保存失败时只重试待处理文件�
   expect(await page.evaluate(() => (window as any).__editorFixture.writes.filter((value:string) => value === "a.c"))).toEqual(["a.c"]);
 });
 
-test("批量关闭窗口只保存可直接保存的文件，并在取消后保留冲突和未命名正文", async ({ page }) => {
+test("批量关闭窗口只保存可写文件，并在取消后保留冲突和未命名正文", async ({ page }) => {
   await setupIndependentEditor(page, {
     "alpha.c": "int alpha;",
     "beta.c": "int beta;",
@@ -13900,12 +13900,20 @@ test("批量关闭窗口只保存可直接保存的文件，并在取消后保�
   await expect(row("clash.c")).toContainText("磁盘版本已变化");
   await expect(row("locked.c")).toContainText("原文件只读或不可写");
   await expect(row("未命名")).toContainText("首次保存需选位置");
+  await expect.poll(async () => {
+    const box = await summary.boundingBox();
+    const keep = await summary.getByRole("button", { name: "全部保留草稿", exact: true }).boundingBox();
+    const cancel = await summary.getByRole("button", { name: "取消", exact: true }).boundingBox();
+    if (!box || !keep || !cancel) return Infinity;
+    // Dialog stays comfortably wide; cancel sits left of the primary action.
+    return box.width >= 520 && cancel.x < keep.x ? 0 : Infinity;
+  }).toBe(0);
 
-  await summary.getByRole("button", { name: "保存可直接保存的文件", exact: true }).click();
+  await summary.getByRole("button", { name: "保存可写文件", exact: true }).click();
   for (const name of ["alpha.c", "beta.c", "guide.md"]) await expect(row(name)).toContainText("已保存");
   await expect(summary.getByRole("status")).toHaveText("还有 3 个文件待处理");
   expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual(["alpha.c", "beta.c", "guide.md"]);
-  await expect(summary.getByRole("button", { name: "保存可直接保存的文件", exact: true })).toBeDisabled();
+  await expect(summary.getByRole("button", { name: "保存可写文件", exact: true })).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(summary).toHaveCount(0);
   await expect(untitled).toHaveAttribute("aria-selected", "true");
@@ -13929,7 +13937,7 @@ test("批量关闭右侧标签在草稿写入失败时保留标签，重试通�
   await original.click({ button: "right" });
   await page.getByRole("menuitem", { name: "关闭右侧标签", exact: true }).click();
   const summary = page.getByRole("dialog", { name: "有 2 个文件尚未保存", exact: true });
-  const keep = summary.getByRole("button", { name: "全部保留草稿并继续", exact: true });
+  const keep = summary.getByRole("button", { name: "全部保留草稿", exact: true });
   await keep.click();
   await expect(summary.getByRole("alert")).toContainText("本机草稿无法写入");
   await expect(summary.getByText("已保留草稿", { exact: true })).toHaveCount(1);
@@ -13951,7 +13959,7 @@ test("批量关闭应用确认所有草稿后才允许退出", async ({ page }) 
   }
   await page.evaluate(() => (window as any).__editorClose(true));
   const summary = page.getByRole("dialog", { name: "有 2 个文件尚未保存", exact: true });
-  await summary.getByRole("button", { name: "全部保留草稿并继续", exact: true }).click();
+  await summary.getByRole("button", { name: "全部保留草稿", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished)).toEqual([{ token: expect.any(Number), cancelled: false }]);
   expect(await page.evaluate(() => Object.values((window as any).__editorFixture.records).map((record: any) => record.source))).toEqual(["first at quit", "second at quit"]);
 });
@@ -14007,7 +14015,7 @@ test("Editor 批量关闭清单可处理单个未保存标签，整体取消时�
   await expect(individual).toContainText("/root/alpha.c");
   await individual.getByRole("button", { name: "取消", exact: true }).click();
   await expect(summary).toBeVisible();
-  await expect(summary.getByRole("button", { name: "保存可直接保存的文件", exact: true })).toBeEnabled();
+  await expect(summary.getByRole("button", { name: "保存可写文件", exact: true })).toBeEnabled();
   await summary.getByRole("button", { name: "取消", exact: true }).click();
   await expect(tab("gamma")).toHaveAttribute("aria-selected", "true");
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished)).toEqual([{ token: expect.any(Number), cancelled: true }]);
@@ -14423,7 +14431,7 @@ test("重开 Editor 自动恢复仍打开文件的草稿、渲染模式与源码
   await page.keyboard.insertText(" Recovered in rendered mode.");
   await expect(rendered).toContainText("Recovered in rendered mode.");
   await page.evaluate(() => (window as any).__editorClose(true));
-  await page.getByRole("button", { name: "全部保留草稿并继续", exact: true }).click();
+  await page.getByRole("button", { name: "全部保留草稿", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished.length)).toBe(1);
   await page.reload();
   await expect(tabs.getByRole("tab", { name: "未保存 note.md", exact: true })).toHaveAttribute("aria-selected", "true");
@@ -14453,7 +14461,7 @@ test("批量关闭保存期间发现磁盘版本竞争时留在清单并允许�
   await replaceSource(editor, "int local_beta;");
   await page.evaluate(() => (window as any).__editorClose());
   const summary = page.getByRole("dialog", { name: "有 2 个文件尚未保存", exact: true });
-  const save = summary.getByRole("button", { name: "保存可直接保存的文件", exact: true });
+  const save = summary.getByRole("button", { name: "保存可写文件", exact: true });
   await expect(summary.getByText("可直接保存", { exact: true })).toHaveCount(2);
   await page.evaluate(() => {
     const fixture = (window as any).__editorFixture;
@@ -14467,7 +14475,7 @@ test("批量关闭保存期间发现磁盘版本竞争时留在清单并允许�
   await expect(summary.getByRole("alert")).toContainText("磁盘版本已变化");
   await expect(save).toBeDisabled();
   await expect(page.getByRole("dialog")).toHaveCount(1);
-  await summary.getByRole("button", { name: "全部保留草稿并继续", exact: true }).click();
+  await summary.getByRole("button", { name: "全部保留草稿", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished)).toEqual([{ token: expect.any(Number), cancelled: false }]);
   expect(await page.evaluate(() => (window as any).__editorFixture.sources)).toEqual({
     "alpha.c": "int local_alpha;", "beta.c": "int external_beta;",
