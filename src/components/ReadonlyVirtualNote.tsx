@@ -43,6 +43,7 @@ import { ToolbarIcon } from "./ToolbarIcon";
 import { DocumentTitlePreview } from "./DocumentTitlePreview";
 import { DocumentTitleField } from "./DocumentTitleField";
 import { DocumentTitleBar, DocumentAccessToggle } from "./DocumentChrome";
+import { DocumentReadingToolbar } from "./DocumentReadingToolbar";
 import { DocumentOutlineList, OutlineDisplayTools } from "./DocumentOutlineList";
 import { OutlineJumpControls } from "./DocumentNavigationTools";
 import { PanelSideToggle } from "./PanelSideToggle";
@@ -1315,6 +1316,16 @@ export function ReadonlyVirtualNote(
     [outlineEntries],
   );
   const activeOutlineIndex = documentOutlineIndexAtPosition(tocContext.items, capture().position);
+  const findCommand = { run: openFind, checked: panel === "search" };
+  const jumpCommand = { run: toggleBlockJump, checked: blockJumpValue !== null };
+  const collapseCommand = {
+    run: () => { preserve(); setFolds(new Set(collapsedHeadingKeysForAll(sections))); },
+    enabled: sections.length > 0,
+  };
+  const expandCommand = {
+    run: () => { preserve(); setFolds(new Set()); },
+    enabled: folds.size > 0,
+  };
   return (
     <DocumentOutlineContext.Provider value={tocContext}>
     {blockMenu && active && doc === blockMenu.doc && <BlockActionMenu placement={blockMenu.trigger.hasAttribute("data-title-block-menu") ? "below" : "side"} key={blockMenu.position} title={`第 ${blockMenu.number} 块`} blockNumber={blockMenu.number} blockType={doc.nodeAt(blockMenu.position)?.type.name} trigger={blockMenu.trigger} actions={blockMenuActions()} onClose={closeBlockMenu} />}
@@ -1380,16 +1391,32 @@ export function ReadonlyVirtualNote(
       )}
       {workspaceHost?.afterTitle}
       <span hidden id={readingHelpId}>当前仅显示可见区域附近的内容。连续朗读请用「完整渲染」，复制所有内容请用「复制全文」。</span>
-      <div className="vr-actions" aria-label={local ? "长文档阅读工具栏" : "局部阅读实验工具栏"}>
-        <span>{local ? "长文档 · 只读" : "局部阅读 · 实验"}</span>
-        <button type="button" onClick={() => jump(0)}>顶端</button>
-        <button type="button" onClick={() => jump(blocks[blocks.length - 1]?.pos ?? 0)}>末尾</button>
-        <button type="button" onClick={openFind}>搜索</button>
-        <button type="button" onClick={() => void copyToClipboard(clipboardSliceToPlainText(new Slice(doc.content, 0, 0), doc))}>复制全文</button>
-        {props.workspaceHost?.pdfExport !== false && <button type="button" onClick={() => exportDocument("pdf")}>导出 PDF</button>}
-        <button type="button" onClick={() => exportDocument("html")}>导出 HTML</button>
-        <button type="button" onClick={fallback}>完整渲染</button>
-      </div>
+      <DocumentReadingToolbar
+        active={active}
+        headingLevels={sections.map(section => section.level)}
+        findCommand={findCommand}
+        jumpCommand={jumpCommand}
+        collapseCommand={collapseCommand}
+        expandCommand={expandCommand}
+        findLabel="搜索"
+        className="vr-actions"
+        ariaLabel={local ? "长文档阅读工具栏" : "局部阅读实验工具栏"}
+        onFoldLevel={level => {
+          preserve();
+          setFolds(new Set(sections.filter(section => section.level >= level && section.end > section.headingEnd).map(section => section.key)));
+        }}
+        onExportPdf={workspaceHost?.pdfExport === false ? undefined : () => exportDocument("pdf")}
+        onExportHtml={() => exportDocument("html")}
+        extraTools={
+          <>
+            <span>{local ? "长文档 · 只读" : "局部阅读 · 实验"}</span>
+            <button type="button" className="menu-btn" onClick={() => jump(0)}>顶端</button>
+            <button type="button" className="menu-btn" onClick={() => jump(blocks[blocks.length - 1]?.pos ?? 0)}>末尾</button>
+            <button type="button" className="menu-btn" onClick={() => void copyToClipboard(clipboardSliceToPlainText(new Slice(doc.content, 0, 0), doc))}>复制全文</button>
+            <button type="button" className="menu-btn" onClick={fallback}>完整渲染</button>
+          </>
+        }
+      />
       {notice && (notice.startsWith("已复制") || notice.startsWith("复制块失败") ?
         <CopyBlockNotice message={notice} onClose={() => setNotice("")} /> :
         <div className="vr-notice" role="status">

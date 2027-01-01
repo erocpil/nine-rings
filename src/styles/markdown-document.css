@@ -454,12 +454,13 @@ blockquote[data-alert] { border-left-color: var(--accent); }
 .note-editor-scroll { overflow-y: scroll; scrollbar-gutter: stable; }
 
 .markdown-document-view[data-tools-hidden] .markdown-source-toolbar-host { display: none !important; }
-.markdown-document-view[data-tools-hidden] .editor-menu {
+/* Reading command strip stays visible under virtual focus; only editing menus collapse. */
+.markdown-document-view[data-tools-hidden] .editor-menu:not(.document-reading-tools) {
   display: flex !important; position: absolute; visibility: hidden;
   height: 0; min-height: 0; padding-block: 0; margin-block: 0;
   border: 0; overflow: visible; pointer-events: none;
 }
-.markdown-document-view[data-tools-hidden] .editor-menu .menu-dropdown-list {
+.markdown-document-view[data-tools-hidden] .editor-menu:not(.document-reading-tools) .menu-dropdown-list {
   visibility: visible; pointer-events: auto;
 }
 
