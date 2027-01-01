@@ -356,7 +356,7 @@ test("渲染当前块高亮在经典与非经典风格下留出文字边距", as
   }
 });
 
-test("虚拟只读当前块高亮不占块间距，表格 wash 不越过网格", async ({ page }) => {
+test("虚拟只读当前块高亮不占块间距，表格 wash 外扩且不越过网格滚动", async ({ page }) => {
   await createBlankDocument(page, "当前块高亮溢出");
   await page.evaluate(async () => {
     const { setReadonlyRenderingEnabled } = await import("/src/lib/readonly-rendering.ts");
@@ -385,7 +385,6 @@ test("虚拟只读当前块高亮不占块间距，表格 wash 不越过网格",
     await expect(paragraph).toHaveClass(/\bProseMirror-activeline\b/);
     await expect(page.locator(".vr-block.ProseMirror-activeline")).toHaveCount(0);
     const paragraphGap = await paragraph.evaluate(el => {
-      const wash = getComputedStyle(el, "::before");
       const box = el.getBoundingClientRect();
       const pad = Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-block")) || 0;
       const next = el.closest(".vr-row")?.nextElementSibling?.querySelector(".vr-block > :first-child");
@@ -394,7 +393,6 @@ test("虚拟只读当前块高亮不占块间距，表格 wash 不越过网格",
       return {
         washBottom,
         nextTop: next.getBoundingClientRect().top,
-        overflowY: getComputedStyle(el).overflowY,
       };
     });
     expect(paragraphGap.washBottom).toBeLessThanOrEqual(paragraphGap.nextTop + 0.5);
@@ -404,17 +402,29 @@ test("虚拟只读当前块高亮不占块间距，表格 wash 不越过网格",
     await expect(table).toHaveClass(/\bProseMirror-activeline\b/);
     const tableMetrics = await table.evaluate(el => {
       const wash = getComputedStyle(el, "::before");
-      const box = el.getBoundingClientRect();
+      const wrap = el.getBoundingClientRect();
+      const grid = el.querySelector("table")!.getBoundingClientRect();
       return {
         top: wash.top,
         bottom: wash.bottom,
+        left: wash.left,
+        right: wash.right,
         overflowY: getComputedStyle(el).overflowY,
-        height: box.height,
+        padBlock: Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-block")),
+        padInline: Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-inline")),
+        extendTop: grid.top - wrap.top,
+        extendLeft: grid.left - wrap.left,
       };
     });
+    expect(tableMetrics.padBlock).toBe(3);
+    expect(tableMetrics.padInline).toBe(7);
     expect(tableMetrics.top).toBe("0px");
     expect(tableMetrics.bottom).toBe("0px");
+    expect(tableMetrics.left).toBe("0px");
+    expect(tableMetrics.right).toBe("0px");
     expect(tableMetrics.overflowY).toBe("hidden");
+    expect(tableMetrics.extendTop).toBeGreaterThanOrEqual(3);
+    expect(tableMetrics.extendLeft).toBeGreaterThanOrEqual(7);
   }
 });
 

@@ -25,17 +25,24 @@
   background: transparent;
 }
 
-/* Tables already use an opaque surface and horizontal scrolling. Negative
-   wash insets would force overflow-y:auto and paint past the grid. */
-.editor-content .tableWrapper.ProseMirror-activeline {
-  --activeline-pad-block: 0px;
-  --activeline-pad-inline: 0px;
+/* Tables keep overflow-x scrolling. Negative ::before insets would compute
+   overflow-y to auto and clip/grow past the grid, so expand the wrapper
+   padding instead and keep the wash flush to that padded box. */
+.editor-content .ProseMirror > .tableWrapper.ProseMirror-activeline,
+.editor-content .vr-block > .tableWrapper.ProseMirror-activeline {
+  --activeline-pad-block: 3px;
+  --activeline-pad-inline: 7px;
+  /* Keep style-driven block margins; only cancel the extra inline padding. */
+  margin-inline: calc(-1 * var(--activeline-pad-inline));
+  padding: calc(1px + var(--activeline-pad-block)) calc(2px + var(--activeline-pad-inline));
   overflow-x: auto;
   overflow-y: hidden;
+  border-radius: 6px;
 }
-.editor-content .tableWrapper.ProseMirror-activeline::before {
+.editor-content .ProseMirror > .tableWrapper.ProseMirror-activeline::before,
+.editor-content .vr-block > .tableWrapper.ProseMirror-activeline::before {
   inset: 0;
-  border-radius: inherit;
+  border-radius: 6px;
 }
 
 .editor-content-shell {
