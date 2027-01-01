@@ -18,9 +18,12 @@ type SourceEditorProps = ComponentProps<typeof MarkdownSourceEditor>;
  * Toolbar and status hosts stay outside a split preview's scrolling content. */
 export function DocumentSourceSurface({
   editor,
+  primaryToolsTarget = null,
   renderContent = (node) => node,
 }: {
-  editor: Omit<SourceEditorProps, "toolbarTarget" | "statusTarget">;
+  editor: Omit<SourceEditorProps, "toolbarTarget" | "statusTarget" | "primaryToolsTarget">;
+  /** Host title slot for high-frequency tools (find) when the full toolbar is collapsed. */
+  primaryToolsTarget?: HTMLElement | null;
   renderContent?: (editor: ReactNode) => ReactNode;
 }) {
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
@@ -44,6 +47,7 @@ export function DocumentSourceSurface({
             {...editor}
             toolbarTarget={toolbar}
             statusTarget={status}
+            primaryToolsTarget={primaryToolsTarget}
           />
         </Suspense>,
       )}

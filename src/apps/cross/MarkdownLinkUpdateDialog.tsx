@@ -8,13 +8,14 @@ import { scanMarkdownFiles } from "./markdown-link-check";
 export interface MarkdownMoveBatch { rootId: string; moves: readonly MarkdownPathMove[]; updated: Set<string> }
 interface Candidate { node: string; base: LocalFileSnapshot; changes: MarkdownLinkEdit[] }
 
-export function MarkdownLinkUpdateDialog({ batch, provider, read, write, onClose, onComplete }: {
+export function MarkdownLinkUpdateDialog({ batch, provider, read, write, onClose, onComplete, onBatchChange }: {
   batch: MarkdownMoveBatch;
   provider: BrowserDirectoryProvider;
   read: (rootId: string, node: string) => Promise<LocalFileSnapshot>;
   write: (rootId: string, node: string, source: string, base: LocalFileSnapshot) => Promise<void>;
   onClose: () => void;
   onComplete: () => void;
+  onBatchChange?: (batch: MarkdownMoveBatch) => void;
 }) {
   const [review, setReview] = useState<{ candidates: Candidate[]; skipped: string[]; limited: boolean }>();
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -54,9 +55,10 @@ export function MarkdownLinkUpdateDialog({ batch, provider, read, write, onClose
       try {
         await write(batch.rootId, file.node, applyMarkdownLinkEdits(file.base.source, file.changes), file.base);
         completed.add(file.node);
-        batch.updated.add(file.node);
       } catch (error) { failures.push(`${file.node}：${String(error)}`); }
     }
+    const updated = new Set([...batch.updated, ...completed]);
+    if (completed.size) onBatchChange?.({ rootId: batch.rootId, moves: batch.moves, updated });
     setSaved(value => value + completed.size);
     setErrors(failures);
     setReview({ ...review, candidates: review.candidates.filter(file => !completed.has(file.node)) });
@@ -74,7 +76,7 @@ export function MarkdownLinkUpdateDialog({ batch, provider, read, write, onClose
       {errors.map(error => <p role="alert" key={error}>{error}</p>)}
       {!review && errors.length === 0 && <p role="status">正在扫描授权目录…</p>}
       {review && <>
-        <p>{review.candidates.length ? `发现 ${review.candidates.length} 份文档可更新。` : "没有待更新的 Markdown 文档。"}{review.limited && "已达到扫描上限。"}{review.skipped.length > 0 && `跳过 ${review.skipped.length} 项。`}</p>
+        <p>{review.candidates.length ? `发现 ${review.candidates.length} 份文档可更新。` : "没有待更新的 Markdown 文档。"}{batch.updated.size > 0 && `已跳过 ${batch.updated.size} 份先前更新。`}{review.limited && "已达到扫描上限。"}{review.skipped.length > 0 && `跳过 ${review.skipped.length} 项。`}</p>
         {review.skipped.length > 0 && <details><summary>查看跳过原因</summary><ul>{review.skipped.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
         {review.candidates.map(file => <section key={file.node}>
           <label><input type="checkbox" checked={selected.has(file.node)} disabled={busy} onChange={event => {

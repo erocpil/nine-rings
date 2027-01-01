@@ -232,19 +232,18 @@ html[data-interface-style] .editor-content blockquote[data-alert]:not(:has(> .bl
   font-weight: 600;
 }
 /* The selected quote replaces its resting surface with the shared current-block
-   color. Virtual reading wraps the same block in a decorated vr-block. */
-html[data-interface-style] .editor-content blockquote.ProseMirror-activeline,
-html[data-interface-style] .editor-content .vr-block.ProseMirror-activeline > blockquote {
+   color. Virtual reading paints activeline on the quote itself. */
+html[data-interface-style] .editor-content blockquote.ProseMirror-activeline {
   background: color-mix(in srgb, var(--activeline-bg) 55%, transparent);
 }
-html[data-interface-style] .editor-content blockquote.ProseMirror-activeline .ProseMirror-activeline { background: transparent; }
-html[data-interface-style] .no-active-line .editor-content blockquote.ProseMirror-activeline,
-html[data-interface-style] .no-active-line .editor-content .vr-block.ProseMirror-activeline > blockquote {
+html[data-interface-style] .editor-content blockquote.ProseMirror-activeline .ProseMirror-activeline,
+html[data-interface-style] .editor-content blockquote.ProseMirror-activeline .ProseMirror-activeline::before {
+  background: transparent;
+}
+html[data-interface-style] .no-active-line .editor-content blockquote.ProseMirror-activeline {
   background: var(--quote-resting-background);
 }
 @media (max-width: 768px) {
   html[data-interface-style] .editor-content blockquote { --quote-body-inset: 12px; }
   html[data-interface-style] .editor-content blockquote blockquote { --quote-body-inset: 8px; }
 }
-
-html[data-interface-style] .editor-content .vr-block.ProseMirror-activeline:has(> blockquote) { background: transparent; }

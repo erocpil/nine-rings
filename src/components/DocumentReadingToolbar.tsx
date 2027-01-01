@@ -1,5 +1,5 @@
 import { EditorToolGroup } from "./EditorToolGroup";
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { DocumentToolbar } from "./DocumentChrome";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { BlockActionMenu } from "./BlockActionMenu";
@@ -22,6 +22,10 @@ export function DocumentReadingToolbar({
   onExportPdf,
   onExportHtml,
   canCopy = false,
+  findLabel = "文档查找",
+  className = "",
+  ariaLabel = "文档阅读工具",
+  extraTools,
 }: {
   toolbarRef?: RefObject<HTMLDivElement>;
   active?: boolean;
@@ -35,6 +39,10 @@ export function DocumentReadingToolbar({
   onExportPdf?: () => void;
   onExportHtml?: () => void;
   canCopy?: boolean;
+  findLabel?: string;
+  className?: string;
+  ariaLabel?: string;
+  extraTools?: ReactNode;
 }) {
   const [foldMenu, setFoldMenu] = useState<HTMLElement | null>(null);
   const { checked: findOpen } = findCommand;
@@ -47,13 +55,13 @@ export function DocumentReadingToolbar({
     <>
       <DocumentToolbar
         ref={toolbarRef}
-        className="document-reading-tools"
-        aria-label="文档阅读工具"
+        className={`document-reading-tools ${className}`.trim()}
+        aria-label={ariaLabel}
       >
         <EditorToolGroup name="find">
           <DocumentToolButton
             id="document.find"
-            label="文档查找"
+            label={findLabel}
             className="menu-btn"
             command={findCommand}
           />
@@ -147,6 +155,7 @@ export function DocumentReadingToolbar({
             )}
           </EditorToolGroup>
         )}
+        {extraTools}
       </DocumentToolbar>
       {foldMenu && (
         <BlockActionMenu

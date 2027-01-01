@@ -437,8 +437,9 @@ export function LocalMarkdownWorkspace({
               embedImages: true,
               savedLabel,
               titleActions,
-              afterTitle: <>{afterTitle}{notice && <p role="status" className="local-files-message">
-                <button type="button" aria-label="关闭 Markdown 格式提示" onClick={dismissNotice}>×</button>{notice}
+              afterTitle: <>{afterTitle}{notice && <p role="status" className="local-files-message" data-document-dock-chrome>
+                <span>{notice}</span>
+                <button type="button" aria-label="关闭 Markdown 格式提示" onClick={dismissNotice}>×</button>
               </p>}</>,
               statusAlert,
               statusActions,

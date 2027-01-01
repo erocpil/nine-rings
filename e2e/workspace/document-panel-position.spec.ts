@@ -183,7 +183,7 @@ for (const item of cases) {
             .click();
         for (const name of ["文档目录", "文档书签"]) {
           const trigger = row.getByRole("button", { name, exact: true });
-          const panel = page.getByRole(item.virtual ? "region" : "navigation", {
+          const panel = page.getByRole("navigation", {
             name,
             exact: true,
           });
@@ -217,7 +217,7 @@ for (const item of cases) {
       await expectAnchored(
         page,
         trigger,
-        page.getByRole(item.virtual ? "region" : "navigation", {
+        page.getByRole("navigation", {
           name: "文档目录",
           exact: true,
         }),
@@ -228,7 +228,7 @@ for (const item of cases) {
 
 test("局部只读视图的标题按钮悬停不填充背景，经典与非经典风格一致", async ({ page }) => {
   await fixture(page, true, "");
-  const title = page.locator(".vr-title .vr-properties-title");
+  const title = page.locator(".vr-title .note-title").first();
   await expect(title).toBeVisible();
   for (const style of ["classic", "calm", "calm-compact", "paper", "minimal", "nine-rings", "mono-aware", "yugen", "wabi-sabi"]) {
     await page.evaluate(style => { document.documentElement.dataset.interfaceStyle = style; }, style);

@@ -63,9 +63,18 @@ export async function searchLocalFiles(roots: FileRoot[], query: string, options
           if (progress.bytes + size > LOCAL_SEARCH_LIMITS.bytes) { progress.limited = true; break scan; }
           // Charge attempted reads too: rejected binary files must not bypass the I/O budget.
           progress.bytes += size;
-          snapshot = await files.readSnapshot(directory.rootId, node.id);
+          // Match Editor's "auto" (UTF-8 / BOM UTF-16). Do not guess GB18030.
+          snapshot = await files.readSnapshot(directory.rootId, node.id, "auto");
         }
-        catch (cause) { signal.throwIfAborted(); progress.skipped++; if (progress.issues.length < 8) progress.issues.push(`${node.id}：${String(cause)}`); continue; }
+        catch (cause) {
+          signal.throwIfAborted();
+          progress.skipped++;
+          if (progress.issues.length < 8) {
+            const reason = String(cause).replace(/^Error:\s*/, "").replace(/^TEXT_ENCODING:\s*/, "");
+            progress.issues.push(`${node.id}：${reason}`);
+          }
+          continue;
+        }
         signal.throwIfAborted();
         progress.bytes += Math.max(0, snapshot.size - size);
         if (progress.bytes > LOCAL_SEARCH_LIMITS.bytes) { progress.limited = true; break scan; }

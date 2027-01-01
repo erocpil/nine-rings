@@ -933,6 +933,146 @@ test("桌面目录复制、重命名和移动走确认队列，运行中不退�
   await expect(recovery.getByRole("button", { name: "查看全部草稿", exact: true })).toBeEnabled();
 });
 
+test("待修 Markdown 引用按授权根保留，重启后仍可预览余项并拒绝过期修订", async ({ page }) => {
+  await page.addInitScript(() => {
+    const tree: Record<string, { directory: boolean; content?: string }> = {
+      folder: { directory: true },
+      "folder/figure.svg": { directory: false, content: "<svg/>" },
+      "refs.md": { directory: false, content: "![图](folder/figure.svg)" },
+      "stale.md": { directory: false, content: "![旧](folder/figure.svg)" },
+    };
+    (window as any).__linkBatchTree = tree;
+    (window as any).__TAURI_INTERNALS__ = {
+      transformCallback() { return 1; },
+      unregisterCallback() {},
+      async invoke(command: string, args: any = {}) {
+        if (command === "plugin:event|listen" || command === "plugin:event|unlisten" || command === "workbench_ready" || command === "workbench_set_view_menu") return;
+        if (command === "local_files_roots") return [{ id: "native-root", name: "Native" }, { id: "other-root", name: "Other" }];
+        if (command === "local_files_display_path") return `/fixture/${args.node ?? ""}`;
+        if (command === "local_files_stat") return { size: tree[args.node]?.content?.length ?? 0, modifiedMs: 10 };
+        if (command === "local_files_read") {
+          return { source: tree[args.node]?.content ?? "", revision: args.node === "stale.md" ? tree[args.node]?.content : "r1", bom: false, lineEnding: "lf", size: tree[args.node]?.content?.length ?? 0, modifiedMs: 10 };
+        }
+        if (command === "local_files_write") {
+          if (args.node === "stale.md" && args.expectedRevision !== tree[args.node]?.content) throw new Error("STALE_REVISION");
+          tree[args.node].content = args.source;
+          return { source: args.source, revision: "r2", bom: false, lineEnding: "lf", size: args.source.length, modifiedMs: 20 };
+        }
+        if (command === "local_files_list") {
+          const prefix = args.node ? args.node + "/" : "";
+          return { nodes: Object.entries(tree).filter(([path]) => path.startsWith(prefix) && path !== args.node && !path.slice(prefix.length).includes("/")).map(([id, value]) => ({ id, name: id.split("/").pop(), directory: value.directory, size: value.content?.length ?? 0, modifiedMs: 10 })), next: null };
+        }
+        if (command === "local_files_move") {
+          const target = [args.parent, args.name].filter(Boolean).join("/");
+          for (const [path, value] of Object.entries(tree)) if (path === args.node || path.startsWith(args.node + "/")) {
+            tree[target + path.slice(args.node.length)] = { ...value };
+            delete tree[path];
+          }
+          return target;
+        }
+        throw new Error("Unexpected command: " + command);
+      },
+    };
+  });
+  await page.goto("/cross.html");
+  const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
+  const left = browser.getByRole("region", { name: "左侧目录", exact: true });
+  await left.getByText("folder", { exact: true }).click();
+  await page.waitForTimeout(650);
+  await left.getByText("folder", { exact: true }).click();
+  const rename = browser.getByRole("textbox", { name: "重命名", exact: true });
+  await rename.fill("package");
+  await rename.press("Enter");
+  await expect.poll(() => page.evaluate(() => Boolean((window as any).__linkBatchTree["package/figure.svg"]))).toBe(true);
+  await page.getByRole("button", { name: "更新 Markdown 引用", exact: true }).click();
+  const links = page.getByRole("dialog", { name: "预览 Markdown 引用更新", exact: true });
+  await expect(links).toContainText("发现 2 份文档可更新");
+  await page.evaluate(() => { (window as any).__linkBatchTree["stale.md"].content += "\n外部编辑"; });
+  await links.getByRole("button", { name: "确认更新所选文档", exact: true }).click();
+  await expect(links.getByRole("alert")).toContainText("STALE_REVISION");
+  expect(await page.evaluate(() => (window as any).__linkBatchTree["refs.md"].content)).toContain("package/figure.svg");
+  await links.getByRole("button", { name: "关闭预览 Markdown 引用更新", exact: true }).click();
+  const stored = await page.evaluate(() => localStorage.getItem("cross:markdown-link-batches-v1"));
+  expect(stored).toContain("native-root");
+  expect(stored).toContain("refs.md");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "更新 Markdown 引用", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "更新 Markdown 引用", exact: true }).click();
+  const restored = page.getByRole("dialog", { name: "预览 Markdown 引用更新", exact: true });
+  await expect(restored).toContainText("发现 1 份文档可更新");
+  await expect(restored).toContainText("已跳过 1 份先前更新");
+  await expect(restored).toContainText("stale.md");
+  await page.evaluate(() => { (window as any).__linkBatchTree["stale.md"].content += "\n再次外部编辑"; });
+  await restored.getByRole("button", { name: "确认更新所选文档", exact: true }).click();
+  await expect(restored.getByRole("alert")).toContainText("STALE_REVISION");
+  expect(await page.evaluate(() => (window as any).__linkBatchTree["stale.md"].content)).toContain("folder/figure.svg");
+  expect(await page.evaluate(() => (window as any).__linkBatchTree["stale.md"].content)).toContain("再次外部编辑");
+});
+
+test("报告中的相对附件链接在授权根内打开预览或文本，越界与缺失给出提示", async ({ page }) => {
+  await page.addInitScript(() => {
+    const tree: Record<string, { directory: boolean; content?: string; bytes?: number[] }> = {
+      "guide.md": { directory: false, content: "# Guide\n\n[日志](./run.log)\n\n[结果](./result.pdf)\n\n[缺失](./missing.pdf)\n\n[越界](../secret.pdf)\n" },
+      "run.log": { directory: false, content: "experiment ok\n" },
+      "result.pdf": { directory: false, bytes: [0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34] },
+    };
+    (window as any).__attachmentTree = tree;
+    (window as any).__TAURI_INTERNALS__ = {
+      transformCallback() { return 1; },
+      unregisterCallback() {},
+      async invoke(command: string, args: any = {}) {
+        if (command === "plugin:event|listen" || command === "plugin:event|unlisten" || command === "workbench_ready" || command === "workbench_set_view_menu") return;
+        if (command === "workbench_window_role") return;
+        if (command === "local_files_roots") return [{ id: "native-root", name: "Native" }];
+        if (command === "local_files_display_path") return `/fixture/${args.node ?? ""}`;
+        if (command === "local_files_stat") {
+          const entry = tree[args.node];
+          if (!entry || entry.directory) throw new Error("文件不存在");
+          return { size: entry.content?.length ?? entry.bytes?.length ?? 0, modifiedMs: 10 };
+        }
+        if (command === "local_files_read") {
+          const entry = tree[args.node];
+          if (!entry?.content) throw new Error("TEXT_ENCODING: 文件不是有效的 UTF-8 文本");
+          return { source: entry.content, revision: "r1", bom: false, lineEnding: "lf", size: entry.content.length, modifiedMs: 10, encoding: "utf-8" };
+        }
+        if (command === "local_files_list") {
+          return { nodes: Object.entries(tree).filter(([path]) => !path.includes("/")).map(([id, value]) => ({ id, name: id, directory: value.directory, size: value.content?.length ?? value.bytes?.length ?? 0, modifiedMs: 10 })), next: null };
+        }
+        if (command === "local_files_read_pdf_preview") {
+          const entry = tree[args.node];
+          if (!entry?.bytes) throw new Error("文件不存在");
+          return entry.bytes;
+        }
+        if (command === "local_files_open_external") return false;
+        throw new Error("Unexpected command: " + command);
+      },
+    };
+  });
+  await page.goto("/cross.html");
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const openGuidePreview = async () => {
+    await left.getByRole("option", { name: /^guide\.md/ }).click();
+    const previewButton = page.getByRole("button", { name: "快速预览", exact: true });
+    if (await previewButton.getAttribute("aria-pressed") !== "true") await previewButton.click();
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    await expect(preview.getByRole("link", { name: "日志", exact: true })).toBeVisible();
+    return preview;
+  };
+  let preview = await openGuidePreview();
+  await preview.getByRole("link", { name: "日志", exact: true }).click();
+  await expect(page.getByRole("region", { name: "文件源码工作区", exact: true }).locator(".cm-content")).toContainText("experiment ok");
+  await page.getByRole("button", { name: "返回文件浏览", exact: true }).click();
+  preview = await openGuidePreview();
+  await preview.getByRole("link", { name: "结果", exact: true }).click();
+  await expect(page.getByRole("region", { name: "快速预览", exact: true })).toContainText("result.pdf");
+  await page.getByRole("button", { name: "返回文件浏览", exact: true }).click();
+  preview = await openGuidePreview();
+  await preview.getByRole("link", { name: "缺失", exact: true }).click();
+  await expect(preview.getByRole("status")).toContainText("文件不存在");
+  await preview.getByRole("link", { name: "越界", exact: true }).click();
+  await expect(preview.getByRole("status")).toContainText("授权目录");
+});
+
 test("工作台全选只作用于焦点所在的文件栏或文本框", async ({ page }) => {
   await page.goto("/cross.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
@@ -5162,6 +5302,12 @@ test("目录快速预览后台递归并更新列表大小，切换、关闭和�
 async function setupIndependentEditor(page: Page, sources: Record<string, string> = { "alpha.c": "int alpha(void) { return 1; }\n", "beta.c": "int beta(void) { return 2; }\n" }, initial = "alpha.c", images: Record<string, string> = {}, macMenu = false, treePageSize = 1, nativeWatches = false) {
   await page.addInitScript(({ sources, initial, images, macMenu, treePageSize, nativeWatches }) => {
     if (macMenu) Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+    // Most Editor regressions exercise the expanded toolbar. Opt into the
+    // production default (collapsed) with fixture-editor-tools=collapsed.
+    if (localStorage.getItem("fixture-editor-tools") !== "collapsed"
+      && !localStorage.getItem("cross:standalone-editor:cross:editor-toolbar")) {
+      localStorage.setItem("cross:standalone-editor:cross:editor-toolbar", JSON.stringify({ expanded: true }));
+    }
     Object.assign(sources, JSON.parse(localStorage.getItem("fixture-editor-disk-on-reload") ?? "{}"));
     let next = 1;
     const callbacks = new Map<number, (event: unknown) => void>();
@@ -5174,7 +5320,10 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
     const savedSession = localStorage.getItem("fixture-editor-session");
     const recent: { item: typeof state.files[number]; position: number }[] = [];
     if (savedSession) { const saved = JSON.parse(savedSession); state.files = saved.files; state.current = saved.current; recent.push(...(saved.recent ?? [])); }
-    let restoredFiles = savedSession ? state.files.map(file => file.id) : [];
+    // Opt out of session draft auto-resume so candidate-gate coverage can open a
+    // pending draft without restoreDraftOnOpen=true.
+    let restoredFiles = savedSession && localStorage.getItem("fixture-editor-no-restore") !== "1"
+      ? state.files.map(file => file.id) : [];
     let activationOrder = state.files.map(file => file.id).filter(id => id !== state.current);
     const activate = (id: string) => {
       activationOrder = [...activationOrder.filter(previous => previous !== id), id];
@@ -6149,6 +6298,63 @@ test("Editor Command 单击替换渲染文档时可以保留并恢复未保存�
   await expect(page.locator(".cm-content:visible")).toContainText("Recovered draft.");
   await page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true }).click();
   await expect(rendered).toContainText("Recovered draft.");
+});
+
+test("Editor 记住可编辑时待恢复草稿仍锁住源码，保留草稿不会覆盖旧草稿", async ({ page }) => {
+  const disk = "# Note\n\nDisk body.\n";
+  const unique = "# Note\n\nUnique draft body.\n";
+  await page.addInitScript(() => {
+    localStorage.setItem("cross:view:root:note.md", JSON.stringify({ readonly: false, rendered: false }));
+  });
+  await setupIndependentEditor(page, { "note.md": disk, "other.md": "# Other\n" }, "note.md", {}, true, 50);
+  const source = page.locator(".workbench-source-session .cm-content");
+  await expect(source).toBeEditable();
+  await source.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(unique);
+  await expect(source).toContainText("Unique draft body");
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  await tree.getByRole("button", { name: "other.md", exact: true }).click({ modifiers: ["Meta"] });
+  await page.getByRole("dialog", { name: "未保存的文件编辑", exact: true })
+    .getByRole("button", { name: "保留草稿后继续", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Other", exact: true })).toBeVisible();
+  await tree.getByRole("button", { name: "note.md", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "发现此会话未保存草稿" })).toBeVisible();
+  await expect(source).toBeVisible();
+  await expect(source).not.toBeEditable();
+  await expect(source).toContainText("Disk body");
+  await source.click({ force: true });
+  await page.keyboard.insertText("SHOULD_NOT_APPEAR");
+  await expect(source).not.toContainText("SHOULD_NOT_APPEAR");
+  const drafts = () => readFileRecoveryDrafts(page, "file-workbench-local-recovery");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ source: unique })]);
+  await page.getByRole("button", { name: "恢复草稿", exact: true }).click();
+  await expect(source).toBeEditable();
+  await expect(source).toContainText("Unique draft body");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ source: unique })]);
+});
+
+test("Editor 文档库待恢复草稿时源码同样保持门禁", async ({ page }) => {
+  const unique = "# Library\n\nUnique library draft.\n";
+  await page.addInitScript(id => {
+    localStorage.setItem("fixture-editor-no-restore", "1");
+    localStorage.setItem(`cross:view:cross-library:${id}`, JSON.stringify({ readonly: false, rendered: false }));
+  }, "a".repeat(32));
+  await setupLibraryEditor(page, unique);
+  await expect(page.getByRole("status").filter({ hasText: "发现此会话未保存草稿" })).toBeVisible();
+  const source = page.locator(".workbench-source-session .cm-content");
+  await expect(source).toBeVisible();
+  await expect(source).not.toBeEditable();
+  await expect(source).toContainText("original library");
+  await source.click({ force: true });
+  await page.keyboard.insertText("SHOULD_NOT_APPEAR");
+  await expect(source).not.toContainText("SHOULD_NOT_APPEAR");
+  expect(await page.evaluate(() => (window as any).__library.record.draft)).toBe(unique);
+  await page.getByRole("button", { name: "恢复草稿", exact: true }).click();
+  await expect(source).toBeEditable();
+  await expect(source).toContainText("Unique library draft");
+  expect(await page.evaluate(() => (window as any).__library.record.draft)).toBe(unique);
 });
 
 test("Editor 文件树自动定位随标签更新，目录浏览复用同目录分页", async ({ page }) => {
@@ -11334,10 +11540,13 @@ test("块号与行号设置同步保留的文件会话，不清空编辑状态",
 });
 
 test("Cross 更多工具跨源码与渲染保持相同状态和高亮背景", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("fixture-editor-tools", "collapsed"));
   await setupIndependentEditor(page, { "alpha.c": "## Heading\n\nParagraph\n" });
   await expect(page.getByRole("button", { name: "文件格式", exact: true })).toBeEnabled();
   await selectDocumentLanguage(page, "markdown");
   const tools = page.getByRole("button", { name: "更多工具", exact: true });
+  await expect(tools).toHaveAttribute("aria-pressed", "false");
+  await tools.click();
   await expect(tools).toHaveAttribute("aria-pressed", "true");
   const sourceColor = await tools.evaluate(element => getComputedStyle(element).backgroundColor);
   expect(sourceColor).not.toBe("rgba(0, 0, 0, 0)");
@@ -12042,15 +12251,15 @@ test("Editor 文件操作在宽栏仅显示行内按钮，窄栏展开时标题�
   }
 });
 
-test("编辑标签溢出时通过更多菜单切换，保留活动标签和原有顺序", async ({ page }) => {
+test("编辑标签溢出时通过切换编辑文件找回，保留活动标签和原有顺序", async ({ page }) => {
   const files = Object.fromEntries(["alpha.c", ...Array.from({ length: 13 }, (_, i) => "file-" + (i + 1) + ".c")].map(name => [name, "/* " + name + " */"]));
   await page.setViewportSize({ width: 600, height: 800 });
   await setupIndependentEditor(page, files);
   const strip = page.getByRole("tablist", { name: "编辑文件标签" });
-  const more = page.getByRole("button", { name: "更多文件标签" });
-  await expect(more).toBeVisible();
+  const switcher = page.getByRole("button", { name: "切换编辑文件", exact: true });
+  await expect(switcher).toHaveAttribute("data-tab-overflow", /^[1-9]\d*$/);
   await expect(strip.getByRole("tab", { name: "file-13.c" })).toHaveCount(0);
-  await more.click();
+  await switcher.click();
   const picker = page.getByRole("dialog", { name: "切换编辑文件" });
   const query = picker.getByRole("textbox", { name: "按名称、路径或主机查找" });
   await expect(query).toBeFocused();
@@ -12065,7 +12274,7 @@ test("编辑标签溢出时通过更多菜单切换，保留活动标签和原�
   expect(result.overflow).toBe("clip");
   expect(result.order).toEqual(Object.keys(files).map(name => "/root/" + name));
   await page.setViewportSize({ width: 1800, height: 800 });
-  await expect(more).toHaveCount(0);
+  await expect(switcher).not.toHaveAttribute("data-tab-overflow");
   await expect(strip.getByRole("tab")).toHaveCount(Object.keys(files).length);
 });
 
@@ -12407,6 +12616,7 @@ test("启动恢复与权限窗口返回不凭空添加目录标签，显式新�
 });
 
 test("Editor工具栏开关与更多工具在源码、渲染、文件切换和重启后恢复", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("fixture-editor-tools", "collapsed"));
   await setupIndependentEditor(page, { "alpha.c": "# Heading\n\nfirst paragraph\n", "beta.c": "int beta;\n" });
   await expect(page.getByRole("button", { name: "文件格式", exact: true })).toBeVisible();
   await selectDocumentLanguage(page, "markdown");
@@ -12414,6 +12624,9 @@ test("Editor工具栏开关与更多工具在源码、渲染、文件切换和�
   await page.getByRole("button", { name: "切换到 Markdown 源码", exact: true }).click();
   const more = page.getByRole("button", { name: "更多工具", exact: true });
   const toolbar = page.getByRole("toolbar", { name: "源码编辑工具", exact: true });
+  await expect(more).toHaveAttribute("aria-pressed", "false");
+  await more.click();
+  await expect(toolbar).toBeVisible();
   await toolbar.getByRole("button", { name: "软换行", exact: true }).click();
   await toolbar.getByRole("button", { name: "语法高亮", exact: true }).click();
   await toolbar.getByRole("button", { name: "源码微渲染", exact: true }).click();
@@ -13554,7 +13767,7 @@ test("Editor 批量关闭集中保存未命名文件，一次选目录，核验�
   await page.evaluate(() => (window as any).__editorClose());
   const summary = page.getByRole("dialog", { name: "有 2 个文件尚未保存" });
   await summary.getByRole("button", { name: "集中保存未命名文件…" }).click();
-  const submit = summary.getByRole("button", { name: "按所选方式继续" });
+  const submit = summary.getByRole("button", { name: "按所选继续" });
   const first = summary.getByRole("textbox", { name:"文件名 1" });
   const second = summary.getByRole("textbox", { name:"文件名 2" });
   await first.fill("Å.txt");
@@ -13597,7 +13810,7 @@ test("Editor 批量关闭混合处理，保存失败时只重试待处理文件�
   await choose("a.c").selectOption("save");
   await choose("b.c").selectOption("discard");
   const confirm = summary.getByRole("checkbox", { name: /确认关闭时放弃/ });
-  const submit = summary.getByRole("button", { name:"按所选方式继续" });
+  const submit = summary.getByRole("button", { name:"按所选继续" });
   await expect(submit).toBeDisabled();
   await confirm.check();
   await choose("未命名").selectOption("discard");
@@ -13638,7 +13851,7 @@ test("Editor 批量关闭混合处理，保存失败时只重试待处理文件�
   expect(await page.evaluate(() => (window as any).__editorFixture.writes.filter((value:string) => value === "a.c"))).toEqual(["a.c"]);
 });
 
-test("批量关闭窗口只保存可直接保存的文件，并在取消后保留冲突和未命名正文", async ({ page }) => {
+test("批量关闭窗口只保存可写文件，并在取消后保留冲突和未命名正文", async ({ page }) => {
   await setupIndependentEditor(page, {
     "alpha.c": "int alpha;",
     "beta.c": "int beta;",
@@ -13687,12 +13900,20 @@ test("批量关闭窗口只保存可直接保存的文件，并在取消后保�
   await expect(row("clash.c")).toContainText("磁盘版本已变化");
   await expect(row("locked.c")).toContainText("原文件只读或不可写");
   await expect(row("未命名")).toContainText("首次保存需选位置");
+  await expect.poll(async () => {
+    const box = await summary.boundingBox();
+    const keep = await summary.getByRole("button", { name: "全部保留草稿", exact: true }).boundingBox();
+    const cancel = await summary.getByRole("button", { name: "取消", exact: true }).boundingBox();
+    if (!box || !keep || !cancel) return Infinity;
+    // Dialog stays comfortably wide; cancel sits left of the primary action.
+    return box.width >= 520 && cancel.x < keep.x ? 0 : Infinity;
+  }).toBe(0);
 
-  await summary.getByRole("button", { name: "保存可直接保存的文件", exact: true }).click();
+  await summary.getByRole("button", { name: "保存可写文件", exact: true }).click();
   for (const name of ["alpha.c", "beta.c", "guide.md"]) await expect(row(name)).toContainText("已保存");
   await expect(summary.getByRole("status")).toHaveText("还有 3 个文件待处理");
   expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual(["alpha.c", "beta.c", "guide.md"]);
-  await expect(summary.getByRole("button", { name: "保存可直接保存的文件", exact: true })).toBeDisabled();
+  await expect(summary.getByRole("button", { name: "保存可写文件", exact: true })).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(summary).toHaveCount(0);
   await expect(untitled).toHaveAttribute("aria-selected", "true");
@@ -13716,7 +13937,7 @@ test("批量关闭右侧标签在草稿写入失败时保留标签，重试通�
   await original.click({ button: "right" });
   await page.getByRole("menuitem", { name: "关闭右侧标签", exact: true }).click();
   const summary = page.getByRole("dialog", { name: "有 2 个文件尚未保存", exact: true });
-  const keep = summary.getByRole("button", { name: "全部保留草稿并继续", exact: true });
+  const keep = summary.getByRole("button", { name: "全部保留草稿", exact: true });
   await keep.click();
   await expect(summary.getByRole("alert")).toContainText("本机草稿无法写入");
   await expect(summary.getByText("已保留草稿", { exact: true })).toHaveCount(1);
@@ -13738,7 +13959,7 @@ test("批量关闭应用确认所有草稿后才允许退出", async ({ page }) 
   }
   await page.evaluate(() => (window as any).__editorClose(true));
   const summary = page.getByRole("dialog", { name: "有 2 个文件尚未保存", exact: true });
-  await summary.getByRole("button", { name: "全部保留草稿并继续", exact: true }).click();
+  await summary.getByRole("button", { name: "全部保留草稿", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished)).toEqual([{ token: expect.any(Number), cancelled: false }]);
   expect(await page.evaluate(() => Object.values((window as any).__editorFixture.records).map((record: any) => record.source))).toEqual(["first at quit", "second at quit"]);
 });
@@ -13794,7 +14015,7 @@ test("Editor 批量关闭清单可处理单个未保存标签，整体取消时�
   await expect(individual).toContainText("/root/alpha.c");
   await individual.getByRole("button", { name: "取消", exact: true }).click();
   await expect(summary).toBeVisible();
-  await expect(summary.getByRole("button", { name: "保存可直接保存的文件", exact: true })).toBeEnabled();
+  await expect(summary.getByRole("button", { name: "保存可写文件", exact: true })).toBeEnabled();
   await summary.getByRole("button", { name: "取消", exact: true }).click();
   await expect(tab("gamma")).toHaveAttribute("aria-selected", "true");
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished)).toEqual([{ token: expect.any(Number), cancelled: true }]);
@@ -14210,7 +14431,7 @@ test("重开 Editor 自动恢复仍打开文件的草稿、渲染模式与源码
   await page.keyboard.insertText(" Recovered in rendered mode.");
   await expect(rendered).toContainText("Recovered in rendered mode.");
   await page.evaluate(() => (window as any).__editorClose(true));
-  await page.getByRole("button", { name: "全部保留草稿并继续", exact: true }).click();
+  await page.getByRole("button", { name: "全部保留草稿", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished.length)).toBe(1);
   await page.reload();
   await expect(tabs.getByRole("tab", { name: "未保存 note.md", exact: true })).toHaveAttribute("aria-selected", "true");
@@ -14240,7 +14461,7 @@ test("批量关闭保存期间发现磁盘版本竞争时留在清单并允许�
   await replaceSource(editor, "int local_beta;");
   await page.evaluate(() => (window as any).__editorClose());
   const summary = page.getByRole("dialog", { name: "有 2 个文件尚未保存", exact: true });
-  const save = summary.getByRole("button", { name: "保存可直接保存的文件", exact: true });
+  const save = summary.getByRole("button", { name: "保存可写文件", exact: true });
   await expect(summary.getByText("可直接保存", { exact: true })).toHaveCount(2);
   await page.evaluate(() => {
     const fixture = (window as any).__editorFixture;
@@ -14254,7 +14475,7 @@ test("批量关闭保存期间发现磁盘版本竞争时留在清单并允许�
   await expect(summary.getByRole("alert")).toContainText("磁盘版本已变化");
   await expect(save).toBeDisabled();
   await expect(page.getByRole("dialog")).toHaveCount(1);
-  await summary.getByRole("button", { name: "全部保留草稿并继续", exact: true }).click();
+  await summary.getByRole("button", { name: "全部保留草稿", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__editorFixture.finished)).toEqual([{ token: expect.any(Number), cancelled: false }]);
   expect(await page.evaluate(() => (window as any).__editorFixture.sources)).toEqual({
     "alpha.c": "int local_alpha;", "beta.c": "int external_beta;",
@@ -16858,6 +17079,7 @@ async function installScreenshotFixture(page: Page) {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read: async () => [{ types: ["image/png"], getType: async () => image }] } });
     internal.invoke = async (command: string, args: any) => {
       if (command === "workbench_capture_receive" && args.ticket === "test-shot") return image.arrayBuffer();
+      if (command === "workbench_capture_accept" && args.ticket === "test-shot") return;
       if (command === "workbench_open_capture") {
         const w = window as any;
         w.__studioAppearance = args.appearance;
@@ -18785,13 +19007,23 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.getByLabel("截图标注画布")).toBeVisible();
     await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
     await expect(page.locator(".mark-tools button svg")).toHaveCount(14);
-    for (const [width, height, rows] of [[1140, 800, 1], [594, 530, 2]]) {
+    // Compact icon tools stay on one row; share that row with colors/actions when wide.
+    for (const [width, height, rows, shared] of [
+      [1140, 800, 1, true],
+      [720, 540, 1, false],
+      [360, 700, 2, false],
+    ] as const) {
       await page.setViewportSize({ width, height });
       await expect.poll(() => tools.evaluateAll(buttons => {
         const tops = buttons.map(el => Math.round(el.getBoundingClientRect().top));
-        return [...new Set(tops)].map(top => tops.filter(t => t === top).length);
-      })).toEqual(rows === 1 ? [14] : [7, 7]);
+        return [...new Set(tops)].length;
+      })).toBe(rows);
       await expect(page.getByLabel("截图标注画布")).toBeInViewport();
+      await expect.poll(() => page.locator(".mark-chrome").evaluate(el => {
+        const toolsBox = el.querySelector(".mark-tools")!.getBoundingClientRect();
+        const styleBox = el.querySelector(".mark-style")!.getBoundingClientRect();
+        return Math.abs(toolsBox.top - styleBox.top) < 8;
+      })).toBe(shared);
     }
     await button("复制").click();
     expect(await shotPixels(page)).toEqual({

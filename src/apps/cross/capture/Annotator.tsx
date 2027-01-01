@@ -154,6 +154,16 @@ function Editor({
     if (history.past.length || text || pending || drag.current) requestExit(to);
     else actions[to]();
   };
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
+  useEffect(() => {
+    const onClose = (event: Event) => {
+      event.preventDefault();
+      leaveRef.current("close");
+    };
+    window.addEventListener("capture:request-close", onClose);
+    return () => window.removeEventListener("capture:request-close", onClose);
+  }, []);
   useLayoutEffect(() => {
     if (exit) dialog.current?.showModal();
   }, [exit]);
@@ -571,7 +581,7 @@ function Editor({
           </button>
         </div>
       ) : (
-        <>
+        <div className="mark-chrome">
           <MarkTools
             tool={tool}
             disabled={locked || !!text}
@@ -675,15 +685,18 @@ function Editor({
                 </button>
                 {current?.kind === "text" && (
                   <button
+                    aria-label="编辑文字"
+                    title="编辑文字"
                     onClick={() => edit({ index: selected, mark: current })}
                   >
-                    编辑文字
+                    <Icon name="text" />
+                    <span>编辑文字</span>
                   </button>
                 )}
               </fieldset>
             )}
           </MarkProperties>
-        </>
+        </div>
       )}
       <div className="mark-scroll" ref={stage} data-review={!!pending || guide}>
         <div

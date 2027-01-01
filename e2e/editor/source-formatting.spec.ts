@@ -1,10 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { createBlankDocument } from "../helpers/document";
+import { ensureEditorToolsExpanded } from "../helpers/editor-toolbar";
 import { replaceSource, selectDocumentLanguage, selectSource, sourceInfo } from "../helpers/source-editor";
 
 test("C/C++ 本地格式化全文、风格配置、选区、撤销与只读保护", async ({ page }) => {
   await createBlankDocument(page, "格式化测试");
   await selectDocumentLanguage(page, "c");
+  await ensureEditorToolsExpanded(page);
   const area = page.getByRole("textbox", { name: "C/C++ 源码", exact: true });
   const raw = "int main(){\nint value=1;\nreturn value;\n}";
   await replaceSource(area, raw);
@@ -94,6 +96,7 @@ test("自定义格式诊断指出设置及位置，修正后支持 YAML 注释",
 test("导入配置可重开，长代码格式化保持当前词与阅读位置", async ({ page }) => {
   await createBlankDocument(page);
   await selectDocumentLanguage(page, "c");
+  await ensureEditorToolsExpanded(page);
   const area = page.getByRole("textbox", { name: "C/C++ 源码", exact: true });
   const toolbar = page.getByRole("toolbar", { name: "源码编辑工具" });
   await toolbar.getByRole("button", { name: "代码格式风格", exact: true }).click();

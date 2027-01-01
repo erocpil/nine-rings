@@ -183,7 +183,7 @@ for (const virtual of [false, true]) {
       const texts = await dock
         .locator(
           virtual
-            ? ".vr-outline-row button:last-child, .vr-bookmark"
+            ? ".document-outline-link, .document-bookmark-item"
             : ".document-outline-text, .document-bookmark-jump span:last-child",
         )
         .evaluateAll((elements) =>

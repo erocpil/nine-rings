@@ -30,7 +30,7 @@ export interface StatusDisplay {
 export const DEFAULT_STATUS_DISPLAY: StatusDisplay = Object.freeze({
   visible: true,
   showInFocus: true,
-  showTotals: true,
+  showTotals: false,
   font: "inherit",
   fontSize: 11,
   bold: false,
@@ -39,7 +39,9 @@ export const DEFAULT_STATUS_DISPLAY: StatusDisplay = Object.freeze({
   background: "transparent",
   paddingY: 4,
   gap: 10,
-  items: Object.freeze([...STATUS_ITEMS]),
+  // Keep save / position (or block) / navigation by default; characters and
+  // words stay available in settings for hosts that want denser chrome.
+  items: Object.freeze(["save", "block", "position", "navigation"] as StatusItem[]),
 });
 export function validateStatusDisplay(input: unknown): StatusDisplay {
   const invalid = (): never => {

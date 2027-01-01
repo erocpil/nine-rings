@@ -21,7 +21,7 @@ export function distinguishEditorTabs(files: readonly EditorTab[]): EditorTab[] 
 type Drop = { anchor: string; after: boolean };
 type Drag = { id: string; pointerId: number; startX: number; startY: number; x: number; y: number; moved: boolean; drop?: Drop };
 
-export function EditorFileTabs({ files, current, previous, dirty, changed, processing, widthChars, shrinkShortTabs, select, close, closeMany, discard, reorder, reveal, report, favoriteAction, onHoverProperties, onLeaveProperties, onDismissProperties, onOpenProperties, openSwitcher, switcherOpen }: {
+export function EditorFileTabs({ files, current, previous, dirty, changed, processing, widthChars, shrinkShortTabs, select, close, closeMany, discard, reorder, reveal, report, favoriteAction, onHoverProperties, onLeaveProperties, onDismissProperties, onOpenProperties, onOverflowChange }: {
   files: EditorTab[]; current: string | null; previous?: string; dirty: Record<string, boolean>; changed: DiskChange[];
   processing?: string;
   widthChars: number;
@@ -34,8 +34,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
   onLeaveProperties(): void;
   onDismissProperties(): void;
   onOpenProperties(id: string, anchor: HTMLElement): void;
-  openSwitcher(trigger: HTMLElement): void;
-  switcherOpen: boolean;
+  onOverflowChange?(state: { count: number; processing: boolean }): void;
 }) {
   const [menu, setMenu] = useState<NotesMenuTarget | null>(null);
   const [move, setMove] = useState<{ id: string; address: string; error?: string }>();
@@ -54,9 +53,8 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
       const width = list.clientWidth;
       if (!width) return;
       const widths = tabs.map(tab => tab.getBoundingClientRect().width);
-      const available = width - 36;
       const active = tabs.findIndex(tab => tab.dataset.editorTabId === current);
-      let remaining = available - (widths[active] ?? 0);
+      let remaining = width - (widths[active] ?? 0);
       const next = widths.reduce<string[]>((result, size, index) => {
         if (index === active) return result;
         if (size <= remaining + 0.5) remaining -= size;
@@ -136,8 +134,12 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
     if (anchor !== id) reorder(id, anchor, after);
     return true;
   };
-  const overflowFiles = files.filter(file => hidden.has(file.id));
-  const overflowProcessing = overflowFiles.find(file => file.id === processing);
+  useEffect(() => {
+    onOverflowChange?.({
+      count: overflow.length,
+      processing: Boolean(processing && overflow.includes(processing)),
+    });
+  }, [overflow, processing, onOverflowChange]);
   const favorite = menuFile && favoriteAction(menuFile.id);
   return <>
     <div className="workbench-editor-tab-strip">
@@ -202,7 +204,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
               moveTo(file.id, address);
             }}
             onContextMenu={event => { onDismissProperties(); event.preventDefault(); setMenu({ id: file.id, x: event.clientX, y: event.clientY, title: file.name, trigger: event.currentTarget }); }}>
-            {file.library && <ToolbarIcon name="book" />}{file.remoteHost && <ToolbarIcon name="remoteConnection" />}{dirty[file.id] && <span aria-hidden="true">●</span>}{hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}
+            {file.library && <ToolbarIcon name="book" />}{file.remoteHost && <ToolbarIcon name="remoteConnection" />}{dirty[file.id] && <span className="workbench-editor-tab-dirty" aria-hidden="true">*</span>}{hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}
             <span className="workbench-editor-tab-label">
               <span className="workbench-editor-tab-name">{file.name}</span>
               {file.locationHint && <small className="workbench-editor-tab-location">{file.locationHint}</small>}
@@ -212,9 +214,6 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
         </div>;
       })}
     </div>
-      {overflowFiles.length > 0 && <button type="button" className="btn-icon workbench-tab-overflow" aria-label="更多文件标签" title={`更多文件标签（${overflowFiles.length}）`}
-        data-close-processing={Boolean(overflowProcessing) || undefined} aria-description={overflowProcessing ? `正在处理 ${overflowProcessing.name}` : undefined}
-        aria-haspopup="dialog" aria-expanded={switcherOpen} onClick={event => openSwitcher(event.currentTarget)}><ToolbarIcon name="chevronDown" /></button>}
     </div>
     {menu && menuFile && <NotesContextMenu label="编辑文件标签菜单" target={menu} close={() => setMenu(null)} actions={[
       ...(!menuFile.directoryReview ? [

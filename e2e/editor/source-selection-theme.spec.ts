@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createBlankDocument } from "../helpers/document";
+import { ensureEditorToolsExpanded } from "../helpers/editor-toolbar";
 import { replaceSource, selectSource, sourceInfo } from "../helpers/source-editor";
 
 test("所有风格源码聚焦/失焦选区使用柔和主题背景，保持编辑和撤销", async ({ page }) => {
@@ -73,6 +74,7 @@ test("各风格插入光标区别于文字与强调色，并与背景保持对�
 test("源码一次提交的输入法候选与前次更改分别撤销，连续组词仍只撤销一次", async ({ page }) => {
   await createBlankDocument(page);
   await page.getByRole("button", { name: "源码", exact: true }).click();
+  await ensureEditorToolsExpanded(page);
   const area = page.getByRole("textbox", { name: "Markdown 源码", exact: true });
   const original = "original";
   await replaceSource(area, original);

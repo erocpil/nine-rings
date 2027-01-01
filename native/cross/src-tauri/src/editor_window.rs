@@ -504,14 +504,28 @@ pub async fn workbench_follow_editor_link(
     }
     tauri::async_runtime::spawn_blocking(move || {
         editor(&window)?;
-        if !std::path::Path::new(&node)
+        let extension = std::path::Path::new(&node)
             .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| {
-                extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown")
-            })
-        {
-            return Err("文档内跳转需要 Markdown 文件".into());
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        // Media stays in the browser preview / system open path; Editor only follows text.
+        if matches!(
+            extension.as_str(),
+            "pdf"
+                | "epub"
+                | "png"
+                | "jpg"
+                | "jpeg"
+                | "gif"
+                | "webp"
+                | "bmp"
+                | "svg"
+                | "ico"
+                | "heic"
+                | "avif"
+        ) {
+            return Err("请在文件浏览窗口预览此类型的文件。".into());
         }
         let owner = app.state::<EditorWindows>();
         let _restore = owner.restoring.lock().map_err(|_| "编辑器恢复状态不可用")?;

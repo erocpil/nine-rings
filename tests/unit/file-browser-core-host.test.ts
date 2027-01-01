@@ -70,6 +70,15 @@ it("opens only a resolved Markdown destination in the same authorized root", asy
     }),
     signal,
   );
+  await provider.openMarkdownLink("root", "docs/note.md", "./result.pdf", signal);
+  expect(port.files.stat).toHaveBeenCalledWith("root", "docs/result.pdf");
+  expect(port.open).toHaveBeenCalledWith(
+    expect.objectContaining({
+      rootId: "root",
+      node: expect.objectContaining({ id: "docs/result.pdf", name: "result.pdf" }),
+    }),
+    signal,
+  );
 });
 
 it("uses one provider implementation with isolated hosts and no application globals", async () => {

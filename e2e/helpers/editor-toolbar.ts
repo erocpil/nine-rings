@@ -3,8 +3,19 @@ import { setRenderedFixture } from "./document";
 
 type Action = "code" | "copy" | "paste" | "lineBreak" | "exportMarkdown" | "image" | "table";
 
+/** Expand the shared “更多工具” chrome used by Cross and Nine Rings hosts. */
+export async function ensureEditorToolsExpanded(page: Page, scope?: Locator) {
+  const root = scope ?? page;
+  const more = root.getByRole("button", { name: "更多工具", exact: true }).first();
+  if ((await more.count()) === 0) return;
+  if ((await more.getAttribute("aria-pressed")) === "true") return;
+  await more.click();
+  await expect(more).toHaveAttribute("aria-pressed", "true");
+}
+
 /** Use the visible toolbar layout; pane width, not screen width, selects it. */
 export async function toolbarAction(page: Page, action: Action) {
+  await ensureEditorToolsExpanded(page);
   const labels = {
     code: ["代码块 (Ctrl+Alt+C)", "块", "⏹ 代码块"],
     copy: ["复制 (Ctrl+C)", "剪贴", "📋 复制"],
@@ -55,6 +66,7 @@ export async function expectDistinctTools(toolbar: Locator, includeTitle = false
 }
 
 export async function expectToolGroups(toolbar: Locator, expected: string[]) {
+  await ensureEditorToolsExpanded(toolbar.page());
   await expect(toolbar).toBeVisible();
   const groups = await toolbar.locator("[data-editor-tools]:visible").evaluateAll(sections =>
     sections.map(section => ({

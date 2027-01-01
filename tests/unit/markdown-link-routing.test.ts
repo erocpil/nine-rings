@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  localAuthorizedFileLink,
   localMarkdownLink,
   relativeMarkdownHref,
 } from "../../src/lib/local-files/markdown-links";
@@ -43,6 +44,13 @@ describe("local Markdown links", () => {
     ]) {
       expect(() => localMarkdownLink("lesson/guide.md", href)).toThrow();
     }
+  });
+  it("resolves authorized attachment targets while Markdown-only helpers still require .md", () => {
+    expect(localAuthorizedFileLink("notes/guide.md", "./run.log")).toEqual({ node: "notes/run.log" });
+    expect(localAuthorizedFileLink("notes/guide.md", "../result.pdf")).toEqual({ node: "result.pdf" });
+    expect(() => localMarkdownLink("notes/guide.md", "./run.log")).toThrow(/Markdown/);
+    expect(() => localAuthorizedFileLink("notes/guide.md", "../../secret.pdf")).toThrow();
+    expect(() => localAuthorizedFileLink("notes/guide.md", "%2foutside.pdf")).toThrow();
   });
   it("indexes duplicate, nested and explicit anchors from precise source positions", () => {
     const source =

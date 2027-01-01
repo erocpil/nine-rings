@@ -27,6 +27,50 @@ test("HTML 导出包含完整正文、章节链接、公式和离线图片，剔
   expect(html).toContain('class="katex"');
 });
 
+test("HTML 导出在图片缺失时先确认，取消则不下载，继续则生成缺图副本", async ({ page }) => {
+  await page.goto("/");
+  const cancelled = await page.evaluate(async () => {
+    const { exportDocumentAsHtml } = await import("/src/lib/pdf-export.ts");
+    let asked: string[] | undefined;
+    let downloaded = false;
+    const anchorClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () { downloaded = true; };
+    try {
+      exportDocumentAsHtml({
+        title: "缺图文档.md",
+        contentHtml: `<p><img data-document-image-src="./missing.svg" alt="缺图"></p>`,
+        resolveImage: async () => "",
+        confirmMissingImages: sources => { asked = sources; return false; },
+      });
+      for (let attempt = 0; attempt < 100 && asked === undefined; attempt++) await new Promise(resolve => setTimeout(resolve, 20));
+      return { asked, downloaded };
+    } finally {
+      HTMLAnchorElement.prototype.click = anchorClick;
+    }
+  });
+  expect(cancelled.asked).toEqual(["./missing.svg"]);
+  expect(cancelled.downloaded).toBe(false);
+
+  const pending = page.waitForEvent("download");
+  const continued = await page.evaluate(async () => {
+    const { exportDocumentAsHtml } = await import("/src/lib/pdf-export.ts");
+    let asked: string[] | undefined;
+    exportDocumentAsHtml({
+      title: "缺图继续.md",
+      contentHtml: `<p><img data-document-image-src="./missing.svg" alt="缺图"></p>`,
+      resolveImage: async () => null,
+      confirmMissingImages: sources => { asked = sources; return true; },
+    });
+    for (let attempt = 0; attempt < 100 && asked === undefined; attempt++) await new Promise(resolve => setTimeout(resolve, 20));
+    return asked;
+  });
+  expect(continued).toEqual(["./missing.svg"]);
+  const downloaded = await pending;
+  expect(downloaded.suggestedFilename()).toBe("缺图继续.html");
+  const html = await readFile((await downloaded.path())!, "utf8");
+  expect(html).not.toMatch(/data:image\/|missing\.svg/);
+});
+
 test("桌面 PDF 导出把准备好的独立文档交给原生窗口并报告创建错误", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".note-editor")).toBeVisible();

@@ -180,7 +180,7 @@ for (const virtual of [false, true])
     await dock
       .locator(
         virtual
-          ? ".vr-outline-row > button:last-child"
+          ? ".document-outline-link"
           : ".document-outline-link",
       )
       .first()

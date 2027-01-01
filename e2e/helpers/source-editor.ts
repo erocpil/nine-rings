@@ -1,5 +1,14 @@
-import { expect, type Locator } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { DOCUMENT_LANGUAGE_OPTIONS } from "../../src/lib/document-language";
+import { ensureEditorToolsExpanded } from "./editor-toolbar";
+
+/** Expand more-tools when needed, then return the shared source toolbar. */
+export async function visibleSourceToolbar(page: Page) {
+  await ensureEditorToolsExpanded(page);
+  const toolbar = page.getByRole("toolbar", { name: "源码编辑工具", exact: true });
+  await expect(toolbar).toBeVisible();
+  return toolbar;
+}
 
 export const wrappedSourceSample = [
   "更多信息请参考[课程说明](course-overview.md)。",
@@ -9,6 +18,7 @@ export const wrappedSourceSample = [
 
 export async function expectSourceWhitespaceWrapping(area: Locator) {
   const page = area.page();
+  await ensureEditorToolsExpanded(page);
   const source = await sourceInfo(area);
   const wrap = page.getByRole("button", { name: "软换行", exact: true });
   await expect(wrap).toHaveAttribute("aria-pressed", "true");

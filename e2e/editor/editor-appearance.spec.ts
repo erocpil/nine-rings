@@ -312,6 +312,122 @@ test("当前行高亮保持轻量且代码块字号接近正文", async ({ page 
   expect(sizes.activeLine).toBe("rgba(9, 105, 218, 0.06)");
 });
 
+test("渲染当前块高亮在经典与非经典风格下留出文字边距", async ({ page }) => {
+  await createBlankDocument(page, "当前块高亮留白");
+  const editor = page.locator(".note-editor .ProseMirror");
+  await editor.fill("高亮留白段落");
+  const paragraph = editor.locator("p").first();
+  for (const style of ["classic", "calm", "nine-rings"] as const) {
+    await page.locator("html").evaluate((element, next) => element.setAttribute("data-interface-style", next), style);
+    await paragraph.click();
+    await expect(paragraph).toHaveClass(/\bProseMirror-activeline\b/);
+    const metrics = await paragraph.evaluate(el => {
+      const wash = getComputedStyle(el, "::before");
+      const box = el.getBoundingClientRect();
+      const padBlock = Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-block"));
+      const padInline = Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-inline"));
+      return {
+        padBlock,
+        padInline,
+        paddingTop: getComputedStyle(el).paddingTop,
+        paddingLeft: getComputedStyle(el).paddingLeft,
+        content: wash.content,
+        top: wash.top,
+        right: wash.right,
+        bottom: wash.bottom,
+        left: wash.left,
+        radius: wash.borderRadius,
+        background: wash.backgroundColor,
+        width: box.width,
+      };
+    });
+    expect(metrics.padBlock).toBe(3);
+    expect(metrics.padInline).toBe(7);
+    // Text box itself stays unpadded; wash expands via ::before.
+    expect(metrics.paddingTop).toBe("0px");
+    expect(metrics.paddingLeft).toBe("0px");
+    expect(metrics.content).toBe('""');
+    expect(metrics.top).toBe("-3px");
+    expect(metrics.bottom).toBe("-3px");
+    expect(metrics.left).toBe("-7px");
+    expect(metrics.right).toBe("-7px");
+    expect(metrics.radius).toBe("6px");
+    expect(metrics.background).not.toBe("rgba(0, 0, 0, 0)");
+  }
+});
+
+test("虚拟只读当前块高亮不占块间距，表格 wash 外扩且不越过网格滚动", async ({ page }) => {
+  await createBlankDocument(page, "当前块高亮溢出");
+  await page.evaluate(async () => {
+    const { setReadonlyRenderingEnabled } = await import("/src/lib/readonly-rendering.ts");
+    setReadonlyRenderingEnabled(true);
+  });
+  await page.getByRole("button", { name: "源码", exact: true }).click();
+  await page.locator(".cm-content").fill([
+    "普通段落正文。",
+    "",
+    "# 下一标题",
+    "",
+    "| A | B |",
+    "| --- | --- |",
+    "| 1 | 2 |",
+    "",
+    "表格后段落。",
+  ].join("\n"));
+  await page.getByRole("button", { name: "渲染", exact: true }).click();
+  await page.getByRole("button", { name: "点击设为只读", exact: true }).click();
+  await expect(page.locator(".vr-note")).toBeVisible();
+
+  for (const style of ["classic", "calm"] as const) {
+    await page.locator("html").evaluate((element, next) => element.setAttribute("data-interface-style", next), style);
+    const paragraph = page.locator('.vr-row[data-block-number="1"] .vr-block > p');
+    await paragraph.click();
+    await expect(paragraph).toHaveClass(/\bProseMirror-activeline\b/);
+    await expect(page.locator(".vr-block.ProseMirror-activeline")).toHaveCount(0);
+    const paragraphGap = await paragraph.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const pad = Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-block")) || 0;
+      const next = el.closest(".vr-row")?.nextElementSibling?.querySelector(".vr-block > :first-child");
+      if (!(next instanceof HTMLElement)) throw new Error("next block missing");
+      const washBottom = box.bottom + pad;
+      return {
+        washBottom,
+        nextTop: next.getBoundingClientRect().top,
+      };
+    });
+    expect(paragraphGap.washBottom).toBeLessThanOrEqual(paragraphGap.nextTop + 0.5);
+
+    const table = page.locator('.vr-row .tableWrapper').first();
+    await table.click();
+    await expect(table).toHaveClass(/\bProseMirror-activeline\b/);
+    const tableMetrics = await table.evaluate(el => {
+      const wash = getComputedStyle(el, "::before");
+      const wrap = el.getBoundingClientRect();
+      const grid = el.querySelector("table")!.getBoundingClientRect();
+      return {
+        top: wash.top,
+        bottom: wash.bottom,
+        left: wash.left,
+        right: wash.right,
+        overflowY: getComputedStyle(el).overflowY,
+        padBlock: Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-block")),
+        padInline: Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-inline")),
+        extendTop: grid.top - wrap.top,
+        extendLeft: grid.left - wrap.left,
+      };
+    });
+    expect(tableMetrics.padBlock).toBe(3);
+    expect(tableMetrics.padInline).toBe(7);
+    expect(tableMetrics.top).toBe("0px");
+    expect(tableMetrics.bottom).toBe("0px");
+    expect(tableMetrics.left).toBe("0px");
+    expect(tableMetrics.right).toBe("0px");
+    expect(tableMetrics.overflowY).toBe("hidden");
+    expect(tableMetrics.extendTop).toBeGreaterThanOrEqual(3);
+    expect(tableMetrics.extendLeft).toBeGreaterThanOrEqual(7);
+  }
+});
+
 test("经典默认行距在渲染、源码正文与行号间保持一致", async ({ page }) => {
   await createBlankDocument(page, "经典行距");
   const editor = page.locator(".note-editor .ProseMirror");

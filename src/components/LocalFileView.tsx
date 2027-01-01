@@ -1,5 +1,6 @@
 import { markdownAnchorOffsets } from "../lib/local-files/markdown-link-anchors";
-import { canFollowMarkdownLink, localMarkdownLink } from "../lib/local-files/markdown-links";
+import { canFollowMarkdownLink, isMarkdownDocumentNode, localAuthorizedFileLink } from "../lib/local-files/markdown-links";
+import { browserPreviewKind } from "../lib/local-files/browser-preview";
 import { isPrimaryShortcutModifier } from "../lib/shortcuts";
 import { MoreToolsButton } from "./MoreToolsButton";
 import { useLocalFileDetails } from "../hooks/useLocalFileDetails";
@@ -36,7 +37,7 @@ import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState, use
 import { isLocalOperationLocked, subscribeLocalOperationLocks } from "../lib/local-files/operation-lock";
 import type { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { localFileService, resolveRelativeNode, type LocalFileSnapshot } from "../lib/local-files/service";
+import { localFileService, type LocalFileSnapshot } from "../lib/local-files/service";
 import { readLocalDraft, removeLocalDraft, writeLocalDraft } from "../lib/local-files/recovery";
 import { localFileSessions, localFileSessionEpoch, registerLocalFileCheckpoint, registerLocalFileSaver, setLocalFileDirty } from "../lib/local-files/session";
 import { localFileIdentity, readRecentLocalFiles } from "../lib/local-files/recent";
@@ -105,7 +106,8 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
 }) {
   const moreToolsPreference = useFocusEditorTools(state => state.expanded);
   const setMoreTools = useFocusEditorTools(state => state.setExpanded);
-  const moreTools = moreToolsPreference ?? !focusMode;
+  const moreTools = moreToolsPreference ?? false;
+  const [primaryToolsTarget, setPrimaryToolsTarget] = useState<HTMLSpanElement | null>(null);
   const identity = localFileIdentity(data);
   const diskPath = useMemo(() => {
     const rootName = readRecentLocalFiles().find(file => file.rootId === data.rootId)?.rootName;
@@ -679,14 +681,20 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
   const openMarkdownLink = async (href: string) => {
     setLinkError("");
     try {
-      const target = localMarkdownLink(data.nodeId, href);
+      const target = localAuthorizedFileLink(data.nodeId, href);
       if (target.node === data.nodeId) {
         if (target.fragment) jumpToFragment(target.fragment);
         else scrollLocalDocumentTo("top");
         return;
       }
       await localFileService.stat(data.rootId, target.node);
-      openLocalFileView({ rootId: data.rootId, nodeId: target.node, name: target.node.split("/").pop()!, headingFragment: target.fragment });
+      const name = target.node.split("/").pop()!;
+      if (browserPreviewKind(name) !== "text") {
+        const opened = await localFileService.openExternal(data.rootId, target.node, false);
+        if (!opened) throw new Error("请使用系统默认应用打开此附件，或在文件浏览中预览");
+        return;
+      }
+      openLocalFileView({ rootId: data.rootId, nodeId: target.node, name, headingFragment: isMarkdownDocumentNode(target.node) ? target.fragment : undefined });
     } catch (cause) { setLinkError(String(cause)); }
   };
   const openRelative = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -695,17 +703,8 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
     if (!anchor || !event.currentTarget.contains(anchor)) return;
     const href = anchor.getAttribute("href") ?? "";
     if (!href || !canOpenFileLink(href)) return;
-    if (!href.startsWith("#") && !/\.(?:md|markdown)(?:[?#]|$)/i.test(href)) {
-      if (href.startsWith("/")) return;
-      event.preventDefault(); event.stopPropagation();
-      try {
-        const nodeId = resolveRelativeNode(data.nodeId, href);
-        openLocalFileView({ rootId: data.rootId, nodeId, name: nodeId.split("/").pop()! });
-      } catch (cause) { setLinkError(String(cause)); }
-      return;
-    }
     event.preventDefault();
-    if (!readOnly && !isPrimaryShortcutModifier(event)) return;
+    if (!href.startsWith("#") && !readOnly && !isPrimaryShortcutModifier(event)) return;
     event.stopPropagation();
     void openMarkdownLink(href);
   };
@@ -819,9 +818,11 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
       onRenameBookmark={(id, label) => setBookmarks(current => current.map(item => item.id === id ? { ...item, label: label.trim() || source.split("\n")[item.line - 1]?.trim() || `第 ${item.line} 行` } : item))}>
       {controls => <>
     <DocumentTitleBar className="local-files-toolbar local-file-titlebar"><DocumentAccessToggle readonly={readOnly} disabled={operationLocked} title={operationLocked ? "正在执行文件操作，暂时只读" : editing ? "设为只读" : "允许编辑"} aria-label={editing ? "设为只读" : "允许编辑"} onClick={() => setLocalFileReadOnly(data.rootId, data.nodeId, !readOnly)} /><DocumentTitleField title={data.name} value={titleDraft.draft} inputRef={titleInput} preview={readOnly || !canRename} readonly={readOnly}
-      onValueChange={titleDraft.setDraft} onFinish={titleDraft.finish} onCommit={rename} onEnter={() => sourceHandle.current?.focus()} onOpenProperties={() => setPropertiesOpen(value => !value)} info={fileInfo} /><span>{saveState === "saving" ? "正在保存…" : saveState === "dirty" ? "未保存" : saveState === "saved" ? "已保存" : saveState === "error" ? "保存失败" : "本地文件 · 不参与备份"}</span>
+      onValueChange={titleDraft.setDraft} onFinish={titleDraft.finish} onCommit={rename} onEnter={() => sourceHandle.current?.focus()} onOpenProperties={() => setPropertiesOpen(value => !value)} info={fileInfo} />
+      {!showStatusBar && <span className="local-file-title-status">{saveState === "saving" ? "正在保存…" : saveState === "dirty" ? "未保存" : saveState === "saved" ? "已保存" : saveState === "error" ? "保存失败" : "本地文件 · 不参与备份"}</span>}
       {editing && <button type="button" className="btn-icon" title={localFileService.canSaveOriginal(data.rootId) ? "保存到原文件（⌘S / Ctrl+S）" : "目录快照不能覆盖原文件，请另存为"} aria-label="保存文件" disabled={!baseSnapshot || !localFileService.canSaveOriginal(data.rootId) || saveState === "saving" || source === baseSnapshot.source} onClick={() => void save()}><ToolbarIcon name="save" /></button>}
       {(isMarkdown || isMermaid || isFlow) && <button type="button" className="btn-icon" title={preview ? "切换到源码模式" : "切换到渲染模式（编辑请使用源码）"} aria-label={preview ? "显示源码" : "渲染"} aria-pressed={preview} onClick={isMarkdown ? changeView : () => setPreview(value => !value)}><ToolbarIcon name={preview ? "sourceView" : "eye"} /></button>}
+      {!preview && !moreTools && <span ref={setPrimaryToolsTarget} className="document-primary-tools" />}
       {(!preview || isMarkdown) && <MoreToolsButton className="btn-icon" title={shortcutTitle("view.tools", "更多工具")} expanded={moreTools} onToggle={() => setMoreTools(!moreTools)} />}
       {!preview && !mobile && (isMarkdown || isMermaid || isFlow) && <DocumentPreviewControls state={previewState} />}
       {!preview && controls}
@@ -831,7 +832,7 @@ export function LocalFileView({ data, diskChanges, onDiskNoticeTarget, onClose, 
     {diskNoticeSlot}
     {fileNotices}
     {hasLoadedDocument && <>
-      <div className="local-file-editor-shell" data-workspace-panel-start>{preview ? isMermaid || isFlow ? <SourceDocumentPreview language={language} source={source} fontSize={fontSize} className="local-file-preview" /> : <div className="editor-content local-file-preview"><p role="alert">暂时无法渲染，源码已保留，可切回源码模式。</p><pre>{source}</pre></div> : <DocumentSourceSurface editor={{
+      <div className="local-file-editor-shell" data-workspace-panel-start>{preview ? isMermaid || isFlow ? <SourceDocumentPreview language={language} source={source} fontSize={fontSize} className="local-file-preview" /> : <div className="editor-content local-file-preview"><p role="alert">暂时无法渲染，源码已保留，可切回源码模式。</p><pre>{source}</pre></div> : <DocumentSourceSurface primaryToolsTarget={primaryToolsTarget} editor={{
         value: source, readonly: !editing, contextMenuEnabled: true, onToggleLineBookmark: toggleBookmark, onOpenLink: href => void openMarkdownLink(href), canOpenLink: canOpenFileLink,
         areaRef: sourceHandle, onReady: bindHandle, session: editorSession,
         onChange: changeSource,

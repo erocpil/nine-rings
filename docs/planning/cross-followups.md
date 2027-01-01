@@ -1,6 +1,19 @@
 # Cross 后续产品优化待办
 
-更新：2026-12-20
+更新：2027-01-01
+
+## Markdown 工作文档审查（2027-01-01）
+
+审查基线为 `main` 的 `28ac1e47`。个人技术总结、实验记录、普通报告和日报可优先使用桌面 Cross 编辑本地 UTF-8 Markdown，将图片附件与文档一起纳入版本管理和备份。内置文档库适合快速建档。库内粘贴截图会内嵌到 Markdown，受单篇 4 MiB 上限约束，整库导出仍在候选范围。四类模板和「打开或创建今日日报」可先用模板文件和自定义工具试用。见[图片存储](../features/cross-user-manual.md#在-editor-中粘贴图片)、[文档库决策](../decisions/009-cross-document-library.md)及[自定义工具入口](../features/cross-user-manual.md#9-自定义工具与快捷键)。
+
+- [x] **P1 草稿恢复前统一编辑门禁。** 已记住可编辑状态的文件带待恢复草稿打开时，源码视图仍可能接受输入。此时关闭标签并选「保留草稿后继续」，会按同一文档标识覆盖旧草稿，旧草稿中独有的内容可能丢失。应同时检查源码与渲染的编辑门禁，并保护仍待处理的旧草稿。验收要预置可识别的旧草稿，核对继续输入、关闭和重开后的实际草稿及磁盘正文，覆盖磁盘文件、文档库、正常恢复和草稿读取失败。见 [SourceView 的编辑门禁](../../src/apps/cross/SourceView.tsx#L974)、[关闭处理](../../src/apps/cross/SourceView.tsx#L907)与[草稿写入](../../src/lib/local-files/recovery.ts#L80)。2027-01-01：源码与渲染共用 `!editable` 门禁，`checkpoint`／「保留草稿后继续」在待处理草稿时拒绝覆盖；Cross 定向回归覆盖磁盘文件与文档库。
+- [x] **P2 报告导出显示缺失图片。** PDF 和 HTML 导出会移除原始图源后尝试嵌入。图片读取失败或随切换标签取消时，仍可能生成缺图的副本。导出前应指出哪些图片未能嵌入，允许重试或明确继续。共享导出回归覆盖 Cross 和 Nine Rings 的适用来源及读写模式，分别核对正常图片、缺失图片、读取期间切换标签，以及安装版打印。见[图片读取生命周期](../../src/hooks/useLocalMarkdownImages.ts)与[共享导出](../../src/lib/pdf-export.ts#L291)。2027-01-01：导出前汇总未能嵌入的图源并确认是否继续；本地 Markdown 读图改为返回 Blob，不再依赖展示用对象 URL 与标签 abort。`pdf-export.spec` 覆盖取消不下载与确认后续写缺图副本。安装版系统打印仍待验收。
+- [x] **P2 保留移动后的待修引用。** 同根移动确认后，待修记录存在浏览窗口内存中。部分应用后再移动、切换到另一授权根执行改名或重启，都可能丢掉未完成记录。应按授权根保留未完成批次并显示余项。验收需核对部分应用、跨根交替操作和重启后的剩余预览，确认文档版本变化时仍拒绝覆盖。见[批次记录](../../src/apps/cross/main.tsx#L194)与[应用预览](../../src/apps/cross/MarkdownLinkUpdateDialog.tsx#L48)。2027-01-01：按授权根写入 `cross:markdown-link-batches-v1`（moves + updated），部分应用与跨根改名互不覆盖；重启后恢复最近未完成批次并跳过已更新项。`markdown-link-batches` 单测与 cross e2e 覆盖重启余项与 STALE_REVISION。
+- [x] **P2 统一目录正文搜索的解码规则。** Editor 可按 BOM 识别 UTF-16，也可显式选择 GB18030。目录正文搜索未传解码方式，原生默认按 UTF-8 读取，因此部分可编辑文件会被跳过。先覆盖 UTF-8 与有 BOM 的 UTF-16，明确如何处理已选编码的 GB18030 和无法解码的文件。验收核对命中、结果跳转与跳过原因。见[搜索读取](../../src/lib/local-files/search.ts#L58)、[Editor 编码选择](../../src/apps/cross/SourceView.tsx#L142)与[原生默认编码](../../native/file-host/src/file_core/text_encoding.rs#L8)。2027-01-01：目录搜索改为 `readSnapshot(..., "auto")`，与 Editor 自动识别一致；GB18030 仍仅显式打开、搜索跳过并记录原因；浏览器 auto 同步支持 BOM UTF-16。单测覆盖命中、跳过文案与 `decodeSourceAuto`。
+- [x] **P2 评估报告中相对附件链接的打开方式。** 正文的本地链接处理目前仅允许 Markdown 目标，`[实验日志](./run.log)`、`[结果](./result.pdf)` 会进入路由后被拒绝。评估在原授权范围内复用现有预览或系统打开入口。验收覆盖源码与渲染、只读与可编辑，以及缺失或越界的目标。见[本地链接路由](../../src/lib/local-files/markdown-links.ts#L4)与[Editor 跳转](../../src/apps/cross/SourceView.tsx#L1071)。2027-01-01：抽出 `localAuthorizedFileLink`；浏览窗媒体走快速预览、文本进编辑；独立 Editor 媒体改系统打开，文本可跟链；Nine Rings 媒体改系统打开。单测与 cross e2e 覆盖命中、缺失与越界。
+- [ ] **P3 测量内置文档库全文搜索。** 查询逐篇扫描已保存正文并转换大小写。前端会忽略过时结果，已提交的原生查询仍会执行。用大量短文档和含长正文的样本测查询延迟、连续输入及同时保存时的表现，再决定是否增加取消、合并请求或索引。当前容量拐点待测。见[查询调度](../../src/apps/cross/library/LibraryPanel.tsx#L37)与[原生搜索](../../native/cross-library/src/lib.rs#L174)。
+
+验证范围为源码追踪、模拟存储接口核对，以及 Cross Playwright 定向回归。2027-01-01：`playwright.cross.config.ts` 下「记住可编辑时待恢复草稿仍锁住源码」与「文档库待恢复草稿时源码同样保持门禁」均通过。完整的系统打印和各平台安装版行为仍待验收。
 
 ## Cross 独立截屏
 
@@ -14,10 +27,23 @@
 - [x] Cross Capture 独立外观，支持跟随系统、浅色和深色。联动截屏仍沿用发起窗口外观。见[外观设计与验证](../decisions/011-cross-screenshots.md#独立截屏外观2026-12-20-已采纳)。
 - [x] 标注窗口可在当前桌面最大化和还原。参考 [Shottr](https://shottr.cc/kb/precision) 的缩放和平移、[Apple 预览](https://support.apple.com/guide/preview/annotate-an-image-prvw1501/mac) 的图形控制点和 [Snagit](https://support.techsmith.com/hc/en-us/articles/45790530141069-How-to-Set-and-Save-Default-Tool-Properties-in-Snagit) 的工具样式，补齐指针缩放、精调图形、各工具独立配色、单键切换和文字实时预览。操作见[标注截图](../features/cross-user-manual.md#标注截图)。
 - [ ] 后续评估连续截屏与旧缩略图共存、上次区域直接重截，并按原图尺寸测量 PNG 编解码、跨进程传输和内存峰值。
-- [ ] 安装版核对选窗、显示器裁剪、取消和长截图续接。验证内嵌工具和联动会话在不同 macOS 版本中的录屏授权归属，评估固定发布签名。
+- [ ] 安装版核对选窗、显示器裁剪、取消和长截图续接。验证内嵌工具和联动会话在不同 macOS 版本中的录屏授权归属，评估固定发布签名。安装版全屏／区域结果应不含 Cross Capture 工具栏（选屏排除本应用 + `NSWindowSharingNone`；见[截屏决策](../decisions/011-cross-screenshots.md) 2027-01-01 补充）。
 - [ ] 实机检查多屏排列、跨窗口拖放、托盘和隐藏窗口、系统快捷键冲突，覆盖 macOS、Windows、X11 和 Wayland。
 
 Cross 与 Editor 的现有功能审查、Git 可视化设计及验收顺序见[设计审查及 Git 集成方案](cross-editor-design-and-git.md)。
+
+### Cross Capture 代码与文档审查（2027-01-01）
+
+审查基线为 `main` 的 `28ac1e47`。以下条目涉及独立 Cross Capture 和 Cross 内的联动截屏，拖放仅适用于联动入口。
+
+- [x] **P2 避免 macOS 选屏把正常窗口位置判成共享条下移。** 未长期授权时，判断只看当前窗口几何。原本就离菜单栏有空隙的窗口可能让取帧持续等待，直至超时。验收覆盖共享条确实下移与从未下移的布局、大窗和小窗，以及区域、全屏、快速框选和冻结选窗。手册的「回到选屏前」应与最终检测逻辑一致。见[布局判定](../../native/cross/src-tauri/src/capture/picker.m#L94)、[原生用例](../../native/cross/src-tauri/tests/picker-lifecycle.m#L205)和[选屏手册](../features/cross-user-manual.md#macos-的系统选择和权限)。2027-01-01：单窗空隙不再判为下移；多窗同带或单窗宽度 ≥60% 显示宽度才判共享条；`picker-lifecycle` 通过。安装版选屏仍待验收。
+- [x] **P2 系统关闭窗口时保护未导出的标注。** 当前窗口管理器发出的关闭请求可以绕过标注界面的放弃确认。验收覆盖独立助手与联动窗口，确认原生关闭与窗口内关闭遵循同一规则，取消后仍保留原图、文字、遮盖、拼接和撤销历史。见[前端确认](../../src/apps/cross/capture/Annotator.tsx#L153)、[独立助手窗口事件](../../native/cross/src-tauri/src/capture/panel/helper.rs#L136)和[Cross 原生关闭](../../native/cross/src-tauri/src/main.rs#L298)。2027-01-01：`CloseRequested` 对 `cross-capture-*` 与独立助手 `prevent_close` 并 `emit("capture:request-close")`，标注态走同一 `leave("close")`。安装版原生关闭仍待验收。
+- [x] **P2 拖放接收失败时保留截图供重试。** 原生端消耗票据时即销毁截屏窗口，接收目录保存和 Editor 插入随后仍可能失败。应在接收方确认成功后结束会话，失败时保留可重试的截图。验收覆盖目录失去写权限、Editor 目标变化和正常保存，核对失败后可重试、成功后只交付一次。见[原生接收](../../native/cross/src-tauri/src/capture/panel.rs#L605)、[目录保存](../../src/apps/cross/main.tsx#L274)和[Editor 插入](../../src/apps/cross/SourceView.tsx#L1200)。2027-01-01：`receive` 仅复制字节；目录保存与 Editor 插入成功后调用 `workbench_capture_accept` 才销毁会话。安装版失败重试仍待验收。
+- [x] **P2 最大化标注后取消另存时保留窗口位置。** 取消回执走错误处理，并触发普通标注布局。原生端会清除还原记录，界面仍可能显示「还原标注窗口」。验收应先移动并最大化窗口，再取消系统另存，核对窗口仍最大化、标注仍可编辑，随后能还原到先前的位置与大小。见[取消保存回执](../../native/cross/src-tauri/src/capture/panel.rs#L685)、[导出错误处理](../../src/apps/cross/capture/main.tsx#L462)、[布局依赖](../../src/apps/cross/capture/main.tsx#L292)和[还原记录](../../native/cross/src-tauri/src/capture/panel.rs#L549)。2027-01-01：标注／区域／缩略图布局与工具栏布局拆分；导出错误不再重入 `layout("edit")`，保留 `edit_restore`。安装版取消另存仍待验收。
+- [x] **P2 接近高度上限时仍可手动调整长截图接缝。** 自动建议超限时，当前试拼会在显示接缝面板前拒绝候选。已有 16,000 像素、接拍 1,000 像素时，若自动建议无重叠，手动调到 616 像素仍可合法拼到 16,384 像素。验收分别覆盖还有合法重叠范围和无解两类候选，并保留原始像素总量限制。见[接拍预检](../../src/apps/cross/capture/stitch.ts#L117)和[重叠输入范围](../../src/apps/cross/capture/StitchControls.tsx#L101)。2027-01-01：`fitCandidateOverlap` 在预检前把不可行自动重叠夹到合法下限；无解仍拒绝。单测覆盖 16000+1000→616。
+- [x] **澄清「记住选区」的范围。** 手册中的「捕获世代」指选区存储格式版本。实现以格式版本和底图像素宽高为键，同尺寸的不同显示器可能恢复同一选区。更新手册时应明确这点，并用同尺寸的两块显示器核对安装版行为。见[选区存储键](../../src/apps/cross/capture/geometry.ts#L54)、[选区恢复](../../src/apps/cross/capture/Region.tsx#L229)和[区域截屏手册](../features/cross-user-manual.md#截屏与图片附件)。2027-01-01：手册与 `regionMemoryKey` 注释写明「格式版本 × 像素尺寸、同尺寸显示器共用」；安装版双屏核对仍待验收。
+
+验证范围为源码追踪和 Node 检查。Vitest 因缺少 Linux ARM64 的 Rollup 原生依赖未能启动。使用 Node 测试运行器执行了 32 条现有纯前端用例，以及长截图高度和同尺寸选区存储的 2 条针对性断言，均通过。另用模拟原生回执核对了取消另存时的布局请求。系统选择器、原生关闭、跨窗口拖放和真实剪贴板仍需安装版验收。
 
 ## 下一阶段（2026-12-17）
 
@@ -138,6 +164,7 @@ Cross 与 Editor 的现有功能审查、Git 可视化设计及验收顺序见[�
 - [x] 注册超时或长时间失联时自动重建监听。窗口临时记录注册失败、额度耗尽、系统要求重扫、远端挂载降级及恢复。模拟通知验证监听额度耗尽时轮询仍能更新列表，恢复后只保留一个订阅和原选中项。macOS 原生回归覆盖文件创建和原子替换。
 - [x] 共享文件检查识别云占位标记，Cross 单独授权文件也先查属性。用模拟桥接核对聚焦、定时、原生通知均不读取占位正文，恢复后重新核验。详见[统一文档工作区](../architecture/unified-document-workspace.md)。
 - [ ] 用真实 iCloud 和 OneDrive 文件分别验证离线、恢复和自动检查时的网络行为。覆盖 Windows 目录项召回属性、重解析点拒绝和 macOS 云占位状态。Linux 实机验证监听额度耗尽及恢复，远端挂载验证轮询变化。
+- [x] **P2 目录自动刷新失败的自动处理。** 监听／定时重载已会再次 `list`，但成功后不撤「目录自动刷新失败」提示；瞬时错误也缺少有界重试。应：(1) 该目录（及已无其它告警目录）自动刷新成功后清除对应提示；(2) 对超时／忙等瞬时失败做有限次退避重试，仍失败再提示；(3) 授权失效、路径不存在等永久失败不无限重试，提示中说明可重新授权、关闭标签或手动刷新。见[目录树重载](../../src/hooks/useLocalFileTree.ts)。列表「目录自动检查失败」可按同策略另批处理。2027-01-01：`auto-refresh-errors` 分类瞬时／永久失败；`useLocalFileTree` 有界重试、永久失败停表、成功后 `onAutoRefreshRecovered`；双栏树／本地文件树／Editor 文件树已接线。单测覆盖分类与文案。列表「目录自动检查失败」仍待另批。
 
 ### 5. 共享命令、编辑连续性与长文档
 
@@ -146,6 +173,7 @@ Cross 与 Editor 的现有功能审查、Git 可视化设计及验收顺序见[�
 - [x] Cross 的全选命令与原生菜单共用焦点定位。完整渲染和局部只读只在活动时监听全选。测试核对一个 Markdown 标签增加到三个后监听数量不变。文件栏及文件树的剪贴板、快捷键录制和执行共用字母匹配规则，覆盖非拉丁布局及 Mac Control+A。
 - [x] 前进、后退快捷键通过窗口分发。Cross 在活动正文工作区调用现有链接历史命令，保留标签和文件树的方向键。九环仅由前台文档处理位置历史，鼠标侧键一次只跳一次。回归核对组合输入、键码 229、长按、切换标签及后台数据库的位置。
 - [ ] 继续核对其它视图的全局按键监听，区分浮层临时监听与窗口命令。检查注册和清理次数、原生输入法及系统菜单交互。内建命令逐步复用插件命令的元数据含义，维持各自的权限校验。
+- [ ] **P2 查找与替换浮层遮挡当前命中时自动滚动避让。** 保留现有浮层与拖动落点；不要改成同词匹配式侧栏结果区。`revealSearchMatch` → `centerSearchMatch` 目前只扣除 sticky 顶栏，未计入 `.editor-find-bar` 矩形，顶部／锚点附近命中可被面板盖住。应在滚动可见区中并入浮层几何（含拖动后位置），必要时微调默认落点。验收覆盖渲染查找／替换、首屏与页中命中、拖动面板后再上下切换。见[滚动居中](../../src/lib/search-scroll.ts)、[命中揭示](../../src/components/RenderedDocumentWorkspace.tsx)与[手册说明](../features/cross-user-manual.md)（现为手动拖开）。不采用单独结果区替代浮层；若日后需要命中列表，可作为导航补充另议。
 - [x] 源码与渲染各自维护撤销历史，行为见[统一文档工作区](../architecture/unified-document-workspace.md#cross-的-markdown-编辑)。回归覆盖两宿主的源码重新投影、渲染修改、模式往返和撤销，还核对 Cross 重开草稿及 Nine Rings 保存结果。
 - [x] 435 块磁盘 Markdown 的 HTML 导出及 Cross PDF 打印载荷覆盖未挂载部分。Cross 的正文全选复用同一阅读锚点切到完整渲染，验证选区包含全部 430 段和末节。测试使用三种浏览器和模拟打印 IPC。
 - [x] [对照测量](../features/large-document-performance.md)普通段落、单个大块及多张表格、多段代码的首屏开销。两个宿主按多块行数启用局部阅读。回归覆盖模拟剪贴板复制折叠及屏幕外的内容、章节跳转、滚动到底及返回、无障碍说明和切回完整视图。
@@ -531,9 +559,13 @@ Editor独立入口补挂共享SelectionHoverToolbar，源码及Markdown、只读
 
 ## 工具栏展开状态持久化（2026-11-20）
 
-补齐“更多工具”此前仅在Zustand内存共享、不跨进程保留的状态。Workbench入口在挂载任何编辑视图前连接 `cross:editor-toolbar` 与共享 `useFocusEditorTools`；先持久化再更新内存，显式false不能回退为默认开启。源码、渲染、只读／编辑及保留的文件会话使用同一个开关；其它窗口通过storage重新读取、不回写通知。页面真正销毁时解除监听并恢复原适配器；bfcache保留时保持连接。
+补齐“更多工具”此前仅在Zustand内存共享、不跨进程保留的状态。Workbench入口在挂载任何编辑视图前连接 `cross:editor-toolbar` 与共享 `useFocusEditorTools`；先持久化再更新内存，显式 true／false 不能回退为视图默认。源码、渲染、只读／编辑及保留的文件会话使用同一个开关；其它窗口通过storage重新读取、不回写通知。页面真正销毁时解除监听并恢复原适配器；bfcache保留时保持连接。
 
 Nine Rings入口不安装此适配器，维持其原有工具栏生命周期。软换行、语法高亮、微渲染、面板侧边等沿用已有持久偏好，不增加第二份权威来源；查找／跳转临时弹层及撤销等动作可用性仍按当前文档计算，不把动作按钮当成开关强行恢复。写入失败不改变展开状态，只在当前活动文档中央显示错误，避免多个保留会话重复弹出。
+
+### 2027-01-01：编辑器 chrome 默认收纳
+
+九环与 Cross 共用：`useFocusEditorTools` 未持久化时默认收起格式／结构工具行；标题栏外露查找、源码／渲染切换、保存与「更多工具」。完整路径仍在标题悬停信息卡与状态栏（磁盘编码等），不再用标题旁状态文案占位。状态栏默认保留保存态、位置／块号与导航，词数与总行／总块数改为设置按需开启。Cross 仍持久化展开态；Nine Rings 仍为窗口会话生命周期。
 
 验证：Workbench完整Chromium E2E 87项、WebKit针对性2项通过；完整前端检查通过（Vitest2724项，含新偏好连接器8项），Workbench生产构建通过。回归覆盖显式关闭后重启、重新展开后的软换行／语法高亮／微渲染状态、源码与渲染切换、文件切换，以及本地存储失败时不改变按钮和界面。
 

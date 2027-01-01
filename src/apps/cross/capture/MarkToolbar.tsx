@@ -42,12 +42,14 @@ export function MarkTools({
           onClick={() => onSelect(kind)}
         >
           <Icon name={kind} />
-          {tools[kind]}
+          <span className="mark-tool-label">{tools[kind]}</span>
         </button>
       ))}
       <button title="顺时针旋转 90°" onClick={onRotate}>
         <Icon name="rotate" />
-        {independent ? "旋转" : "旋转 ↻"}
+        <span className="mark-tool-label">
+          {independent ? "旋转" : "旋转 ↻"}
+        </span>
       </button>
     </fieldset>
   );

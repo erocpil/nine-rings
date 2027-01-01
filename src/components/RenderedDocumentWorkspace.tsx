@@ -10,6 +10,7 @@ import { useDocumentFindControls, useDocumentToolPanel } from "../hooks/useDocum
 import { editorSessionMenuActions } from "../lib/editor-session-commands";
 import { documentBlockOrdinal, resolveDocumentBlockJump, evaluateDocumentFind } from "../lib/document-tools";
 import { DocumentReadingToolbar } from "./DocumentReadingToolbar";
+import { DocumentToolButton } from "./DocumentToolButton";
 import { DocumentTitleBar, DocumentToolbar, DocumentAccessToggle } from "./DocumentChrome";
 import { OutlineJumpControls } from "./DocumentNavigationTools";
 import { readonlyTableTextSelection, resetTableColumnWidths } from "../extensions/ContentSizedTable";
@@ -674,7 +675,7 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
   const { expanded: toolbarExpandedPreference, setExpanded: setToolbarExpandedPreference } =
     workspaceHost?.toolbarPreference ?? { expanded: ownToolbarPreference, setExpanded: setOwnToolbarPreference };
   const writeImage = useDocumentImageWriter(Boolean(sensitive || workspaceHost?.embedImages));
-  const focusToolbarExpanded = toolbarExpandedPreference ?? !focusMode;
+  const focusToolbarExpanded = toolbarExpandedPreference ?? false;
   const dismissNativeSelectionMenu = useCallback(() => {
     const selection = window.getSelection();
     // iOS 没有供网页主动关闭/重新打开编辑菜单的 API。清除当前 DOM Range
@@ -4447,6 +4448,7 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
             aria-expanded={bookmarksCommand.checked}
             type="button"
           ><FocusModeIcon name="bookmark" />{bookmarkPanelTotal > 0 && <span className="focus-bookmark-count" aria-hidden="true">{bookmarkPanelTotal > 99 ? "99+" : bookmarkPanelTotal}</span>}</button>
+          {!focusToolbarExpanded && <DocumentToolButton id="document.find" label={readonly ? "文档查找" : "查找与替换"} className="focus-btn" command={findCommand} announceExpanded />}
           <MoreToolsButton className="focus-btn" title={shortcutTitle("view.tools", "更多工具")} expanded={focusToolbarExpanded} onToggle={() => setToolbarExpandedPreference(!focusToolbarExpanded)} />
           {workspaceHost?.panelSideToggle !== false && <PanelSideToggle />}
           {workspaceHost?.titleActions}
@@ -4606,6 +4608,7 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
             aria-label="文档书签"
           ><FocusModeIcon name="bookmark" />{bookmarkPanelTotal > 0 && <span className="focus-bookmark-count" aria-hidden="true">{bookmarkPanelTotal > 99 ? "99+" : bookmarkPanelTotal}</span>}</button>
           {!showLineNumbers && selectedBlockIndexes.size === 0 && <button type="button" title="块级操作" aria-label="块级操作" data-title-block-menu="true" aria-haspopup="menu" aria-expanded={blockMenu !== null} onMouseDown={(event) => event.preventDefault()} onClick={event => openCurrentBlockMenu(event.currentTarget)}><ToolbarIcon name="blockActions" /></button>}
+          {!focusToolbarExpanded && <DocumentToolButton id="document.find" label={readonly ? "文档查找" : "查找与替换"} command={findCommand} announceExpanded />}
           {(
             <><MoreToolsButton expanded={focusToolbarExpanded} title={shortcutTitle("view.tools", "更多工具")} onToggle={() => {
               setOutlineOpen(false);

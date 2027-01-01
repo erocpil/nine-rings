@@ -90,17 +90,19 @@ test("手机局部只读目录沿用展示配置并可停用回退", async ({ pa
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator(".sidebar-tab-hide").click();
   await page.getByRole("button", { name: "文档目录", exact: true }).click();
-  const drawer = page.locator(".vr-panel[data-document-kind=outline]");
-  const row = drawer.locator(".vr-outline-row").last();
-  await expect(row).toHaveAttribute("data-panel-display", "plugin");
+  const drawer = page.locator(".document-outline-panel");
+  const list = drawer.locator(".document-outline-list");
+  const row = list.locator(".document-outline-item").last();
+  await expect(list).toHaveAttribute("data-panel-display", "plugin");
   await expect(row).toHaveAttribute("title", "章节 1 / 章节 2");
-  await expect(row).toHaveCSS("font-size", "18px");
+  await expect(row.locator(".document-outline-text")).toHaveCSS("font-size", "18px");
   expect(await row.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(36);
   await expect(drawer.getByRole("button", { name: "定位当前标题", exact: true })).toBeVisible();
   await page.evaluate(async () => {
     const { setPluginsEnabled } = await import("/src/lib/plugin-system/runtime.ts");
     setPluginsEnabled(false);
   });
-  await expect(row).not.toHaveAttribute("data-panel-display", "plugin");
-  await expect(drawer.locator(".document-outline-level")).toHaveCount(0);
+  await expect(list).not.toHaveAttribute("data-panel-display", "plugin");
+  // Shared DocumentOutlineList keeps default Hn badges when the display plugin is off.
+  await expect(drawer.locator(".document-outline-level")).toHaveCount(2);
 });

@@ -1,4 +1,11 @@
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import {
+  AUTO_REFRESH_RETRY_DELAYS_MS,
+  AUTO_REFRESH_TRANSIENT_RETRIES,
+  formatAutoRefreshFailure,
+  isPermanentDirectoryListError,
+  isTransientDirectoryListError,
+} from "../lib/local-files/auto-refresh-errors";
 import { FILE_WATCH_SAFETY_MS, observeFileChanges } from "../lib/local-files/file-watch";
 import type { BrowserDirectoryHost } from "../lib/local-files/browser-contract";
 import type { FileRoot } from "../lib/local-files/file-model";
@@ -8,18 +15,28 @@ export type LocalFileTreePort = Required<Pick<BrowserDirectoryHost["files"], "li
   supportsDirectoryChanges(rootId: string): boolean;
 };
 
-export function useLocalFileTree({ directory, active, ready, roots, expanded, pages, options, busy, extraDirectory, baseDirectory, setPages, onError }: {
+type RefreshFailure = { attempts: number; permanent: boolean; alerted: boolean };
+
+const wait = (ms: number) => new Promise<void>(resolve => {
+  window.setTimeout(resolve, ms);
+});
+
+export function useLocalFileTree({ directory, active, ready, roots, expanded, pages, options, busy, extraDirectory, baseDirectory, setPages, onError, onAutoRefreshRecovered }: {
   directory: LocalFileTreePort;
   active: boolean; ready: boolean; roots: FileRoot[]; expanded: ReadonlySet<string>;
   pages: Record<string, ListedFilePage>; options: LocalFileListOptions; busy: boolean;
   extraDirectory?: string;
   baseDirectory?: string;
-  setPages: Dispatch<SetStateAction<Record<string, ListedFilePage>>>; onError: (message: string) => void;
+  setPages: Dispatch<SetStateAction<Record<string, ListedFilePage>>>;
+  onError: (message: string) => void;
+  onAutoRefreshRecovered?: () => void;
 }) {
   const latest = useRef({ directory, active, ready, roots, expanded, pages, options, busy, extraDirectory, baseDirectory });
   latest.current = { directory, active, ready, roots, expanded, pages, options, busy, extraDirectory, baseDirectory };
   const alive = useRef(true);
-  const failures = useRef(new Set<string>());
+  const failures = useRef(new Map<string, RefreshFailure>());
+  const reporters = useRef({ onError, onAutoRefreshRecovered });
+  reporters.current = { onError, onAutoRefreshRecovered };
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const readPage = useCallback(async (rootId: string, node = "", offset = 0) => {
     const { directory, options } = latest.current;
@@ -39,6 +56,7 @@ export function useLocalFileTree({ directory, active, ready, roots, expanded, pa
     const updates: Array<{ key: string; before: ListedFilePage | undefined; page: ListedFilePage }> = [];
     const observedPages = { ...snapshot.pages };
     let manualError: string | undefined;
+    let recoveredAlert = false;
     for (const key of keys) {
       if (changed && !changed.has(key)) continue;
       if (!currentListing()) return;
@@ -47,22 +65,62 @@ export function useLocalFileTree({ directory, active, ready, roots, expanded, pa
       const at = key.indexOf(":"), rootId = key.slice(0, at), node = key.slice(at + 1);
       if (background && !includeSnapshots && !snapshot.directory.supportsDirectoryChanges(rootId)) continue;
       if (!latest.current.roots.some(root => root.id === rootId)) continue;
-      try {
-        // Retain the user's loaded extent instead of reverting a large folder
-        // to its first page every time its contents change.
-        const previousCount = snapshot.pages[key]?.nodes.length ?? 0;
-        const page = await extendLocalFilePage(
-          await readPage(rootId, node), offset => readPage(rootId, node, offset),
-          current => currentListing() && current.nodes.length < previousCount,
-        );
-        if (!currentListing()) return;
-        failures.current.delete(key);
-        observedPages[key] = page;
-        if (snapshot.pages[key]?.listingKey !== page.listingKey || !sameLocalFilePage(snapshot.pages[key], page)) updates.push({ key, before: snapshot.pages[key], page });
-      } catch (error) {
-        if (!currentListing() || (error instanceof DOMException && error.name === "AbortError")) return;
-        if (!background) { manualError ??= `${node || rootId}：${String(error)}`; continue; }
-        if (!failures.current.has(key)) { failures.current.add(key); onError(`目录自动刷新失败：${String(error)}`); }
+      const prior = failures.current.get(key);
+      // Permanent failures stay quiet until a manual refresh clears them.
+      if (background && prior?.permanent && prior.alerted) continue;
+      if (!background) failures.current.delete(key);
+
+      const previousCount = snapshot.pages[key]?.nodes.length ?? 0;
+      let attempt = 0;
+      let lastError: unknown;
+      while (true) {
+        try {
+          // Retain the user's loaded extent instead of reverting a large folder
+          // to its first page every time its contents change.
+          const page = await extendLocalFilePage(
+            await readPage(rootId, node), offset => readPage(rootId, node, offset),
+            current => currentListing() && current.nodes.length < previousCount,
+          );
+          if (!currentListing()) return;
+          if (failures.current.get(key)?.alerted) recoveredAlert = true;
+          failures.current.delete(key);
+          observedPages[key] = page;
+          if (snapshot.pages[key]?.listingKey !== page.listingKey || !sameLocalFilePage(snapshot.pages[key], page)) {
+            updates.push({ key, before: snapshot.pages[key], page });
+          }
+          lastError = undefined;
+          break;
+        } catch (error) {
+          lastError = error;
+          if (!currentListing() || (error instanceof DOMException && error.name === "AbortError")) return;
+          if (!background) break;
+          const permanent = isPermanentDirectoryListError(error);
+          const transient = isTransientDirectoryListError(error);
+          if (permanent || !transient || attempt >= AUTO_REFRESH_TRANSIENT_RETRIES) break;
+          const delay = AUTO_REFRESH_RETRY_DELAYS_MS[Math.min(attempt, AUTO_REFRESH_RETRY_DELAYS_MS.length - 1)] ?? 400;
+          attempt += 1;
+          await wait(delay);
+          if (!currentListing()) return;
+          if (!latest.current.active || document.visibilityState === "hidden" || !document.hasFocus() || latest.current.busy) break;
+        }
+      }
+
+      if (lastError === undefined) continue;
+      if (!background) {
+        manualError ??= `${node || rootId}：${String(lastError)}`;
+        continue;
+      }
+      const permanent = isPermanentDirectoryListError(lastError);
+      const existing = failures.current.get(key);
+      if (!existing?.alerted) {
+        reporters.current.onError(formatAutoRefreshFailure(lastError, permanent));
+        failures.current.set(key, { attempts: attempt, permanent, alerted: true });
+      } else {
+        failures.current.set(key, {
+          attempts: attempt,
+          permanent: permanent || existing.permanent,
+          alerted: true,
+        });
       }
     }
     if (!currentListing()) return;
@@ -79,8 +137,11 @@ export function useLocalFileTree({ directory, active, ready, roots, expanded, pa
       }
       return next;
     });
+    if (recoveredAlert && ![...failures.current.values()].some(item => item.alerted)) {
+      reporters.current.onAutoRefreshRecovered?.();
+    }
     if (manualError) throw new Error(`部分目录刷新失败：${manualError}`);
-  }, [onError, readPage, setPages]);
+  }, [readPage, setPages]);
   const watches = useRef(new Map<string, ReturnType<typeof observeFileChanges>>());
   const invalidate = useRef<(key: string) => void>(() => {});
   useEffect(() => {

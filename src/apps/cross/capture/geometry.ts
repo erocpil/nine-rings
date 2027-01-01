@@ -53,6 +53,8 @@ export function pixel(
 }
 // Bump when a still's layout contract changes so a box drawn on an older
 // capture of the same pixel size cannot restore onto a later image.
+// The key is format version × pixel size only; it does not identify a display,
+// so same-resolution monitors share one remembered region.
 export const REGION_MEMORY_EPOCH = 1;
 export function regionMemoryKey(width: number, height: number) {
   return (

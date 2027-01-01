@@ -28,7 +28,12 @@ import { DeferredMermaidDiagram } from "./DeferredMermaidDiagram";
  * shell or file service is imported by the reusable block renderer. */
 function readonlyLink(href: string, title: string | undefined, content: React.ReactNode) {
   if (/^(https?:|mailto:|tel:)/i.test(href)) return <a href={href} title={title} target="_blank" rel="noopener noreferrer">{content}</a>;
-  if (href.startsWith("#") || isRelativeMarkdownLink(href) || internalNoteId(href)) return <a href={href} title={title}>{content}</a>;
+  // Keep relative attachment paths clickable for Cross / local-file previews;
+  // Nine Rings document handlers still decide which targets can open.
+  if (href.startsWith("#") || internalNoteId(href) || isRelativeMarkdownLink(href)
+    || !/^(?:[a-z][a-z\d+.-]*:|\/|\\)/i.test(href)) {
+    return <a href={href} title={title}>{content}</a>;
+  }
   return content;
 }
 
@@ -362,5 +367,12 @@ export function decorateFlowBlock(block: React.ReactNode, attrs?: Record<string,
   if (!attrs || !React.isValidElement<{ className?: string }>(block)) return block;
   const { class: flowClass, ...data } = attrs;
   return React.cloneElement(block, { ...data, className: `${block.props.className ?? ""} ${flowClass}` });
+}
+
+/** Paint current-block wash on the content node so row/wrapper margins stay outside it. */
+export function withActiveLineClass(block: React.ReactNode, active: boolean): React.ReactNode {
+  if (!active || !React.isValidElement<{ className?: string }>(block)) return block;
+  const className = `${block.props.className ?? ""} ProseMirror-activeline`.trim();
+  return React.cloneElement(block, { className });
 }
 import { calloutCaption } from "../lib/markdown-callout";

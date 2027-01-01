@@ -2,6 +2,12 @@ import {
   readEditorCommands,
   invokeEditorCommand,
 } from "../lib/editor-command-surface";
+import {
+  SELECTION_HOVER_MOVE_EPS,
+  measureSelectionHoverBudget,
+  sameRangeBoundaries,
+  selectionHoverAnchorRect,
+} from "../lib/selection-hover-budget";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { selectionGroupOrder } from "./EditorToolGroup";
 import { createPortal } from "react-dom";
@@ -11,7 +17,9 @@ interface Hover {
   range: Range;
   left: number;
   top: number;
+  anchor: DOMRect;
 }
+
 /** Reuses actual host toolbar commands, selection guards and menus; no second editing implementation. */
 export function SelectionHoverToolbar() {
   const [hover, setHover] = useState<Hover | null>(null);
@@ -23,7 +31,13 @@ export function SelectionHoverToolbar() {
       x = 0,
       y = 0,
       buttons = 0,
-      hideTimer = 0;
+      hideTimer = 0,
+      lastMoveX = Number.NaN,
+      lastMoveY = Number.NaN;
+    let budgetCache: {
+      range: Range;
+      allow: boolean;
+    } | null = null;
     const clear = () => {
       window.clearTimeout(hideTimer);
       hideTimer = 0;
@@ -38,6 +52,7 @@ export function SelectionHoverToolbar() {
       Boolean(host.current?.querySelector('[aria-expanded="true"]'));
     const hide = () => {
       clear();
+      budgetCache = null;
       // Closing this transient surface dismisses its submenus, not independent
       // tools such as source search/goto that move focus outside the selection.
       for (const button of active.current?.toolbar.querySelectorAll<HTMLButtonElement>(
@@ -51,6 +66,25 @@ export function SelectionHoverToolbar() {
           button.click();
       }
       setHover(null);
+    };
+    const scheduleHide = () => {
+      if (!hideTimer)
+        hideTimer = window.setTimeout(() => {
+          if (
+            hasOpenSubmenu() ||
+            withinHoverSurface(document.elementFromPoint(x, y))
+          )
+            clear();
+          else hide();
+        }, 160);
+    };
+    const budgetFor = (range: Range, editor: Element) => {
+      if (budgetCache && sameRangeBoundaries(budgetCache.range, range)) {
+        return budgetCache.allow;
+      }
+      const budget = measureSelectionHoverBudget(range, editor);
+      budgetCache = { range: range.cloneRange(), allow: budget.allow };
+      return budget.allow;
     };
     const update = () => {
       frame = 0;
@@ -72,15 +106,27 @@ export function SelectionHoverToolbar() {
         clear();
         return;
       }
+      // Leaving the editor chrome should not pay for selection geometry.
+      if (
+        !(target instanceof Element) ||
+        !target.closest(".ProseMirror, .cm-content, .selection-hover-toolbar")
+      ) {
+        scheduleHide();
+        return;
+      }
       const selection = document.getSelection();
       const range =
         selection && !selection.isCollapsed && selection.rangeCount
           ? selection.getRangeAt(0)
           : null;
+      if (!range) {
+        scheduleHide();
+        return;
+      }
       const owner =
-        range?.commonAncestorContainer instanceof Element
+        range.commonAncestorContainer instanceof Element
           ? range.commonAncestorContainer
-          : range?.commonAncestorContainer.parentElement;
+          : range.commonAncestorContainer.parentElement;
       const editor = owner?.closest(".ProseMirror, .cm-content");
       const toolbar = editor
         ?.closest(".note-editor, .markdown-document-view, .local-file-view")
@@ -89,71 +135,98 @@ export function SelectionHoverToolbar() {
             ? ".markdown-source-tools"
             : ".editor-menu, .document-reading-tools",
         );
-      let inside = false;
-      if (range && editor?.contains(target)) {
-        const point = (
-          document as Document & {
-            caretRangeFromPoint?: (x: number, y: number) => Range | null;
-          }
-        ).caretRangeFromPoint?.(x, y);
-        if (point)
-          inside = range.isPointInRange(
-            point.startContainer,
-            point.startOffset,
-          );
-        else {
-          const caret = (
-            document as Document & {
-              caretPositionFromPoint?: (
-                x: number,
-                y: number,
-              ) => { offsetNode: Node; offset: number } | null;
-            }
-          ).caretPositionFromPoint?.(x, y);
-          if (caret)
-            inside = range.isPointInRange(caret.offsetNode, caret.offset);
-        }
-      }
-      // Hit-testing a blank line tail can return the last selected caret
-      // (notably in Gecko). Keep that whitespace available for deselection.
-      const rect = inside && range ? range.getBoundingClientRect() : null;
-      if (
-        !rect ||
-        x < rect.left - 1 ||
-        x > rect.right + 1 ||
-        y < rect.top - 1 ||
-        y > rect.bottom + 1 ||
-        !range ||
-        !toolbar ||
-        toolbar.closest("[inert]")
-      ) {
-        if (!hideTimer)
-          hideTimer = window.setTimeout(() => {
-            // A leave deadline can beat the next animation frame under load.
-            // Recheck the latest pointer before dismissing a surface it entered.
-            if (
-              hasOpenSubmenu() ||
-              withinHoverSurface(document.elementFromPoint(x, y))
-            )
-              clear();
-            else hide();
-          }, 160);
+      if (!editor || !toolbar || toolbar.closest("[inert]")) {
+        scheduleHide();
         return;
       }
+      if (!budgetFor(range, editor)) {
+        if (active.current) hide();
+        else scheduleHide();
+        return;
+      }
+      if (!editor.contains(target)) {
+        scheduleHide();
+        return;
+      }
+      // Skip redundant geometry while the pointer stays nearly still on the
+      // same allowed selection.
+      if (
+        active.current &&
+        sameRangeBoundaries(active.current.range, range) &&
+        Number.isFinite(lastMoveX) &&
+        Math.abs(x - lastMoveX) < SELECTION_HOVER_MOVE_EPS &&
+        Math.abs(y - lastMoveY) < SELECTION_HOVER_MOVE_EPS
+      ) {
+        clear();
+        return;
+      }
+      let inside = false;
+      const point = (
+        document as Document & {
+          caretRangeFromPoint?: (px: number, py: number) => Range | null;
+        }
+      ).caretRangeFromPoint?.(x, y);
+      if (point) {
+        try {
+          inside = range.isPointInRange(point.startContainer, point.startOffset);
+        } catch {
+          inside = false;
+        }
+      } else {
+        const caret = (
+          document as Document & {
+            caretPositionFromPoint?: (
+              px: number,
+              py: number,
+            ) => { offsetNode: Node; offset: number } | null;
+          }
+        ).caretPositionFromPoint?.(x, y);
+        if (caret) {
+          try {
+            inside = range.isPointInRange(caret.offsetNode, caret.offset);
+          } catch {
+            inside = false;
+          }
+        }
+      }
+      // Compact selections may still use the union box for leave detection once
+      // the caret is known to sit inside the range (same as the previous path).
+      const union = inside ? range.getBoundingClientRect() : null;
+      if (
+        !inside ||
+        !union ||
+        x < union.left - 1 ||
+        x > union.right + 1 ||
+        y < union.top - 1 ||
+        y > union.bottom + 1
+      ) {
+        scheduleHide();
+        return;
+      }
+      // Budget already rejected document-scale ranges, so the union box is safe
+      // for chrome placement. Prefer a pointer-local caret only when the union
+      // taller than the viewport (multi-screen but still under the span cap).
+      const local = union.height > window.innerHeight
+        ? selectionHoverAnchorRect(range, x, y)
+        : null;
+      const rect = local ?? union;
       clear();
+      lastMoveX = x;
+      lastMoveY = y;
       const next = {
         toolbar,
         range: range.cloneRange(),
         left: Math.max(8, rect.left),
         top: rect.top >= 50 ? rect.top - 42 : rect.bottom + 4,
+        anchor: new DOMRect(rect.left, rect.top, Math.max(rect.width, 1), Math.max(rect.height, 1)),
       };
       setHover((current) =>
         current?.toolbar === toolbar &&
         current.left === next.left &&
         current.top === next.top &&
-        current.range.compareBoundaryPoints(Range.START_TO_START, range) ===
-          0 &&
-        current.range.compareBoundaryPoints(Range.END_TO_END, range) === 0
+        sameRangeBoundaries(current.range, range) &&
+        current.anchor.left === next.anchor.left &&
+        current.anchor.top === next.anchor.top
           ? current
           : next,
       );
@@ -173,6 +246,7 @@ export function SelectionHoverToolbar() {
     };
     document.addEventListener("focusin", focus);
     const selectionChanged = () => {
+      budgetCache = null;
       if (
         document.getSelection()?.isCollapsed &&
         !hasOpenSubmenu() &&
@@ -267,7 +341,7 @@ export function SelectionHoverToolbar() {
       // Measure actual themed buttons, split groups and gaps; a button count
       // alone cannot account for differing labels, fonts or custom controls.
       const height = container.getBoundingClientRect().height;
-      const selection = hover.range.getBoundingClientRect();
+      const selection = hover.anchor;
       const above = selection.top - height - 6;
       const below = selection.bottom + 6;
       const fixed = hover.toolbar.getBoundingClientRect();

@@ -132,9 +132,26 @@
 }
 
 /* Match other structured blocks: their opaque frame keeps its original color. */
-.flow-active-block { background: color-mix(in srgb, var(--activeline-bg) 55%, transparent); border-radius: 3px; }
-.node-codeBlock .flow-active-block { background: transparent; }
-.no-active-line .flow-active-block { background: transparent; }
+.flow-active-block {
+  --activeline-pad-block: 3px;
+  --activeline-pad-inline: 7px;
+  position: relative;
+  isolation: isolate;
+  border-radius: 6px;
+  background: transparent;
+}
+.flow-active-block::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--activeline-pad-block)) calc(-1 * var(--activeline-pad-inline));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--activeline-bg) 55%, transparent);
+  pointer-events: none;
+  z-index: -1;
+}
+.node-codeBlock .flow-active-block::before { background: transparent; }
+.no-active-line .flow-active-block::before { background: transparent; }
 .flow-block-content.flow-active-block { background: var(--bg); }
+.flow-block-content.flow-active-block::before { background: transparent; }
 .vr-row:has(.flow-active-block) > .vr-gutter > .editor-block-number { color: var(--accent); }
 .no-active-line .vr-row:has(.flow-active-block) > .vr-gutter > .editor-block-number { color: var(--text-secondary); }

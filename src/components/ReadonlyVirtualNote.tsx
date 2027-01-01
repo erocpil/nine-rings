@@ -1,7 +1,7 @@
 import { RenderedGutterSettings } from "./RenderedGutterSettings";
 import { DocumentBlockJumpPanel } from "./DocumentToolPanels";
 import { DocumentScrollTail } from "./DocumentScrollTail";
-import { renderReadonlyBlock, decorateFlowBlock } from "./DocumentBlockContent";
+import { renderReadonlyBlock, decorateFlowBlock, withActiveLineClass } from "./DocumentBlockContent";
 import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
 import { editorSessionMenuActions } from "../lib/editor-session-commands";
 import { EditorStatusBar } from "./EditorStatusBar";
@@ -9,7 +9,6 @@ import { useStatusBarDisplay } from "../hooks/useStatusBarDisplay";
 import { PanelDisplayTools, revealPanelItem } from "./PanelDisplayTools";
 import { panelDisplayStyle, bookmarkTooltip, sortedPanelItems } from "../lib/panel-display-view";
 import { usePanelDisplay } from "../hooks/usePanelDisplay";
-import { panelDisplays } from "../lib/plugin-system/panel-display";
 import { ReadingBlockGutter } from "./ReadingBlockGutter";
 import { useRelativeNumbering } from "../hooks/useRelativeNumbering";
 import { relativeNumber } from "../lib/relative-numbering";
@@ -24,7 +23,6 @@ import { useDesktopDocumentPanels } from "../hooks/useDesktopDocumentPanels";
 import { listFollowupBlocks } from "../lib/list-followup-blocks";
 import { DesktopDocumentPanels, desktopPanelClass, desktopPanelStyle } from "./DesktopDocumentPanels";
 import { useNavigationStore } from "../stores/useNavigationStore";
-import { EditorFoldIcon } from "./EditorFoldIcon";
 import React, {
 useCallback,
 useEffect,
@@ -44,7 +42,11 @@ import { RenderedOutlineButton } from "./RenderedOutlineButton";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { DocumentTitlePreview } from "./DocumentTitlePreview";
 import { DocumentTitleField } from "./DocumentTitleField";
-import { DocumentAccessToggle } from "./DocumentChrome";
+import { DocumentTitleBar, DocumentAccessToggle } from "./DocumentChrome";
+import { DocumentReadingToolbar } from "./DocumentReadingToolbar";
+import { DocumentOutlineList, OutlineDisplayTools } from "./DocumentOutlineList";
+import { OutlineJumpControls } from "./DocumentNavigationTools";
+import { PanelSideToggle } from "./PanelSideToggle";
 import { queueBlockWorkspace } from "../lib/block-workspace";
 import { DocumentPanelDrawer } from "./DocumentPanelDrawer";
 import { useDocumentPanelPosition } from "../hooks/useDocumentPanelPosition";
@@ -81,8 +83,9 @@ import { READING_POSITION_FLUSH_EVENT, patchReadingState, readReadingState } fro
 import { centerSearchMatch } from "../lib/search-scroll";
 import { findFootnoteElement, footnoteBlockPosition, footnoteLinkTarget, scrollToFootnote } from "../lib/footnote-navigation";
 import { DocumentOutlineContext } from "./TableOfContentsBlock";
-import { extractDocumentOutline } from "../lib/document-outline";
-import { headingHrefAt, headingLinkTarget, outlineLabel, resolveHeadingFragment } from "../lib/heading-links";
+import { documentOutlineIndexAtPosition, extractDocumentOutline } from "../lib/document-outline";
+import { headingHrefAt, headingLinkTarget, resolveHeadingFragment } from "../lib/heading-links";
+import type { VisibleOutlineEntry } from "../lib/source-navigation-view";
 import { useDocumentHoverPreview } from "./FootnoteHoverPreview";
 import { createReadingAnnotation, deleteReadingAnnotation, deleteReadingAnnotations, listReadingAnnotations, putReadingAnnotation, reanchorReadingAnnotations, READING_ANNOTATIONS_ENABLED, type ReadingAnnotation } from "../lib/reading-annotations";
 import { ReadingAnnotationBubble } from "./ReadingAnnotationBubble";
@@ -236,15 +239,6 @@ export function ReadonlyVirtualNote(
   );
   const states = useMemo(() => props.sensitive ? new Map<number, BlockState>() : readingBlockSession(noteId, props.readingBlockVersion ?? contentVersion), [noteId, contentVersion, props.readingBlockVersion, props.sensitive]);
   const sections = useMemo(() => extractHeadingSections(doc), [doc]);
-  const outlinePaths = useMemo(() => {
-    if (outlineDisplayConfig?.tooltip !== "path") return [];
-    const path: string[] = [];
-    return sections.map(heading => {
-      path.length = heading.level - 1;
-      path[heading.level - 1] = outlineLabel(heading.text, 500);
-      return path.filter(Boolean).join(" / ");
-    });
-  }, [sections, outlineDisplayConfig?.tooltip]);
   const presentationLevel = flowHeadingLevel(props.content.metadata);
   const flowAttributes = useMemo(() => flowBlockAttributes(doc, presentationLevel), [doc, presentationLevel]);
   const followupBlocks = useMemo(() => listFollowupBlocks(doc), [doc]);
@@ -931,6 +925,7 @@ export function ReadonlyVirtualNote(
 
   const outlineTriggerRef = useRef<HTMLButtonElement>(null);
   const bookmarkTriggerRef = useRef<HTMLButtonElement>(null);
+  const outlineListRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const preview = active ? (mobileDrawerViewport ? panel : desktopPanels.preview === "bookmark" ? "bookmarks" : desktopPanels.preview) : null;
   const documentPanelStyle = useDocumentPanelPosition({
@@ -1107,7 +1102,7 @@ export function ReadonlyVirtualNote(
   };
   const toolbar = (
     <>
-      {!props.showLineNumbers && <button type="button" title="块级操作" aria-label="块级操作" data-title-block-menu="true" aria-haspopup="menu" aria-expanded={blockMenu !== null} onMouseDown={event => event.preventDefault()} onClick={event => {
+      {!props.showLineNumbers && <button type="button" className="focus-btn" title="块级操作" aria-label="块级操作" data-title-block-menu="true" aria-haspopup="menu" aria-expanded={blockMenu !== null} onMouseDown={event => event.preventDefault()} onClick={event => {
         const currentPosition = copyPosition.current ?? capture().position;
         const resolved = doc.resolve(Math.max(0, Math.min(currentPosition, doc.content.size)));
         const index = Math.min(doc.childCount - 1, resolved.index(0));
@@ -1117,27 +1112,28 @@ export function ReadonlyVirtualNote(
         setBlockMenu(current => current?.trigger === trigger && current.doc === doc ? null : { position, number: index + 1, trigger, doc });
       }}><ToolbarIcon name="blockActions" /></button>}
       {props.documentViewToggle}
-      {props.workspaceHost?.pdfExport !== false && <button type="button" title="导出 PDF" aria-label="导出 PDF" onClick={() => exportDocument("pdf")}><ToolbarIcon name="pdfFile" /></button>}
-      <button type="button" title="导出 HTML" aria-label="导出 HTML" onClick={() => exportDocument("html")}><ToolbarIcon name="htmlFile" /></button>
       <RenderedOutlineButton trigger={outlineTriggerRef} panels={desktopPanels} command={outlineCommand}
-        mobile={mobileDrawerViewport} />
+        mobile={mobileDrawerViewport} wrap className={`focus-btn document-outline-toggle ${outlineCommand.checked ? "active" : ""}`} />
       <button
         ref={bookmarkTriggerRef}
         type="button"
-        title={bookmarkPanelLabel}
+        className={`focus-btn document-bookmark-toggle ${bookmarksCommand.checked ? "active" : ""}`}
+        title={annotationTotal > 0 ? `${bookmarkPanelLabel}（${annotationTotal}）` : bookmarkPanelLabel}
         aria-label="文档书签"
         aria-expanded={bookmarksCommand.checked}
-        onPointerDown={event => desktopPanels.startDockDrag("bookmark", event.nativeEvent)} data-document-panel-trigger="bookmark" data-pinned={desktopPanels.pinned("bookmark")}
+        onPointerDown={event => desktopPanels.startDockDrag("bookmark", event.nativeEvent)} data-document-panel-trigger="bookmark" data-pinned={desktopPanels.pinned("bookmark") || undefined}
         onPointerEnter={event => desktopPanels.enter("bookmark", event.pointerType)} onPointerLeave={desktopPanels.leave}
         onClick={bookmarksCommand.run}
       >
         <FocusModeIcon name="bookmark" />
         {annotationTotal > 0 && <span className="focus-bookmark-count" aria-hidden="true">{annotationTotal > 99 ? "99+" : annotationTotal}</span>}
       </button>
+      {workspaceHost?.panelSideToggle !== false && <PanelSideToggle />}
+      {workspaceHost?.titleActions}
       {!statusBar.navigationInStatus && props.workspaceHost?.navigationControls}
       {mobileDrawerViewport && <button
         type="button"
-        className="document-focus-toggle"
+        className={`focus-btn document-focus-toggle ${props.focusMode ? "active" : ""}`}
         title={props.focusMode ? "退出专注模式" : "专注模式"}
         aria-label={props.focusMode ? "退出专注模式" : "专注模式"}
         onClick={() => props.onFocusModeChange?.(!props.focusMode)}
@@ -1146,172 +1142,157 @@ export function ReadonlyVirtualNote(
       </button>}
     </>
   );
-  const renderPanel = (kind: "outline" | "bookmarks" | "search") => (
-          <section
-            ref={preview === kind ? panelRef : undefined}
-            className="vr-panel"
-            data-document-kind={kind === "search" ? undefined : kind}
-            style={kind !== "search" && desktopPanels.pinned(kind === "outline" ? "outline" : "bookmark") ? undefined : kind === "search" ? undefined : documentPanelStyle}
-            data-document-preview={!mobileDrawerViewport && kind !== "search" && !desktopPanels.pinned(kind === "outline" ? "outline" : "bookmark") ? true : undefined}
-            onPointerEnter={desktopPanels.cancel} onPointerLeave={desktopPanels.leave}
-            aria-label={
-              kind === "outline"
-                ? "文档目录"
-                : kind === "bookmarks"
-                  ? "文档书签"
-                  : "文内搜索"
-            }
-          >
-            {!(kind !== "search" && !mobileDrawerViewport && desktopPanels.pinned(kind === "outline" ? "outline" : "bookmark")) && <button
+  const renderPanel = (kind: "outline" | "bookmarks" | "search") => {
+    if (kind === "outline") {
+      return (
+        <nav
+          ref={preview === "outline" ? panelRef : undefined}
+          className="document-outline-panel"
+          style={desktopPanels.pinned("outline") ? undefined : documentPanelStyle}
+          data-document-preview={!mobileDrawerViewport && !desktopPanels.pinned("outline") || undefined}
+          onPointerEnter={desktopPanels.cancel} onPointerLeave={desktopPanels.leave}
+          aria-label="文档目录"
+        >
+          <div className="document-outline-header">
+            <div className="document-outline-header-primary">
+              <OutlinePanelTitle
+                pinned={mobileDrawerViewport || desktopPanels.pinned("outline")}
+                collapseLabel={mobileDrawerViewport ? "关闭阅读面板" : undefined}
+                onCollapse={() => {
+                  if (mobileDrawerViewport) setPanel(null);
+                  else if (desktopPanels.pinned("outline")) togglePinnedPanel("outline");
+                  else { setPanel(null); dismissPreview(); }
+                }}
+              />
+              <OutlineDisplayTools listRef={outlineListRef} />
+              <button type="button" aria-label="全部折叠" title="折叠正文标题" onClick={() => { preserve(); setFolds(new Set(collapsedHeadingKeysForAll(sections))); }}>−</button>
+              <button type="button" aria-label="全部展开" title="展开正文标题" onClick={() => { preserve(); setFolds(new Set()); }}>+</button>
+            </div>
+            <div className="document-outline-header-actions">
+              <OutlineJumpControls
+                listRef={outlineListRef}
+                onDocumentScroll={target => {
+                  if (target === "top") jump(0);
+                  else if (target === "bottom") jump(blocks[blocks.length - 1]?.pos ?? 0);
+                  else jump(blocks[Math.floor(blocks.length / 2)]?.pos ?? 0);
+                }}
+                visible={outlineEntries.length > 16}
+              />
+              {outlineDisplayConfig?.showCounts !== false && <span className="document-outline-count">{outlineEntries.length} 项</span>}
+              {!mobileDrawerViewport && !desktopPanels.pinned("outline") && <button type="button" className="btn-icon document-panel-pin-button" onClick={() => togglePinnedPanel("outline")} aria-label="固定目录" title="固定目录"><ToolbarIcon name="pin" /></button>}
+            </div>
+          </div>
+          <DocumentOutlineList
+            entries={outlineEntries}
+            followActive
+            activeOutlineIndex={activeOutlineIndex}
+            outlineBaseLevel={outlineBaseLevel}
+            listRef={outlineListRef}
+            onToggleFold={toggleHeading}
+            onJump={item => { jump(item.pos); setPanel(null); dismissPreview(); }}
+          />
+        </nav>
+      );
+    }
+    if (kind === "bookmarks") {
+      return (
+        <nav
+          ref={preview === "bookmarks" ? panelRef : undefined}
+          className={`document-bookmark-panel${annotationTotal ? "" : " is-empty"}`}
+          style={desktopPanels.pinned("bookmark") ? undefined : documentPanelStyle}
+          data-document-preview={!mobileDrawerViewport && !desktopPanels.pinned("bookmark") || undefined}
+          onPointerEnter={desktopPanels.cancel} onPointerLeave={desktopPanels.leave}
+          aria-label={annotationsEnabled ? "文档书签与高亮标注" : "文档书签"}
+        >
+          <div className="document-bookmark-header">
+            <div className="document-bookmark-heading">
+              <DocumentPanelTitle
+                label={bookmarkPanelLabel}
+                pinned={mobileDrawerViewport || desktopPanels.pinned("bookmark")}
+                collapseLabel={mobileDrawerViewport ? "关闭阅读面板" : undefined}
+                onCollapse={() => {
+                  if (mobileDrawerViewport) setPanel(null);
+                  else if (desktopPanels.pinned("bookmark")) togglePinnedPanel("bookmark");
+                  else { setPanel(null); dismissPreview(); }
+                }}
+              />
+            </div>
+            <div className="document-bookmark-header-actions">
+              <PanelDisplayTools target="bookmarks" disabled={!annotationTotal} handlers={{ "bookmarks.reveal-current": () => {
+                const position = capture().position;
+                const nearest = annotationPanelItems.reduce<(typeof annotationPanelItems)[number] | undefined>((current, item) => !current || Math.abs(item.position - position) < Math.abs(current.position - position) ? item : current, undefined);
+                revealPanelItem(bookmarkDisplayListRef.current, nearest?.id);
+              } }} />
+              {!mobileDrawerViewport && !desktopPanels.pinned("bookmark") && <button type="button" className="btn-icon document-panel-pin-button" onClick={() => togglePinnedPanel("bookmark")} aria-label="固定书签" title="固定书签"><ToolbarIcon name="pin" /></button>}
+              {bookmarkDisplayConfig?.showCounts !== false && <span className="document-bookmark-count">{annotationTotal} 项</span>}
+            </div>
+          </div>
+          {annotationTotal === 0 && <p>暂无书签</p>}
+          {annotationTotal > 0 && <div className="document-bookmark-list" ref={bookmarkDisplayListRef} data-panel-display={bookmarkDisplayConfig ? "plugin" : undefined} style={panelDisplayStyle(bookmarkDisplayConfig) as React.CSSProperties}>
+            {annotationPanelItems.map(item => <button
               type="button"
-              className="vr-panel-close"
-              aria-label="关闭阅读面板"
+              className={`document-bookmark-item ${item.kind === "annotation" ? "reading-annotation-panel-row" : ""}`}
+              data-bookmark-id={item.id}
+              title={item.kind === "bookmark" ? bookmarkTooltip(item.bookmark, bookmarkDisplayConfig) : item.annotation.note || item.annotation.exact}
+              data-drawer-swipe-item
+              key={`${item.kind}:${item.id}`}
               onClick={() => {
-                if (kind === "search") { setQuery(""); setMatchIndex(0); }
-                if (!mobileDrawerViewport && kind !== "search" && desktopPanels.pinned(kind === "outline" ? "outline" : "bookmark")) togglePinnedPanel(kind === "outline" ? "outline" : "bookmark");
-                else { setPanel(null); dismissPreview(); }
+                jump(item.position);
+                if (item.kind === "annotation") {
+                  window.requestAnimationFrame(() => {
+                    const marker = bodyRef.current?.querySelector<HTMLElement>(`[data-reading-annotation="${CSS.escape(item.id)}"]`);
+                    revealAnnotation(item.annotation, marker);
+                  });
+                }
+                setPanel(null); dismissPreview();
               }}
             >
-              ×
-            </button>}
-            {!mobileDrawerViewport && kind !== "search" && !desktopPanels.pinned(kind === "outline" ? "outline" : "bookmark") && <button type="button" onClick={() => togglePinnedPanel(kind === "outline" ? "outline" : "bookmark")}>固定{kind === "outline" ? "目录" : "书签"}</button>}
-            {kind === "outline" && (
-              <>
-                {!mobileDrawerViewport && <h3><OutlinePanelTitle pinned={desktopPanels.pinned("outline")} onCollapse={() => togglePinnedPanel("outline")} /></h3>}
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      preserve();
-                      setFolds(new Set(collapsedHeadingKeysForAll(sections)));
-                    }}
-                  >
-                    全部折叠
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      preserve();
-                      setFolds(new Set());
-                    }}
-                  >
-                    全部展开
-                  </button>
-                </div>
-                {outlineDisplayConfig?.showCounts && <span className="document-outline-count">{sections.length} 项</span>}
-                {outlineDisplayConfig?.toolbar.map(command => <button key={command} type="button" aria-label="定位当前标题" title="定位当前标题" data-panel-display-command={command}
-                  onClick={event => panelDisplays.run("document-outline", outlineDisplayConfig, command, { "outline.reveal-current": () => {
-                    const position = capture().position;
-                    const index = sections.reduce((last, section, index) => section.pos <= position ? index : last, 0);
-                    event.currentTarget.closest("section")?.querySelectorAll(".vr-outline-row")[Math.max(0, index)]?.scrollIntoView({ block: "nearest" });
-                  } })}><ToolbarIcon name="search" /></button>)}
-                {sections.map((section, index) => (
-                  <div
-                    className="vr-outline-row"
-                    data-hierarchy-level={section.level}
-                    data-panel-display={outlineDisplayConfig ? "plugin" : undefined}
-                    key={section.key}
-                    title={outlineDisplayConfig?.tooltip === "path" ? outlinePaths[index] : outlineLabel(section.text, 500)}
-                    style={{ "--outline-default-color": `var(--outline-heading-${section.level})`, "--outline-custom-color": `var(--hierarchy-outline-custom-${section.level})`, paddingLeft: (section.level - 1) * 12, ...(outlineDisplayConfig ? { fontFamily: outlineDisplayConfig.font === "mono" ? "var(--font-mono)" : outlineDisplayConfig.font === "sans" ? "var(--font)" : "inherit", fontSize: outlineDisplayConfig.fontSize, minHeight: mobileDrawerViewport ? Math.max(36, outlineDisplayConfig.rowHeight) : outlineDisplayConfig.rowHeight, color: outlineDisplayConfig.labelColor === "accent" ? "var(--accent)" : outlineDisplayConfig.labelColor === "secondary" ? "var(--text-secondary)" : "inherit" } : {}) } as React.CSSProperties}
-                  >
-                    {sections[index + 1]?.level > section.level ? <button
-                      type="button"
-                      className="vr-outline-fold"
-                      aria-label={`折叠切换 ${outlineLabel(section.text)}`}
-                      aria-expanded={!folds.has(section.key)}
-                      onClick={() => toggleHeading(section.pos)}
-                    >
-                      <EditorFoldIcon outline expanded={!folds.has(section.key)} />
-                    </button> : <span className="vr-outline-fold-placeholder" aria-hidden="true" />}
-                    <button
-                      type="button"
-                      className="vr-outline-title"
-                      data-drawer-swipe-item
-                      onClick={() => {
-                        jump(section.pos);
-                        setPanel(null); dismissPreview();
-                      }}
-                    >
-                      {outlineDisplayConfig?.showMetadata && <span className="document-outline-level">H{section.level} </span>}
-                      {outlineLabel(section.text)}
-                    </button>
-                  </div>
-                ))}
-              </>
-            )}
-            {kind === "bookmarks" && (
-              <>
-                <h3><DocumentPanelTitle label={bookmarkPanelLabel} pinned={!mobileDrawerViewport && desktopPanels.pinned("bookmark")} onCollapse={() => togglePinnedPanel("bookmark")} />{bookmarkDisplayConfig?.showCounts !== false && <span className="document-bookmark-count">{annotationTotal} 项</span>}</h3>
-                <PanelDisplayTools target="bookmarks" disabled={!annotationTotal} handlers={{ "bookmarks.reveal-current": () => { const position = capture().position; const nearest = annotationPanelItems.reduce<(typeof annotationPanelItems)[number] | undefined>((current, item) => !current || Math.abs(item.position - position) < Math.abs(current.position - position) ? item : current, undefined); revealPanelItem(bookmarkDisplayListRef.current, nearest?.id); } }} />
-                {annotationTotal === 0 && <p>暂无书签</p>}
-                <div className="document-bookmark-list" ref={bookmarkDisplayListRef} data-panel-display={bookmarkDisplayConfig ? "plugin" : undefined} style={panelDisplayStyle(bookmarkDisplayConfig) as React.CSSProperties}>
-                {annotationPanelItems.map(item => <button
-                  type="button"
-                  className={`vr-bookmark ${item.kind === "annotation" ? "vr-reading-annotation" : ""}`}
-                  data-bookmark-id={item.id}
-                  title={item.kind === "bookmark" ? bookmarkTooltip(item.bookmark, bookmarkDisplayConfig) : item.annotation.note || item.annotation.exact}
-                  data-drawer-swipe-item
-                  key={`${item.kind}:${item.id}`}
-                  onClick={() => {
-                    jump(item.position);
-                    if (item.kind === "annotation") {
-                      window.requestAnimationFrame(() => {
-                        const marker = bodyRef.current?.querySelector<HTMLElement>(`[data-reading-annotation="${CSS.escape(item.id)}"]`);
-                        revealAnnotation(item.annotation, marker);
-                      });
-                    }
-                    setPanel(null); dismissPreview();
-                  }}
-                >
-                  <span className="reading-panel-kind" aria-hidden="true">{item.kind === "annotation" ? "▰" : "◆"}</span>
-                  {bookmarkDisplayConfig?.showMetadata && <span className="document-bookmark-index">{doc.resolve(Math.min(doc.content.size, Math.max(0, item.position))).index(0) + 1}</span>}
-                  {item.text.length > 140 ? `${item.text.slice(0, 140)}…` : item.text}
-                </button>)}
-                </div>
-                <button type="button" onClick={fallback}>
-                  管理书签（完整渲染）
-                </button>
-              </>
-            )}
-            {kind === "search" && (
-              <>
-                <input
-                  autoFocus
-                  aria-label="搜索正文"
-                  value={query}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    setQuery(value);
-                    setMatchIndex(0);
-                    const match = findSearchMatches(doc, value)[0];
-                    if (match) jump(match.from, 0, match);
-                  }}
-                />
-                <span>
-                  {matches.length
-                    ? `${matchIndex + 1}/${matches.length}`
-                    : "无匹配"}
-                </span>
-                {[-1, 1].map((direction) => (
-                  <button
-                    type="button"
-                    key={direction}
-                    disabled={!matches.length}
-                    onClick={() => {
-                      const next =
-                        (matchIndex + direction + matches.length) %
-                        matches.length;
-                      setMatchIndex(next);
-                      jump(matches[next].from, 0, matches[next]);
-                    }}
-                  >
-                    {direction < 0 ? "上一个" : "下一个"}
-                  </button>
-                ))}
-              </>
-            )}
-          </section>
-  );
+              <span className="reading-panel-kind" aria-hidden="true">{item.kind === "annotation" ? "▰" : "◆"}</span>
+              {bookmarkDisplayConfig?.showMetadata && <span className="document-bookmark-index">{doc.resolve(Math.min(doc.content.size, Math.max(0, item.position))).index(0) + 1}</span>}
+              <span>{item.text.length > 140 ? `${item.text.slice(0, 140)}…` : item.text}</span>
+            </button>)}
+          </div>}
+          <button type="button" onClick={fallback}>管理书签（完整渲染）</button>
+        </nav>
+      );
+    }
+    return (
+      <section
+        ref={preview === "search" ? panelRef : undefined}
+        className="vr-panel"
+        aria-label="文内搜索"
+      >
+        <button type="button" className="vr-panel-close" aria-label="关闭阅读面板" onClick={() => { setQuery(""); setMatchIndex(0); setPanel(null); dismissPreview(); }}>×</button>
+        <input
+          autoFocus
+          aria-label="搜索正文"
+          value={query}
+          onChange={(event) => {
+            const value = event.target.value;
+            setQuery(value);
+            setMatchIndex(0);
+            const match = findSearchMatches(doc, value)[0];
+            if (match) jump(match.from, 0, match);
+          }}
+        />
+        <span>{matches.length ? `${matchIndex + 1}/${matches.length}` : "无匹配"}</span>
+        {[-1, 1].map((direction) => (
+          <button
+            type="button"
+            key={direction}
+            disabled={!matches.length}
+            onClick={() => {
+              const next = (matchIndex + direction + matches.length) % matches.length;
+              setMatchIndex(next);
+              jump(matches[next].from, 0, matches[next]);
+            }}
+          >
+            {direction < 0 ? "上一个" : "下一个"}
+          </button>
+        ))}
+      </section>
+    );
+  };
   useNativeMenuActions({
     ...editorSessionMenuActions({
       "document.outline": outlineCommand,
@@ -1324,6 +1305,27 @@ export function ReadonlyVirtualNote(
     ...(workspaceHost?.exportMarkdown ? { "document.export-md": { run: workspaceHost.exportMarkdown } } : {}),
   }, active);
   const tocContext = useMemo(() => ({ items: extractDocumentOutline(doc), navigate: navigateHeading }), [doc, navigateHeading]);
+  const outlineEntries = useMemo<VisibleOutlineEntry[]>(() => tocContext.items.map((item, index) => ({
+    item,
+    index,
+    foldable: (tocContext.items[index + 1]?.level ?? 0) > item.level,
+    folded: Boolean(sectionByPos.get(item.pos) && folds.has(sectionByPos.get(item.pos)!.key)),
+  })), [tocContext.items, sectionByPos, folds]);
+  const outlineBaseLevel = useMemo(
+    () => outlineEntries.reduce((minimum, entry) => Math.min(minimum, entry.item.level), 6),
+    [outlineEntries],
+  );
+  const activeOutlineIndex = documentOutlineIndexAtPosition(tocContext.items, capture().position);
+  const findCommand = { run: openFind, checked: panel === "search" };
+  const jumpCommand = { run: toggleBlockJump, checked: blockJumpValue !== null };
+  const collapseCommand = {
+    run: () => { preserve(); setFolds(new Set(collapsedHeadingKeysForAll(sections))); },
+    enabled: sections.length > 0,
+  };
+  const expandCommand = {
+    run: () => { preserve(); setFolds(new Set()); },
+    enabled: folds.size > 0,
+  };
   return (
     <DocumentOutlineContext.Provider value={tocContext}>
     {blockMenu && active && doc === blockMenu.doc && <BlockActionMenu placement={blockMenu.trigger.hasAttribute("data-title-block-menu") ? "below" : "side"} key={blockMenu.position} title={`第 ${blockMenu.number} 块`} blockNumber={blockMenu.number} blockType={doc.nodeAt(blockMenu.position)?.type.name} trigger={blockMenu.trigger} actions={blockMenuActions()} onClose={closeBlockMenu} />}
@@ -1348,21 +1350,7 @@ export function ReadonlyVirtualNote(
         } as React.CSSProperties
       }
     >
-      {local ? (
-        <div className="vr-title document-title-bar">
-          <DocumentAccessToggle readonly aria-label="点击设为可编辑" title="点击设为可编辑"
-            disabled={!props.onReadonlyChange} onClick={() => {
-              handoffReadingAnchor(noteId, capture());
-              void props.onReadonlyChange?.(false);
-            }} />
-          <DocumentTitleField title={props.title || "无标题"} value={props.title || ""} readonly preview
-            properties={workspaceHost?.titleProperties} revealOnClick={workspaceHost?.titleRevealOnClick}
-            info={workspaceHost?.info} onOpenProperties={workspaceHost?.onOpenProperties}
-            onValueChange={() => {}} />
-          {toolbar}
-          {workspaceHost?.titleActions}
-        </div>
-      ) : props.focusMode && !props.unifiedTitleBar ? (
+      {props.focusMode && !props.unifiedTitleBar && !local ? (
         <FocusModeBar target={props.focusToolbarTarget} onOpenProperties={props.onOpenProperties} title={props.title || "无标题"} leading={
           <button type="button" className="focus-readonly-toggle" data-document-readonly="true" aria-label="点击设为可编辑"
             title="点击设为可编辑" aria-pressed="true" disabled={!props.onReadonlyChange}
@@ -1372,56 +1360,63 @@ export function ReadonlyVirtualNote(
             }}><ToolbarIcon name="lock" /></button>
         }>{toolbar}</FocusModeBar>
       ) : (
-        <div className="vr-title">
-          {props.titleSecurityAction}
-          <button
-            type="button"
-            data-document-readonly="true"
-            aria-pressed="true"
-            aria-label="设为可编辑"
-            disabled={!props.onReadonlyChange}
-            onClick={() => {
-              handoffReadingAnchor(noteId, capture());
-              void props.onReadonlyChange?.(false);
-            }}
-          >
-            <ToolbarIcon name="lock" />
-          </button>
-          {props.mobileTitleBar ? <DocumentTitlePreview key={noteId} title={props.title || "无标题"} className={props.saveIssue ? `note-title-save-${props.saveIssue}` : ""} onOpenProperties={props.onOpenProperties} /> : props.onOpenProperties ? <button type="button" className={`vr-properties-title${props.saveIssue ? ` note-title-save-${props.saveIssue}` : ""}`} aria-label="文档属性" onClick={props.onOpenProperties}>{props.title || "无标题"}</button> : <strong className={props.saveIssue ? `note-title-save-${props.saveIssue}` : undefined}>{props.title || "无标题"}</strong>}
-          {props.saveIssue && <button type="button" className="workspace-error-indicator" onClick={props.onOpenSaveIssue} aria-label="查看保存错误详情"><ToolbarIcon name="warning" /></button>}
-          {toolbar}
+        <div className="document-render-header">
+          <DocumentTitleBar className="vr-title">
+            {props.titleSecurityAction}
+            {props.onReadonlyChange ? (
+              <DocumentAccessToggle readonly aria-label="点击设为可编辑" title="点击设为可编辑"
+                disabled={!props.onReadonlyChange} onClick={() => {
+                  handoffReadingAnchor(noteId, capture());
+                  void props.onReadonlyChange?.(false);
+                }} />
+            ) : (
+              <span className="note-readonly-badge" data-document-readonly="true" title="只读"><ToolbarIcon name="lock" /></span>
+            )}
+            {local ? (
+              <DocumentTitleField title={props.title || "无标题"} value={props.title || ""} readonly preview
+                properties={workspaceHost?.titleProperties} revealOnClick={workspaceHost?.titleRevealOnClick}
+                info={workspaceHost?.info} onOpenProperties={workspaceHost?.onOpenProperties}
+                onValueChange={() => {}} />
+            ) : props.mobileTitleBar ? (
+              <DocumentTitlePreview key={noteId} title={props.title || "无标题"} className={props.saveIssue ? `note-title-save-${props.saveIssue}` : ""} onOpenProperties={props.onOpenProperties} />
+            ) : (
+              <DocumentTitleField title={props.title || "无标题"} value={props.title || ""} readonly preview
+                className={props.saveIssue ? `note-title-save-${props.saveIssue}` : ""}
+                onOpenProperties={props.onOpenProperties} onValueChange={() => {}} />
+            )}
+            {props.saveIssue && <button type="button" className="focus-btn workspace-error-indicator" onClick={props.onOpenSaveIssue} aria-label="查看保存错误详情" title="查看保存错误详情"><ToolbarIcon name="warning" /></button>}
+            {toolbar}
+          </DocumentTitleBar>
         </div>
       )}
       {workspaceHost?.afterTitle}
       <span hidden id={readingHelpId}>当前仅显示可见区域附近的内容。连续朗读请用「完整渲染」，复制所有内容请用「复制全文」。</span>
-      <div className="vr-actions" aria-label={local ? "长文档阅读工具栏" : "局部阅读实验工具栏"}>
-        <span>{local ? "长文档 · 只读" : "局部阅读 · 实验"}</span>
-        <button type="button" onClick={() => jump(0)}>
-          顶端
-        </button>
-        <button
-          type="button"
-          onClick={() => jump(blocks[blocks.length - 1]?.pos ?? 0)}
-        >
-          末尾
-        </button>
-        <button type="button" onClick={openFind}>
-          搜索
-        </button>
-        <button
-          type="button"
-          onClick={() =>
-            void copyToClipboard(
-              clipboardSliceToPlainText(new Slice(doc.content, 0, 0), doc),
-            )
-          }
-        >
-          复制全文
-        </button>
-        <button type="button" onClick={fallback}>
-          完整渲染
-        </button>
-      </div>
+      <DocumentReadingToolbar
+        active={active}
+        headingLevels={sections.map(section => section.level)}
+        findCommand={findCommand}
+        jumpCommand={jumpCommand}
+        collapseCommand={collapseCommand}
+        expandCommand={expandCommand}
+        findLabel="搜索"
+        className="vr-actions"
+        ariaLabel={local ? "长文档阅读工具栏" : "局部阅读实验工具栏"}
+        onFoldLevel={level => {
+          preserve();
+          setFolds(new Set(sections.filter(section => section.level >= level && section.end > section.headingEnd).map(section => section.key)));
+        }}
+        onExportPdf={workspaceHost?.pdfExport === false ? undefined : () => exportDocument("pdf")}
+        onExportHtml={() => exportDocument("html")}
+        extraTools={
+          <>
+            <span>{local ? "长文档 · 只读" : "局部阅读 · 实验"}</span>
+            <button type="button" className="menu-btn" onClick={() => jump(0)}>顶端</button>
+            <button type="button" className="menu-btn" onClick={() => jump(blocks[blocks.length - 1]?.pos ?? 0)}>末尾</button>
+            <button type="button" className="menu-btn" onClick={() => void copyToClipboard(clipboardSliceToPlainText(new Slice(doc.content, 0, 0), doc))}>复制全文</button>
+            <button type="button" className="menu-btn" onClick={fallback}>完整渲染</button>
+          </>
+        }
+      />
       {notice && (notice.startsWith("已复制") || notice.startsWith("复制块失败") ?
         <CopyBlockNotice message={notice} onClose={() => setNotice("")} /> :
         <div className="vr-notice" role="status">
@@ -1634,8 +1629,8 @@ export function ReadonlyVirtualNote(
                   active={block.number === currentNumber} showFolds={renderedFoldGutter} showNumbers={props.showLineNumbers} relative={relativeBlockNumbers} alignment={relativeBlockNumberAlignment}
                   section={section} folded={!!section && folds.has(section.key)} onToggleFold={() => toggleHeading(block.pos)}
                   onOpen={trigger => setBlockMenu(current => current?.position === block.pos && current.doc === doc ? null : { position: block.pos, number: block.number, trigger, doc })} />}
-                <div className={`ProseMirror vr-block${block.number === currentNumber ? " ProseMirror-activeline" : ""}`} contentEditable={false}>
-                  {decorateFlowBlock(renderReadonlyBlock(
+                <div className="ProseMirror vr-block" contentEditable={false}>
+                  {withActiveLineClass(decorateFlowBlock(renderReadonlyBlock(
                     block.node,
                     block.pos,
                     states,
@@ -1648,7 +1643,7 @@ export function ReadonlyVirtualNote(
                     annotations,
                     block.parts,
                     local,
-                  ), flowAttributes.get(block.pos))}
+                  ), flowAttributes.get(block.pos)), block.number === currentNumber)}
                 </div>
               </div>
             );

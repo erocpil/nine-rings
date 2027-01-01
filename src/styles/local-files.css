@@ -12,11 +12,20 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--border);
   min-width: 0;
   min-height: var(--desktop-header-height, 37px);
   box-sizing: border-box;
+}
+.local-files-toolbar > .document-primary-tools {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.local-file-title-status {
+  color: var(--text-muted);
+  font-size: 12px;
 }
 .local-files-panel > .local-files-toolbar { overflow-x: auto; scrollbar-width: none; flex-shrink: 0; }
 .local-files-panel > .local-files-toolbar::-webkit-scrollbar { display: none; }
@@ -51,10 +60,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.local-files-toolbar > span {
-  color: var(--text-muted);
-  font-size: 12px;
-}
 .local-files-message {
   padding: 6px 12px;
   font-size: 12px;
@@ -65,7 +70,21 @@
   color: var(--danger, #b45445);
   overflow-wrap: anywhere;
 }
-.local-files-message > button { float: right; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.local-files-message:has(> button) {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.local-files-message > button {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  line-height: 1;
+  padding: 0 2px;
+}
 .local-files-branch-error { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .local-files-branch-error > p { margin: 0; overflow-wrap: anywhere; }
 .local-files-branch-error > button { color: var(--accent); padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; }

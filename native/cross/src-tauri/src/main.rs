@@ -301,6 +301,12 @@ fn main() {
                     let _ =
                         editor_window::request_close(window.app_handle(), window.label(), false);
                 }
+                if window.label().starts_with("cross-capture-") {
+                    // Match the in-window close control: Annotator decides whether to
+                    // confirm discarding unsaved marks before layout("close").
+                    api.prevent_close();
+                    let _ = window.emit("capture:request-close", ());
+                }
                 if window.label() == "main" {
                     api.prevent_close();
                     // Hiding retains editors, drafts and running jobs. Only confirmed quit destroys them.
@@ -403,6 +409,7 @@ fn main() {
             capture::panel::workbench_capture_info,
             capture::panel::workbench_capture_stage,
             capture::panel::workbench_capture_receive,
+            capture::panel::workbench_capture_accept,
             capture::panel::workbench_capture_output,
             capture::panel::workbench_capture_shortcut,
             capture::panel::workbench_launch_capture_tool,

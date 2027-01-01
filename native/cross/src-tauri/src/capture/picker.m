@@ -142,10 +142,33 @@ static BOOL displayPickerShifted(NSArray<NSDictionary *> *windows, CGRect displa
             CGRectGetHeight(visible) >= CGRectGetHeight(display) * 0.55;
         if (zoomed && CGRectGetMinY(visible) > menuBottom + kPickerShiftSlop) return YES;
     }
-    // Small windows do not meet the zoomed-size test. If every content window
-    // sits inside the sharing-bar band below the menu, the layout is still inset.
-    return sawContent && topmost > menuBottom + kPickerShiftSlop &&
-        topmost <= menuBottom + kPickerShiftBand;
+    // A single floating dialog under the menu is normal layout. Treat the band as
+    // a share-bar inset only when every layer-0 content window sits there and
+    // either several windows are packed in, or the lone window spans most of the
+    // display width (an inset desktop). Full-width Control Center bars and
+    // zoomed insets already returned above.
+    if (!sawContent || topmost <= menuBottom + kPickerShiftSlop ||
+        topmost > menuBottom + kPickerShiftBand) {
+        return NO;
+    }
+    NSUInteger banded = 0, content = 0;
+    CGFloat widest = 0;
+    for (NSDictionary *window in windows) {
+        NSNumber *layer = window[(__bridge NSString *)kCGWindowLayer];
+        NSNumber *alpha = window[(__bridge NSString *)kCGWindowAlpha];
+        CGRect bounds;
+        if (!layer || layer.integerValue != 0 || (alpha && alpha.doubleValue <= 0) ||
+            !readWindowBounds(window, &bounds)) continue;
+        CGRect visible = CGRectIntersection(display, bounds);
+        if (CGRectIsEmpty(visible)) continue;
+        content++;
+        widest = MAX(widest, CGRectGetWidth(visible));
+        CGFloat top = CGRectGetMinY(visible);
+        if (top > menuBottom + kPickerShiftSlop && top <= menuBottom + kPickerShiftBand) banded++;
+    }
+    if (content == 0 || banded != content) return NO;
+    if (content >= 2) return YES;
+    return widest >= CGRectGetWidth(display) * 0.6;
 }
 
 static CGRect displayBoundsForFilter(SCContentFilter *filter) API_AVAILABLE(macos(14.0)) {
@@ -401,7 +424,12 @@ static SCContentSharingPickerConfiguration *pickerConfiguration(CrossPickerTarge
         config.allowedPickerModes = SCContentSharingPickerModeSingleDisplay;
         // Sonoma's sharing panel can remain on top for the entire stream.
         // Exclude its owner before selection so even the first frame is clean.
-        config.excludedBundleIDs = @[@"com.apple.controlcenter"];
+        // Also drop Cross Capture itself: hide() can lose the compositor race,
+        // and a fullscreen/region frame must not contain the capture chrome.
+        config.excludedBundleIDs = @[
+            @"com.apple.controlcenter",
+            @"com.ninerings.cross.capture",
+        ];
     }
     config.allowsChangingSelectedContent = NO;
     return config;

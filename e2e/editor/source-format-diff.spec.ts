@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createBlankDocument } from "../helpers/document";
+import { ensureEditorToolsExpanded } from "../helpers/editor-toolbar";
 import { replaceSource, selectDocumentLanguage, sourceInfo } from "../helpers/source-editor";
 
 test("相同行按段展开和收起，保持双侧可视位置并支持键盘与全部开关", async ({ page }) => {
@@ -7,6 +8,7 @@ test("相同行按段展开和收起，保持双侧可视位置并支持键盘�
   await page.setViewportSize({ width: 1000, height: 700 });
   await createBlankDocument(page, "差异逐段折叠位置");
   await selectDocumentLanguage(page, "c");
+  await ensureEditorToolsExpanded(page);
   const area = page.locator(".cm-content");
   const comments = (prefix: string, length: number) => Array.from({ length }, (_, index) => `// ${prefix} unchanged ${index + 1}`);
   const raw = [...comments("first", 50), "int first=1;", ...comments("middle", 70),

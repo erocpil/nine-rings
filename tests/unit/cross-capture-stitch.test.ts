@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  fitCandidateOverlap,
   join,
   maxTrim,
+  minOverlap,
   overlap,
   stitchLimit,
   uncropped,
@@ -183,5 +185,19 @@ describe("接拍内容定位", () => {
     expect(
       stitchLimit(join(initial(large).now, { image: large, skip: 8000 })),
     ).toMatch(/上限/);
+  });
+  it("接近高度上限时把不可行的自动重叠夹到合法下限，无解时仍拒绝", () => {
+    const image = { naturalWidth: 100, naturalHeight: 1000 } as HTMLImageElement;
+    const tall = {
+      ...initial(image).now,
+      bounds: { ...initial(image).now.bounds, h: 16000 },
+      parts: Array.from({ length: 16 }, () => ({ image, skip: 0 })),
+    };
+    expect(minOverlap(tall, 1000)).toBe(616);
+    expect(fitCandidateOverlap(tall, 1000, 0, 0)).toEqual({ overlap: 616, trim: 0, clamped: true });
+    expect(fitCandidateOverlap(tall, 1000, 700, 10)).toEqual({ overlap: 700, trim: 10, clamped: false });
+    expect(join(tall, { image, skip: 616 }).bounds.h).toBe(16384);
+    const full = { ...tall, bounds: { ...tall.bounds, h: 16384 } };
+    expect(() => fitCandidateOverlap(full, 1000, 0, 0)).toThrow(/上限/);
   });
 });

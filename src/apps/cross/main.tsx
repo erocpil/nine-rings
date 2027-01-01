@@ -2,6 +2,7 @@ import { PanelPreferencesContext } from "../../components/PanelPreferencesContex
 import { DocumentImageViewerProvider } from "../../components/DocumentImageViewerProvider";
 import { browserPanelPreferences } from "../../lib/browser-panel-preferences";
 import type { MarkdownMoveBatch } from "./MarkdownLinkUpdateDialog";
+import { appendMarkdownLinkMove, clearMarkdownLinkBatch, latestMarkdownLinkBatch, readMarkdownLinkBatch, saveMarkdownLinkBatch } from "./markdown-link-batches";
 import type { FileRoot, LocalFileSnapshot } from "../../lib/local-files/file-model";
 import { LinkHistory, type LinkDestination, type LinkRequest, type LinkViewPosition } from "./link-navigation";
 import type { LocalMarkdownLink } from "../../lib/local-files/markdown-links";
@@ -29,7 +30,7 @@ import { createRoot } from "react-dom/client";
 import { FileBrowserWorkspace } from "../../components/FileBrowserWorkspace";
 import { FileBrowserQuickPreview } from "../../components/FileBrowserQuickPreview";
 import { ScreenshotButton } from "./ScreenshotButton";
-import { receiveCapture, savePicture } from "./screenshot";
+import { acceptCapture, receiveCapture, savePicture } from "./screenshot";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import type { BrowserFileOpen } from "../../lib/local-files/browser-contract";
@@ -124,9 +125,22 @@ function Cross() {
       presentLink(file, destination);
       return;
     }
+    const name = target.node.slice(target.node.lastIndexOf("/") + 1);
+    if (isWorkbenchMedia(name)) {
+      const details = await host.workspace.provider.properties(file.rootId, target.node, new AbortController().signal);
+      const next = { rootId: file.rootId, rootName: file.rootName, node: {
+        id: target.node, name, directory: false, size: details.size, modifiedMs: details.modifiedMs,
+      } };
+      leave(() => {
+        linkHistory.current.record({ file, position }, { file: next }, sameLinkFile);
+        setLinkRequest(undefined);
+        setFile(next);
+      });
+      return;
+    }
     const snapshot = await host.source.read(file.rootId, target.node);
     const next = { rootId: file.rootId, rootName: file.rootName, node: {
-      id: target.node, name: target.node.slice(target.node.lastIndexOf("/") + 1), directory: false,
+      id: target.node, name, directory: false,
       size: snapshot.size, modifiedMs: snapshot.modifiedMs,
     } };
     leave(() => {
@@ -191,16 +205,18 @@ function Cross() {
   const menuRole = file && !mediaPreview ? "editor" : "browser";
   useWorkbenchCommandShortcuts(menuRole, cause => setNativeNotice(String(cause)));
   const { surfaces, count, openDrafts } = useWorkbenchProtection(host, nativeRole);
-  const [markdownMoves, setMarkdownMoves] = useState<MarkdownMoveBatch>();
+  const [markdownMoves, setMarkdownMoves] = useState<MarkdownMoveBatch | undefined>(() => latestMarkdownLinkBatch(host.workspace.settings));
   const [reviewMoves, setReviewMoves] = useState<MarkdownMoveBatch>();
   useEffect(() => host.workspace.subscribeMutations(change => {
     if (change.kind !== "move" || change.targetRootId !== change.rootId || !change.targetNode) return;
     const move = { from: change.node, to: change.targetNode };
-    setMarkdownMoves(previous => ({
-      rootId: change.rootId,
-      moves: previous?.rootId === change.rootId && !previous.updated.size ? [...previous.moves, move].slice(-100) : [move],
-      updated: new Set(),
-    }));
+    setMarkdownMoves(previous => {
+      const base = previous?.rootId === change.rootId ? previous : readMarkdownLinkBatch(host.workspace.settings, change.rootId);
+      const batch = appendMarkdownLinkMove(base, change.rootId, move);
+      try { saveMarkdownLinkBatch(host.workspace.settings, batch); }
+      catch (cause) { setNativeNotice(`无法保存待修引用：${String(cause)}`); }
+      return batch;
+    });
   }), []);
   const writeMarkdownLinks = useCallback(async (rootId: string, node: string, source: string, base: LocalFileSnapshot) => {
     await host.operations.assertPathClean(rootId, node);
@@ -209,6 +225,16 @@ function Cross() {
   const showEditor = () => showWorkbenchEditor().catch(cause => setNativeNotice(String(cause)));
   const reviewMarkdownLinks = () => {
     try { host.operations.assertIdle(); setReviewMoves(markdownMoves); } catch (cause) { nativeError?.(cause); }
+  };
+  const persistMarkdownMoves = (batch: MarkdownMoveBatch) => {
+    setMarkdownMoves(batch);
+    try { saveMarkdownLinkBatch(host.workspace.settings, batch); }
+    catch (cause) { setNativeNotice(`无法保存待修引用：${String(cause)}`); }
+  };
+  const finishMarkdownMoves = (rootId: string) => {
+    try { clearMarkdownLinkBatch(host.workspace.settings, rootId); }
+    catch (cause) { setNativeNotice(`无法清除待修引用：${String(cause)}`); }
+    setMarkdownMoves(latestMarkdownLinkBatch(host.workspace.settings));
   };
   const hideBrowser = async () => {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -276,6 +302,7 @@ function Cross() {
       const png=await receiveCapture(ticket);
       host.operations.assertIdle();
       await savePicture({rootId,node},png);
+      await acceptCapture(ticket);
     }} libraryPanel={nativeRole === "browser" ? LibraryPanel : undefined} paneExtension={git} applicationMenu onClose={nativeRole === "browser" ? hideBrowser : undefined} onOpenCreatedFile={nativeRole === "browser" ? openWorkbenchEditor : undefined} onShell={isTauriRuntime() ? shell.show : undefined} workspace={host.workspace} active={!file} revealFile={reveal} openDirectory={remoteDirectory} toolbarExtras={tools} commands={[{ id: "workbench-manual", label: "用户手册", detail: "帮助", run: showManual }, ...customTools.filter(tool => tool.kind !== "separator").map(tool => ({
       id: `tool-${tool.id}`, label: tool.name, detail: `自定义工具${tool.hint ? ` · ${tool.hint}` : ""}`,
       unavailable: !isTauriRuntime() ? "命令仅桌面版可执行" : toolContext?.rootId && isRemoteRoot(toolContext.rootId) ? "此工具仅适用于本地目录" : undefined,
@@ -285,7 +312,7 @@ function Cross() {
     {(shell.status || nativeNotice) && <footer>{shell.status}{nativeNotice && <span role="alert">{nativeNotice}</span>}</footer>}
     {surfaces}
     {reviewMoves && <Suspense fallback={<p role="status">正在加载引用检查…</p>}><MarkdownLinkUpdateDialog batch={reviewMoves} provider={host.workspace.provider} read={host.source.read} write={writeMarkdownLinks}
-      onClose={() => setReviewMoves(undefined)} onComplete={() => { setMarkdownMoves(value => value === reviewMoves ? undefined : value); }} /></Suspense>}
+      onClose={() => setReviewMoves(undefined)} onBatchChange={persistMarkdownMoves} onComplete={() => { finishMarkdownMoves(reviewMoves.rootId); setReviewMoves(undefined); }} /></Suspense>}
   </main>;
 }
 async function bootstrap() {

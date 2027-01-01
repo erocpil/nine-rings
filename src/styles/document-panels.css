@@ -218,11 +218,11 @@
   border-right: 1px solid var(--border);
 }
 .document-panels-right
-  > :is(.note-editor-scroll, .vr-actions, .vr-notice, .markdown-source-content, .editor-stats) {
+  > :is(.note-editor-scroll, .vr-actions, .document-toolbar, .vr-notice, .markdown-source-content, .editor-stats) {
   margin-right: var(--document-dock-right-space);
 }
 .document-panels-left
-  > :is(.note-editor-scroll, .vr-actions, .vr-notice, .markdown-source-content, .editor-stats) {
+  > :is(.note-editor-scroll, .vr-actions, .document-toolbar, .vr-notice, .markdown-source-content, .editor-stats) {
   margin-left: var(--document-dock-left-space);
 }
 /* The source status bar is portaled into its own host, so the dock inset must
@@ -543,7 +543,12 @@
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 600px) {
   .app.app-mobile-workspace :is(.note-title-row, .vr-title) { --title-action-width: 44px; }
 }
-.app :is(.note-title-row, .vr-title) > :is(.markdown-view-toggle, .focus-btn:not(.pdf-excerpt-source-button), .btn-icon[data-document-panel-trigger]),
+:is(.app, .cross-app) :is(.note-title-row, .vr-title) > .document-primary-tools {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.app :is(.note-title-row, .vr-title) > :is(.markdown-view-toggle, .focus-btn:not(.pdf-excerpt-source-button), .btn-icon[data-document-panel-trigger], .document-primary-find),
 .app .markdown-source-title-row > .document-navigation > .focus-btn,
 .app :is(.note-title-row, .vr-title) > :is(.document-outline-control, .document-bookmark-control) > .focus-btn {
   box-sizing: border-box;
@@ -640,7 +645,7 @@
 .app .document-bookmark-list[data-panel-display="plugin"] .vr-bookmark {
   height: auto; min-height: var(--list-display-row-height);
 }
-.app .document-bookmark-list[data-panel-display="plugin"] :is(.document-bookmark-jump, .vr-bookmark) {
+.app .document-bookmark-list[data-panel-display="plugin"] :is(.document-bookmark-jump, .document-bookmark-item, .vr-bookmark) {
   font-family: var(--list-display-font); font-size: var(--list-display-font-size); color: var(--list-display-color);
 }
 .app .document-bookmark-list[data-panel-display="plugin"] .is-current .document-bookmark-jump { color: var(--accent); }

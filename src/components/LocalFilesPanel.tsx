@@ -1,5 +1,6 @@
 import { localFileLinkLabel } from "../lib/local-files/file-model";
 import { directoryReadError } from "../lib/local-files/directory-read-error";
+import { clearMatchingAutoRefreshError } from "../lib/local-files/auto-refresh-errors";
 import { watchWindowHoverDismiss } from "../lib/window-hover-lifecycle";
 import { LOCAL_FILE_RENAMED_EVENT, type LocalFileRename } from "../lib/local-files/rename";
 import { FILE_BROWSER_MUTATION_EVENT, type BrowserMutation } from "../lib/local-files/browser-operations";
@@ -253,7 +254,11 @@ export function LocalFilesPanel({ active, onBack, onCloseFiles }: {
   const filterInput = useRef<HTMLInputElement>(null);
   const listOptions = useMemo(() => ({ ...preferences, query: appliedQuery, includeLinks: true }), [preferences, appliedQuery]);
   const listingKey = localFileListKey(listOptions);
-  const { readPage, reload: reloadTree } = useLocalFileTree({ directory: localFileService, active, ready: rootsReady, roots, expanded, pages, options: listOptions, busy: busy.size > 0, setPages, onError: setError });
+  const { readPage, reload: reloadTree } = useLocalFileTree({
+    directory: localFileService, active, ready: rootsReady, roots, expanded, pages, options: listOptions, busy: busy.size > 0, setPages,
+    onError: setError,
+    onAutoRefreshRecovered: () => setError(current => clearMatchingAutoRefreshError(current)),
+  });
   const browserMutationReload = useRef(reloadTree);
   browserMutationReload.current = reloadTree;
   useEffect(() => {

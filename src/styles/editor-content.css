@@ -1,12 +1,48 @@
 /* ──── 高亮当前行 ──── */
 
 .ProseMirror-activeline {
-  background: color-mix(in srgb, var(--activeline-bg) 55%, transparent);
-  border-radius: 3px;
+  --activeline-pad-block: 3px;
+  --activeline-pad-inline: 7px;
+  /* Expand the wash beyond the text box without shrinking content or fighting
+     more-specific paragraph/heading margin rules. */
+  position: relative;
+  isolation: isolate;
+  border-radius: 6px;
+  background: transparent;
 }
 
-.no-active-line .ProseMirror-activeline {
+.ProseMirror-activeline::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--activeline-pad-block)) calc(-1 * var(--activeline-pad-inline));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--activeline-bg) 55%, transparent);
+  pointer-events: none;
+  z-index: -1;
+}
+
+.no-active-line .ProseMirror-activeline::before {
   background: transparent;
+}
+
+/* Tables keep overflow-x scrolling. Negative ::before insets would compute
+   overflow-y to auto and clip/grow past the grid, so expand the wrapper
+   padding instead and keep the wash flush to that padded box. */
+.editor-content .ProseMirror > .tableWrapper.ProseMirror-activeline,
+.editor-content .vr-block > .tableWrapper.ProseMirror-activeline {
+  --activeline-pad-block: 3px;
+  --activeline-pad-inline: 7px;
+  /* Keep style-driven block margins; only cancel the extra inline padding. */
+  margin-inline: calc(-1 * var(--activeline-pad-inline));
+  padding: calc(1px + var(--activeline-pad-block)) calc(2px + var(--activeline-pad-inline));
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-radius: 6px;
+}
+.editor-content .ProseMirror > .tableWrapper.ProseMirror-activeline::before,
+.editor-content .vr-block > .tableWrapper.ProseMirror-activeline::before {
+  inset: 0;
+  border-radius: 6px;
 }
 
 .editor-content-shell {
@@ -418,7 +454,8 @@
 }
 .show-line-numbers .ProseMirror > pre.ProseMirror-activeline,
 .show-line-numbers .ProseMirror .code-block-wrap.ProseMirror-activeline .code-block-inner pre {
-  background: color-mix(in srgb, var(--activeline-bg) 55%, transparent);
+  /* Current-block wash is painted by .ProseMirror-activeline::before. */
+  background: none;
 }
 .show-line-numbers .ProseMirror > pre code,
 .show-line-numbers .ProseMirror > .code-block-wrap .code-block-inner pre code {

@@ -128,7 +128,7 @@ export function EditorSettingsContent({ config, update }: {
       </label>
     </Field>
 
-    <Field label="显示总行数与总块数" desc={statusPlugin ? "由状态栏展示插件接管；停用插件后恢复此处保存的选择" : "合并到当前位置，例如 Ln 80/320 或 Block 8/45；包含折叠内容，默认显示"}>
+    <Field label="显示总行数与总块数" desc={statusPlugin ? "由状态栏展示插件接管；停用插件后恢复此处保存的选择" : "合并到当前位置，例如 Ln 80/320 或 Block 8/45；包含折叠内容，默认隐藏"}>
       <label className="settings-toggle editor-settings-toggle">
         <input type="checkbox" aria-label="状态栏显示总行数与总块数" disabled={Boolean(statusPlugin) || !config.editor_show_status_bar} checked={statusBarPreference.showTotals} onChange={event => saveBlockWorkspacePreferences({ statusBarTotals: event.target.checked })} />
         <span className="toggle-track" /><span className="toggle-label">{statusBarPreference.showTotals ? "显示" : "隐藏"}</span>

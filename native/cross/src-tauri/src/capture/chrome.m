@@ -13,7 +13,9 @@
     if ((self = [super initWithFrame:frame])) {
         self.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         self.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-        self.material = NSVisualEffectMaterialHUDWindow;
+        // Popover matches the frosted system Screenshot / control materials
+        // better than HUD across light and dark Capture themes.
+        self.material = NSVisualEffectMaterialPopover;
         self.state = NSVisualEffectStateActive;
         [NSWorkspace.sharedWorkspace.notificationCenter
             addObserver:self selector:@selector(updateContrast:)
@@ -41,12 +43,15 @@ void cross_capture_chrome(void *pointer, int toolbar, int region) {
     }
     if (!web) return;
 
+    // Keep capture chrome out of screencapture / ScreenCaptureKit frames even
+    // when hide() has not yet cleared the compositor (fullscreen and region).
+    window.sharingType = NSWindowSharingNone;
     window.opaque = region;
     window.backgroundColor = region ? NSColor.blackColor : NSColor.clearColor;
     window.hasShadow = !region;
     host.wantsLayer = YES;
     host.layer.masksToBounds = !region;
-    host.layer.cornerRadius = region ? 0 : 16;
+    host.layer.cornerRadius = region ? 0 : 12;
 
     if (toolbar && !region) {
         if (!effect) {

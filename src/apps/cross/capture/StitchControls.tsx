@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { maxHeight, maxTrim, type Candidate } from "./stitch";
+import { maxTrim, minOverlap, type Candidate } from "./stitch";
 import type { Scene } from "./scene";
 import { CaptureIcon as Icon } from "./CaptureIcon";
 
@@ -94,7 +94,7 @@ export function StitchControls({
   change: (n: number) => void;
 }) {
   const { suggestion, overlap, trim, image } = candidate;
-  const min = Math.max(0, base.bounds.h + image.naturalHeight - maxHeight);
+  const min = minOverlap(base, image.naturalHeight);
   const max = image.naturalHeight - 1;
   const adjusted = overlap !== suggestion.overlap || trim !== suggestion.trim;
   const duplicate = suggestion.kind === "same" || suggestion.kind === "reverse";

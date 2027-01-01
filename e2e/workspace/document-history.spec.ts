@@ -250,7 +250,7 @@ for (const virtual of [false, true]) {
     if (virtual) await expect(page.getByRole("document", { name: "只读正文", exact: true }).locator("h2").first()).toContainText("位置 0：");
     await page.getByRole("button", { name: "文档目录", exact: true }).click();
     const beforeJump = (await history(page)).index;
-    await page.locator(virtual ? ".vr-outline-row > button:last-child" : ".document-outline-link").filter({ hasText: "位置 30：" }).click();
+    await page.locator(".document-outline-link").filter({ hasText: "位置 30：" }).click();
     await expect.poll(async () => (await history(page)).index).toBeGreaterThan(beforeJump);
     const destinationState = await history(page);
     const destination = destinationState.entries[destinationState.index];

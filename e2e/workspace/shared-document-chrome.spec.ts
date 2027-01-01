@@ -110,6 +110,8 @@ for (const origin of ["database", "local"] as const) test(`只读渲染共享工
 
 for (const origin of ["database", "local"] as const) test(`共享查找与块号跳转、非法输入校验：${origin}`, async ({ page }, testInfo) => {
   const root = await openReadonlyFixture(page, testInfo, origin);
+  const more = root.getByRole("button", { name: "更多工具", exact: true });
+  if (await more.getAttribute("aria-expanded") === "false") await more.click();
   const tools = root.getByRole("toolbar", { name: "文档阅读工具", exact: true });
   // The same controlled find/jump surface is hosted by both source adapters.
   await tools.getByRole("button", { name: "文档查找", exact: true }).click();

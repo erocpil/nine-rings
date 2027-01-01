@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 const CAPTURE_ID: &str = "com.ninerings.cross.capture";
 const CROSS_ID: &str = "com.ninerings.fileworkbench";
@@ -134,6 +134,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             capture::panel::workbench_capture_shortcut,
         ])
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // Same discard gate as the annotation × control.
+                api.prevent_close();
+                let _ = window.emit("capture:request-close", ());
+            }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 super::destroyed(window.app_handle(), window.label());
                 if !registered(window.app_handle()) {

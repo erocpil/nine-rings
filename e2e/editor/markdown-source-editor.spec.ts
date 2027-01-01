@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { createBlankDocument } from "../helpers/document";
+import { ensureEditorToolsExpanded } from "../helpers/editor-toolbar";
 import { stationaryHover } from "../helpers/stationary-hover";
 import {
   sourceInfo,
@@ -17,6 +18,7 @@ test("源码编辑高亮、列表续写、Tab、搜索替换和视图切换撤�
 }) => {
   await createBlankDocument(page);
   await page.getByRole("button", { name: "源码", exact: true }).click();
+  await ensureEditorToolsExpanded(page);
   const toolbar = page.getByRole("toolbar", {
     name: "源码编辑工具",
     exact: true,
