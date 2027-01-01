@@ -191,7 +191,7 @@ describe("接拍内容定位", () => {
     const tall = {
       ...initial(image).now,
       bounds: { ...initial(image).now.bounds, h: 16000 },
-      parts: [{ image: { naturalWidth: 100, naturalHeight: 16000 } as HTMLImageElement, skip: 0 }],
+      parts: Array.from({ length: 16 }, () => ({ image, skip: 0 })),
     };
     expect(minOverlap(tall, 1000)).toBe(616);
     expect(fitCandidateOverlap(tall, 1000, 0, 0)).toEqual({ overlap: 616, trim: 0, clamped: true });
