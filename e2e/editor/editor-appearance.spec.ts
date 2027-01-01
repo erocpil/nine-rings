@@ -356,6 +356,36 @@ test("渲染当前块高亮在经典与非经典风格下留出文字边距", as
   }
 });
 
+test("分割线当前块高亮保持全宽，不被主机圆角裁成左侧短线", async ({ page }) => {
+  await createBlankDocument(page, "分割线高亮");
+  const editor = page.locator(".note-editor .ProseMirror");
+  await page.getByRole("button", { name: "源码", exact: true }).click();
+  await page.locator(".cm-content").fill("上文\n\n---\n\n下文");
+  await page.getByRole("button", { name: "渲染", exact: true }).click();
+  const rule = editor.locator(":scope > hr");
+  await expect(rule).toHaveCount(1);
+  for (const style of ["classic", "calm"] as const) {
+    await page.locator("html").evaluate((element, next) => element.setAttribute("data-interface-style", next), style);
+    await rule.click();
+    await expect(rule).toHaveClass(/\bProseMirror-activeline\b/);
+    const metrics = await rule.evaluate((el, editorSelector) => {
+      const host = el.closest(editorSelector) as HTMLElement;
+      const wash = getComputedStyle(el, "::before");
+      const box = el.getBoundingClientRect();
+      const hostBox = host.getBoundingClientRect();
+      return {
+        borderRadius: getComputedStyle(el).borderRadius,
+        washRadius: wash.borderRadius,
+        width: box.width,
+        hostWidth: hostBox.width,
+      };
+    }, ".note-editor .ProseMirror");
+    expect(metrics.borderRadius).toBe("0px");
+    expect(metrics.washRadius).toBe("6px");
+    expect(metrics.width).toBeGreaterThan(metrics.hostWidth * 0.8);
+  }
+});
+
 test("虚拟只读当前块高亮不占块间距，表格 wash 外扩且不越过网格滚动", async ({ page }) => {
   await createBlankDocument(page, "当前块高亮溢出");
   await page.evaluate(async () => {

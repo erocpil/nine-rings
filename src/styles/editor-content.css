@@ -436,6 +436,13 @@
   margin: 1em 0;
 }
 
+/* Activeline sets border-radius on the host. A zero-height hr would then clip
+   its border-top into a short left stub; keep the rule full-width and let only
+   the wash keep rounded corners. */
+.ProseMirror > hr.ProseMirror-activeline {
+  border-radius: 0;
+}
+
 /* ── Pre / code 背景（避免背景覆盖 gutter 区）── */
 .show-line-numbers .ProseMirror > pre,
 .show-line-numbers .ProseMirror > .code-block-wrap .code-block-inner pre {
