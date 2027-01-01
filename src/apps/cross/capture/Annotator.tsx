@@ -154,6 +154,16 @@ function Editor({
     if (history.past.length || text || pending || drag.current) requestExit(to);
     else actions[to]();
   };
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
+  useEffect(() => {
+    const onClose = (event: Event) => {
+      event.preventDefault();
+      leaveRef.current("close");
+    };
+    window.addEventListener("capture:request-close", onClose);
+    return () => window.removeEventListener("capture:request-close", onClose);
+  }, []);
   useLayoutEffect(() => {
     if (exit) dialog.current?.showModal();
   }, [exit]);

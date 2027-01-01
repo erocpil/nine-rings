@@ -289,8 +289,55 @@ function Studio({ info }: { info: Info }) {
   const optionsChrome = captureToolbarShowsOptions(toolbarPhase);
   const laidOutOptionsHeight = useRef(0);
   const laidOutOptionsBody = useRef(0);
+  useEffect(() => {
+    let gone = false;
+    let stop: (() => void) | undefined;
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) => {
+        if (gone) return;
+        return listen("capture:request-close", () => {
+          if (
+            !window.dispatchEvent(
+              new CustomEvent("capture:request-close", { cancelable: true }),
+            )
+          ) {
+            return;
+          }
+          close();
+        });
+      })
+      .then((unlisten) => {
+        if (!unlisten) return;
+        if (gone) unlisten();
+        else stop = unlisten;
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, []);
+  // Annotation/region/thumb geometry must not re-run when export errors change;
+  // re-applying "edit" would clear the maximize restore frame.
   useLayoutEffect(() => {
-    if (!ready) return;
+    if (!ready || view === "bar" || view === "options") return;
+    let cancelled = false;
+    void layout(view, screen).catch((e) => {
+      if (cancelled) return;
+      report(message(e));
+      if (screen) display(0);
+      else {
+        setQuick(false);
+        setImage(undefined);
+        show("options");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, screen, ready, revision]);
+  useLayoutEffect(() => {
+    if (!ready || (view !== "bar" && view !== "options")) return;
     let cancelled = false;
     const fail = (e: unknown) => {
       if (cancelled) return;
@@ -303,12 +350,6 @@ function Studio({ info }: { info: Info }) {
         show("options");
       } else close();
     };
-    if (view !== "bar" && view !== "options") {
-      void layout(view, screen).catch(fail);
-      return () => {
-        cancelled = true;
-      };
-    }
     if (toolbarPhase === "measuring") {
       const height = measureCaptureOptionsHeight();
       void layout("options", screen, height)

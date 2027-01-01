@@ -62,7 +62,14 @@ export async function capturePng(mode: CaptureMode | "frozenWindow", delay: numb
   return new Blob([bytes], { type: "image/png" });
 }
 
-export async function receiveCapture(ticket:string) {
-  const bytes = await invoke<ArrayBuffer>("workbench_capture_receive", {ticket});
-  return new Blob([bytes], {type:"image/png"});
+export async function receiveCapture(ticket: string) {
+  const bytes = await invoke<ArrayBuffer>("workbench_capture_receive", {
+    ticket,
+  });
+  return new Blob([bytes], { type: "image/png" });
+}
+
+/** End the capture drag session after the receiver has saved or inserted the PNG. */
+export async function acceptCapture(ticket: string) {
+  await invoke("workbench_capture_accept", { ticket });
 }

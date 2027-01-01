@@ -610,20 +610,42 @@ pub async fn workbench_capture_receive(
     if !window.state::<FileWindowAccess>().allows(window.label()) {
         return Err("此窗口无法接收截图".into());
     }
+    // Copy bytes only. Destroying the panel waits until the receiver confirms
+    // the directory write or editor insert, so a failed drop can be retried.
     let state = window.state::<Studio>();
-    let (label, bytes) = {
+    let bytes = {
+        let lock = state.current.lock().map_err(err)?;
+        let s = lock.as_ref().ok_or("截屏会话已结束")?;
+        let (id, bytes) = s.drag.as_ref().ok_or("截图已失效")?;
+        if id != &ticket {
+            return Err("截图已失效".into());
+        }
+        bytes.clone()
+    };
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn workbench_capture_accept(
+    window: WebviewWindow,
+    ticket: String,
+) -> Result<(), String> {
+    if !window.state::<FileWindowAccess>().allows(window.label()) {
+        return Err("此窗口无法接收截图".into());
+    }
+    let state = window.state::<Studio>();
+    let label = {
         let mut lock = state.current.lock().map_err(err)?;
         let s = lock.as_mut().ok_or("截屏会话已结束")?;
-        let (_, bytes) = s
-            .drag
+        s.drag
             .take_if(|(id, _)| *id == ticket)
             .ok_or("截图已失效")?;
-        (s.label.clone(), bytes)
+        s.label.clone()
     };
     if let Some(panel) = window.get_webview_window(&label) {
         let _ = panel.destroy();
     }
-    Ok(Response::new(bytes))
+    Ok(())
 }
 
 #[tauri::command]

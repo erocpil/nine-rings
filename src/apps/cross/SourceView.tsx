@@ -3,7 +3,7 @@ import { FileSaveSchedule, fileAutosaveMode } from "../../lib/local-files/file-a
 import { useFileAutosave } from "../../lib/local-files/useFileAutosave";
 import { ScreenshotButton } from "./ScreenshotButton";
 import { SCREENSHOT_DRAG_TYPE } from "../../lib/local-files/browser-drag";
-import { receiveCapture, pictureFolder } from "./screenshot";
+import { acceptCapture, receiveCapture, pictureFolder } from "./screenshot";
 import { preparePictureInsertion } from "./markdown-picture";
 import { isRemoteRoot } from "./remote-files";
 import { useLibraryAutosave } from "./library/useLibraryAutosave";
@@ -1215,7 +1215,12 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
       event.preventDefault(); event.stopPropagation();
       if (allowPicture) {
         const insert=prepareImageReceiver();
-        void receiveCapture(ticket).then(insert).catch(reason=>setNotice(String(reason)));
+        void receiveCapture(ticket)
+          .then(async png => {
+            await insert(png);
+            await acceptCapture(ticket);
+          })
+          .catch(reason=>setNotice(String(reason)));
       } else signalReadonlyEdit();
     }}
     onCompositionStartCapture={event => { if ((event.target as Element).closest(".cm-content, .ProseMirror")) composing.current = true; }}

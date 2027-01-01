@@ -30,7 +30,7 @@ import { createRoot } from "react-dom/client";
 import { FileBrowserWorkspace } from "../../components/FileBrowserWorkspace";
 import { FileBrowserQuickPreview } from "../../components/FileBrowserQuickPreview";
 import { ScreenshotButton } from "./ScreenshotButton";
-import { receiveCapture, savePicture } from "./screenshot";
+import { acceptCapture, receiveCapture, savePicture } from "./screenshot";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import type { BrowserFileOpen } from "../../lib/local-files/browser-contract";
@@ -302,6 +302,7 @@ function Cross() {
       const png=await receiveCapture(ticket);
       host.operations.assertIdle();
       await savePicture({rootId,node},png);
+      await acceptCapture(ticket);
     }} libraryPanel={nativeRole === "browser" ? LibraryPanel : undefined} paneExtension={git} applicationMenu onClose={nativeRole === "browser" ? hideBrowser : undefined} onOpenCreatedFile={nativeRole === "browser" ? openWorkbenchEditor : undefined} onShell={isTauriRuntime() ? shell.show : undefined} workspace={host.workspace} active={!file} revealFile={reveal} openDirectory={remoteDirectory} toolbarExtras={tools} commands={[{ id: "workbench-manual", label: "用户手册", detail: "帮助", run: showManual }, ...customTools.filter(tool => tool.kind !== "separator").map(tool => ({
       id: `tool-${tool.id}`, label: tool.name, detail: `自定义工具${tool.hint ? ` · ${tool.hint}` : ""}`,
       unavailable: !isTauriRuntime() ? "命令仅桌面版可执行" : toolContext?.rootId && isRemoteRoot(toolContext.rootId) ? "此工具仅适用于本地目录" : undefined,

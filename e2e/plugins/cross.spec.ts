@@ -17058,6 +17058,7 @@ async function installScreenshotFixture(page: Page) {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read: async () => [{ types: ["image/png"], getType: async () => image }] } });
     internal.invoke = async (command: string, args: any) => {
       if (command === "workbench_capture_receive" && args.ticket === "test-shot") return image.arrayBuffer();
+      if (command === "workbench_capture_accept" && args.ticket === "test-shot") return;
       if (command === "workbench_open_capture") {
         const w = window as any;
         w.__studioAppearance = args.appearance;
