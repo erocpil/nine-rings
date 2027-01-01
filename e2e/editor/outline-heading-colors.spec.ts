@@ -20,9 +20,8 @@ for (const virtual of [false, true]) test(`Nine Rings 目录的默认配色与�
   }
   const outline = page.getByRole("button", { name: "文档目录", exact: true });
   if (await outline.getAttribute("data-pinned") !== "true") await outline.click();
-  const row = virtual ? '.vr-outline-row[data-hierarchy-level="1"] .vr-outline-title'
-    : '.document-outline-list [data-hierarchy-level="1"] .document-outline-link';
-  if (!virtual) await expectHeadingOutlineContrast(page.locator(".document-outline-list:visible"), "Nine Rings default");
+  const row = '.document-outline-list [data-hierarchy-level="1"] .document-outline-link';
+  await expectHeadingOutlineContrast(page.locator(".document-outline-list:visible"), "Nine Rings default");
   const app = page.locator(".app");
   const firstTitle = page.locator(`${row}:visible`);
   await expect(firstTitle).toHaveCSS("color", "rgb(23, 99, 95)");

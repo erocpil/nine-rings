@@ -14,8 +14,8 @@ for (const mode of ["editable", "readonly", "virtual"] as const) {
     }, mode);
     await expect(page.locator(mode === "virtual" ? ".vr-body:visible" : ".ProseMirror:visible")).toBeVisible();
     await page.getByRole("button", { name: "文档目录", exact: true }).click();
-    const panel = page.locator(mode === "virtual" ? '.vr-panel[data-document-kind="outline"]' : ".document-outline-panel");
-    const row = (title: string) => panel.locator(mode === "virtual" ? ".vr-outline-row" : ".document-outline-item").filter({ hasText: title });
+    const panel = page.locator(".document-outline-panel");
+    const row = (title: string) => panel.locator(".document-outline-item").filter({ hasText: title });
     for (const title of ["根标题", "分支标题"]) await expect(row(title).locator('button[aria-expanded]')).toHaveCount(1);
     for (const title of ["叶子标题", "跨级叶子", "同级标题", "末章"]) {
       await expect(row(title).locator('button[aria-expanded]')).toHaveCount(0);

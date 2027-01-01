@@ -407,7 +407,7 @@ export const DocumentOutlineList = memo(function DocumentOutlineList({
           aria-expanded={!folded}
         ><EditorFoldIcon outline expanded={!folded} /></button>
           : <span className="document-outline-fold-placeholder" aria-hidden="true" />}
-        <button className="document-outline-link" type="button" onClick={() => onJump(item)} aria-label={item.kind ? `${item.kind}：${item.detail || item.text}` : `H${item.level} ${item.text}`}>
+        <button className="document-outline-link" type="button" data-drawer-swipe-item onClick={() => onJump(item)} aria-label={item.kind ? `${item.kind}：${item.detail || item.text}` : `H${item.level} ${item.text}`}>
           {display?.showMetadata !== false && <span className={`document-outline-level ${item.kindSymbol ? "is-symbol-marker" : ""}`} aria-hidden="true">{item.kindSymbol ?? item.kind ?? `H${item.level}`}</span>}
           <span className="document-outline-text">{outlineLabel(outlineText(item))}</span>
         </button>

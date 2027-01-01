@@ -4,7 +4,7 @@
 @media (max-width: 768px) {
   :is(.app, .cross-app) { --document-edge-inset: 8px; }
 }
-:is(.app, .cross-app) :is(.note-title-row, .vr-title, .vr-actions) {
+:is(.app, .cross-app) :is(.note-title-row, .vr-title, .vr-actions, .document-toolbar.document-reading-tools) {
   box-sizing: border-box;
   padding-inline: var(--document-edge-inset);
   border-bottom: 1px solid transparent;
@@ -80,7 +80,7 @@
 
 /* Virtual read-only headers sit outside their scrolling body. Keep dock margins
    intact and account for its scrollbar inside the header instead. */
-:is(.app, .cross-app) .vr-note :is(.vr-title, .vr-actions) {
+:is(.app, .cross-app) .vr-note :is(.vr-title, .note-title-row, .vr-actions, .document-toolbar.document-reading-tools) {
   padding-inline-end: calc(var(--document-edge-inset) + var(--editor-scrollbar-width, 0px));
   background-size: calc(100% - 2 * var(--document-edge-inset) - var(--editor-scrollbar-width, 0px)) 1px;
   background-position: left var(--document-edge-inset) bottom 0;
@@ -104,7 +104,7 @@
   --document-rail-end: var(--document-edge-inset);
   --document-rail-width: calc(100% - 2 * var(--document-edge-inset));
 }
-:root :is(.app, .cross-app) :is(.note-title-row.document-title-bar, .vr-title, .vr-actions)[data-document-rail] {
+:root :is(.app, .cross-app) :is(.note-title-row.document-title-bar, .vr-title, .vr-actions, .document-toolbar.document-reading-tools)[data-document-rail] {
   background-size: var(--document-rail-width) 1px;
   background-position: left var(--document-rail-start) bottom 0;
 }

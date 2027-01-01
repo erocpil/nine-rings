@@ -162,7 +162,7 @@ test("局部阅读沿用可视视口手势，目录和书签文字上右划只�
     await swipe(page.locator(".app-main"), 345, 190, -90);
     await expect(drawer).toBeVisible();
     await drawer.getByRole("button", { name: kind === "outline" ? "切换到目录" : "切换到书签", exact: true }).click();
-    const item = drawer.locator(kind === "outline" ? ".vr-outline-row [data-drawer-swipe-item]" : ".vr-bookmark").first();
+    const item = drawer.locator(kind === "outline" ? ".document-outline-link[data-drawer-swipe-item]" : ".document-bookmark-item").first();
     await expect(item).toBeVisible();
     const position = await page.locator(".vr-scroll").evaluate((element) => element.scrollTop);
     await swipe(item, 190, 190, 90);
@@ -295,9 +295,9 @@ test("窗口外书签跳转和跨窗口原生选区不会丢失", async ({ page 
   // The full editor pinned this panel during setup; the reader preserves that layout.
   const bookmarkTrigger = page.locator(".vr-title").getByRole("button", { name: "文档书签", exact: true });
   await expect(bookmarkTrigger).toHaveAttribute("data-pinned", "true");
-  await expect(page.locator(".vr-bookmark")).toHaveCount(1);
+  await expect(page.locator(".document-bookmark-item")).toHaveCount(1);
   await bookmarkTrigger.click();
-  await expect(page.locator(".vr-bookmark")).toHaveCount(0);
+  await expect(page.locator(".document-bookmark-item")).toHaveCount(0);
   await page
     .locator(".vr-actions")
     .getByRole("button", { name: "顶端", exact: true })
@@ -306,10 +306,10 @@ test("窗口外书签跳转和跨窗口原生选区不会丢失", async ({ page 
     .locator(".vr-title")
     .getByRole("button", { name: "文档书签", exact: true })
     .click();
-  await expect(page.locator(".vr-bookmark")).toHaveCount(1);
-  await page.locator(".vr-bookmark").click();
+  await expect(page.locator(".document-bookmark-item")).toHaveCount(1);
+  await page.locator(".document-bookmark-item").click();
   await expect(page.locator('[data-block-number="300"]')).toBeInViewport();
-  await page.getByRole("region", { name: "文档书签", exact: true }).getByRole("button", { name: "收起固定书签", exact: true }).click();
+  await page.getByRole("navigation", { name: /文档书签/ }).getByRole("button", { name: /收起固定书签/ }).click();
   await page
     .locator(".vr-actions")
     .getByRole("button", { name: "顶端", exact: true })
@@ -402,8 +402,8 @@ test.describe("触屏局部阅读", () => {
     await expect(page.getByRole("dialog", { name: "阅读侧栏" })).toBeVisible();
     await page.getByRole("button", { name: "关闭阅读面板" }).click();
     await page.getByRole("button", { name: "文档目录", exact: true }).click();
-    await expect(page.locator(".vr-note > .vr-panel")).toBeVisible();
-    await page.getByLabel("关闭阅读面板").click();
+    await expect(page.locator(".document-outline-panel")).toBeVisible();
+    await page.getByRole("button", { name: "关闭阅读面板", exact: true }).click();
     await expect(
       page.locator(".mobile-document-drawer-panel"),
     ).not.toBeInViewport();

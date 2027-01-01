@@ -218,11 +218,11 @@
   border-right: 1px solid var(--border);
 }
 .document-panels-right
-  > :is(.note-editor-scroll, .vr-actions, .vr-notice, .markdown-source-content, .editor-stats) {
+  > :is(.note-editor-scroll, .vr-actions, .document-toolbar, .vr-notice, .markdown-source-content, .editor-stats) {
   margin-right: var(--document-dock-right-space);
 }
 .document-panels-left
-  > :is(.note-editor-scroll, .vr-actions, .vr-notice, .markdown-source-content, .editor-stats) {
+  > :is(.note-editor-scroll, .vr-actions, .document-toolbar, .vr-notice, .markdown-source-content, .editor-stats) {
   margin-left: var(--document-dock-left-space);
 }
 /* The source status bar is portaled into its own host, so the dock inset must
@@ -640,7 +640,7 @@
 .app .document-bookmark-list[data-panel-display="plugin"] .vr-bookmark {
   height: auto; min-height: var(--list-display-row-height);
 }
-.app .document-bookmark-list[data-panel-display="plugin"] :is(.document-bookmark-jump, .vr-bookmark) {
+.app .document-bookmark-list[data-panel-display="plugin"] :is(.document-bookmark-jump, .document-bookmark-item, .vr-bookmark) {
   font-family: var(--list-display-font); font-size: var(--list-display-font-size); color: var(--list-display-color);
 }
 .app .document-bookmark-list[data-panel-display="plugin"] .is-current .document-bookmark-jump { color: var(--accent); }
