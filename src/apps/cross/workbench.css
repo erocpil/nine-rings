@@ -312,6 +312,14 @@ html[data-workbench-palette] .workspace-dialog :is(.workbench-discard-untitled, 
 .workbench-editor-tab[data-drop-edge="after"]::after { inset-inline-end: 0; }
 .workbench-editor-tab > [role=tab] { display: flex; flex: 1; align-items: center; gap: 4px; min-inline-size: 0; border: 0; padding: 6px 8px; padding-inline-end: var(--editor-tab-end-padding, 8px); background: transparent; color: var(--text-secondary); font: inherit; cursor: pointer; }
 .workbench-editor-tab > [role=tab] > span[aria-hidden=true] { flex: none; }
+.workbench-editor-tab-dirty {
+  flex: none;
+  font-size: 0.85em;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--accent);
+  user-select: none;
+}
 .workbench-editor-tab-label { display: grid; min-inline-size: 0; line-height: 1.15; }
 .workbench-editor-tab > [role=tab]:has(.workbench-editor-tab-location) { padding-block: 3px; }
 .workbench-editor-tab-name, .workbench-editor-tab-location { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

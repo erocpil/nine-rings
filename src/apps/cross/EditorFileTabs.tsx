@@ -204,7 +204,7 @@ export function EditorFileTabs({ files, current, previous, dirty, changed, proce
               moveTo(file.id, address);
             }}
             onContextMenu={event => { onDismissProperties(); event.preventDefault(); setMenu({ id: file.id, x: event.clientX, y: event.clientY, title: file.name, trigger: event.currentTarget }); }}>
-            {file.library && <ToolbarIcon name="book" />}{file.remoteHost && <ToolbarIcon name="remoteConnection" />}{dirty[file.id] && <span aria-hidden="true">●</span>}{hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}
+            {file.library && <ToolbarIcon name="book" />}{file.remoteHost && <ToolbarIcon name="remoteConnection" />}{dirty[file.id] && <span className="workbench-editor-tab-dirty" aria-hidden="true">*</span>}{hasDiskChange && <span className="disk-change-badge" aria-hidden="true">↻</span>}
             <span className="workbench-editor-tab-label">
               <span className="workbench-editor-tab-name">{file.name}</span>
               {file.locationHint && <small className="workbench-editor-tab-location">{file.locationHint}</small>}
