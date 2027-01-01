@@ -104,7 +104,6 @@ export function createBrowserDirectoryProvider(host: BrowserDirectoryHost): Brow
       if (fragment && fragment.length > 4096) throw new Error("标题或锚点过长");
       const details = await host.files.stat(rootId, node);
       check(signal);
-      if (details.directory) throw new Error("文档内跳转只能打开文件");
       await host.open({
         rootId, rootName: "本地文件",
         node: { ...details, id: node, name: node.split("/").pop()!, directory: false },
