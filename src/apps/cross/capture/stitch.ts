@@ -76,6 +76,24 @@ export function maxTrim(s: Scene) {
   return s.marks.length ? 0 : last.image.naturalHeight - last.skip - 1;
 }
 
+/** Smallest overlap that keeps the joined height within `maxHeight`. */
+export function minOverlap(s: Scene, partHeight: number) {
+  return Math.max(0, s.bounds.h + partHeight - maxHeight);
+}
+
+/** Raise an auto-suggested overlap that would exceed the canvas before opening the seam UI. */
+export function fitCandidateOverlap(
+  s: Scene,
+  partHeight: number,
+  overlap: number,
+  trim: number,
+): { overlap: number; trim: number; clamped: boolean } {
+  const min = minOverlap(s, partHeight);
+  if (min > partHeight - 1) throw Error("拼接超出画布或内存上限，请分段导出。");
+  if (overlap >= min) return { overlap, trim, clamped: false };
+  return { overlap: min, trim: Math.min(trim, min), clamped: true };
+}
+
 export function join(s: Scene, part: Part): Scene {
   const { image, skip, trimPrevious: trim = 0 } = part;
   const previous = s.parts[s.parts.length - 1].image;
@@ -142,7 +160,9 @@ export async function nextPart(
     suggestion.kind = "manual";
     suggestion.trim = 0;
   }
-  const { overlap, trim } = suggestion;
+  const fitted = fitCandidateOverlap(s, image.naturalHeight, suggestion.overlap, suggestion.trim);
+  if (fitted.clamped) suggestion.kind = "manual";
+  const { overlap, trim } = fitted;
   join(s, { image, skip: overlap - trim, trimPrevious: trim });
   return { image, suggestion, overlap, trim };
 }
