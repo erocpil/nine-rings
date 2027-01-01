@@ -275,6 +275,11 @@ footer {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Linked capture keeps tools and style as separate edit rows.
+   Independent CC densifies them into one chrome strip. */
+.mark-chrome {
+  display: contents;
+}
 .mark-tools,
 .mark-style,
 .mark-actions,
@@ -320,7 +325,7 @@ html:not([data-cc-scheme]) .mark-tools button {
   position: relative;
 }
 @media (min-width: 940px) {
-  .mark-tools button:is([data-tool="arrow"], [data-tool="text"], [data-tool="mask"], [data-tool="crop"])::before {
+  html:not([data-cc-scheme]) .mark-tools button:is([data-tool="arrow"], [data-tool="text"], [data-tool="mask"], [data-tool="crop"])::before {
     content: "";
     position: absolute;
     left: -3px;
@@ -428,8 +433,8 @@ html[data-cross-capture] .mark-colors button[aria-pressed="true"] {
   html:not([data-cc-scheme]) .mark-actions { justify-content: flex-start; }
 }
 @media (max-width: 590px) {
-  .mark-style > * { flex-basis: 100%; }
-  .mark-actions { justify-content: flex-start; }
+  html:not([data-cc-scheme]) .mark-style > * { flex-basis: 100%; }
+  html:not([data-cc-scheme]) .mark-actions { justify-content: flex-start; }
 }
 @media (max-width: 415px) {
   .mark-style .mark-colors button { width: 20px; padding-inline: 1px; }

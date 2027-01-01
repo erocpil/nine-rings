@@ -391,33 +391,61 @@ html[data-cc-scheme] .thumb footer .capture-icon { width: 15px; height: 15px; }
 
 /* Keep the canvas surround neutral in both palettes. */
 html[data-cc-scheme] .edit {
-  gap: 8px;
-  padding: 11px 14px 12px;
+  gap: 6px;
+  padding: 8px 12px 10px;
 }
 html[data-cc-scheme] .edit header strong {
   font-size: 14px;
   padding-inline-start: 1px;
 }
 html[data-cc-scheme] .edit header .capture-icon { width: 19px; height: 19px; }
-html[data-cc-scheme] .mark-tools {
+/* Compact icon tools share one row with colors and actions. */
+html[data-cc-scheme] .mark-chrome {
   display: grid;
-  grid-template-columns: repeat(14, minmax(0, 1fr));
-  gap: 2px;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: start;
+  gap: 6px 8px;
+  width: 100%;
+  min-width: 0;
+}
+html[data-cc-scheme] .mark-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  min-inline-size: 0;
   background: var(--cc-track);
-  padding: 3px;
-  border-radius: 10px;
+  padding: 2px;
+  border-radius: 9px;
   border: 1px solid var(--border);
 }
 html[data-cc-scheme] .mark-tools button {
-  min-width: 0;
-  flex-direction: column;
-  font-size: 12px;
-  padding: 4px 2px;
-  gap: 3px;
+  position: relative;
+  min-width: 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  flex-direction: row;
+  gap: 0;
+}
+html[data-cc-scheme] .mark-tools .mark-tool-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 html[data-cc-scheme] .mark-tools .capture-icon {
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
 }
 html[data-cc-scheme] .mark-tools button[aria-pressed="true"] {
   color: var(--accent);
@@ -427,13 +455,88 @@ html[data-cc-scheme] .mark-tools button[aria-pressed="true"] {
 }
 html[data-cc-scheme] .mark-style {
   gap: 6px;
-  padding: 0 2px;
+  padding: 0;
+  min-width: 0;
+  min-inline-size: 0;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+/* Text form already occupies the style slot; keep colors from forcing overflow. */
+html[data-cc-scheme] .mark-style:has(.mark-text) .mark-properties {
+  display: none;
+}
+html[data-cc-scheme] .mark-style :is(.mark-hint, .mark-properties, .mark-text, .mark-actions) {
+  min-height: 32px;
+  min-width: 0;
+}
+html[data-cc-scheme] .mark-properties,
+html[data-cc-scheme] .mark-actions {
+  flex-wrap: nowrap;
+}
+html[data-cc-scheme] .mark-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+html[data-cc-scheme] .mark-text input {
+  min-width: 0;
+  width: 0;
+  flex: 1 1 8rem;
+  min-height: 28px;
+  height: 28px;
+  padding-block: 3px;
+  box-sizing: border-box;
+}
+html[data-cc-scheme] .mark-text button {
+  min-height: 28px;
+  padding-block: 3px;
+}
+html[data-cc-scheme] .mark-actions {
+  margin-left: auto;
+  flex: none;
 }
 html[data-cc-scheme] .mark-actions button {
-  padding-inline: 7px;
+  padding-inline: 5px;
   font-size: 12px;
+  min-height: 28px;
+  min-width: 28px;
 }
-html[data-cc-scheme] .mark-style label { margin-right: 5px; }
+html[data-cc-scheme] .mark-actions button span { display: none; }
+html[data-cc-scheme] .mark-properties {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+html[data-cc-scheme] .mark-colors {
+  gap: 0;
+  flex: none;
+}
+html[data-cc-scheme] .mark-style .mark-colors button {
+  width: 20px;
+  padding: 2px;
+}
+html[data-cc-scheme] .mark-colors button span {
+  width: 12px;
+  height: 12px;
+}
+html[data-cc-scheme] .mark-colors .mark-custom-color {
+  margin-inline: 2px 0;
+  width: 18px;
+  height: 18px;
+}
+html[data-cc-scheme] .mark-style label {
+  margin-right: 0;
+  flex: none;
+  gap: 3px;
+}
+html[data-cc-scheme] .mark-style label select {
+  max-width: 5.5rem;
+}
+html[data-cc-scheme] .mark-actions button:nth-child(3) {
+  margin-left: 2px;
+}
 html[data-cc-scheme] .mark-dimensions {
   padding-inline: 8px;
   font: 12px ui-monospace, monospace;
@@ -465,23 +568,39 @@ html[data-cc-scheme] .cross-screen-access button { color: var(--accent); }
   html[data-cc-scheme] .mark-dimensions { padding-inline: 2px; }
   html[data-cc-scheme] .edit > footer button { padding-inline: 6px; }
 }
-@media (min-width: 591px) and (max-width: 760px), (max-width: 415px) {
-  html[data-cc-scheme] .mark-actions button span { display: none; }
-  html[data-cc-scheme] .mark-actions button { min-width: 29px; }
-}
 @media (max-width: 710px) {
-  html[data-cc-scheme] .mark-tools {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-  }
-  html[data-cc-scheme] .mark-tools button { flex-direction: row; }
   html[data-cc-scheme] .edit > footer { gap: 4px; }
 }
 @media (max-width: 640px) {
   html[data-cc-scheme] .edit > footer button .capture-icon { display: none; }
 }
+/* Below this width, colors + actions no longer fit beside the tool strip. */
+@media (max-width: 960px) {
+  html[data-cc-scheme] .mark-chrome {
+    grid-template-columns: 1fr;
+  }
+  html[data-cc-scheme] .mark-tools {
+    width: 100%;
+  }
+}
+@media (max-width: 640px) {
+  html[data-cc-scheme] .mark-style label { display: none; }
+  html[data-cc-scheme] .mark-style .mark-colors button {
+    width: 18px;
+    padding: 1px;
+  }
+  html[data-cc-scheme] .mark-actions button {
+    min-width: 26px;
+    padding-inline: 3px;
+  }
+}
 @media (max-width: 540px) {
   html[data-cc-scheme] .region-actions button { padding-inline: 6px; }
-  html[data-cc-scheme] .mark-tools button { flex-direction: column; }
+  html[data-cc-scheme] .mark-tools button {
+    min-width: 26px;
+    width: 26px;
+    height: 26px;
+  }
   html[data-cc-scheme] .edit > footer button,
   html[data-cc-scheme] .thumb footer button { padding-inline: 5px; }
 }

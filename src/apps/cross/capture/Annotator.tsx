@@ -581,7 +581,7 @@ function Editor({
           </button>
         </div>
       ) : (
-        <>
+        <div className="mark-chrome">
           <MarkTools
             tool={tool}
             disabled={locked || !!text}
@@ -685,15 +685,18 @@ function Editor({
                 </button>
                 {current?.kind === "text" && (
                   <button
+                    aria-label="编辑文字"
+                    title="编辑文字"
                     onClick={() => edit({ index: selected, mark: current })}
                   >
-                    编辑文字
+                    <Icon name="text" />
+                    <span>编辑文字</span>
                   </button>
                 )}
               </fieldset>
             )}
           </MarkProperties>
-        </>
+        </div>
       )}
       <div className="mark-scroll" ref={stage} data-review={!!pending || guide}>
         <div

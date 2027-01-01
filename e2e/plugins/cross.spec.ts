@@ -18999,13 +18999,23 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.getByLabel("截图标注画布")).toBeVisible();
     await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
     await expect(page.locator(".mark-tools button svg")).toHaveCount(14);
-    for (const [width, height, rows] of [[1140, 800, 1], [594, 530, 2]]) {
+    // Compact icon tools stay on one row; share that row with colors/actions when wide.
+    for (const [width, height, rows, shared] of [
+      [1140, 800, 1, true],
+      [720, 540, 1, false],
+      [360, 700, 2, false],
+    ] as const) {
       await page.setViewportSize({ width, height });
       await expect.poll(() => tools.evaluateAll(buttons => {
         const tops = buttons.map(el => Math.round(el.getBoundingClientRect().top));
-        return [...new Set(tops)].map(top => tops.filter(t => t === top).length);
-      })).toEqual(rows === 1 ? [14] : [7, 7]);
+        return [...new Set(tops)].length;
+      })).toBe(rows);
       await expect(page.getByLabel("截图标注画布")).toBeInViewport();
+      await expect.poll(() => page.locator(".mark-chrome").evaluate(el => {
+        const toolsBox = el.querySelector(".mark-tools")!.getBoundingClientRect();
+        const styleBox = el.querySelector(".mark-style")!.getBoundingClientRect();
+        return Math.abs(toolsBox.top - styleBox.top) < 8;
+      })).toBe(shared);
     }
     await button("复制").click();
     expect(await shotPixels(page)).toEqual({
