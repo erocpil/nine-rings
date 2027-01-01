@@ -173,8 +173,9 @@ for (const width of [1280, 390]) test(`本地 Markdown 渲染复用目录、脚�
   await expect(chapterFold).toHaveText("+");
   const band = rendered.locator(".editor-block-current-band");
   await expect(band).toBeVisible();
-  const bandBounds = (await band.boundingBox())!, rowBounds = (await rendered.locator(".ProseMirror > *:visible").boundingBox())!;
-  expect(Math.abs(bandBounds.height - rowBounds.height)).toBeLessThanOrEqual(1);
+  const bandBounds = (await band.boundingBox())!;
+  const contentBounds = (await rendered.locator(".ProseMirror-activeline").boundingBox())!;
+  expect(Math.abs(bandBounds.height - contentBounds.height)).toBeLessThanOrEqual(1);
   await viewer.getByRole("button", { name: "显示源码", exact: true }).click();
   await expect.poll(async () => (await sourceInfo(area)).value).toBe(markdown);
   await viewer.getByRole("button", { name: "渲染", exact: true }).click();

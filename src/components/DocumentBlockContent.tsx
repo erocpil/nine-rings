@@ -368,4 +368,11 @@ export function decorateFlowBlock(block: React.ReactNode, attrs?: Record<string,
   const { class: flowClass, ...data } = attrs;
   return React.cloneElement(block, { ...data, className: `${block.props.className ?? ""} ${flowClass}` });
 }
+
+/** Paint current-block wash on the content node so row/wrapper margins stay outside it. */
+export function withActiveLineClass(block: React.ReactNode, active: boolean): React.ReactNode {
+  if (!active || !React.isValidElement<{ className?: string }>(block)) return block;
+  const className = `${block.props.className ?? ""} ProseMirror-activeline`.trim();
+  return React.cloneElement(block, { className });
+}
 import { calloutCaption } from "../lib/markdown-callout";

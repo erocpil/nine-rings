@@ -79,7 +79,8 @@ for (const virtual of [false, true])
       await expect(band).toHaveCSS("pointer-events", "none");
       await expect(band).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await expect.poll(() => band.evaluate((element, blockIndex) => {
-        const body = element.closest(".vr-row")?.querySelector(".vr-block")
+        const row = element.closest(".vr-row");
+        const body = row?.querySelector<HTMLElement>(".vr-block .ProseMirror-activeline, .vr-block > :first-child")
           ?? element.closest(".editor-content-shell")?.querySelector(`.ProseMirror > :nth-child(${blockIndex})`);
         if (!body) return Infinity;
         const block = body.getBoundingClientRect(), stripe = element.getBoundingClientRect();

@@ -56,7 +56,7 @@ for (const mode of ["desktop", "mobile", "readonly", "virtual"]) {
       const offset = info.value.indexOf("手机自动", info.value.indexOf("正文60")) + 2;
       await selectSource(source, offset);
       await page.getByRole("button", { name: "渲染", exact: true }).click();
-      await expect(page.locator(".vr-block.ProseMirror-activeline")).toContainText("正文60");
+      await expect(page.locator(".vr-block .ProseMirror-activeline")).toContainText("正文60");
       await page.getByRole("button", { name: "源码", exact: true }).click();
       await expect.poll(async () => (await sourceInfo(source)).selectionStart).toBe(offset);
       await page.getByRole("button", { name: "渲染", exact: true }).click();

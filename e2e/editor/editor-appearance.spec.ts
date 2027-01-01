@@ -356,6 +356,68 @@ test("渲染当前块高亮在经典与非经典风格下留出文字边距", as
   }
 });
 
+test("虚拟只读当前块高亮不占块间距，表格 wash 不越过网格", async ({ page }) => {
+  await createBlankDocument(page, "当前块高亮溢出");
+  await page.evaluate(async () => {
+    const { setReadonlyRenderingEnabled } = await import("/src/lib/readonly-rendering.ts");
+    setReadonlyRenderingEnabled(true);
+  });
+  await page.getByRole("button", { name: "源码", exact: true }).click();
+  await page.locator(".cm-content").fill([
+    "普通段落正文。",
+    "",
+    "# 下一标题",
+    "",
+    "| A | B |",
+    "| --- | --- |",
+    "| 1 | 2 |",
+    "",
+    "表格后段落。",
+  ].join("\n"));
+  await page.getByRole("button", { name: "渲染", exact: true }).click();
+  await page.getByRole("button", { name: "点击设为只读", exact: true }).click();
+  await expect(page.locator(".vr-note")).toBeVisible();
+
+  for (const style of ["classic", "calm"] as const) {
+    await page.locator("html").evaluate((element, next) => element.setAttribute("data-interface-style", next), style);
+    const paragraph = page.locator('.vr-row[data-block-number="1"] .vr-block > p');
+    await paragraph.click();
+    await expect(paragraph).toHaveClass(/\bProseMirror-activeline\b/);
+    await expect(page.locator(".vr-block.ProseMirror-activeline")).toHaveCount(0);
+    const paragraphGap = await paragraph.evaluate(el => {
+      const wash = getComputedStyle(el, "::before");
+      const box = el.getBoundingClientRect();
+      const pad = Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-block")) || 0;
+      const next = el.closest(".vr-row")?.nextElementSibling?.querySelector(".vr-block > :first-child");
+      if (!(next instanceof HTMLElement)) throw new Error("next block missing");
+      const washBottom = box.bottom + pad;
+      return {
+        washBottom,
+        nextTop: next.getBoundingClientRect().top,
+        overflowY: getComputedStyle(el).overflowY,
+      };
+    });
+    expect(paragraphGap.washBottom).toBeLessThanOrEqual(paragraphGap.nextTop + 0.5);
+
+    const table = page.locator('.vr-row .tableWrapper').first();
+    await table.click();
+    await expect(table).toHaveClass(/\bProseMirror-activeline\b/);
+    const tableMetrics = await table.evaluate(el => {
+      const wash = getComputedStyle(el, "::before");
+      const box = el.getBoundingClientRect();
+      return {
+        top: wash.top,
+        bottom: wash.bottom,
+        overflowY: getComputedStyle(el).overflowY,
+        height: box.height,
+      };
+    });
+    expect(tableMetrics.top).toBe("0px");
+    expect(tableMetrics.bottom).toBe("0px");
+    expect(tableMetrics.overflowY).toBe("hidden");
+  }
+});
+
 test("经典默认行距在渲染、源码正文与行号间保持一致", async ({ page }) => {
   await createBlankDocument(page, "经典行距");
   const editor = page.locator(".note-editor .ProseMirror");

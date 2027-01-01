@@ -25,6 +25,19 @@
   background: transparent;
 }
 
+/* Tables already use an opaque surface and horizontal scrolling. Negative
+   wash insets would force overflow-y:auto and paint past the grid. */
+.editor-content .tableWrapper.ProseMirror-activeline {
+  --activeline-pad-block: 0px;
+  --activeline-pad-inline: 0px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.editor-content .tableWrapper.ProseMirror-activeline::before {
+  inset: 0;
+  border-radius: inherit;
+}
+
 .editor-content-shell {
   --editor-gutter-width: 28px;
   --editor-gutter-text-gap: 0px;

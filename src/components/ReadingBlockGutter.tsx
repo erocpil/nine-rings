@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type { HeadingSection } from "../lib/heading-fold";
 import { outlineLabel } from "../lib/heading-links";
@@ -20,8 +21,34 @@ export function ReadingBlockGutter({ node, number, displayNumber, active, showNu
   onToggleFold: () => void;
   onOpen: (trigger: HTMLButtonElement) => void;
 }) {
+  const bandRef = useRef<HTMLDivElement>(null);
+  const [bandBox, setBandBox] = useState<{ top: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!active || !showNumbers) {
+      setBandBox(null);
+      return;
+    }
+    const band = bandRef.current;
+    const row = band?.parentElement;
+    const target = row?.querySelector<HTMLElement>(".vr-block .ProseMirror-activeline, .vr-block > :first-child");
+    if (!row || !target) return;
+    const sync = () => {
+      const rowBox = row.getBoundingClientRect();
+      const box = target.getBoundingClientRect();
+      setBandBox({
+        top: Math.max(0, box.top - rowBox.top),
+        height: Math.max(0, box.height),
+      });
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(target);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [active, showNumbers, number, node, displayNumber, folded]);
   return <>
-    {showNumbers && active && <div className="editor-block-current-band" aria-hidden="true" data-block-index={number} style={{ top: 0, bottom: 0 }} />}
+    {showNumbers && active && <div ref={bandRef} className="editor-block-current-band" aria-hidden="true" data-block-index={number}
+      style={bandBox ? { top: bandBox.top, height: bandBox.height } : { top: 0, bottom: 0 }} />}
     {!showNumbers && showFolds && <button type="button" className="editor-block-menu-target" aria-label={`第 ${number} 块操作`} aria-haspopup="menu"
       onMouseDown={event => event.preventDefault()} onClick={event => { event.stopPropagation(); onOpen(event.currentTarget); }} />}
     <div className="vr-gutter" contentEditable={false}>

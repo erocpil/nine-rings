@@ -1,7 +1,7 @@
 import { RenderedGutterSettings } from "./RenderedGutterSettings";
 import { DocumentBlockJumpPanel } from "./DocumentToolPanels";
 import { DocumentScrollTail } from "./DocumentScrollTail";
-import { renderReadonlyBlock, decorateFlowBlock } from "./DocumentBlockContent";
+import { renderReadonlyBlock, decorateFlowBlock, withActiveLineClass } from "./DocumentBlockContent";
 import { useNativeMenuActions } from "../hooks/useNativeMenuActions";
 import { editorSessionMenuActions } from "../lib/editor-session-commands";
 import { EditorStatusBar } from "./EditorStatusBar";
@@ -1629,8 +1629,8 @@ export function ReadonlyVirtualNote(
                   active={block.number === currentNumber} showFolds={renderedFoldGutter} showNumbers={props.showLineNumbers} relative={relativeBlockNumbers} alignment={relativeBlockNumberAlignment}
                   section={section} folded={!!section && folds.has(section.key)} onToggleFold={() => toggleHeading(block.pos)}
                   onOpen={trigger => setBlockMenu(current => current?.position === block.pos && current.doc === doc ? null : { position: block.pos, number: block.number, trigger, doc })} />}
-                <div className={`ProseMirror vr-block${block.number === currentNumber ? " ProseMirror-activeline" : ""}`} contentEditable={false}>
-                  {decorateFlowBlock(renderReadonlyBlock(
+                <div className="ProseMirror vr-block" contentEditable={false}>
+                  {withActiveLineClass(decorateFlowBlock(renderReadonlyBlock(
                     block.node,
                     block.pos,
                     states,
@@ -1643,7 +1643,7 @@ export function ReadonlyVirtualNote(
                     annotations,
                     block.parts,
                     local,
-                  ), flowAttributes.get(block.pos))}
+                  ), flowAttributes.get(block.pos)), block.number === currentNumber)}
                 </div>
               </div>
             );
