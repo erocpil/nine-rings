@@ -403,6 +403,29 @@ test("局部只读渲染全选直接切换完整正文", async ({ page }) => {
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toContain("后文");
 });
 
+test("代码块工作区阅读与编辑字号一致，并跟随偏好", async ({ page }) => {
+  await fixture(page);
+  const dialog = page.getByRole("dialog", { name: "代码块工作区" });
+  const readSize = async () => dialog.locator(".code-block-inner").evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  const editSize = async () => dialog.locator(".cm-content").evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  for (const fontSize of [16, 20] as const) {
+    await displayPreferences(page, { fontSize });
+    await page.getByRole("button", { name: "放大阅读代码块", exact: true }).click();
+    await expect(dialog).toBeVisible();
+    await expect.poll(async () => {
+      const body = await dialog.locator(".block-workspace-body").evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+      return Math.abs(body - fontSize) < 0.5;
+    }).toBe(true);
+    const reading = await readSize();
+    expect(Math.abs(reading - fontSize * 0.95)).toBeLessThan(0.75);
+    await dialog.getByRole("button", { name: "切换到编辑模式", exact: true }).click();
+    await expect(dialog.locator(".cm-content")).toBeVisible();
+    expect(Math.abs(await editSize() - reading)).toBeLessThan(0.5);
+    await dialog.getByRole("button", { name: "关闭块工作区" }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+});
+
 test("代码块放大阅读与复制按钮的尺寸和视觉状态一致", async ({ page }) => {
   await fixture(page);
   const checkStyles = async (selector: string) => {

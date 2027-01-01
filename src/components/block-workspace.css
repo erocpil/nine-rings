@@ -93,10 +93,24 @@
 .block-workspace .code-block-actions { max-width: 100%; overflow-x: auto; }
 .block-workspace-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 8px; }
 .block-workspace-body .ProseMirror { min-height: 80px; outline: none; }
-.codemirror-block-editor { min-height: 160px; padding: 8px 0; font: 14px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--code-bg); }
-.codemirror-block-editor .cm-editor { min-height: 160px; outline: none; }
-.codemirror-block-editor .cm-scroller { overflow: auto; }
-.codemirror-block-editor .cm-gutters { color: var(--text-secondary); background: var(--code-bg); border-color: var(--border); }
+/* Match .code-block-inner so reading ↔ editing keeps the workspace font size. */
+.codemirror-block-editor {
+  min-height: 160px;
+  padding: 8px 0;
+  font-family: var(--editor-code-font-family, "SF Mono", "Fira Code", "Cascadia Code", "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--editor-code-font-size, 0.95em);
+  line-height: 1.5;
+  background: var(--code-bg);
+}
+.codemirror-block-editor .cm-editor { min-height: 160px; outline: none; font: inherit; }
+.codemirror-block-editor .cm-scroller { overflow: auto; font: inherit; }
+.codemirror-block-editor .cm-content { font: inherit; }
+.codemirror-block-editor .cm-gutters {
+  color: var(--text-secondary);
+  background: var(--code-bg);
+  border-color: var(--border);
+  font: inherit;
+}
 .codemirror-block-editor .cm-lineNumbers .cm-gutterElement { min-width: 3ch; padding: 0 6px 0 4px; text-align: right; }
 .codemirror-block-editor .cm-cursor { border-left-color: var(--text); }
 .codemirror-block-editor .cm-fat-cursor {
