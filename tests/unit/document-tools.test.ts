@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Schema } from "@tiptap/pm/model";
 import {
   documentBlockOrdinal,
+  documentVisibleBlockCount,
   evaluateDocumentFind,
   resolveDocumentBlockJump,
 } from "../../src/lib/document-tools";
@@ -11,17 +12,30 @@ const schema = new Schema({
     doc: { content: "block*" },
     paragraph: { group: "block", content: "text*" },
     blockquote: { group: "block", content: "block+" },
+    rawHtml: {
+      group: "block",
+      atom: true,
+      attrs: { source: { default: "" } },
+    },
     text: {},
   },
 });
 const paragraph = (text: string) =>
   schema.node("paragraph", null, schema.text(text));
+const comment = (source: string) => schema.node("rawHtml", { source });
 const first = paragraph("alpha alphabet ALPHA");
 const nested = schema.node("blockquote", null, [
   paragraph("nested alpha"),
   paragraph("second"),
 ]);
 const doc = schema.node("doc", null, [first, nested, paragraph("last")]);
+const commented = schema.node("doc", null, [
+  comment("<!-- confluence-page-id: 1 -->"),
+  comment("<!-- confluence-space-key: A -->"),
+  comment("<!-- confluence-parent-page-id: 2 -->"),
+  paragraph("Title"),
+  paragraph("Body"),
+]);
 
 describe("storage-independent document tools", () => {
   it("maps nested content to its outer block and clamps document boundaries", () => {
@@ -29,6 +43,28 @@ describe("storage-independent document tools", () => {
     expect(documentBlockOrdinal(doc, first.nodeSize + 3)).toBe(2);
     expect(documentBlockOrdinal(doc, doc.content.size + 5)).toBe(3);
     expect(documentBlockOrdinal(schema.node("doc"), 0)).toBe(0);
+  });
+  it("skips HTML comment blocks when counting and jumping", () => {
+    expect(documentVisibleBlockCount(commented)).toBe(2);
+    expect(documentBlockOrdinal(commented, 0)).toBe(0);
+    expect(
+      documentBlockOrdinal(
+        commented,
+        comment("<!-- confluence-page-id: 1 -->").nodeSize
+          + comment("<!-- confluence-space-key: A -->").nodeSize
+          + comment("<!-- confluence-parent-page-id: 2 -->").nodeSize,
+      ),
+    ).toBe(1);
+    expect(resolveDocumentBlockJump(commented, "1")).toEqual({
+      position:
+        comment("<!-- confluence-page-id: 1 -->").nodeSize
+        + comment("<!-- confluence-space-key: A -->").nodeSize
+        + comment("<!-- confluence-parent-page-id: 2 -->").nodeSize,
+      number: 1,
+    });
+    expect(resolveDocumentBlockJump(commented, "3")).toEqual({
+      error: "请输入 1–2 的块号",
+    });
   });
   it("resolves block numbers using node sizes, not text lengths", () => {
     expect(resolveDocumentBlockJump(doc, " 2 ")).toEqual({

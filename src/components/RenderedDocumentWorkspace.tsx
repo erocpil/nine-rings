@@ -8,7 +8,7 @@ import { readingHeadingAtPoint, toggleReadingHeading } from "../lib/reading-head
 import { DocumentFindPanel, DocumentBlockJumpPanel } from "./DocumentToolPanels";
 import { useDocumentFindControls, useDocumentToolPanel } from "../hooks/useDocumentTools";
 import { editorSessionMenuActions } from "../lib/editor-session-commands";
-import { documentBlockOrdinal, resolveDocumentBlockJump, evaluateDocumentFind } from "../lib/document-tools";
+import { documentBlockOrdinal, documentVisibleBlockCount, resolveDocumentBlockJump, evaluateDocumentFind } from "../lib/document-tools";
 import { DocumentReadingToolbar } from "./DocumentReadingToolbar";
 import { DocumentToolButton } from "./DocumentToolButton";
 import { DocumentTitleBar, DocumentToolbar, DocumentAccessToggle } from "./DocumentChrome";
@@ -1381,9 +1381,9 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
   useEffect(() => {
     if (!editor) return;
     const refresh = () => {
-      const total = editor.state.doc.childCount;
-      const selected = editor.state.selection.$from.index(0) + 1;
-      setCurrentStatusBlock(Math.max(1, Math.min(total, selected)));
+      const total = documentVisibleBlockCount(editor.state.doc);
+      const selected = documentBlockOrdinal(editor.state.doc, editor.state.selection.from);
+      setCurrentStatusBlock(Math.max(1, Math.min(Math.max(1, total), selected || 1)));
       const { $head } = editor.state.selection;
       setBookmarkCursorPosition($head.depth > 0 && $head.parent.isTextblock ? $head.start() : $head.pos);
       let selectedCells = 0;
@@ -3348,7 +3348,7 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
 
 
 
-  const totalBlocks = gutterBlockCount || editor.state.doc.childCount;
+  const totalBlocks = gutterBlockCount || documentVisibleBlockCount(editor.state.doc);
 
   // ── 剪贴板操作 ──
   const topLevelBlockAt = (position: number) => {
@@ -3373,7 +3373,7 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
     const block = topLevelBlockAt(position);
     closeToolbarDropdowns();
     setContextMenu(null);
-    setBlockMenu(current => current?.trigger === trigger && current.doc === editor.state.doc ? null : { position: block.pos, number: block.index + 1, trigger, doc: editor.state.doc });
+    setBlockMenu(current => current?.trigger === trigger && current.doc === editor.state.doc ? null : { position: block.pos, number: documentBlockOrdinal(editor.state.doc, block.pos), trigger, doc: editor.state.doc });
   };
   const copySelectedBlocks = async () => {
     const indexes = selectedIndexes();
@@ -4635,7 +4635,7 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
         replace={readonly ? undefined : { open: editorReplaceOpen, onToggle: () => setEditorReplaceOpen(open => !open), value: editorReplaceValue,
           onChange: value => { setEditorReplaceValue(value); setEditorReplaceMessage(""); }, inputRef: editorReplaceInputRef,
           onReplace: replaceEditorText, onUndo: () => { editor.commands.undo(); }, message: editorReplaceMessage }} />}
-      {lineJumpOpen && <DocumentBlockJumpPanel viewportRef={scrollRef} anchor={toolAnchor} inputRef={lineJumpInputRef} value={lineJumpValue} count={Math.max(gutterBlockCount, editor.state.doc.childCount)} error={lineJumpError}
+      {lineJumpOpen && <DocumentBlockJumpPanel viewportRef={scrollRef} anchor={toolAnchor} inputRef={lineJumpInputRef} value={lineJumpValue} count={Math.max(gutterBlockCount, documentVisibleBlockCount(editor.state.doc))} error={lineJumpError}
         onChange={value => { setLineJumpValue(value); setLineJumpError(null); }} onSubmit={submitLineJump} onClose={dismissLineJump} />}
       <DocumentPanelDrawer
         enabled={isMobileToolbarViewport}
@@ -4882,13 +4882,13 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
             onBlockMenu={showLineNumbers || renderedFoldGutter ? (position, trigger, reportedNumber) => {
               closeToolbarDropdowns();
               setContextMenu(null);
-              // The visible gutter number is the stable target identity. Re-resolve
-              // it against the current document so a stale virtual row position
-              // cannot open a neighboring block's menu.
-              const number = Number(trigger.dataset.blockIndex) || reportedNumber;
-              const target = number > 0 && number <= editor.state.doc.childCount
-                ? blockRangeAtIndex(number - 1)
-                : { from: position, index: number - 1 };
+              // data-block-index stays the ProseMirror child ordinal for DOM
+              // targeting; reportedNumber is the visible block number shown to users.
+              const docIndex = Number(trigger.dataset.blockIndex);
+              const target = docIndex > 0 && docIndex <= editor.state.doc.childCount
+                ? blockRangeAtIndex(docIndex - 1)
+                : { from: position, index: Math.max(0, reportedNumber - 1) };
+              const number = reportedNumber || documentBlockOrdinal(editor.state.doc, target.from);
               setBlockMenu(current => current?.position === target.from && current.doc === editor.state.doc ? null : { position: target.from, number, trigger, doc: editor.state.doc });
             } : undefined}
             onBlockCountChange={setGutterBlockCount}

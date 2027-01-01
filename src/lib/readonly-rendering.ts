@@ -2,6 +2,7 @@ import { MAX_HIGHLIGHT_CODE_LENGTH } from "./code-language-options";
 import type { Node as PMNode, Schema } from "@tiptap/pm/model";
 import { editorDocumentFromContent } from "./editor-content-model";
 import { collapsedHeadingContentRanges } from "./heading-fold";
+import { isHtmlCommentBlock } from "./html-comment-block";
 import { isRelativeMarkdownLink } from "./relative-document-link";
 import { internalNoteId } from "./internal-note-link";
 
@@ -200,6 +201,7 @@ export function prepareLocalReading(content: unknown, schema: () => Schema) {
 
 function estimatedBlockHeight(node: PMNode): number {
   // Initial estimates only. ResizeObserver supplies the rendered dimensions.
+  if (isHtmlCommentBlock(node)) return 0;
   if (node.type.name === "heading") return 80;
   if (node.type.name === "table") return Math.max(180, readingRows(node) * 36);
   if (node.type.name === "codeBlock") return segmentsFor(node) ? 400 : Math.max(180, 40 + readingRows(node) * 24);
@@ -218,7 +220,12 @@ export function readingBlocks(
   const ranges = collapsedHeadingContentRanges(doc, collapsed);
   const result: ReadingBlock[] = [];
   let rangeIndex = 0;
-  doc.forEach((node, pos, index) => {
+  let number = 0;
+  doc.forEach((node, pos) => {
+    // Keep HTML comments in the document for round-trip, but do not assign
+    // block numbers or reading rows; otherwise they steal numbers and height.
+    if (isHtmlCommentBlock(node)) return;
+    number += 1;
     while (rangeIndex < ranges.length && ranges[rangeIndex].to <= pos)
       rangeIndex++;
     if (
@@ -230,10 +237,10 @@ export function readingBlocks(
     const parts = segmentLocal && node.type.name === "table" && segmentsFor(node);
     if (parts) {
       for (const part of parts) {
-        result.push({ node, number: index + 1, pos: part.first ? pos + 1 + part.offset : pos,
+        result.push({ node, number, pos: part.first ? pos + 1 + part.offset : pos,
           segment: { ...part, origin: pos } });
       }
-    } else result.push({ node, pos, number: index + 1 });
+    } else result.push({ node, pos, number });
   });
   return result;
 }

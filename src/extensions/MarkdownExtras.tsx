@@ -7,6 +7,7 @@ import { ToolbarIcon } from "../components/ToolbarIcon";
 import { openBlockWorkspace } from "../lib/block-workspace";
 import { copyBlockMarkdown } from "../lib/block-clipboard";
 import { BlockCopyButton } from "../components/BlockCopyButton";
+import { isHtmlCommentSource } from "../lib/html-comment-block";
 import { editorReadingBlocks } from "./ReadingBlockSession";
 
 export function KaTeXFormula({ source, displayMode = false }: { source: string; displayMode?: boolean }) {
@@ -149,17 +150,17 @@ export const HTMLAnchor = Node.create({
 });
 function RawHTMLView({ node }: NodeViewProps) {
   const source = String(node.attrs.source ?? "");
-  const comment = /^<!--[\s\S]*-->$/.test(source.trim());
+  const comment = isHtmlCommentSource(source);
   return <NodeViewWrapper as={node.isInline ? "span" : "div"} className="nr-raw-html" data-html-comment={comment ? "true" : undefined} contentEditable={false}>{comment ? null : <code>{source}</code>}</NodeViewWrapper>;
 }
 export const RawHTML = Node.create({
   name: "rawHtml", group: "block", atom: true,
   addAttributes: () => ({ source: { default: "" } }),
   parseHTML: () => [{ tag: "div[data-raw-html]", getAttrs: element => ({ source: (element as HTMLElement).getAttribute("data-source") }) }],
-  renderHTML: ({ node }) => ["div", { class: "nr-raw-html", "data-raw-html": "", "data-source": node.attrs.source, ...( /^<!--[\s\S]*-->$/.test(String(node.attrs.source).trim()) ? { "data-html-comment": "true" } : {}) }, ["code", {}, node.attrs.source]],
+  renderHTML: ({ node }) => ["div", { class: "nr-raw-html", "data-raw-html": "", "data-source": node.attrs.source, ...( isHtmlCommentSource(String(node.attrs.source)) ? { "data-html-comment": "true" } : {}) }, ["code", {}, node.attrs.source]],
   addNodeView: () => ReactNodeViewRenderer(RawHTMLView),
 });
 export const RawHTMLInline = RawHTML.extend({ name: "rawHtmlInline", group: "inline", inline: true,
   parseHTML: () => [{ tag: "span[data-raw-html]", getAttrs: element => ({ source: (element as HTMLElement).getAttribute("data-source") }) }],
-  renderHTML: ({ node }) => ["span", { class: "nr-raw-html", "data-raw-html": "", "data-source": node.attrs.source, ...( /^<!--[\s\S]*-->$/.test(String(node.attrs.source).trim()) ? { "data-html-comment": "true" } : {}) }, node.attrs.source],
+  renderHTML: ({ node }) => ["span", { class: "nr-raw-html", "data-raw-html": "", "data-source": node.attrs.source, ...( isHtmlCommentSource(String(node.attrs.source)) ? { "data-html-comment": "true" } : {}) }, node.attrs.source],
 });

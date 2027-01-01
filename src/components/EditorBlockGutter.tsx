@@ -20,10 +20,12 @@ import {
   getHiddenHeadingFoldBlockPositions,
   headingFoldPluginKey,
 } from "../extensions/HeadingFold";
+import { isHtmlCommentBlock } from "../lib/html-comment-block";
 
 interface GutterBlock {
   id: number;
   index: number;
+  number: number;
   pos: number;
   endPos: number;
   format: string;
@@ -112,7 +114,7 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
     let observedWindow = { start: -1, end: -1 };
     let foldedHeadingPositions = getCollapsedHeadingPositions(editor);
     let hiddenFoldBlockPositions = getHiddenHeadingFoldBlockPositions(editor);
-    let topLevelBlocks: Array<{ pos: number; index: number; heading: boolean; node: ProseMirrorNode }> = [];
+    let topLevelBlocks: Array<{ pos: number; index: number; number: number; heading: boolean; node: ProseMirrorNode; comment: boolean }> = [];
     const blockDomCache = new Map<number, HTMLElement>();
     let blockByDom = new WeakMap<HTMLElement, (typeof topLevelBlocks)[number]>();
     const blockDom = (block: (typeof topLevelBlocks)[number]) => {
@@ -171,11 +173,15 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
       const indexedBlock = blockByDom.get(dom);
       const node = indexedDoc === editor.state.doc && indexedBlock?.pos === pos
         ? indexedBlock.node : editor.state.doc.nodeAt(pos);
-      if (!node) return null;
+      if (!node || isHtmlCommentBlock(node)) return null;
       // 原生退格可能保留最后一个空段的 DOM、删除它前面的空段。
       // DOM 身份没有变化不代表块号没变，编号必须取当前文档中的位置。
       const index = indexedDoc === editor.state.doc && indexedBlock?.pos === pos
         ? indexedBlock.index : editor.state.doc.resolve(pos).index(0) + 1;
+      const number = indexedDoc === editor.state.doc && indexedBlock?.pos === pos
+        ? indexedBlock.number
+        : topLevelBlocks.find((block) => block.pos === pos)?.number
+          ?? index;
       const selectionPos = activeLinePluginKey.getState(editor.state)?.readingBlockPosition ?? editor.state.selection.from;
       const section = node.type.name === "heading"
         ? headingSectionAtPosition(extractHeadingSections(editor.state.doc), pos)
@@ -185,6 +191,7 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
       return {
         id,
         index,
+        number,
         pos,
         endPos: pos + node.nodeSize,
         format: blockFormat(node.type.name, node.attrs),
@@ -358,11 +365,20 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
       foldedHeadingPositions = getCollapsedHeadingPositions(editor);
       hiddenFoldBlockPositions = getHiddenHeadingFoldBlockPositions(editor);
       topLevelBlocks = [];
+      let visibleNumber = 0;
       indexedDoc.forEach((node, pos, index) => {
-        topLevelBlocks.push({ pos, index: index + 1, heading: node.type.name === "heading", node });
+        const comment = isHtmlCommentBlock(node);
+        topLevelBlocks.push({
+          pos,
+          index: index + 1,
+          number: comment ? 0 : ++visibleNumber,
+          heading: node.type.name === "heading",
+          node,
+          comment,
+        });
       });
-      layoutBlocks = topLevelBlocks.filter((block) => !hiddenFoldBlockPositions.has(block.pos));
-      if (relativeBlockNumbers) setVisibleNumbers(layoutBlocks.map(block => block.index));
+      layoutBlocks = topLevelBlocks.filter((block) => !block.comment && !hiddenFoldBlockPositions.has(block.pos));
+      if (relativeBlockNumbers) setVisibleNumbers(layoutBlocks.map(block => block.number));
       layoutIndexByPosition.clear();
       layoutBlocks.forEach((block, index) => layoutIndexByPosition.set(block.pos, index));
       return true;
@@ -441,7 +457,7 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
       observedIndexes.clear();
       measuredBlocks.clear();
       refreshBlockIndex(true);
-      onBlockCountChange?.(editor.state.doc.childCount);
+      onBlockCountChange?.(layoutBlocks.length ? layoutBlocks[layoutBlocks.length - 1]!.number : 0);
       refreshObservedWindow(true);
       // iOS WebKit 在文档尾部收缩、scrollTop 被浏览器自动钳制时，首帧可能
       // 仍返回折叠前的矩形。下一帧复核已挂载的块，避免尾段块号滞留或错位。
@@ -470,7 +486,15 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
       const selectionPos = activeLinePluginKey.getState(editor.state)?.readingBlockPosition ?? editor.state.selection.from;
       const selection = editor.state.selection;
       const cursorPos = activeLinePluginKey.getState(editor.state)?.readingBlockPosition ?? ("node" in selection ? selection.from : selection.head);
-      if (relativeBlockNumbers) setCurrentNumber(Math.min(editor.state.doc.childCount, editor.state.doc.resolve(cursorPos).index(0) + 1));
+      if (relativeBlockNumbers) {
+        const indexed = topLevelBlocks[editor.state.doc.resolve(cursorPos).index(0)];
+        const visible = indexed && !indexed.comment
+          ? indexed.number
+          : layoutBlocks.find((block) => cursorPos >= block.pos && cursorPos < block.pos + block.node.nodeSize)?.number
+            ?? layoutBlocks[0]?.number
+            ?? 1;
+        setCurrentNumber(visible);
+      }
       let changed = false;
       for (const [dom, block] of measuredBlocks) {
         const active = selectionPos >= block.pos && selectionPos < block.endPos;
@@ -627,14 +651,16 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
     ? []
     : [
         // Keep the center below the scroll edge without overlapping the first heading fold.
-        ...(blocks[0].index === 1
+        ...(blocks[0].number === 1
           ? [{ key: "start", pos: blocks[0].pos, top: Math.max(1, blocks[0].top), label: "在第一块前插入段落", blockIndex: blocks[0].index, adjacent: hoveredBlockIndex === blocks[0].index }]
           : []),
         ...blocks.map((block, index) => {
           const nextBlock = blocks[index + 1];
           // IntersectionObserver 的批次边界可能暂时让窗口内块不连续；此时
           // 不能把跨越多块的距离误当成相邻块间距，否则会在正文中央生成“+”。
-          const gap = nextBlock?.index === block.index + 1
+          // Use visible block numbers so HTML comment nodes between doc
+          // indexes do not suppress the adjacent insert control.
+          const gap = nextBlock?.number === block.number + 1
             ? Math.max(0, nextBlock.top - block.bottom)
             : block.marginBottom;
           return {
@@ -645,7 +671,7 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
             // DOMRect 不包含 margin。将按钮放在相邻块之间的视觉空隙中央，
             // 避免 horizontalRule 的“块后插入”按钮贴到分割线上方。
             top: block.bottom + gap / 2,
-            label: `在第 ${block.index} 块后插入段落`,
+            label: `在第 ${block.number} 块后插入段落`,
           };
         }),
       ];
@@ -740,7 +766,7 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
       onPointerLeave={() => setHoveredBlockIndex(null)}
       aria-hidden={readonly && !showNumbers && !onHeadingFoldToggle && !onBlockMenu && selectedBlockIndexes.length === 0}
     >
-      {!selectingBlocks && showNumbers && blocks.filter(block => relativeBlockNumbers ? block.index === currentNumber : block.active).map(block => (
+      {!selectingBlocks && showNumbers && blocks.filter(block => relativeBlockNumbers ? block.number === currentNumber : block.active).map(block => (
         <div key={`current-${block.id}`} className="editor-block-current-band" aria-hidden="true"
           data-block-index={block.index}
           style={{ top: block.top, height: Math.max(0, block.bottom - block.top) }} />
@@ -751,7 +777,7 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
           type="button"
           className={`editor-block-select${blockIsSelected(block) ? " selected" : ""}`}
           style={{ top: block.firstLineCenter }}
-          aria-label={`选择第 ${block.index} 块`}
+          aria-label={`选择第 ${block.number} 块`}
           aria-pressed={blockIsSelected(block)}
           title={blockIsSelected(block) ? "取消选择此块" : "选择此块"}
           onMouseDown={(event) => event.preventDefault()}
@@ -762,7 +788,7 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
           onClick={(event) => runGutterActionFromClick(event, () => onBlockSelect(block.pos))}
         >
           <span className="editor-block-select-fold" aria-hidden="true">{renderedFoldGutter && block.heading && <EditorFoldIcon scope="heading" expanded={!block.folded} />}</span>
-          <span className={blockHasBookmark(block) ? "bookmarked" : ""} aria-hidden="true">{relativeBlockNumbers ? relativeNumber(block.index, currentNumber, visibleNumbers) : block.index}</span>
+          <span className={blockHasBookmark(block) ? "bookmarked" : ""} aria-hidden="true">{relativeBlockNumbers ? relativeNumber(block.number, currentNumber, visibleNumbers) : block.number}</span>
         </button>
       ))}
       {!selectingBlocks && !showNumbers && onBlockMenu && blocks.map(block => (
@@ -770,21 +796,21 @@ export function EditorBlockGutter({ editor, foldHosts, compact = false, showNumb
           style={block.format === "HR"
             ? { top: block.firstLineCenter - 4, height: 8 }
             : { top: block.top, height: Math.max(24, block.bottom - block.top) }}
-          data-block-index={block.index} aria-label={`第 ${block.index} 块操作`} aria-haspopup="menu"
+          data-block-index={block.index} aria-label={`第 ${block.number} 块操作`} aria-haspopup="menu"
           onMouseDown={event => event.preventDefault()}
           onTouchStart={startGutterTouch} onTouchMove={moveGutterTouch} onTouchCancel={cancelGutterTouch}
-          onTouchEnd={event => { const trigger = event.currentTarget; runGutterActionFromTouch(event, () => onBlockMenu(block.pos, trigger, block.index)); }}
-          onClick={event => { const trigger = event.currentTarget; runGutterActionFromClick(event, () => onBlockMenu(block.pos, trigger, block.index)); }}
+          onTouchEnd={event => { const trigger = event.currentTarget; runGutterActionFromTouch(event, () => onBlockMenu(block.pos, trigger, block.number)); }}
+          onClick={event => { const trigger = event.currentTarget; runGutterActionFromClick(event, () => onBlockMenu(block.pos, trigger, block.number)); }}
         />
       ))}
       {!selectingBlocks && showNumbers && blocks.map((block) => (
         <BlockNumber
           key={`number-${block.id}`}
-          className={`${relativeBlockNumbers && block.index === currentNumber ? `relative-current${relativeBlockNumberAlignment === "right" ? " relative-current-right" : ""}` : ""} ${(relativeBlockNumbers ? block.index === currentNumber : block.active) ? "active" : ""} ${blockHasBookmark(block) ? "bookmarked" : ""} ${block.index === highlightedBlockIndex ? "bookmark-jump-gutter" : ""}`}
+          className={`${relativeBlockNumbers && block.number === currentNumber ? `relative-current${relativeBlockNumberAlignment === "right" ? " relative-current-right" : ""}` : ""} ${(relativeBlockNumbers ? block.number === currentNumber : block.active) ? "active" : ""} ${blockHasBookmark(block) ? "bookmarked" : ""} ${block.index === highlightedBlockIndex ? "bookmark-jump-gutter" : ""}`}
           style={{ top: block.firstLineCenter }}
-          number={block.index} format={block.format}
-          displayNumber={relativeBlockNumbers ? relativeNumber(block.index, currentNumber, visibleNumbers) : block.index}
-          onOpen={trigger => onBlockMenu?.(block.pos, trigger, block.index)}
+          number={block.number} format={block.format}
+          displayNumber={relativeBlockNumbers ? relativeNumber(block.number, currentNumber, visibleNumbers) : block.number}
+          onOpen={trigger => onBlockMenu?.(block.pos, trigger, block.number)}
         />
       ))}
       {!selectingBlocks && !showNumbers && blocks.filter(blockHasBookmark).map((block) => (

@@ -11,6 +11,7 @@ import { CODE_LANGUAGE_OPTIONS, normalizeCodeLanguage } from "../lib/code-highli
 import { codeBlockDisplay, structuredBlockSymbol } from "../lib/structured-block-display";
 import { listStyle } from "../extensions/OrderedListLayout";
 import { KaTeXFormula } from "../extensions/MarkdownExtras";
+import { isHtmlCommentSource } from "../lib/html-comment-block";
 import { isRelativeMarkdownLink } from "../lib/relative-document-link";
 import { internalNoteId } from "../lib/internal-note-link";
 import { copyToClipboard } from "../lib/clipboard";
@@ -201,7 +202,7 @@ export function renderReadonlyBlock(
       return <div {...attrs} className="nr-math-block"><KaTeXFormula source={String(node.attrs.source ?? "")} displayMode /> </div>;
     case "rawHtml": case "rawHtmlInline": {
       const source = String(node.attrs.source ?? "");
-      if (/^<!--[\s\S]*-->$/.test(source.trim())) return null;
+      if (isHtmlCommentSource(source)) return null;
       return React.createElement(node.type.name === "rawHtml" ? "div" : "span", { ...attrs, className: "nr-raw-html" }, <code>{source}</code>);
     }
     case "htmlAnchor": return <a {...attrs} id={String(node.attrs.id)} data-document-anchor="" />;

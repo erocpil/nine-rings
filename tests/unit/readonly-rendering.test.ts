@@ -6,6 +6,7 @@ import TableRow from "@tiptap/extension-table-row";
 import TableCell from "@tiptap/extension-table-cell";
 import TableHeader from "@tiptap/extension-table-header";
 import { DocumentStarterKit } from "../../src/extensions/DocumentStarterKit";
+import { RawHTML } from "../../src/extensions/MarkdownExtras";
 import {
   buildReadonlyDocument,
   prepareLocalReading,
@@ -25,7 +26,7 @@ import {
   extractHeadingSections,
 } from "../../src/lib/heading-fold";
 
-const schema = getSchema([DocumentStarterKit]);
+const schema = getSchema([DocumentStarterKit, RawHTML]);
 const paragraph = (text: string) => ({
   type: "paragraph",
   content: [{ type: "text", text }],
@@ -350,6 +351,25 @@ describe("readonly window model", () => {
     expect(layout.total).toBe(240);
     expect(layout.atPosition(doc.content.size - 1)).toBe(2);
     expect(layout.atOffset(10000)).toBe(2);
+  });
+  it("skips HTML comment blocks when numbering and estimating layout height", () => {
+    const doc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        { type: "rawHtml", attrs: { source: "<!-- confluence-page-id: 1 -->" } },
+        { type: "rawHtml", attrs: { source: "<!-- confluence-space-key: A -->" } },
+        { type: "rawHtml", attrs: { source: "<!-- confluence-parent-page-id: 2 -->" } },
+        { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "DOCA Flow" }] },
+        paragraph("Body"),
+      ],
+    });
+    expect(doc.childCount).toBe(5);
+    const blocks = readingBlocks(doc, new Set());
+    expect(blocks.map((block) => [block.number, block.node.type.name, block.node.textContent])).toEqual([
+      [1, "heading", "DOCA Flow"],
+      [2, "paragraph", "Body"],
+    ]);
+    expect(new ReadingLayout(blocks, new Map()).total).toBe(80 + 180);
   });
   it("limits mounting and resolves variable heights at exact boundaries", () => {
     const doc = schema.nodeFromJSON({
