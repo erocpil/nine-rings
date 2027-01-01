@@ -23,6 +23,8 @@ export interface PdfExportOptions {
   contentHtml: string;
   metadata?: PdfDocumentInfo;
   resolveImage?: (source: string) => Promise<string | Blob | null>;
+  /** Return false to abort before writing/printing a copy that still lacks images. */
+  confirmMissingImages?: (sources: string[]) => boolean | Promise<boolean>;
   onError?: (error: Error) => void;
 }
 
@@ -158,7 +160,7 @@ export function exportDocumentAsHtml(options: PdfExportOptions): void {
   exportRenderedDocument(options, "html");
 }
 
-function exportRenderedDocument({ title, contentHtml, metadata, resolveImage, onError }: PdfExportOptions, format: "pdf" | "html"): boolean {
+function exportRenderedDocument({ title, contentHtml, metadata, resolveImage, confirmMissingImages, onError }: PdfExportOptions, format: "pdf" | "html"): boolean {
   // Desktop and HTML exports build an inert document. The native print
   // window waits for that snapshot's fonts and images after mounting it.
   const nativePrint = format === "pdf" && isTauriRuntime();
@@ -296,10 +298,17 @@ function exportRenderedDocument({ title, contentHtml, metadata, resolveImage, on
   });
   content.append(template.content);
   const resolvedImages = new Map<string, Promise<string>>();
+  const missingImages: string[] = [];
   const imagePreparation = Promise.all(imageSources.map(async ({ image, src }) => {
     let result = resolvedImages.get(src);
     if (!result) {
-      result = printableImage(src, resolveImage).catch(() => "");
+      result = printableImage(src, resolveImage).then(url => {
+        if (!url && src) missingImages.push(src);
+        return url;
+      }, () => {
+        if (src) missingImages.push(src);
+        return "";
+      });
       resolvedImages.set(src, result);
     }
     const url = await result;
@@ -400,7 +409,19 @@ function exportRenderedDocument({ title, contentHtml, metadata, resolveImage, on
   return Promise.race([Promise.all([imageReady, fontsReady]), timeout]);
   };
   void Promise.all([imagePreparation, Promise.race([diagramReady, new Promise<void>(resolve => window.setTimeout(resolve, 10_000))])])
-    .then(() => {
+    .then(async () => {
+      const missing = [...new Set(missingImages)];
+      if (missing.length) {
+        const confirm = confirmMissingImages ?? ((sources: string[]) => {
+          const listed = sources.slice(0, 8).join("\n");
+          const more = sources.length > 8 ? "\n…" : "";
+          return window.confirm(`有 ${sources.length} 张图片未能嵌入导出：\n${listed}${more}\n\n仍要继续生成缺图副本吗？取消后可修复图片再导出。`);
+        });
+        if (!await confirm(missing)) {
+          closePrintView();
+          throw new Error("已取消导出：仍有图片未能嵌入。");
+        }
+      }
       if (format === "html") return saveHTML(title, `<!doctype html>\n${printDocument.documentElement.outerHTML}`);
       printButton.disabled = false;
       if (nativePrint) {
