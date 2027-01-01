@@ -933,6 +933,82 @@ test("桌面目录复制、重命名和移动走确认队列，运行中不退�
   await expect(recovery.getByRole("button", { name: "查看全部草稿", exact: true })).toBeEnabled();
 });
 
+test("待修 Markdown 引用按授权根保留，重启后仍可预览余项并拒绝过期修订", async ({ page }) => {
+  await page.addInitScript(() => {
+    const tree: Record<string, { directory: boolean; content?: string }> = {
+      folder: { directory: true },
+      "folder/figure.svg": { directory: false, content: "<svg/>" },
+      "refs.md": { directory: false, content: "![图](folder/figure.svg)" },
+      "stale.md": { directory: false, content: "![旧](folder/figure.svg)" },
+    };
+    (window as any).__linkBatchTree = tree;
+    (window as any).__TAURI_INTERNALS__ = {
+      transformCallback() { return 1; },
+      unregisterCallback() {},
+      async invoke(command: string, args: any = {}) {
+        if (command === "plugin:event|listen" || command === "plugin:event|unlisten" || command === "workbench_ready" || command === "workbench_set_view_menu") return;
+        if (command === "local_files_roots") return [{ id: "native-root", name: "Native" }, { id: "other-root", name: "Other" }];
+        if (command === "local_files_display_path") return `/fixture/${args.node ?? ""}`;
+        if (command === "local_files_stat") return { size: tree[args.node]?.content?.length ?? 0, modifiedMs: 10 };
+        if (command === "local_files_read") {
+          return { source: tree[args.node]?.content ?? "", revision: args.node === "stale.md" ? tree[args.node]?.content : "r1", bom: false, lineEnding: "lf", size: tree[args.node]?.content?.length ?? 0, modifiedMs: 10 };
+        }
+        if (command === "local_files_write") {
+          if (args.node === "stale.md" && args.expectedRevision !== tree[args.node]?.content) throw new Error("STALE_REVISION");
+          tree[args.node].content = args.source;
+          return { source: args.source, revision: "r2", bom: false, lineEnding: "lf", size: args.source.length, modifiedMs: 20 };
+        }
+        if (command === "local_files_list") {
+          const prefix = args.node ? args.node + "/" : "";
+          return { nodes: Object.entries(tree).filter(([path]) => path.startsWith(prefix) && path !== args.node && !path.slice(prefix.length).includes("/")).map(([id, value]) => ({ id, name: id.split("/").pop(), directory: value.directory, size: value.content?.length ?? 0, modifiedMs: 10 })), next: null };
+        }
+        if (command === "local_files_move") {
+          const target = [args.parent, args.name].filter(Boolean).join("/");
+          for (const [path, value] of Object.entries(tree)) if (path === args.node || path.startsWith(args.node + "/")) {
+            tree[target + path.slice(args.node.length)] = { ...value };
+            delete tree[path];
+          }
+          return target;
+        }
+        throw new Error("Unexpected command: " + command);
+      },
+    };
+  });
+  await page.goto("/cross.html");
+  const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
+  const left = browser.getByRole("region", { name: "左侧目录", exact: true });
+  await left.getByText("folder", { exact: true }).click();
+  await page.waitForTimeout(650);
+  await left.getByText("folder", { exact: true }).click();
+  const rename = browser.getByRole("textbox", { name: "重命名", exact: true });
+  await rename.fill("package");
+  await rename.press("Enter");
+  await expect.poll(() => page.evaluate(() => Boolean((window as any).__linkBatchTree["package/figure.svg"]))).toBe(true);
+  await page.getByRole("button", { name: "更新 Markdown 引用", exact: true }).click();
+  const links = page.getByRole("dialog", { name: "预览 Markdown 引用更新", exact: true });
+  await expect(links).toContainText("发现 2 份文档可更新");
+  await page.evaluate(() => { (window as any).__linkBatchTree["stale.md"].content += "\n外部编辑"; });
+  await links.getByRole("button", { name: "确认更新所选文档", exact: true }).click();
+  await expect(links.getByRole("alert")).toContainText("STALE_REVISION");
+  expect(await page.evaluate(() => (window as any).__linkBatchTree["refs.md"].content)).toContain("package/figure.svg");
+  await links.getByRole("button", { name: "关闭预览 Markdown 引用更新", exact: true }).click();
+  const stored = await page.evaluate(() => localStorage.getItem("cross:markdown-link-batches-v1"));
+  expect(stored).toContain("native-root");
+  expect(stored).toContain("refs.md");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "更新 Markdown 引用", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "更新 Markdown 引用", exact: true }).click();
+  const restored = page.getByRole("dialog", { name: "预览 Markdown 引用更新", exact: true });
+  await expect(restored).toContainText("发现 1 份文档可更新");
+  await expect(restored).toContainText("已跳过 1 份先前更新");
+  await expect(restored).toContainText("stale.md");
+  await page.evaluate(() => { (window as any).__linkBatchTree["stale.md"].content += "\n再次外部编辑"; });
+  await restored.getByRole("button", { name: "确认更新所选文档", exact: true }).click();
+  await expect(restored.getByRole("alert")).toContainText("STALE_REVISION");
+  expect(await page.evaluate(() => (window as any).__linkBatchTree["stale.md"].content)).toContain("folder/figure.svg");
+  expect(await page.evaluate(() => (window as any).__linkBatchTree["stale.md"].content)).toContain("再次外部编辑");
+});
+
 test("工作台全选只作用于焦点所在的文件栏或文本框", async ({ page }) => {
   await page.goto("/cross.html");
   const browser = page.getByRole("region", { name: "双栏文件浏览", exact: true });
