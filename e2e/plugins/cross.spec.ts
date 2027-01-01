@@ -12251,15 +12251,15 @@ test("Editor 文件操作在宽栏仅显示行内按钮，窄栏展开时标题�
   }
 });
 
-test("编辑标签溢出时通过更多菜单切换，保留活动标签和原有顺序", async ({ page }) => {
+test("编辑标签溢出时通过切换编辑文件找回，保留活动标签和原有顺序", async ({ page }) => {
   const files = Object.fromEntries(["alpha.c", ...Array.from({ length: 13 }, (_, i) => "file-" + (i + 1) + ".c")].map(name => [name, "/* " + name + " */"]));
   await page.setViewportSize({ width: 600, height: 800 });
   await setupIndependentEditor(page, files);
   const strip = page.getByRole("tablist", { name: "编辑文件标签" });
-  const more = page.getByRole("button", { name: "更多文件标签" });
-  await expect(more).toBeVisible();
+  const switcher = page.getByRole("button", { name: "切换编辑文件", exact: true });
+  await expect(switcher).toHaveAttribute("data-tab-overflow", /^[1-9]\d*$/);
   await expect(strip.getByRole("tab", { name: "file-13.c" })).toHaveCount(0);
-  await more.click();
+  await switcher.click();
   const picker = page.getByRole("dialog", { name: "切换编辑文件" });
   const query = picker.getByRole("textbox", { name: "按名称、路径或主机查找" });
   await expect(query).toBeFocused();
@@ -12274,7 +12274,7 @@ test("编辑标签溢出时通过更多菜单切换，保留活动标签和原�
   expect(result.overflow).toBe("clip");
   expect(result.order).toEqual(Object.keys(files).map(name => "/root/" + name));
   await page.setViewportSize({ width: 1800, height: 800 });
-  await expect(more).toHaveCount(0);
+  await expect(switcher).not.toHaveAttribute("data-tab-overflow");
   await expect(strip.getByRole("tab")).toHaveCount(Object.keys(files).length);
 });
 

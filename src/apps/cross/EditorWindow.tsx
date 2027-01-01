@@ -64,6 +64,10 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   const [discard, setDiscard] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
   const [fileSwitcherOpen, setFileSwitcherOpen] = useState(false);
+  const [tabOverflow, setTabOverflow] = useState({ count: 0, processing: false });
+  const reportTabOverflow = useCallback((state: { count: number; processing: boolean }) => {
+    setTabOverflow(previous => previous.count === state.count && previous.processing === state.processing ? previous : state);
+  }, []);
   const fileSwitcherTrigger = useRef<HTMLElement | null>(null);
   const switcherButton = useRef<HTMLButtonElement>(null);
   const [state, setState] = useState<WorkbenchEditorState>({ files: [], current: null, revision: -1, closing: null });
@@ -794,13 +798,17 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           const file = state.files.find(item => item.id === id)?.file;
           if (file && !file.bufferId && !file.libraryDocumentId) return favoriteAction({ rootId: file.rootId, node: file.node.id, directory: false, rootLabel: file.remoteHost ?? file.rootName });
         }}
-        switcherOpen={fileSwitcherOpen} openSwitcher={openFileSwitcher} onHoverProperties={properties.hover} onLeaveProperties={properties.leave} onDismissProperties={properties.dismissHover} onOpenProperties={properties.toggle} />
+        onOverflowChange={reportTabOverflow} onHoverProperties={properties.hover} onLeaveProperties={properties.leave} onDismissProperties={properties.dismissHover} onOpenProperties={properties.toggle} />
       <div className="workbench-tab-history" role="group" aria-label="文件标签导航">
         <button type="button" className="btn-icon" aria-label="上一个访问的文件" title={["上一个访问的文件", tabVisit(-1)?.file.node.name].filter(Boolean).join(" · ")}
           disabled={!tabVisit(-1) || visitPending || Boolean(state.closing)} onClick={() => navigateTabVisit(-1)}><ToolbarIcon name="filePrevious" /></button>
         <button type="button" className="btn-icon" aria-label="下一个访问的文件" title={["下一个访问的文件", tabVisit(1)?.file.node.name].filter(Boolean).join(" · ")}
           disabled={!tabVisit(1) || visitPending || Boolean(state.closing)} onClick={() => navigateTabVisit(1)}><ToolbarIcon name="fileNext" /></button>
-        <button ref={switcherButton} type="button" className="btn-icon" aria-label="切换编辑文件" title="切换编辑文件或打开收藏"
+        <button ref={switcherButton} type="button" className="btn-icon" aria-label="切换编辑文件"
+          title={tabOverflow.count > 0 ? `切换编辑文件或打开收藏（另有 ${tabOverflow.count} 个标签未显示）` : "切换编辑文件或打开收藏"}
+          aria-description={tabOverflow.count > 0 ? `另有 ${tabOverflow.count} 个标签未显示` : undefined}
+          data-tab-overflow={tabOverflow.count || undefined}
+          data-close-processing={tabOverflow.processing || undefined}
           aria-haspopup="dialog" aria-expanded={fileSwitcherOpen} onClick={event => openFileSwitcher(event.currentTarget)}><ToolbarIcon name="fileStack" /></button>
       </div>
     </div>

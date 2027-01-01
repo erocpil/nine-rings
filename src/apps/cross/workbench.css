@@ -276,13 +276,11 @@ html[data-workbench-palette] .workspace-dialog :is(.workbench-discard-untitled, 
 .workbench-editor-tabs { display: flex; min-height: 32px; overflow: clip; border-bottom: 1px solid var(--border); background: var(--bg-secondary); }
 .workbench-editor-tab-strip { --close-progress-color: #267565; position: relative; flex: 1; min-width: 0; }
 .theme-dark .workbench-editor-tab-strip { --close-progress-color: #8dcabb; }
-.workbench-tab-overflow.btn-icon { position: absolute; inset-block: 0 1px; inset-inline-end: 0; width: 36px; height: auto; border-inline-start: 1px solid var(--border); border-radius: 0; background: var(--bg-secondary); }
-.workbench-tab-overflow.btn-icon:hover { background: var(--hover-bg); }
 .workbench-editor-tab[data-overflow] { order: 1; visibility: hidden; }
 .workbench-editor-tab {
   --editor-tab-bg: var(--bg-secondary);
   /* Name space plus horizontal padding and the tab divider. */
-  --editor-tab-maximum-width: min(calc(var(--editor-tab-name-width) + 17px), max(32px, calc(100% - 36px)));
+  --editor-tab-maximum-width: min(calc(var(--editor-tab-name-width) + 17px), max(32px, 100%));
   position: relative;
   display: flex;
   flex: 0 0 var(--editor-tab-maximum-width);
@@ -303,7 +301,8 @@ html[data-workbench-palette] .workspace-dialog :is(.workbench-discard-untitled, 
 .workbench-editor-tab[data-active] { --editor-tab-bg: var(--active-bg); }
 .workbench-editor-tab[data-disk-changed] { box-shadow: inset 0 2px var(--disk-change-marker); }
 .workbench-editor-tab[data-disk-changed][data-active] { box-shadow: inset 0 2px var(--disk-change-marker), inset 0 -2px var(--accent); }
-:is(.workbench-editor-tab, .workbench-tab-overflow.btn-icon)[data-close-processing] {
+.workbench-editor-tab[data-close-processing],
+.workbench-tab-history .btn-icon[data-close-processing] {
   background: color-mix(in srgb, var(--close-progress-color) 22%, var(--disk-change-background, var(--editor-tab-bg, var(--bg-secondary))));
   outline: 2px solid var(--close-progress-color);
   outline-offset: -2px;
@@ -340,8 +339,34 @@ html[data-workbench-palette] .workspace-dialog :is(.workbench-discard-untitled, 
 .workbench-manual .markdown-preview-scroll > * { max-width: 780px; margin-inline: auto; }
 
 .workbench-editor-tabbar { display: flex; flex: none; min-width: 0; background: var(--surface); }
-.workbench-tab-history { display: flex; flex: none; align-items: stretch; border-inline-start: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.workbench-tab-history {
+  --close-progress-color: #267565;
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  border-inline-start: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.theme-dark .workbench-tab-history { --close-progress-color: #8dcabb; }
 .workbench-tab-history .btn-icon { height: auto; min-height: 30px; }
+.workbench-tab-history .btn-icon[data-tab-overflow] { position: relative; }
+.workbench-tab-history .btn-icon[data-tab-overflow]::after {
+  content: attr(data-tab-overflow);
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-end: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding-inline: 3px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--bg, #fff);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
 .workbench-favorite-relocate label { display: grid; gap: 4px; min-width: 0; }
 .workbench-favorite-relocate select { min-width: 0; color: inherit; background: var(--surface); font: inherit; }
 .workbench-editor-tabbar > .workbench-tree-toggle { flex: none; align-self: stretch; width: 34px; height: auto; border-inline-end: 1px solid var(--border); border-bottom: 1px solid var(--border); border-radius: 0; }
