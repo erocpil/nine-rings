@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createBlankDocument, setRenderedFixture } from "../helpers/document";
+import { ensureEditorToolsExpanded } from "../helpers/editor-toolbar";
 import { selectSource, replaceSource, sourceInfo } from "../helpers/source-editor";
 
 async function hoverNativeSelection(page: Page, expected: string) {
@@ -34,6 +35,7 @@ test("表格行列选择、合并拆分与背景色保存重载及源码往返",
   })).toContain('"colspan":3');
   await page.reload();
   await expect(editor.locator('td[colspan="3"]')).toHaveAttribute("data-background-color", "#d6a348");
+  await ensureEditorToolsExpanded(page);
   await page.getByRole("button", { name: "源码", exact: true }).click();
   const source = page.getByRole("textbox", { name: "Markdown 源码", exact: true });
   await expect(source).toContainText('colspan="3"');
@@ -42,6 +44,7 @@ test("表格行列选择、合并拆分与背景色保存重载及源码往返",
   await replaceSource(source, info.value + "\n\n尾部");
   await page.getByRole("button", { name: "渲染", exact: true }).click();
   await expect(editor.locator('td[colspan="3"]')).toHaveAttribute("data-background-color", "#d6a348");
+  await ensureEditorToolsExpanded(page);
   await editor.locator('td[colspan="3"]').click();
   await page.getByTitle("表格操作", { exact: true }).click();
   await page.getByRole("button", { name: "拆分单元格", exact: true }).click();
