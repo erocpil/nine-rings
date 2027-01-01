@@ -22,7 +22,10 @@ describe("lineBoundsInTextblock", () => {
 
   it("drops a final newline that would select a trailing blank row", () => {
     const document = doc([
-      { type: "codeBlock", content: [{ type: "text", text: "alpha\nomega\n" }] },
+      {
+        type: "codeBlock",
+        content: [{ type: "text", text: "alpha\nomega\n" }],
+      },
     ]);
     // Click inside "omega" — do not keep the newline that opens the blank row.
     expect(lineBoundsInTextblock(document, 1 + "alpha\n".length)).toEqual({

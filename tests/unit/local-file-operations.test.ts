@@ -180,12 +180,28 @@ it("directory content search reads with auto encoding and reports skip reasons w
   class InlineSearchWorker {
     onmessage: ((event: MessageEvent) => void) | null = null;
     onerror: ((event: ErrorEvent) => void) | null = null;
-    postMessage(message: { id: number; source: string; query: string; options: object }) {
-      void matchLocalSource(message.source, message.query, message.options).then(result => {
-        this.onmessage?.({ data: { id: message.id, result } } as MessageEvent);
-      }, error => {
-        this.onmessage?.({ data: { id: message.id, error: String(error) } } as MessageEvent);
-      });
+    postMessage(message: {
+      id: number;
+      source: string;
+      query: string;
+      options: object;
+    }) {
+      void matchLocalSource(
+        message.source,
+        message.query,
+        message.options,
+      ).then(
+        (result) => {
+          this.onmessage?.({
+            data: { id: message.id, result },
+          } as MessageEvent);
+        },
+        (error) => {
+          this.onmessage?.({
+            data: { id: message.id, error: String(error) },
+          } as MessageEvent);
+        },
+      );
     }
     terminate() {}
     addEventListener() {}
@@ -197,9 +213,27 @@ it("directory content search reads with auto encoding and reports skip reasons w
     async list() {
       return {
         nodes: [
-          { id: "utf8.txt", name: "utf8.txt", directory: false, size: 12, modifiedMs: 1 },
-          { id: "legacy.txt", name: "legacy.txt", directory: false, size: 4, modifiedMs: 1 },
-          { id: "utf16.txt", name: "utf16.txt", directory: false, size: 12, modifiedMs: 1 },
+          {
+            id: "utf8.txt",
+            name: "utf8.txt",
+            directory: false,
+            size: 12,
+            modifiedMs: 1,
+          },
+          {
+            id: "legacy.txt",
+            name: "legacy.txt",
+            directory: false,
+            size: 4,
+            modifiedMs: 1,
+          },
+          {
+            id: "utf16.txt",
+            name: "utf16.txt",
+            directory: false,
+            size: 12,
+            modifiedMs: 1,
+          },
         ],
         next: null,
       };
@@ -207,12 +241,28 @@ it("directory content search reads with auto encoding and reports skip reasons w
     async stat(_rootId: string, node: string) {
       return { size: node === "legacy.txt" ? 4 : 12, modifiedMs: 1 };
     },
-    async readSnapshot(_rootId: string, node: string, encoding?: string): Promise<LocalFileSnapshot> {
+    async readSnapshot(
+      _rootId: string,
+      node: string,
+      encoding?: string,
+    ): Promise<LocalFileSnapshot> {
       encodings.push(encoding);
-      if (node === "legacy.txt") throw new Error("TEXT_ENCODING: 文件不是有效的 UTF-8 文本，请选择文件编码");
-      if (node === "utf16.txt" && encoding !== "auto") throw new Error("TEXT_ENCODING: 需要自动识别");
+      if (node === "legacy.txt")
+        throw new Error(
+          "TEXT_ENCODING: 文件不是有效的 UTF-8 文本，请选择文件编码",
+        );
+      if (node === "utf16.txt" && encoding !== "auto")
+        throw new Error("TEXT_ENCODING: 需要自动识别");
       const source = node === "utf16.txt" ? "needle utf16" : "needle utf8";
-      return { source, revision: node, bom: node === "utf16.txt", lineEnding: "lf", modifiedMs: 1, size: source.length, encoding: node === "utf16.txt" ? "utf-16le" : "utf-8" };
+      return {
+        source,
+        revision: node,
+        bom: node === "utf16.txt",
+        lineEnding: "lf",
+        modifiedMs: 1,
+        size: source.length,
+        encoding: node === "utf16.txt" ? "utf-16le" : "utf-8",
+      };
     },
   };
   const hits: Array<{ node: string; from: number }> = [];
@@ -222,12 +272,20 @@ it("directory content search reads with auto encoding and reports skip reasons w
     {},
     false,
     new AbortController().signal,
-    (_progress, rows) => { hits.splice(0, hits.length, ...rows.map(row => ({ node: row.node, from: row.from }))); },
+    (_progress, rows) => {
+      hits.splice(
+        0,
+        hits.length,
+        ...rows.map((row) => ({ node: row.node, from: row.from })),
+      );
+    },
     undefined,
     files,
   );
-  expect(encodings.every(value => value === "auto")).toBe(true);
-  expect(hits.map(hit => hit.node).sort()).toEqual(["utf16.txt", "utf8.txt"]);
+  expect(encodings.every((value) => value === "auto")).toBe(true);
+  expect(hits.map((hit) => hit.node).sort()).toEqual(["utf16.txt", "utf8.txt"]);
   expect(progress.skipped).toBe(1);
-  expect(progress.issues).toEqual(["legacy.txt：文件不是有效的 UTF-8 文本，请选择文件编码"]);
+  expect(progress.issues).toEqual([
+    "legacy.txt：文件不是有效的 UTF-8 文本，请选择文件编码",
+  ]);
 });

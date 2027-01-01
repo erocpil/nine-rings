@@ -50,16 +50,16 @@ describe("storage-independent document tools", () => {
     expect(
       documentBlockOrdinal(
         commented,
-        comment("<!-- confluence-page-id: 1 -->").nodeSize
-          + comment("<!-- confluence-space-key: A -->").nodeSize
-          + comment("<!-- confluence-parent-page-id: 2 -->").nodeSize,
+        comment("<!-- confluence-page-id: 1 -->").nodeSize +
+          comment("<!-- confluence-space-key: A -->").nodeSize +
+          comment("<!-- confluence-parent-page-id: 2 -->").nodeSize,
       ),
     ).toBe(1);
     expect(resolveDocumentBlockJump(commented, "1")).toEqual({
       position:
-        comment("<!-- confluence-page-id: 1 -->").nodeSize
-        + comment("<!-- confluence-space-key: A -->").nodeSize
-        + comment("<!-- confluence-parent-page-id: 2 -->").nodeSize,
+        comment("<!-- confluence-page-id: 1 -->").nodeSize +
+        comment("<!-- confluence-space-key: A -->").nodeSize +
+        comment("<!-- confluence-parent-page-id: 2 -->").nodeSize,
       number: 1,
     });
     expect(resolveDocumentBlockJump(commented, "3")).toEqual({

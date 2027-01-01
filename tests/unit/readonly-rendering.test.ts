@@ -356,16 +356,35 @@ describe("readonly window model", () => {
     const doc = schema.nodeFromJSON({
       type: "doc",
       content: [
-        { type: "rawHtml", attrs: { source: "<!-- confluence-page-id: 1 -->" } },
-        { type: "rawHtml", attrs: { source: "<!-- confluence-space-key: A -->" } },
-        { type: "rawHtml", attrs: { source: "<!-- confluence-parent-page-id: 2 -->" } },
-        { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "DOCA Flow" }] },
+        {
+          type: "rawHtml",
+          attrs: { source: "<!-- confluence-page-id: 1 -->" },
+        },
+        {
+          type: "rawHtml",
+          attrs: { source: "<!-- confluence-space-key: A -->" },
+        },
+        {
+          type: "rawHtml",
+          attrs: { source: "<!-- confluence-parent-page-id: 2 -->" },
+        },
+        {
+          type: "heading",
+          attrs: { level: 1 },
+          content: [{ type: "text", text: "DOCA Flow" }],
+        },
         paragraph("Body"),
       ],
     });
     expect(doc.childCount).toBe(5);
     const blocks = readingBlocks(doc, new Set());
-    expect(blocks.map((block) => [block.number, block.node.type.name, block.node.textContent])).toEqual([
+    expect(
+      blocks.map((block) => [
+        block.number,
+        block.node.type.name,
+        block.node.textContent,
+      ]),
+    ).toEqual([
       [1, "heading", "DOCA Flow"],
       [2, "paragraph", "Body"],
     ]);

@@ -46,11 +46,21 @@ describe("local Markdown links", () => {
     }
   });
   it("resolves authorized attachment targets while Markdown-only helpers still require .md", () => {
-    expect(localAuthorizedFileLink("notes/guide.md", "./run.log")).toEqual({ node: "notes/run.log" });
-    expect(localAuthorizedFileLink("notes/guide.md", "../result.pdf")).toEqual({ node: "result.pdf" });
-    expect(() => localMarkdownLink("notes/guide.md", "./run.log")).toThrow(/Markdown/);
-    expect(() => localAuthorizedFileLink("notes/guide.md", "../../secret.pdf")).toThrow();
-    expect(() => localAuthorizedFileLink("notes/guide.md", "%2foutside.pdf")).toThrow();
+    expect(localAuthorizedFileLink("notes/guide.md", "./run.log")).toEqual({
+      node: "notes/run.log",
+    });
+    expect(localAuthorizedFileLink("notes/guide.md", "../result.pdf")).toEqual({
+      node: "result.pdf",
+    });
+    expect(() => localMarkdownLink("notes/guide.md", "./run.log")).toThrow(
+      /Markdown/,
+    );
+    expect(() =>
+      localAuthorizedFileLink("notes/guide.md", "../../secret.pdf"),
+    ).toThrow();
+    expect(() =>
+      localAuthorizedFileLink("notes/guide.md", "%2foutside.pdf"),
+    ).toThrow();
   });
   it("indexes duplicate, nested and explicit anchors from precise source positions", () => {
     const source =

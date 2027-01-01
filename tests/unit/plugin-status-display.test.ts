@@ -54,7 +54,12 @@ it("removes history from the default status bar and accepts old saved profiles",
   expect(legacy.items).not.toContain("history");
 });
 it("keeps the default status bar slim without character or word totals", () => {
-  expect(DEFAULT_STATUS_DISPLAY.items).toEqual(["save", "block", "position", "navigation"]);
+  expect(DEFAULT_STATUS_DISPLAY.items).toEqual([
+    "save",
+    "block",
+    "position",
+    "navigation",
+  ]);
   expect(DEFAULT_STATUS_DISPLAY.items).not.toContain("characters");
   expect(DEFAULT_STATUS_DISPLAY.items).not.toContain("words");
   expect(DEFAULT_STATUS_DISPLAY.showTotals).toBe(false);

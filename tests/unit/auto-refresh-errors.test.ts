@@ -9,18 +9,40 @@ import {
 
 describe("auto-refresh-errors", () => {
   it("classifies authorization and missing paths as permanent", () => {
-    expect(isPermanentDirectoryListError(new DOMException("denied", "NotAllowedError"))).toBe(true);
-    expect(isPermanentDirectoryListError(new Error("授权目录已撤销"))).toBe(true);
-    expect(isPermanentDirectoryListError(new Error("ENOENT: no such file"))).toBe(true);
-    expect(isPermanentDirectoryListError(new DOMException("gone", "NotFoundError"))).toBe(true);
-    expect(isTransientDirectoryListError(new Error("授权目录已撤销"))).toBe(false);
+    expect(
+      isPermanentDirectoryListError(
+        new DOMException("denied", "NotAllowedError"),
+      ),
+    ).toBe(true);
+    expect(isPermanentDirectoryListError(new Error("授权目录已撤销"))).toBe(
+      true,
+    );
+    expect(
+      isPermanentDirectoryListError(new Error("ENOENT: no such file")),
+    ).toBe(true);
+    expect(
+      isPermanentDirectoryListError(new DOMException("gone", "NotFoundError")),
+    ).toBe(true);
+    expect(isTransientDirectoryListError(new Error("授权目录已撤销"))).toBe(
+      false,
+    );
   });
 
   it("classifies timeouts and busy failures as transient", () => {
-    expect(isTransientDirectoryListError(new Error("list timed out"))).toBe(true);
-    expect(isTransientDirectoryListError(new Error("目录暂时不可用"))).toBe(true);
-    expect(isTransientDirectoryListError(new DOMException("Timeout", "TimeoutError"))).toBe(true);
-    expect(isPermanentDirectoryListError(new Error("list timed out"))).toBe(false);
+    expect(isTransientDirectoryListError(new Error("list timed out"))).toBe(
+      true,
+    );
+    expect(isTransientDirectoryListError(new Error("目录暂时不可用"))).toBe(
+      true,
+    );
+    expect(
+      isTransientDirectoryListError(
+        new DOMException("Timeout", "TimeoutError"),
+      ),
+    ).toBe(true);
+    expect(isPermanentDirectoryListError(new Error("list timed out"))).toBe(
+      false,
+    );
   });
 
   it("formats permanent failures with recovery guidance", () => {
@@ -37,7 +59,9 @@ describe("auto-refresh-errors", () => {
   });
 
   it("clears only matching auto-refresh banners", () => {
-    expect(clearMatchingAutoRefreshError(`${AUTO_REFRESH_ERROR_PREFIX}x`)).toBe("");
+    expect(clearMatchingAutoRefreshError(`${AUTO_REFRESH_ERROR_PREFIX}x`)).toBe(
+      "",
+    );
     expect(clearMatchingAutoRefreshError("其它错误")).toBe("其它错误");
   });
 });
