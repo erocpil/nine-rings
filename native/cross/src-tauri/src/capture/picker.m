@@ -424,7 +424,12 @@ static SCContentSharingPickerConfiguration *pickerConfiguration(CrossPickerTarge
         config.allowedPickerModes = SCContentSharingPickerModeSingleDisplay;
         // Sonoma's sharing panel can remain on top for the entire stream.
         // Exclude its owner before selection so even the first frame is clean.
-        config.excludedBundleIDs = @[@"com.apple.controlcenter"];
+        // Also drop Cross Capture itself: hide() can lose the compositor race,
+        // and a fullscreen/region frame must not contain the capture chrome.
+        config.excludedBundleIDs = @[
+            @"com.apple.controlcenter",
+            @"com.ninerings.cross.capture",
+        ];
     }
     config.allowsChangingSelectedContent = NO;
     return config;

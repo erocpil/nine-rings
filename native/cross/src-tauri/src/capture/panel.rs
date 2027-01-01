@@ -311,6 +311,18 @@ fn options_panel_height(height: Option<u32>) -> i32 {
     height.filter(|value| *value >= 84).unwrap_or(326).min(4096) as i32
 }
 
+/// Default annotation window in logical pixels: 90% of the monitor work area.
+/// Maximize still fills the full work area; this leaves a visible margin.
+fn edit_panel_size(work_width: u32, work_height: u32, scale: f64) -> (i32, i32) {
+    let scale = scale.max(0.1);
+    let logical_w = (work_width as f64 / scale).max(1.);
+    let logical_h = (work_height as f64 / scale).max(1.);
+    (
+        (logical_w * 0.9).round().clamp(1., logical_w) as i32,
+        (logical_h * 0.9).round().clamp(1., logical_h) as i32,
+    )
+}
+
 // Preserve the lower edge of a dragged toolbar while the options open upward.
 fn anchored_edge(start: i32, old: u32, new: u32, origin: i32, limit: u32) -> i32 {
     let target = i64::from(start) + i64::from(old) - i64::from(new);
@@ -521,17 +533,17 @@ pub async fn workbench_capture_layout(
     let m = monitor(&window, screen)?;
     let a = m.work_area();
     let factor = m.scale_factor();
+    let region = view == "region";
+    let area = if region { m.size() } else { &a.size };
+    let pos = if region { m.position() } else { &a.position };
     let (w, h) = match view.as_str() {
         "bar" => (594, 84),
         "options" => (594, options_panel_height(height)),
         "thumb" => (382, 208),
-        "edit" => (1140, 800),
+        "edit" => edit_panel_size(area.width, area.height, factor),
         "region" => (i32::MAX, i32::MAX),
         _ => return Err("无效截屏布局".into()),
     };
-    let region = view == "region";
-    let area = if region { m.size() } else { &a.size };
-    let pos = if region { m.position() } else { &a.position };
     let width = ((w as f64 * factor) as u32).min(area.width);
     let height = ((h as f64 * factor) as u32).min(area.height);
     let gap = (18. * factor) as u32;
@@ -924,6 +936,14 @@ mod tests {
         assert_eq!(options_panel_height(Some(279)), 279);
         assert_eq!(options_panel_height(Some(40)), 326);
         assert_eq!(options_panel_height(Some(9000)), 4096);
+    }
+    #[test]
+    fn edit_panel_defaults_to_ninety_percent_of_work_area() {
+        assert_eq!(edit_panel_size(1920, 1080, 1.), (1728, 972));
+        assert_eq!(edit_panel_size(2880, 1800, 2.), (1296, 810));
+        assert_eq!(edit_panel_size(800, 600, 1.), (720, 540));
+        let (w, h) = edit_panel_size(100, 100, 0.);
+        assert!(w >= 1 && h >= 1);
     }
     #[test]
     fn toolbar_stays_at_its_dragged_edge_and_clamps_to_work_area() {

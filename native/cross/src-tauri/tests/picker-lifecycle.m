@@ -238,7 +238,10 @@ static void testPickerConfiguration(void) {
         SCContentSharingPickerConfiguration *config = pickerConfiguration(displays[i]);
         assert(config.allowedPickerModes == SCContentSharingPickerModeSingleDisplay);
         assert(!config.allowsChangingSelectedContent);
-        assert([config.excludedBundleIDs isEqualToArray:@[@"com.apple.controlcenter"]]);
+        assert([config.excludedBundleIDs isEqualToArray:(@[
+            @"com.apple.controlcenter",
+            @"com.ninerings.cross.capture",
+        ])]);
     }
     SCContentSharingPickerConfiguration *window = pickerConfiguration(CrossPickerWindow);
     assert(window.allowedPickerModes == SCContentSharingPickerModeSingleWindow);

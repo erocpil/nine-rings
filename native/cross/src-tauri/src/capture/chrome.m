@@ -41,6 +41,9 @@ void cross_capture_chrome(void *pointer, int toolbar, int region) {
     }
     if (!web) return;
 
+    // Keep capture chrome out of screencapture / ScreenCaptureKit frames even
+    // when hide() has not yet cleared the compositor (fullscreen and region).
+    window.sharingType = NSWindowSharingNone;
     window.opaque = region;
     window.backgroundColor = region ? NSColor.blackColor : NSColor.clearColor;
     window.hasShadow = !region;

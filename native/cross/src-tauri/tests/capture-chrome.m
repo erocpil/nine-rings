@@ -20,6 +20,7 @@ int main(void) {
         [host addSubview:web];
         for (int i = 0; i < 2; ++i) {
             cross_capture_chrome(pointer, 1, 0);
+            assert(window.sharingType == NSWindowSharingNone);
             assert(!window.opaque && window.hasShadow && host.layer.masksToBounds);
             assert(host.layer.cornerRadius == 16 && host.subviews.count == 2);
             CrossCaptureBackdrop *effect = (CrossCaptureBackdrop *)host.subviews.firstObject;
@@ -31,6 +32,7 @@ int main(void) {
             assert(host.subviews.count == 2 && host.subviews.firstObject == effect);
             assert(NSEqualRects(web.frame, host.bounds) && NSEqualRects(effect.frame, host.bounds));
             cross_capture_chrome(pointer, 0, 1);
+            assert(window.sharingType == NSWindowSharingNone);
             assert(window.opaque && !window.hasShadow && !host.layer.masksToBounds);
             assert(host.layer.cornerRadius == 0 && host.subviews.count == 1);
             assert(web.alphaValue == 1 && !effect.panel);
