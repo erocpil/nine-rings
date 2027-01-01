@@ -161,7 +161,11 @@ export async function nextPart(
     suggestion.trim = 0;
   }
   const fitted = fitCandidateOverlap(s, image.naturalHeight, suggestion.overlap, suggestion.trim);
-  if (fitted.clamped) suggestion.kind = "manual";
+  if (fitted.clamped) {
+    suggestion.kind = "manual";
+    suggestion.overlap = fitted.overlap;
+    suggestion.trim = fitted.trim;
+  }
   const { overlap, trim } = fitted;
   join(s, { image, skip: overlap - trim, trimPrevious: trim });
   return { image, suggestion, overlap, trim };

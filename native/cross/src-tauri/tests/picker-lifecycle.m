@@ -211,20 +211,24 @@ static void testPickerShift(void) {
     NSDictionary *smallInset = windowInfo(CGRectMake(360, 86, 480, 280), 0, 1);
     NSDictionary *bar = ownedWindow(CGRectMake(0, 38, 1200, 48), 25, @"com.apple.controlcenter");
     NSDictionary *menuExtra = ownedWindow(CGRectMake(980, 0, 40, 38), 25, @"com.apple.controlcenter");
+    NSDictionary *anotherSmall = windowInfo(CGRectMake(100, 100, 400, 240), 0, 1);
     assert(!displayPickerShifted(@[menu, flush], display));
     assert(displayPickerShifted(@[menu, inset], display));
     assert(!displayPickerShifted(@[menu, dialog], display));
-    assert(displayPickerShifted(@[menu, smallInset], display));
-    assert(displayPickerShifted(@[menu, dialog, smallInset], display));
+    // A lone floating window under the menu is normal layout, not a share-bar inset.
+    assert(!displayPickerShifted(@[menu, smallInset], display));
+    assert(!displayPickerShifted(@[menu, dialog, smallInset], display));
     assert(displayPickerShifted(@[menu, flush, bar], display));
     assert(!displayPickerShifted(@[menu, flush, menuExtra], display));
     assert(displayPickerShifted(@[menu, inset], CGRectNull));
     assert(!displayPickerShifted(@[menu, flush], CGRectNull));
     assert(displayPickerShifted(@[inset], display));
     assert(!displayPickerShifted(@[flush], display));
-    assert(displayPickerShifted(@[smallInset], display));
+    assert(!displayPickerShifted(@[smallInset], display));
     assert(!displayPickerShifted(@[dialog], display));
     assert(displayPickerShifted(@[inset, bar], display));
+    // Several content windows packed into the share-bar band still count as inset.
+    assert(displayPickerShifted(@[menu, smallInset, anotherSmall], display));
 }
 
 API_AVAILABLE(macos(14.0))
