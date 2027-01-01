@@ -316,7 +316,12 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     try { saveWorkbenchFileView(settings, identity, { readonly: next }); readonlyCurrent.current = next; setReadonlyState(next); }
     catch (cause) { setError(`无法保存只读状态：${String(cause)}`); }
   }, [settings, identity, preferredReadonly]);
-  readonlyCurrent.current = readonly || Boolean(relocation);
+  const [draftAvailable, setDraftAvailable] = useState(true);
+  const [candidate, setCandidate] = useState<LocalFileDraft | null>(null);
+  // Remembered editable preference must not unlock typing before a pending draft
+  // is restored, discarded, or confirmed unavailable.
+  const awaitingDraftGate = Boolean(candidate) || !draftAvailable;
+  readonlyCurrent.current = readonly || Boolean(relocation) || awaitingDraftGate;
   const previousReadonly = useRef(readonly);
   useEffect(() => {
     const unlocked = previousReadonly.current && !readonly;
@@ -353,8 +358,6 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
   const changeId = diskChangeId ?? identity;
   const [leave, setLeave] = useState<"close" | "reload" | null>(null);
   const [discarding, setDiscarding] = useState(false);
-  const [draftAvailable, setDraftAvailable] = useState(true);
-  const [candidate, setCandidate] = useState<LocalFileDraft | null>(null);
   const [draftComparison, setDraftComparison] = useState<{ draft: LocalFileDraft; disk: LocalFileSnapshot }>();
   const comparingDraft = draftComparison?.draft === candidate ? draftComparison : undefined;
   const draftConflicts = Boolean(candidate && base && !matchesDraftBase(candidate, identity, base));
@@ -390,12 +393,17 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     setRenderEpoch(value => value + 1);
     setRenderPending(false);
   }, []);
-  const checkpoint = useCallback(() => checkpointLocalSource({
-    identity, drafts: host.drafts, retainClean: persistDocument,
-    read: () => ({ source: current(), base: baseRef.current }),
-    isSaving: () => busy.current,
-    capturePosition: () => reloadPosition.current ?? capturePosition(),
-  }), [capturePosition, current, host, identity, persistDocument]);
+  const checkpoint = useCallback(() => {
+    if (candidate || !draftAvailable) {
+      return Promise.reject(new Error(candidate ? "请先处理已有恢复草稿。" : "恢复草稿不可用，无法写入新的草稿。"));
+    }
+    return checkpointLocalSource({
+      identity, drafts: host.drafts, retainClean: persistDocument,
+      read: () => ({ source: current(), base: baseRef.current }),
+      isSaving: () => busy.current,
+      capturePosition: () => reloadPosition.current ?? capturePosition(),
+    });
+  }, [candidate, capturePosition, current, draftAvailable, host, identity, persistDocument]);
   const [previewDiskChanges] = useState(() => new DiskChanges());
   const changeStore = diskChanges ?? previewDiskChanges;
   const hasDiskChanges = useSyncExternalStore(changeStore.subscribe, () => Boolean(diskChanges && changeStore.snapshot().length));
@@ -905,6 +913,10 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     draftAvailable, file.rootId, file.node.id, file.node.name, documentPath, diskChangeId, handle, host, leave, loading, planDiscard, relocation, requestClose, save, untitled]);
   const copy = async () => { try { await exportLocalSource(file.node.name, current(), baseRef.current, host.saveCopy); } catch (cause) { setError(String(cause)); } };
   const keepAndLeave = async () => {
+    if (candidate || !draftAvailable) {
+      setError(candidate ? "请先处理已有恢复草稿，当前未覆盖该草稿。" : "恢复草稿不可用，无法写入新的草稿。");
+      return;
+    }
     const pending = pendingClose.current;
     try {
       await checkpoint();
@@ -972,7 +984,7 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
   const discardUntitled = untitled && leave === "close" && pendingClose.current?.allowDiscard;
   const discardDiskEdits = !untitled && !candidate && Boolean(base);
   const editable = !relocation && !loading && Boolean(base) && !candidate && draftAvailable;
-  const editorLocked = readonly || Boolean(relocation) || (renderMarkdown && !editable);
+  const editorLocked = readonly || Boolean(relocation) || !editable;
   const isLockedBody = (target: EventTarget) => active && editorLocked && target instanceof Element &&
     !target.closest("input, textarea, select, button, a, [role=dialog]") && Boolean(target.closest(".cm-content, .ProseMirror"));
   const signalReadonlyEdit = () => {
@@ -1334,7 +1346,7 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
         </Suspense>
       </DocumentImageLibraryContext.Provider>
     </div>}
-    {!loading && base && sourceMounted && <div className="local-file-editor-shell workbench-source-session" style={{ "--editor-font-family": blockFontFamily(typography.source_font_family), "--editor-source-font-family": blockFontFamily(typography.source_font_family) } as React.CSSProperties} hidden={!showSource}><DocumentNavigationWorkspace origin="local" active={active && showSource} revision={sourceNavigation} bookmarkItems={lineBookmarks.map(item => ({ ...item, offset: item.position, blockNumber: source.slice(0, item.position).split("\n").length }))} sourceHandle={position.sourceHandle} onJump={offset => { handle.current?.setSelectionRange(offset, offset); handle.current?.scrollToOffset(offset, true); }} onToggleBookmark={offset => setLineBookmarks(items => items.some(item => item.position === offset) ? items.filter(item => item.position !== offset) : [...items, { id: crypto.randomUUID(), position: offset, label: "", preview: source.slice(offset, offset + 80) }])} onRemoveBookmark={id => setLineBookmarks(items => items.filter(item => item.id !== id))} onRenameBookmark={(id, label) => setLineBookmarks(items => items.map(item => item.id === id ? { ...item, label } : item))}>{controls => <>{showSource && navigationTarget && createPortal(controls, navigationTarget)}<DocumentActiveBoundary active={active && showSource}><DocumentSourceSurface key={renderEpoch} editor={{ value: sourceProjection.current, readonly: readonly || Boolean(relocation) || !showSource || !active, areaRef: handle, session, onChange: change, fontSize: typography.note_font_size, highlightActiveLine: editorSettings.highlight_active_line, showLineNumbers: editorSettings.editor_show_line_numbers, onEditorConfigChange: updateEditorSettings, showStatusBar: editorSettings.editor_show_status_bar, contextMenuEnabled: editorSettings.use_custom_context_menu, onCreateDocument, createDocumentLabel: "新建文件", documentLanguage: language, documentLanguageValue: languageOverride ?? AUTO_DOCUMENT_LANGUAGE, documentLanguageOptions: library ? undefined : documentLanguageViewOptions(detectedLanguage), onDocumentLanguageChange: library ? undefined : changeFileLanguage, saveStatus: saving ? "saving" : dirty ? "dirty" : "clean", savedLabel, navigation: null, statusAlert: showSource ? statusAlert : undefined, statusActions: showSource ? sourceStatusActions : undefined, lineMarks,
+    {!loading && base && sourceMounted && <div className="local-file-editor-shell workbench-source-session" style={{ "--editor-font-family": blockFontFamily(typography.source_font_family), "--editor-source-font-family": blockFontFamily(typography.source_font_family) } as React.CSSProperties} hidden={!showSource}><DocumentNavigationWorkspace origin="local" active={active && showSource} revision={sourceNavigation} bookmarkItems={lineBookmarks.map(item => ({ ...item, offset: item.position, blockNumber: source.slice(0, item.position).split("\n").length }))} sourceHandle={position.sourceHandle} onJump={offset => { handle.current?.setSelectionRange(offset, offset); handle.current?.scrollToOffset(offset, true); }} onToggleBookmark={offset => setLineBookmarks(items => items.some(item => item.position === offset) ? items.filter(item => item.position !== offset) : [...items, { id: crypto.randomUUID(), position: offset, label: "", preview: source.slice(offset, offset + 80) }])} onRemoveBookmark={id => setLineBookmarks(items => items.filter(item => item.id !== id))} onRenameBookmark={(id, label) => setLineBookmarks(items => items.map(item => item.id === id ? { ...item, label } : item))}>{controls => <>{showSource && navigationTarget && createPortal(controls, navigationTarget)}<DocumentActiveBoundary active={active && showSource}><DocumentSourceSurface key={renderEpoch} editor={{ value: sourceProjection.current, readonly: readonly || Boolean(relocation) || !editable || !showSource || !active, areaRef: handle, session, onChange: change, fontSize: typography.note_font_size, highlightActiveLine: editorSettings.highlight_active_line, showLineNumbers: editorSettings.editor_show_line_numbers, onEditorConfigChange: updateEditorSettings, showStatusBar: editorSettings.editor_show_status_bar, contextMenuEnabled: editorSettings.use_custom_context_menu, onCreateDocument, createDocumentLabel: "新建文件", documentLanguage: language, documentLanguageValue: languageOverride ?? AUTO_DOCUMENT_LANGUAGE, documentLanguageOptions: library ? undefined : documentLanguageViewOptions(detectedLanguage), onDocumentLanguageChange: library ? undefined : changeFileLanguage, saveStatus: saving ? "saving" : dirty ? "dirty" : "clean", savedLabel, navigation: null, statusAlert: showSource ? statusAlert : undefined, statusActions: showSource ? sourceStatusActions : undefined, lineMarks,
       onReady: bindHandle, onOpenLink: href => void followLink(href), canOpenLink: canFollowMarkdownLink,
     }} renderContent={editor => <DocumentImageLibraryContext.Provider value={false}><DocumentResourceContext.Provider value={resolveResource}>
       <MarkdownSplitPreview enabled={splitVisible} sync={split.sync} revision={sourceNavigation} sourceEditor={position.sourceHandle}

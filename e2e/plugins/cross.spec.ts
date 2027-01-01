@@ -5174,7 +5174,10 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
     const savedSession = localStorage.getItem("fixture-editor-session");
     const recent: { item: typeof state.files[number]; position: number }[] = [];
     if (savedSession) { const saved = JSON.parse(savedSession); state.files = saved.files; state.current = saved.current; recent.push(...(saved.recent ?? [])); }
-    let restoredFiles = savedSession ? state.files.map(file => file.id) : [];
+    // Opt out of session draft auto-resume so candidate-gate coverage can open a
+    // pending draft without restoreDraftOnOpen=true.
+    let restoredFiles = savedSession && localStorage.getItem("fixture-editor-no-restore") !== "1"
+      ? state.files.map(file => file.id) : [];
     let activationOrder = state.files.map(file => file.id).filter(id => id !== state.current);
     const activate = (id: string) => {
       activationOrder = [...activationOrder.filter(previous => previous !== id), id];
@@ -6149,6 +6152,63 @@ test("Editor Command 单击替换渲染文档时可以保留并恢复未保存�
   await expect(page.locator(".cm-content:visible")).toContainText("Recovered draft.");
   await page.getByRole("button", { name: "切换到 Markdown 渲染", exact: true }).click();
   await expect(rendered).toContainText("Recovered draft.");
+});
+
+test("Editor 记住可编辑时待恢复草稿仍锁住源码，保留草稿不会覆盖旧草稿", async ({ page }) => {
+  const disk = "# Note\n\nDisk body.\n";
+  const unique = "# Note\n\nUnique draft body.\n";
+  await page.addInitScript(() => {
+    localStorage.setItem("cross:view:root:note.md", JSON.stringify({ readonly: false, rendered: false }));
+  });
+  await setupIndependentEditor(page, { "note.md": disk, "other.md": "# Other\n" }, "note.md", {}, true, 50);
+  const source = page.locator(".workbench-source-session .cm-content");
+  await expect(source).toBeEditable();
+  await source.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(unique);
+  await expect(source).toContainText("Unique draft body");
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  await tree.getByRole("button", { name: "other.md", exact: true }).click({ modifiers: ["Meta"] });
+  await page.getByRole("dialog", { name: "未保存的文件编辑", exact: true })
+    .getByRole("button", { name: "保留草稿后继续", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Other", exact: true })).toBeVisible();
+  await tree.getByRole("button", { name: "note.md", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "发现此会话未保存草稿" })).toBeVisible();
+  await expect(source).toBeVisible();
+  await expect(source).not.toBeEditable();
+  await expect(source).toContainText("Disk body");
+  await source.click({ force: true });
+  await page.keyboard.insertText("SHOULD_NOT_APPEAR");
+  await expect(source).not.toContainText("SHOULD_NOT_APPEAR");
+  const drafts = () => readFileRecoveryDrafts(page, "file-workbench-local-recovery");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ source: unique })]);
+  await page.getByRole("button", { name: "恢复草稿", exact: true }).click();
+  await expect(source).toBeEditable();
+  await expect(source).toContainText("Unique draft body");
+  await expect.poll(drafts).toEqual([expect.objectContaining({ source: unique })]);
+});
+
+test("Editor 文档库待恢复草稿时源码同样保持门禁", async ({ page }) => {
+  const unique = "# Library\n\nUnique library draft.\n";
+  await page.addInitScript(id => {
+    localStorage.setItem("fixture-editor-no-restore", "1");
+    localStorage.setItem(`cross:view:cross-library:${id}`, JSON.stringify({ readonly: false, rendered: false }));
+  }, "a".repeat(32));
+  await setupLibraryEditor(page, unique);
+  await expect(page.getByRole("status").filter({ hasText: "发现此会话未保存草稿" })).toBeVisible();
+  const source = page.locator(".workbench-source-session .cm-content");
+  await expect(source).toBeVisible();
+  await expect(source).not.toBeEditable();
+  await expect(source).toContainText("original library");
+  await source.click({ force: true });
+  await page.keyboard.insertText("SHOULD_NOT_APPEAR");
+  await expect(source).not.toContainText("SHOULD_NOT_APPEAR");
+  expect(await page.evaluate(() => (window as any).__library.record.draft)).toBe(unique);
+  await page.getByRole("button", { name: "恢复草稿", exact: true }).click();
+  await expect(source).toBeEditable();
+  await expect(source).toContainText("Unique library draft");
+  expect(await page.evaluate(() => (window as any).__library.record.draft)).toBe(unique);
 });
 
 test("Editor 文件树自动定位随标签更新，目录浏览复用同目录分页", async ({ page }) => {

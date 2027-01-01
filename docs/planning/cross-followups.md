@@ -1,6 +1,19 @@
 # Cross 后续产品优化待办
 
-更新：2026-12-20
+更新：2027-01-01
+
+## Markdown 工作文档审查（2027-01-01）
+
+审查基线为 `main` 的 `28ac1e47`。个人技术总结、实验记录、普通报告和日报可优先使用桌面 Cross 编辑本地 UTF-8 Markdown，将图片附件与文档一起纳入版本管理和备份。内置文档库适合快速建档。库内粘贴截图会内嵌到 Markdown，受单篇 4 MiB 上限约束，整库导出仍在候选范围。四类模板和「打开或创建今日日报」可先用模板文件和自定义工具试用。见[图片存储](../features/cross-user-manual.md#在-editor-中粘贴图片)、[文档库决策](../decisions/009-cross-document-library.md)及[自定义工具入口](../features/cross-user-manual.md#9-自定义工具与快捷键)。
+
+- [x] **P1 草稿恢复前统一编辑门禁。** 已记住可编辑状态的文件带待恢复草稿打开时，源码视图仍可能接受输入。此时关闭标签并选「保留草稿后继续」，会按同一文档标识覆盖旧草稿，旧草稿中独有的内容可能丢失。应同时检查源码与渲染的编辑门禁，并保护仍待处理的旧草稿。验收要预置可识别的旧草稿，核对继续输入、关闭和重开后的实际草稿及磁盘正文，覆盖磁盘文件、文档库、正常恢复和草稿读取失败。见 [SourceView 的编辑门禁](../../src/apps/cross/SourceView.tsx#L974)、[关闭处理](../../src/apps/cross/SourceView.tsx#L907)与[草稿写入](../../src/lib/local-files/recovery.ts#L80)。2027-01-01：源码与渲染共用 `!editable` 门禁，`checkpoint`／「保留草稿后继续」在待处理草稿时拒绝覆盖；Cross 定向回归覆盖磁盘文件与文档库。
+- [ ] **P2 报告导出显示缺失图片。** PDF 和 HTML 导出会移除原始图源后尝试嵌入。图片读取失败或随切换标签取消时，仍可能生成缺图的副本。导出前应指出哪些图片未能嵌入，允许重试或明确继续。共享导出回归覆盖 Cross 和 Nine Rings 的适用来源及读写模式，分别核对正常图片、缺失图片、读取期间切换标签，以及安装版打印。见[图片读取生命周期](../../src/hooks/useLocalMarkdownImages.ts)与[共享导出](../../src/lib/pdf-export.ts#L291)。
+- [ ] **P2 保留移动后的待修引用。** 同根移动确认后，待修记录存在浏览窗口内存中。部分应用后再移动、切换到另一授权根执行改名或重启，都可能丢掉未完成记录。应按授权根保留未完成批次并显示余项。验收需核对部分应用、跨根交替操作和重启后的剩余预览，确认文档版本变化时仍拒绝覆盖。见[批次记录](../../src/apps/cross/main.tsx#L194)与[应用预览](../../src/apps/cross/MarkdownLinkUpdateDialog.tsx#L48)。
+- [ ] **P2 统一目录正文搜索的解码规则。** Editor 可按 BOM 识别 UTF-16，也可显式选择 GB18030。目录正文搜索未传解码方式，原生默认按 UTF-8 读取，因此部分可编辑文件会被跳过。先覆盖 UTF-8 与有 BOM 的 UTF-16，明确如何处理已选编码的 GB18030 和无法解码的文件。验收核对命中、结果跳转与跳过原因。见[搜索读取](../../src/lib/local-files/search.ts#L58)、[Editor 编码选择](../../src/apps/cross/SourceView.tsx#L142)与[原生默认编码](../../native/file-host/src/file_core/text_encoding.rs#L8)。
+- [ ] **P2 评估报告中相对附件链接的打开方式。** 正文的本地链接处理目前仅允许 Markdown 目标，`[实验日志](./run.log)`、`[结果](./result.pdf)` 会进入路由后被拒绝。评估在原授权范围内复用现有预览或系统打开入口。验收覆盖源码与渲染、只读与可编辑，以及缺失或越界的目标。见[本地链接路由](../../src/lib/local-files/markdown-links.ts#L4)与[Editor 跳转](../../src/apps/cross/SourceView.tsx#L1071)。
+- [ ] **P3 测量内置文档库全文搜索。** 查询逐篇扫描已保存正文并转换大小写。前端会忽略过时结果，已提交的原生查询仍会执行。用大量短文档和含长正文的样本测查询延迟、连续输入及同时保存时的表现，再决定是否增加取消、合并请求或索引。当前容量拐点待测。见[查询调度](../../src/apps/cross/library/LibraryPanel.tsx#L37)与[原生搜索](../../native/cross-library/src/lib.rs#L174)。
+
+验证范围为源码追踪、模拟存储接口核对，以及 Cross Playwright 定向回归。2027-01-01：`playwright.cross.config.ts` 下「记住可编辑时待恢复草稿仍锁住源码」与「文档库待恢复草稿时源码同样保持门禁」均通过。完整的系统打印和各平台安装版行为仍待验收。
 
 ## Cross 独立截屏
 
@@ -18,6 +31,19 @@
 - [ ] 实机检查多屏排列、跨窗口拖放、托盘和隐藏窗口、系统快捷键冲突，覆盖 macOS、Windows、X11 和 Wayland。
 
 Cross 与 Editor 的现有功能审查、Git 可视化设计及验收顺序见[设计审查及 Git 集成方案](cross-editor-design-and-git.md)。
+
+### Cross Capture 代码与文档审查（2027-01-01）
+
+审查基线为 `main` 的 `28ac1e47`。以下条目涉及独立 Cross Capture 和 Cross 内的联动截屏，拖放仅适用于联动入口。
+
+- [ ] **P2 避免 macOS 选屏把正常窗口位置判成共享条下移。** 未长期授权时，判断只看当前窗口几何。原本就离菜单栏有空隙的窗口可能让取帧持续等待，直至超时。验收覆盖共享条确实下移与从未下移的布局、大窗和小窗，以及区域、全屏、快速框选和冻结选窗。手册的「回到选屏前」应与最终检测逻辑一致。见[布局判定](../../native/cross/src-tauri/src/capture/picker.m#L94)、[原生用例](../../native/cross/src-tauri/tests/picker-lifecycle.m#L205)和[选屏手册](../features/cross-user-manual.md#macos-的系统选择和权限)。
+- [ ] **P2 系统关闭窗口时保护未导出的标注。** 当前窗口管理器发出的关闭请求可以绕过标注界面的放弃确认。验收覆盖独立助手与联动窗口，确认原生关闭与窗口内关闭遵循同一规则，取消后仍保留原图、文字、遮盖、拼接和撤销历史。见[前端确认](../../src/apps/cross/capture/Annotator.tsx#L153)、[独立助手窗口事件](../../native/cross/src-tauri/src/capture/panel/helper.rs#L136)和[Cross 原生关闭](../../native/cross/src-tauri/src/main.rs#L298)。
+- [ ] **P2 拖放接收失败时保留截图供重试。** 原生端消耗票据时即销毁截屏窗口，接收目录保存和 Editor 插入随后仍可能失败。应在接收方确认成功后结束会话，失败时保留可重试的截图。验收覆盖目录失去写权限、Editor 目标变化和正常保存，核对失败后可重试、成功后只交付一次。见[原生接收](../../native/cross/src-tauri/src/capture/panel.rs#L605)、[目录保存](../../src/apps/cross/main.tsx#L274)和[Editor 插入](../../src/apps/cross/SourceView.tsx#L1200)。
+- [ ] **P2 最大化标注后取消另存时保留窗口位置。** 取消回执走错误处理，并触发普通标注布局。原生端会清除还原记录，界面仍可能显示「还原标注窗口」。验收应先移动并最大化窗口，再取消系统另存，核对窗口仍最大化、标注仍可编辑，随后能还原到先前的位置与大小。见[取消保存回执](../../native/cross/src-tauri/src/capture/panel.rs#L685)、[导出错误处理](../../src/apps/cross/capture/main.tsx#L462)、[布局依赖](../../src/apps/cross/capture/main.tsx#L292)和[还原记录](../../native/cross/src-tauri/src/capture/panel.rs#L549)。
+- [ ] **P2 接近高度上限时仍可手动调整长截图接缝。** 自动建议超限时，当前试拼会在显示接缝面板前拒绝候选。已有 16,000 像素、接拍 1,000 像素时，若自动建议无重叠，手动调到 616 像素仍可合法拼到 16,384 像素。验收分别覆盖还有合法重叠范围和无解两类候选，并保留原始像素总量限制。见[接拍预检](../../src/apps/cross/capture/stitch.ts#L117)和[重叠输入范围](../../src/apps/cross/capture/StitchControls.tsx#L101)。
+- [ ] **澄清「记住选区」的范围。** 手册中的「捕获世代」指选区存储格式版本。实现以格式版本和底图像素宽高为键，同尺寸的不同显示器可能恢复同一选区。更新手册时应明确这点，并用同尺寸的两块显示器核对安装版行为。见[选区存储键](../../src/apps/cross/capture/geometry.ts#L54)、[选区恢复](../../src/apps/cross/capture/Region.tsx#L229)和[区域截屏手册](../features/cross-user-manual.md#截屏与图片附件)。
+
+验证范围为源码追踪和 Node 检查。Vitest 因缺少 Linux ARM64 的 Rollup 原生依赖未能启动。使用 Node 测试运行器执行了 32 条现有纯前端用例，以及长截图高度和同尺寸选区存储的 2 条针对性断言，均通过。另用模拟原生回执核对了取消另存时的布局请求。系统选择器、原生关闭、跨窗口拖放和真实剪贴板仍需安装版验收。
 
 ## 下一阶段（2026-12-17）
 
