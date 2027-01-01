@@ -1,13 +1,36 @@
 import { describe, expect, it } from "vitest";
 import { getSchema } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
-import { clampLastLineQuadrupleClick } from "../../src/extensions/LastLineQuadrupleClick";
+import {
+  clampLastLineQuadrupleClick,
+  lineBoundsInTextblock,
+} from "../../src/extensions/LastLineQuadrupleClick";
 
 const schema = getSchema([StarterKit]);
 
 function doc(content: unknown) {
   return schema.nodeFromJSON({ type: "doc", content });
 }
+
+describe("lineBoundsInTextblock", () => {
+  it("keeps a non-final line's terminating newline", () => {
+    const document = doc([
+      { type: "codeBlock", content: [{ type: "text", text: "alpha\nomega" }] },
+    ]);
+    expect(lineBoundsInTextblock(document, 1)).toEqual({ from: 1, to: 7 });
+  });
+
+  it("drops a final newline that would select a trailing blank row", () => {
+    const document = doc([
+      { type: "codeBlock", content: [{ type: "text", text: "alpha\nomega\n" }] },
+    ]);
+    // Click inside "omega" — do not keep the newline that opens the blank row.
+    expect(lineBoundsInTextblock(document, 1 + "alpha\n".length)).toEqual({
+      from: 1 + "alpha\n".length,
+      to: 1 + "alpha\nomega".length,
+    });
+  });
+});
 
 describe("clampLastLineQuadrupleClick", () => {
   it("keeps a code block last-line selection out of the trailing empty paragraph", () => {
@@ -36,12 +59,23 @@ describe("clampLastLineQuadrupleClick", () => {
     });
   });
 
+  it("clamps a last content line that ends with a newline inside the code block", () => {
+    const document = doc([
+      { type: "codeBlock", content: [{ type: "text", text: "c\n" }] },
+      { type: "paragraph" },
+    ]);
+    expect(clampLastLineQuadrupleClick(document, 1, 1, 3)).toEqual({
+      from: 1,
+      to: 2,
+    });
+  });
+
   it("leaves a first-line code selection unchanged", () => {
     const document = doc([
       { type: "codeBlock", content: [{ type: "text", text: "alpha\nomega" }] },
       { type: "paragraph" },
     ]);
-    expect(clampLastLineQuadrupleClick(document, 1, 1, 6)).toBeNull();
+    expect(clampLastLineQuadrupleClick(document, 1, 1, 7)).toBeNull();
   });
 
   it("clamps quote, paragraph, heading and list last lines the same way", () => {
