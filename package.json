@@ -83,7 +83,7 @@
     "@wasm-fmt/clang-format": "23.1.1",
     "ajv": "^8.20.0",
     "fflate": "^0.8.3",
-    "hast-util-from-html": "^2.0.3",
+    "hast-util-from-html": "^2.1.0",
     "highlight.js": "~11.11.0",
     "katex": "^0.16.47",
     "lowlight": "^3.3.0",
