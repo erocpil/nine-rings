@@ -510,6 +510,36 @@ test("桌面磁盘 Markdown 正文和三条横线共用阅读宽度", async ({ p
   await alignment(true, "editable source");
 });
 
+test("固定右侧目录时 Markdown 格式提示关闭按钮仍可见可点", async ({ page }) => {
+  await createBlankDocument(page);
+  const { workspace } = await openWritableLocalDirectory(page, {
+    "notice.md": "#   原始标题\n\n正文 *斜体*\n",
+  }, "notice.md");
+  await workspace.getByRole("button", { name: "渲染", exact: true }).click();
+  const outline = workspace.getByRole("button", { name: "文档目录", exact: true });
+  if (await outline.getAttribute("data-pinned") !== "true") await outline.click();
+  await page.evaluate(async () => {
+    const { saveWorkspaceLayout } = await import("/src/lib/workspace-layout.ts");
+    saveWorkspaceLayout({ panelsSide: "right", panelWidth: 320 });
+  });
+  const notice = workspace.locator(".local-files-message[data-document-dock-chrome]");
+  const dismiss = workspace.getByRole("button", { name: "关闭 Markdown 格式提示", exact: true });
+  const dock = workspace.getByRole("complementary", { name: "固定阅读面板" });
+  await expect(notice).toContainText("渲染编辑可能调整 Markdown 格式。");
+  await expect(dismiss).toBeVisible();
+  await expect(dock).toHaveClass(/dock-right/);
+  await expect.poll(async () => {
+    const noticeBox = (await notice.boundingBox())!;
+    const dismissBox = (await dismiss.boundingBox())!;
+    const dockBox = (await dock.boundingBox())!;
+    // Full-width chrome sits above the dock, so the close control stays clear of it.
+    return noticeBox.y + noticeBox.height <= dockBox.y + 1
+      && dismissBox.y + dismissBox.height <= dockBox.y + 1;
+  }).toBe(true);
+  await dismiss.click();
+  await expect(notice).toHaveCount(0);
+});
+
 test("磁盘 Markdown 共用渲染编辑器，原文往返、撤销、立即保存、相对资源与只读门禁", async ({ page }) => {
   await createBlankDocument(page);
   const source = original + "\n```js\nconst answer = 42;\n```\n";
