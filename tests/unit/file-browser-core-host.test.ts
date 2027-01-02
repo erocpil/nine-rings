@@ -105,6 +105,7 @@ it("uses one provider implementation with isolated hosts and no application glob
     kind: "text",
     value: "abc",
     truncated: false,
+    format: { bom: false, lineEnding: "lf" },
   });
   expect(await second.contentDigest("b", "a.txt", signal)).toMatchObject({
     digest: "hash",

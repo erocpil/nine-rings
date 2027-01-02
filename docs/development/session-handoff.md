@@ -11,6 +11,11 @@
 
 ## 最近交付
 
+### 2027-01-02 Cross 分组文件信息
+
+- `src/components/FileInfoCard.tsx` 按内容、常规、时间和权限展示，`src/lib/local-files/file-info-format.ts` 统一大小、时间和权限的格式。`BrowserPreview` 通过可选的 `format` 携带原始编码和换行符。固定面板打开时，目录统计和无法预览文件的详情只在面板中显示。见[共享 Cross 决策](../decisions/003-shared-cross.md)。
+- 当日验证：相关单元测试 227 项、Cross Chromium 定向 E2E 9 项通过，覆盖经典深色、calm 与 yugen 风格。未做安装版验收。
+
 ### 2027-01-02 Cross 空白目录标签与设置分组
 
 - 空白标签上的「＋」直接选择目录；网页版通过 `sessionRoots` 与 `resetSessionBrowserTabs` 在启动时清理失效标签。浏览窗口设置改名为「Cross 设置」，在 `src/apps/cross/Palette.tsx` 中分为「外观」和「集成」。

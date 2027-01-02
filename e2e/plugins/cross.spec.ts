@@ -3520,12 +3520,12 @@ test("不支持预览时显示文件详情而非错误，右键属性可查看�
     await page.getByRole("menuitem", { name: "属性", exact: true }).click();
     const properties = page.getByRole("dialog", { name: "属性", exact: true });
     await expect(properties).toContainText("archive.bin");
-    await expect(properties).toContainText("4 bytes");
+    await expect(properties).toContainText("4 B");
     await page.keyboard.press("Escape");
     await file.click(); await page.keyboard.press("Space");
     const quick = page.getByRole("region", { name: "快速预览", exact: true });
     await expect(quick).toContainText("此文件暂时无法内置预览");
-    await expect(quick.locator(".file-browser-file-details")).toContainText("4 bytes");
+    await expect(quick.locator(".file-browser-file-details")).toContainText("4 B");
     await expect(quick.getByRole("alert")).toHaveCount(0);
     await quick.getByRole("button", { name: "关闭快速预览", exact: true }).click();
     await file.dblclick();
@@ -3574,7 +3574,7 @@ test("大图片开始分段读取后可中断，迟到结果不显示；系统�
   await expect.poll(() => page.evaluate(() => (window as any).__imageTest.reads)).toBe(1);
   await preview.getByRole("button", { name: "中断加载", exact: true }).click();
   await expect(preview).toContainText("已中断预览加载");
-  await expect(preview.locator(".file-browser-file-details")).toContainText("100.00 MiB");
+  await expect(preview.locator(".file-browser-file-details")).toContainText("100.0 MB");
   await page.evaluate(() => (window as any).__releaseImage());
   await expect(preview.getByRole("img")).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).__imageTest.reads)).toBe(1);
@@ -5262,7 +5262,7 @@ test("目录快速预览后台递归并更新列表大小，切换、关闭和�
   expect(await scans()).toEqual([]);
   await list.press("Space");
   await expect(scan.getByRole("status")).toHaveText("统计完成");
-  await expect(scan.getByText(/24 bytes/)).toBeVisible();
+  await expect(scan.getByText("24 B")).toBeVisible();
   await expect(scan.locator("dt", { hasText: /^文件$/ }).locator("+ dd")).toHaveText("3");
   await expect(scan.locator("dt", { hasText: /^子目录$/ }).locator("+ dd")).toHaveText("1");
   await expect(preview.getByText("/fixture/alpha", { exact: true })).toBeVisible();
@@ -5302,7 +5302,7 @@ test("目录快速预览后台递归并更新列表大小，切换、关闭和�
   await displayWorkbenchPalette(page, "yugen");
   await page.setViewportSize({ width: 500, height: 710 });
   await start("alpha");
-  await expect(scan.getByText(/34 bytes/)).toBeVisible();
+  await expect(scan.getByText("34 B")).toBeVisible();
   await preview.getByRole("button", { name: "关闭快速预览", exact: true }).click();
   await expect(size("alpha")).toHaveText("34 B");
 });
@@ -19885,7 +19885,7 @@ test("固定的文件信息跟随预览切换、重启后保留并可复制", as
     await trigger.click();
     await expect(dialog).toContainText("192 × 192");
     await dialog.getByRole("button", { name: "复制文件信息" }).click();
-    await expect.poll(copied).toMatch(/^名称：a\.png\n路径：a\.png\n[\s\S]*像素尺寸：192 × 192/);
+    await expect.poll(copied).toMatch(/^名称：a\.png\n类型：PNG 图像\n[\s\S]*像素尺寸：192 × 192[\s\S]*路径：a\.png/);
     await page.screenshot({ path: testInfo.outputPath("pinned-dialog.png") });
     await dialog.getByRole("button", { name: "固定文件信息" }).click();
     await expect(dialog).toHaveCount(0);
@@ -19895,18 +19895,18 @@ test("固定的文件信息跟随预览切换、重启后保留并可复制", as
     expect(image.y + image.height).toBeLessThanOrEqual(dock.y + 1);
     await page.screenshot({ path: testInfo.outputPath("pinned-bottom.png") });
 
-    const size = (await panel.getByText("PNG 文件", { exact: true }).boundingBox())!;
+    const size = (await panel.getByText("像素尺寸", { exact: true }).locator("+ dd").boundingBox())!;
     await page.mouse.move(size.x + 1, size.y + size.height / 2);
     await page.mouse.down();
     await page.mouse.move(size.x + size.width - 2, size.y + size.height / 2, { steps: 5 });
     await page.mouse.up();
     await panel.getByRole("button", { name: "复制文件信息" }).click();
-    await expect.poll(async () => (await copied()).trim()).toBe("PNG 文件");
+    await expect.poll(async () => (await copied()).trim()).toBe("192 × 192");
     await panel.locator(".file-browser-info-body").evaluate(element => {
       (element as HTMLElement).focus();
       element.dispatchEvent(new Event("nr:select-focused-content", { bubbles: true }));
     });
-    expect(await page.evaluate(() => getSelection()!.toString())).toMatch(/^名称[\s\S]*192 × 192/);
+    expect(await page.evaluate(() => getSelection()!.toString())).toMatch(/^a\.png[\s\S]*192 × 192/);
     await page.evaluate(() => getSelection()!.removeAllRanges());
 
     await row("a.png").click();
@@ -19918,8 +19918,9 @@ test("固定的文件信息跟随预览切换、重启后保留并可复制", as
     await preview.getByRole("button", { name: "退出 PDF 全屏阅读" }).click();
     await expect(panel).toContainText("固定面板");
     await row("c.txt").click();
-    await expect(panel).toContainText("TXT 文件");
-    await expect(panel.getByRole("region")).toHaveCount(0);
+    await expect(panel).toContainText("纯文本");
+    await expect(panel.getByRole("region", { name: "文本信息" })).toContainText("字符数10");
+    await expect(panel.getByRole("region", { name: "PDF 信息" })).toHaveCount(0);
     const text = (await preview.locator(".file-browser-text-reader").boundingBox())!;
     expect(text.y + text.height).toBeLessThanOrEqual((await panel.boundingBox())!.y + 1);
 
@@ -20019,4 +20020,60 @@ test("Cross 设置按外观与集成分组，控件保持内边距并对齐", as
   await toggle.scrollIntoViewIfNeeded();
   await toggle.uncheck();
   await expect(toggle).not.toBeChecked();
+});
+
+test("分组文件信息在固定后只显示一份，并整理权限与时间", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1800, height: 900 });
+  await page.addInitScript(() => {
+    const now = Date.now();
+    const entry = (id: string, directory: boolean, size = 0) => ({ id, name: id.split("/").pop(), directory, size, modifiedMs: now - 7200_000 });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value: string) => { (window as any).__copiedInfo = value; } } });
+    (window as any).__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      async invoke(command: string, args: { node: string }) {
+        if (command === "plugin:event|listen") return 1;
+        if (command === "local_files_roots") return [{ id: "root", name: "样本" }];
+        if (command === "local_files_display_path") return `/fixture/${args.node ?? ""}`;
+        if (command === "local_files_stat") return { size: 16399, modifiedMs: now - 7200_000 };
+        if (command === "local_files_properties") return { size: 16399, modifiedMs: now - 7200_000, createdMs: now - 86400_000 * 8, accessedMs: null, permissions: "755", directory: args.node === "self", path: `/fixture/${args.node}` };
+        if (command === "local_files_read") return { source: "one\ntwo\n", size: 16399, modifiedMs: now - 7200_000, revision: "r1", lineEnding: "crlf", bom: false };
+        if (command !== "local_files_list") return;
+        return { nodes: args.node ? [entry("self/a.txt", false, 16000), entry("self/b.txt", false, 399)] : [entry("self", true), entry("notes.txt", false, 16399)], next: null };
+      },
+    };
+  });
+  await page.goto("/cross.html");
+  const list = page.getByRole("region", { name: "左侧目录", exact: true }).getByRole("listbox", { name: "文件列表", exact: true });
+  await list.locator('[data-node-id="self"]').click();
+  await list.press("Space");
+  const preview = page.getByRole("region", { name: "快速预览", exact: true });
+  const details = preview.getByLabel("文件详细信息");
+  await expect(details.getByRole("status")).toHaveText("统计完成");
+  await expect(details).toContainText("rwxr-xr-x（755）");
+  await expect(details).toContainText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
+  await expect(details).not.toContainText("访问时间");
+  await preview.screenshot({ path: testInfo.outputPath("info-inline.png") });
+
+  await preview.getByRole("button", { name: "预览文件信息", exact: true }).click();
+  await page.getByRole("button", { name: "固定文件信息", exact: true }).click();
+  const panel = preview.getByRole("complementary", { name: "固定的文件信息", exact: true });
+  await expect(details.getByRole("status")).toHaveText("统计完成");
+  await expect(details).toHaveCount(1);
+  await panel.getByRole("button", { name: "复制文件信息" }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__copiedInfo)).toMatch(/^名称：self\n类型：文件夹\n文件大小：16\.0 KB（16,399 字节）\n文件：2\n/);
+  await panel.getByRole("button", { name: "复制路径" }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__copiedInfo)).toBe("/fixture/self");
+  await preview.screenshot({ path: testInfo.outputPath("info-docked.png") });
+
+  await displayWorkbenchPalette(page, "dark");
+  await list.locator('[data-node-id="notes.txt"]').click();
+  await expect(panel.getByRole("region", { name: "文本信息" })).toContainText("CRLF");
+  expect(await panel.locator(".file-browser-info-body").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await preview.screenshot({ path: testInfo.outputPath("info-dark.png") });
+  await displayWorkbenchPalette(page, "calm");
+  await expect(panel.locator(".file-info-icon")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await preview.screenshot({ path: testInfo.outputPath("info-calm.png") });
+  await panel.getByRole("button", { name: "关闭文件信息" }).click();
+  await list.locator('[data-node-id="self"]').click();
+  await expect(details.getByRole("status")).toHaveText("统计完成");
 });

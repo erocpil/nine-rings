@@ -1296,7 +1296,7 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
     {error && !base && !library && <>{unsupported && (supportsEncoding ? <div className="workbench-encoding-error">
       <span role="status">{error.replace(/^(?:Error: )?TEXT_ENCODING: /, "")}</span>
       <button type="button" onClick={() => setChoosingEncoding(true)}>选择文件编码</button>
-    </div> : <p>此文件暂时无法内置预览，可使用其它应用打开。</p>)}<FileBrowserFileDetails rootId={file.rootId} node={file.node.id} provider={provider} /></>}
+    </div> : <p>此文件暂时无法内置预览，可使用其它应用打开。</p>)}<FileBrowserFileDetails grouped rootId={file.rootId} node={file.node.id} provider={provider} /></>}
     {!loading && library && !base && <button type="button" className="workbench-source-action" onClick={() => void read()}>重新读取文档库文档</button>}
     {error && !unsupported && !leave && active && <WorkspaceDialog title={library ? "文档库操作异常" : "文件操作异常"} onClose={() => setError("")}><p role="alert">{error}</p></WorkspaceDialog>}
     {linkCheck !== null && active && <MarkdownLinkCheckDialog key={renderMarkdown ? "rendered" : "source"} node={linkOrigin?.node ?? file.node.id} rootId={linkOrigin?.rootId ?? file.rootId}

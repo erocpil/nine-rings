@@ -29,7 +29,11 @@ function CopyInfo({ scope }: { scope: RefObject<HTMLElement> }) {
     const selection = window.getSelection();
     const selected = selection && root.contains(selection.anchorNode) ? selection.toString() : "";
     // Copy exactly what is displayed, including metadata that arrived later.
-    const rows = Array.from(root.querySelectorAll("dt"), term => [term.textContent ?? "", term.nextElementSibling?.textContent ?? ""] as const);
+    const rows = Array.from(root.querySelectorAll<HTMLElement>("dt, [data-info-label]"), term => {
+      if (term.dataset.infoLabel) return [term.dataset.infoLabel, term.textContent ?? ""] as const;
+      const value = term.nextElementSibling as HTMLElement | null;
+      return [term.textContent ?? "", value?.dataset.infoValue ?? value?.textContent ?? ""] as const;
+    });
     try {
       await copyToClipboard(selected.trim() ? selected : formatFileInfoText(rows), { reportFailure: true });
       showMessage("已复制", 1600);
@@ -44,7 +48,7 @@ function CopyInfo({ scope }: { scope: RefObject<HTMLElement> }) {
 
 export function FileBrowserPreviewInfoDialog({ children, onClose, copyable = false, onPin }: { children: ReactNode; onClose(): void; copyable?: boolean; onPin?(): void }) {
   const body = useRef<HTMLDivElement>(null);
-  return <WorkspaceDialog title="预览文件信息" onClose={onClose} headingActions={copyable && <span className="file-browser-info-actions">
+  return <WorkspaceDialog title="预览文件信息" className={copyable ? "file-info-dialog" : undefined} onClose={onClose} headingActions={copyable && <span className="file-browser-info-actions">
     <CopyInfo scope={body} />
     {onPin && <button type="button" className="btn-icon" aria-label="固定文件信息" title="固定文件信息，切换文件时保持显示" onClick={onPin}><ToolbarIcon name="pin" /></button>}
   </span>}>

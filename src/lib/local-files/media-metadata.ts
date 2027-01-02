@@ -1,3 +1,4 @@
+import { formatInfoTime } from "./file-info-format";
 import { readImageMetadata } from "../image-library/image-metadata";
 
 export type MediaMetadataRows = [string, string][];
@@ -56,7 +57,7 @@ export function formatPdfDate(value: unknown): string {
   const match = /^(?:D:)?(?!\d{4}-)(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(Z|[+-]\d{2}'?(?:\d{2})?'?)?/.exec(text);
   if (!match) {
     const parsed = /^\d{4}-/.test(text) ? new Date(text) : null;
-    return parsed && Number.isFinite(parsed.getTime()) ? parsed.toLocaleString() : text;
+    return parsed && Number.isFinite(parsed.getTime()) ? formatInfoTime(parsed.getTime()) : text;
   }
   const [, year, month = "01", day = "01", hour = "00", minute = "00", second = "00", zone] = match;
   const local = `${year}-${month}-${day} ${hour}:${minute}:${second}`;
@@ -64,7 +65,7 @@ export function formatPdfDate(value: unknown): string {
   const digits = zone.replace(/'/g, "");
   const offset = zone === "Z" ? "Z" : `${digits.slice(0, 3)}:${digits.slice(3, 5) || "00"}`;
   const parsed = new Date(`${local.replace(" ", "T")}${offset}`);
-  return Number.isFinite(parsed.getTime()) ? parsed.toLocaleString() : local;
+  return Number.isFinite(parsed.getTime()) ? formatInfoTime(parsed.getTime()) : local;
 }
 
 const PAPERS: [string, number, number][] = [["A3", 297, 420], ["A4", 210, 297], ["A5", 148, 210], ["B5", 176, 250], ["Letter", 216, 279], ["Legal", 216, 356]];

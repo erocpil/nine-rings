@@ -53,11 +53,13 @@ export function createBrowserDirectoryProvider(host: BrowserDirectoryHost): Brow
         catch (cause) { releaseBrowserPreview({ kind: "image", value }); throw cause; }
         return { kind: "image", value, truncated: false, ...(watchDisk ? { disk: previewDiskVersion(fingerprint) } : {}) };
       }
-      const { source: value, size, modifiedMs, revision } = await host.files.readSnapshot(rootId, node);
+      const { source: value, size, modifiedMs, revision, bom, lineEnding, encoding } = await host.files.readSnapshot(rootId, node);
       check(signal);
       const truncated = value.length > QUICK_TEXT_PREVIEW_LENGTH;
       return {
         kind: "text", value: value.slice(0, QUICK_TEXT_PREVIEW_LENGTH), truncated,
+        // `source` is normalized, so the original format travels separately.
+        ...(lineEnding ? { format: { bom, lineEnding, encoding } } : {}),
         ...(watchDisk ? { disk: { size, modifiedMs, revision } } : {}),
         ...(truncated && /\.(?:md|markdown)$/i.test(node) ? { markdownSource: value } : {}),
       };

@@ -1,11 +1,12 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { FileInfoCard, FileInfoGroup } from "./FileInfoCard";
 import type { MediaMetadataReader, MediaMetadataRows } from "../lib/local-files/media-metadata";
 import type { BrowserDirectoryProvider } from "../lib/local-files/browser-contract";
 import type { LocalFileDetails } from "../lib/local-files/file-model";
 
 export interface MediaMetadataSection { title: string; read?: MediaMetadataReader; unavailable?: boolean }
 
-function MediaMetadata({ title, read, unavailable }: MediaMetadataSection) {
+function MediaMetadata({ title, read, unavailable, grouped }: MediaMetadataSection & { grouped?: boolean }) {
   const [state, setState] = useState<{ read: MediaMetadataReader; rows?: MediaMetadataRows }>();
   useEffect(() => {
     if (!read) return;
@@ -19,6 +20,7 @@ function MediaMetadata({ title, read, unavailable }: MediaMetadataSection) {
   const current = read && state?.read === read ? state : undefined;
   const status = current?.rows ? current.rows.length ? "" : "未找到可读取的元数据。"
     : current || unavailable ? "无法读取此文件的元数据。" : "正在读取元数据…";
+  if (grouped) return <FileInfoGroup title={title} rows={current?.rows}>{status && <p className="file-info-status" role="status">{status}</p>}</FileInfoGroup>;
   return <section className="file-browser-media-metadata" aria-label={title}>
     <h3>{title}</h3>
     {status ? <p role="status">{status}</p> : <dl>{current!.rows!.map(([label, value], index) => <Fragment key={index}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl>}
@@ -26,7 +28,7 @@ function MediaMetadata({ title, read, unavailable }: MediaMetadataSection) {
 }
 
 /** Read-only metadata survives unsupported text/image decoding. Never opens the file as text. */
-export function FileBrowserFileDetails({ rootId, node, provider, directory = false, showDirectoryEntrySize = true, metadata }: { metadata?: MediaMetadataSection; rootId: string; node: string; provider: BrowserDirectoryProvider; directory?: boolean; showDirectoryEntrySize?: boolean }) {
+export function FileBrowserFileDetails({ rootId, node, provider, directory = false, showDirectoryEntrySize = true, metadata, grouped = false, summary }: { grouped?: boolean; summary?: ReactNode; metadata?: MediaMetadataSection; rootId: string; node: string; provider: BrowserDirectoryProvider; directory?: boolean; showDirectoryEntrySize?: boolean }) {
   const [details, setDetails] = useState<LocalFileDetails | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   useEffect(() => {
@@ -38,6 +40,7 @@ export function FileBrowserFileDetails({ rootId, node, provider, directory = fal
     return () => controller.abort();
   }, [provider, rootId, node]);
   const time = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) ? "不可用" : new Date(value).toLocaleString();
+  if (grouped) return <FileInfoCard node={node} details={details} directory={directory} unavailable={unavailable} summary={summary} content={metadata && <MediaMetadata {...metadata} grouped />} />;
   return <div className="file-browser-file-details" aria-label="文件详细信息"><dl>
     <dt>名称</dt><dd>{node.split("/").pop()}</dd>
     <dt>路径</dt><dd>{details?.path || node}</dd>

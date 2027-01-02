@@ -323,3 +323,7 @@ Cross 通过 `FileBrowserQuickPreview` 的可选 `pinnableInfo` 启用固定与�
 ## 空白标签与会话授权（2027-01-02）
 
 Cross 在空白标签上点击「＋」时直接选择目录。浏览器宿主声明 `sessionRoots`，启动时由 `resetSessionBrowserTabs` 将每个目录区恢复为一个空白标签，保留布局、排序和视图。桌面版和九环不声明该字段，继续按原规则恢复标签。
+
+## 分组文件信息（2027-01-02）
+
+Cross 通过 `FileBrowserFileDetails` 的可选 `grouped` 使用 `src/components/FileInfoCard.tsx`，九环保持原布局。格式化在 `src/lib/local-files/file-info-format.ts`。文本预览的正文已统一换行，因此 `BrowserPreview` 通过可选的 `format` 携带原始编码和换行符。固定面板打开时，目录统计移入面板，正文区不再重复显示详情。

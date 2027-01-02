@@ -1,8 +1,8 @@
-import type { FileNode, FilePage, LocalFileDigest, LocalFileFingerprint, LocalFileDetails, LocalFileSnapshot } from "./file-model";
+import type { FileNode, FilePage, LocalFileDigest, LocalFileFingerprint, LocalFileDetails, LocalFileFormat, LocalFileSnapshot } from "./file-model";
 import type { LocalFileListOptions } from "./tree";
 
 export type BrowserPreviewDiskVersion = LocalFileFingerprint & { revision: string };
-export type BrowserPreview = ({ kind: "text"; value: string; truncated: boolean; markdownSource?: string } | { kind: "image"; value: string; truncated: false } | { kind: "pdf"; value: Blob; truncated: false } | { kind: "epub"; value: Blob; truncated: false }) & {
+export type BrowserPreview = ({ kind: "text"; value: string; truncated: boolean; markdownSource?: string; format?: LocalFileFormat } | { kind: "image"; value: string; truncated: false } | { kind: "pdf"; value: Blob; truncated: false } | { kind: "epub"; value: Blob; truncated: false }) & {
   disk?: BrowserPreviewDiskVersion;
 };
 export interface BrowserTextLocation { from: number; to: number; revision: string }

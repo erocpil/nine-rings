@@ -706,7 +706,7 @@ export function FileBrowserPane({ extension, row = 0, rowControl, target, side, 
       onActivate();
     }}>
     {displaySettings && <FileBrowserDisplaySettings display={display} inherited={inherited} treeView={treeView} onTreeView={compact ? changeTreeView : undefined} onChange={patch => { try { changeDisplay(patch); } catch (cause) { showMessage(`无法保存列表设置：${String(cause)}`, "error"); } }} onClose={() => setDisplaySettings(false)} />}
-    {propertyNode !== null && <WorkspaceDialog title="属性" onClose={() => setPropertyNode(null)}><FileBrowserFileDetails rootId={rootId} node={propertyNode.id} directory={propertyNode.directory} provider={provider} /></WorkspaceDialog>}
+    {propertyNode !== null && <WorkspaceDialog title="属性" className={compact ? "file-info-dialog" : undefined} onClose={() => setPropertyNode(null)}><FileBrowserFileDetails grouped={compact} rootId={rootId} node={propertyNode.id} directory={propertyNode.directory} provider={provider} /></WorkspaceDialog>}
     {!compact && tabBar}
     {!compact && <header className="file-browser-pane-tools">
       {badge}{paneTools}

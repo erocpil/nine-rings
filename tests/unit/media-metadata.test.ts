@@ -1,3 +1,4 @@
+import { formatInfoTime } from "../../src/lib/local-files/file-info-format";
 import { describe, expect, it } from "vitest";
 import {
   createImageObjectUrl,
@@ -318,7 +319,7 @@ describe("PDF metadata", () => {
     ).rejects.toThrow("broken");
   });
   it("formats dates and page sizes", () => {
-    const expected = new Date("2026-01-02T03:04:05+08:00").toLocaleString();
+    const expected = formatInfoTime(Date.parse("2026-01-02T03:04:05+08:00"));
     expect(formatPdfDate("D:20260102030405+08'00'")).toBe(expected);
     expect(formatPdfDate("D:20260102030405+08")).toBe(expected);
     expect(formatPdfDate("2026-01-02T03:04:05+08:00")).toBe(expected);

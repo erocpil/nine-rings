@@ -323,8 +323,6 @@
 [data-info-dock="bottom"] > .file-browser-info-panel { height: var(--preview-info-height); border-block-start: 1px solid var(--border); }
 .file-browser-info-panel > .file-browser-reader-panel-heading { padding-inline: 8px 4px; }
 .file-browser-info-panel > .file-browser-info-body { flex: 1; }
-.file-browser-info-panel .file-browser-file-details dl { grid-template-columns: minmax(6em, max-content) minmax(0, 1fr); gap: 6px 12px; }
-.file-browser-info-panel .file-browser-media-metadata dt { max-width: 9em; }
 
 /* Keep quick-preview scrolling compact; wrapping never changes source text. */
 .file-browser-quick-preview pre { scrollbar-width: thin; }
