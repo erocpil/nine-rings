@@ -28,11 +28,21 @@ API_AVAILABLE(macos(14.0))
 @property (nonatomic, strong) CrossFrozenWindow *panel;
 @property (nonatomic, strong) SCStream *stream;
 @property (nonatomic, strong) SCContentSharingPickerConfiguration *previous;
+@property (nonatomic, copy) NSDictionary<NSNumber *, NSValue *> *baseline;
+// Latest complete frame held back while the layout looks inset.
+@property (nonatomic, strong) id heldFrame;
+@property (nonatomic) BOOL layoutSettled;
 - (void)finish:(int)status image:(NSData *)png;
 @end
 
 static CrossPicker *current API_AVAILABLE(macos(14.0));
 static BOOL (*layoutShiftedOverride)(CGRect display);
+static NSArray<NSDictionary *> *windowsOverride;
+// Upper bound for waiting on the layout, then the recheck interval and the
+// time left for a fresh frame once the layout is back.
+static NSTimeInterval layoutWaitLimit = 1.5;
+static NSTimeInterval layoutPollInterval = 0.1;
+static NSTimeInterval layoutSettleGrace = 0.3;
 
 // Encode only a validated, complete video frame. No audio or recording output.
 static NSData *encodeImage(CGImageRef image) {
@@ -89,12 +99,8 @@ static CGRect resolvedPickerDisplay(CGRect display) {
     return CGDisplayBounds(identifier);
 }
 
-// The system display picker can inset windows under a top bar. Detect that
-// shifted layout from window geometry only; do not read titles or pixels.
-static BOOL displayPickerShifted(NSArray<NSDictionary *> *windows, CGRect display) {
-    display = resolvedPickerDisplay(display);
-    // An unknown display cannot prove the layout has returned to the menu bar.
-    if (CGRectIsEmpty(display) || CGRectIsNull(display)) return YES;
+// display must already be resolved and non-empty.
+static CGFloat pickerMenuBottom(NSArray<NSDictionary *> *windows, CGRect display) {
     CGFloat menuBottom = CGRectGetMinY(display);
     BOOL haveMenu = NO;
     for (NSDictionary *window in windows) {
@@ -119,6 +125,24 @@ static BOOL displayPickerShifted(NSArray<NSDictionary *> *windows, CGRect displa
         haveMenu = YES;
         menuBottom = CGRectGetMinY(display) + kPickerFallbackMenuHeight;
     }
+    return menuBottom;
+}
+
+static BOOL isPickerBar(NSDictionary *window, CGRect visible, CGRect display, CGFloat menuBottom) {
+    return CGRectGetWidth(visible) >= CGRectGetWidth(display) * 0.6 &&
+        CGRectGetMinY(visible) <= menuBottom + 2 &&
+        CGRectGetHeight(visible) >= 20 && CGRectGetHeight(visible) <= kPickerShiftBand &&
+        [windowBundleID(window) isEqualToString:@"com.apple.controlcenter"];
+}
+
+// The system display picker can inset windows under a top bar. Detect that
+// shifted layout from window geometry only; do not read titles or pixels.
+// This absolute guess is the fallback when no pre-picker layout is known.
+static BOOL displayPickerShifted(NSArray<NSDictionary *> *windows, CGRect display) {
+    display = resolvedPickerDisplay(display);
+    // An unknown display cannot prove the layout has returned to the menu bar.
+    if (CGRectIsEmpty(display) || CGRectIsNull(display)) return YES;
+    CGFloat menuBottom = pickerMenuBottom(windows, display);
     BOOL sawContent = NO;
     CGFloat topmost = CGFLOAT_MAX;
     for (NSDictionary *window in windows) {
@@ -128,13 +152,7 @@ static BOOL displayPickerShifted(NSArray<NSDictionary *> *windows, CGRect displa
         if (!layer || (alpha && alpha.doubleValue <= 0) || !readWindowBounds(window, &bounds)) continue;
         CGRect visible = CGRectIntersection(display, bounds);
         if (CGRectIsEmpty(visible)) continue;
-        CGFloat barLimit = menuBottom + 2;
-        if ([windowBundleID(window) isEqualToString:@"com.apple.controlcenter"] &&
-            CGRectGetWidth(visible) >= CGRectGetWidth(display) * 0.6 &&
-            CGRectGetMinY(visible) <= barLimit &&
-            CGRectGetHeight(visible) >= 20 && CGRectGetHeight(visible) <= kPickerShiftBand) {
-            return YES;
-        }
+        if (isPickerBar(window, visible, display, menuBottom)) return YES;
         if (layer.integerValue != 0) continue;
         sawContent = YES;
         topmost = MIN(topmost, CGRectGetMinY(visible));
@@ -171,6 +189,55 @@ static BOOL displayPickerShifted(NSArray<NSDictionary *> *windows, CGRect displa
     return widest >= CGRectGetWidth(display) * 0.6;
 }
 
+// Keep only window numbers and frames of visible content windows.
+static NSDictionary<NSNumber *, NSValue *> *pickerLayoutBaseline(NSArray<NSDictionary *> *windows) {
+    if (!windows) return nil;
+    NSMutableDictionary *baseline = [NSMutableDictionary dictionary];
+    for (NSDictionary *window in windows) {
+        NSNumber *number = window[(__bridge NSString *)kCGWindowNumber];
+        NSNumber *layer = window[(__bridge NSString *)kCGWindowLayer];
+        NSNumber *alpha = window[(__bridge NSString *)kCGWindowAlpha];
+        CGRect bounds;
+        if (![number isKindOfClass:NSNumber.class] || !layer || layer.integerValue != 0 ||
+            (alpha && alpha.doubleValue <= 0) || !readWindowBounds(window, &bounds)) continue;
+        baseline[number] = [NSValue valueWithRect:bounds];
+    }
+    return baseline;
+}
+
+// Compare against the layout recorded before the picker opened, so windows the
+// user placed below the menu bar are never mistaken for a sharing-bar inset.
+static BOOL displayPickerShiftedFrom(NSArray<NSDictionary *> *windows, CGRect display,
+                                     NSDictionary<NSNumber *, NSValue *> *baseline) {
+    display = resolvedPickerDisplay(display);
+    if (CGRectIsEmpty(display) || CGRectIsNull(display)) return YES;
+    if (!baseline) return displayPickerShifted(windows, display);
+    CGFloat menuBottom = pickerMenuBottom(windows, display);
+    BOOL matched = NO, unmatched = NO, shifted = NO;
+    for (NSDictionary *window in windows) {
+        NSNumber *layer = window[(__bridge NSString *)kCGWindowLayer];
+        NSNumber *alpha = window[(__bridge NSString *)kCGWindowAlpha];
+        CGRect bounds;
+        if (!layer || (alpha && alpha.doubleValue <= 0) || !readWindowBounds(window, &bounds)) continue;
+        CGRect visible = CGRectIntersection(display, bounds);
+        if (CGRectIsEmpty(visible)) continue;
+        if (isPickerBar(window, visible, display, menuBottom)) return YES;
+        if (layer.integerValue != 0) continue;
+        NSNumber *number = window[(__bridge NSString *)kCGWindowNumber];
+        NSValue *recorded = number ? baseline[number] : nil;
+        if (!recorded) { unmatched = YES; continue; }
+        matched = YES;
+        CGRect before = recorded.rectValue;
+        CGFloat drop = CGRectGetMinY(bounds) - CGRectGetMinY(before);
+        // An inset moves windows straight down by about one bar height.
+        if (drop > kPickerShiftSlop && drop <= kPickerShiftBand &&
+            fabs(CGRectGetMinX(bounds) - CGRectGetMinX(before)) <= kPickerShiftSlop) shifted = YES;
+    }
+    // The user may have switched Spaces while choosing.
+    if (!matched && unmatched) return displayPickerShifted(windows, display);
+    return shifted;
+}
+
 static CGRect displayBoundsForFilter(SCContentFilter *filter) API_AVAILABLE(macos(14.0)) {
     CGRect rect = filter.contentRect;
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150200
@@ -190,13 +257,23 @@ static CGRect displayBoundsForFilter(SCContentFilter *filter) API_AVAILABLE(maco
     return rect;
 }
 
-static BOOL liveDisplayPickerShifted(CGRect display) {
+static NSArray<NSDictionary *> *liveWindows(void) {
+    if (windowsOverride) return windowsOverride;
+    return CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+}
+
+static BOOL liveDisplayPickerShifted(CGRect display, NSDictionary<NSNumber *, NSValue *> *baseline) {
     if (layoutShiftedOverride) return layoutShiftedOverride(display);
     display = resolvedPickerDisplay(display);
     if (CGRectIsEmpty(display) || CGRectIsNull(display)) return YES;
-    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
-        kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
-    return !windows || displayPickerShifted(windows, display);
+    NSArray *windows = liveWindows();
+    return !windows || displayPickerShiftedFrom(windows, display, baseline);
+}
+
+static void afterDelay(NSTimeInterval delay, dispatch_block_t block) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), block);
 }
 
 @implementation CrossPicker
@@ -204,6 +281,8 @@ static BOOL liveDisplayPickerShifted(CGRect display) {
     SCStream *stream = self.stream;
     if (!stream) return;
     self.stream = nil; // Ignore queued frames and delegate calls first.
+    self.heldFrame = nil;
+    self.baseline = nil;
     [stream stopCaptureWithCompletionHandler:nil];
     [stream removeStreamOutput:self type:SCStreamOutputTypeScreen error:nil];
 }
@@ -279,9 +358,6 @@ static BOOL liveDisplayPickerShifted(CGRect display) {
     NSArray *attachments = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
     NSNumber *status = [attachments.firstObject objectForKey:SCStreamFrameInfoStatus];
     if (!status || status.integerValue != SCFrameStatusComplete) return;
-    // Keep the picker stream until the selected display is no longer inset by
-    // the system sharing bar. The first complete frame can still show that shift.
-    if (self.target != CrossPickerWindow && liveDisplayPickerShifted(self.display)) return;
     CVPixelBufferRef pixels = CMSampleBufferGetImageBuffer(sample);
     if (!pixels) return;
     size_t width = CVPixelBufferGetWidth(pixels), height = CVPixelBufferGetHeight(pixels);
@@ -289,6 +365,50 @@ static BOOL liveDisplayPickerShifted(CGRect display) {
         [self finish:3 image:nil];
         return;
     }
+    // Keep the picker stream until the selected display is no longer inset by
+    // the system sharing bar. The first complete frame can still show that shift.
+    if (self.target != CrossPickerWindow && !self.layoutSettled &&
+        liveDisplayPickerShifted(self.display, self.baseline)) {
+        BOOL waiting = self.heldFrame != nil;
+        self.heldFrame = (__bridge id)pixels;
+        if (!waiting) [self waitForLayout];
+        return;
+    }
+    [self deliver:(__bridge id)pixels];
+}
+
+// A static screen sends no further complete frames, so recheck on a timer.
+- (void)waitForLayout {
+    __weak CrossPicker *pending = self;
+    afterDelay(layoutWaitLimit, ^{ [pending deliverHeldFrame]; });
+    afterDelay(layoutPollInterval, ^{ [pending recheckLayout]; });
+}
+
+- (void)recheckLayout {
+    if (current != self || !self.heldFrame) return;
+    __weak CrossPicker *pending = self;
+    if (liveDisplayPickerShifted(self.display, self.baseline)) {
+        afterDelay(layoutPollInterval, ^{ [pending recheckLayout]; });
+        return;
+    }
+    // The held frame predates the recovery. Prefer the next complete frame.
+    self.layoutSettled = YES;
+    afterDelay(layoutSettleGrace, ^{ [pending deliverHeldFrame]; });
+}
+
+- (void)deliverHeldFrame {
+    if (current != self || !self.stream || !self.heldFrame) return;
+    [self deliver:self.heldFrame];
+}
+
+- (void)frameTimedOut {
+    if (current != self || !self.stream) return;
+    if (self.heldFrame) [self deliverHeldFrame];
+    else [self finish:7 image:nil];
+}
+
+- (void)deliver:(id)held {
+    CVPixelBufferRef pixels = (__bridge CVPixelBufferRef)held;
     BOOL freeze = self.target == CrossPickerFrozenWindow;
     CVPixelBufferRetain(pixels);
     [self stop];
@@ -395,7 +515,7 @@ static BOOL liveDisplayPickerShifted(CGRect display) {
         __weak CrossPicker *pending = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC),
                        dispatch_get_main_queue(), ^{
-            if (pending.stream) [pending finish:7 image:nil];
+            [pending frameTimedOut];
         });
     });
 }
@@ -450,6 +570,8 @@ void cross_pick_frame(const char *label, int target, int cursor, void *context, 
         request.context = context;
         request.target = (CrossPickerTarget)target;
         request.cursor = cursor != 0;
+        // Record the user's own layout before the system picker can move it.
+        if (!window) request.baseline = pickerLayoutBaseline(liveWindows());
         SCContentSharingPicker *picker = SCContentSharingPicker.sharedPicker;
         request.previous = picker.defaultConfiguration;
         picker.defaultConfiguration = pickerConfiguration(request.target);

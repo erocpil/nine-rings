@@ -231,6 +231,55 @@ static void testPickerShift(void) {
     assert(displayPickerShifted(@[menu, smallInset, anotherSmall], display));
 }
 
+static NSDictionary *numbered(int number, CGRect bounds) {
+    NSMutableDictionary *info = [windowInfo(bounds, 0, 1) mutableCopy];
+    info[(__bridge NSString *)kCGWindowNumber] = @(number);
+    return info;
+}
+
+static void testPickerBaseline(void) {
+    CGRect display = CGRectMake(0, 0, 1200, 800);
+    NSDictionary *menu = windowInfo(CGRectMake(0, 0, 1200, 38), 24, 1);
+    NSDictionary *bar = ownedWindow(CGRectMake(0, 38, 1200, 48), 25, @"com.apple.controlcenter");
+    // Layouts the user chose. Each one fooled the absolute heuristic.
+    NSArray *layouts = @[
+        @[menu, numbered(1, CGRectMake(50, 60, 1100, 700))],
+        @[menu, numbered(1, CGRectMake(50, 300, 1100, 480))],
+        @[menu, numbered(1, CGRectMake(50, 90, 1100, 600)), numbered(2, CGRectMake(0, 38, 400, 300))],
+        @[menu, numbered(1, CGRectMake(100, 120, 800, 500))],
+        @[menu, numbered(1, CGRectMake(100, 90, 400, 300)), numbered(2, CGRectMake(600, 130, 400, 300))],
+    ];
+    for (NSArray *layout in layouts) {
+        assert(displayPickerShifted(layout, display));
+        NSDictionary *baseline = pickerLayoutBaseline(layout);
+        assert(!displayPickerShiftedFrom(layout, display, baseline));
+        assert(displayPickerShiftedFrom(layout, display, nil));
+        assert(displayPickerShiftedFrom([layout arrayByAddingObject:bar], display, baseline));
+    }
+
+    NSArray *before = @[menu, numbered(1, CGRectMake(0, 38, 1200, 762)), numbered(2, CGRectMake(300, 60, 400, 300))];
+    NSDictionary *baseline = pickerLayoutBaseline(before);
+    assert(baseline.count == 2 && !pickerLayoutBaseline(nil));
+    assert(displayPickerShiftedFrom(@[menu, numbered(1, CGRectMake(0, 86, 1200, 714)), before[2]], display, baseline));
+    assert(displayPickerShiftedFrom(@[menu, before[1], numbered(2, CGRectMake(300, 108, 400, 300))], display, baseline));
+    assert(!displayPickerShiftedFrom(before, display, baseline));
+    // Jitter and deliberate moves by the user are not an inset.
+    assert(!displayPickerShiftedFrom(@[menu, numbered(2, CGRectMake(300, 66, 400, 300))], display, baseline));
+    assert(!displayPickerShiftedFrom(@[menu, numbered(2, CGRectMake(300, 400, 400, 300))], display, baseline));
+    assert(!displayPickerShiftedFrom(@[menu, numbered(2, CGRectMake(500, 110, 400, 300))], display, baseline));
+    assert(!displayPickerShiftedFrom(@[menu], display, baseline));
+    // No window in common: fall back to the absolute heuristic.
+    assert(displayPickerShiftedFrom(@[menu, numbered(9, CGRectMake(0, 86, 1200, 714))], display, baseline));
+    assert(!displayPickerShiftedFrom(@[menu, numbered(9, CGRectMake(0, 38, 1200, 762))], display, baseline));
+    // A shift on another display does not hold this one.
+    CGRect other = CGRectMake(1200, -200, 1200, 800);
+    NSDictionary *otherMenu = windowInfo(CGRectMake(1200, -200, 1200, 38), 24, 1);
+    NSDictionary *both = pickerLayoutBaseline(@[before[1], numbered(3, CGRectMake(1300, -100, 1100, 600))]);
+    NSArray *now = @[menu, otherMenu, numbered(1, CGRectMake(0, 86, 1200, 714)), numbered(3, CGRectMake(1300, -100, 1100, 600))];
+    assert(displayPickerShiftedFrom(now, display, both));
+    assert(!displayPickerShiftedFrom(now, other, both));
+}
+
 API_AVAILABLE(macos(14.0))
 static void testPickerConfiguration(void) {
     CrossPickerTarget displays[] = { CrossPickerDisplay, CrossPickerFrozenWindow };
@@ -248,15 +297,14 @@ static void testPickerConfiguration(void) {
     assert(!window.allowsChangingSelectedContent && !window.excludedBundleIDs.count);
 }
 
-API_AVAILABLE(macos(14.0))
-static void testFrame(void) {
+static CMSampleBufferRef makeSample(uint32_t color) CF_RETURNS_RETAINED {
     CVPixelBufferRef pixels = NULL;
     assert(CVPixelBufferCreate(NULL, 64, 32, kCVPixelFormatType_32BGRA, NULL, &pixels) == kCVReturnSuccess);
     CVPixelBufferLockBaseAddress(pixels, 0);
     for (int y = 0; y < 32; ++y) {
         uint32_t *row = (uint32_t *)((uint8_t *)CVPixelBufferGetBaseAddress(pixels) +
                                     y * CVPixelBufferGetBytesPerRow(pixels));
-        for (int x = 0; x < 64; ++x) row[x] = 0xff0000ff;
+        for (int x = 0; x < 64; ++x) row[x] = color;
     }
     CVPixelBufferUnlockBaseAddress(pixels, 0);
     CMVideoFormatDescriptionRef format = NULL;
@@ -266,6 +314,145 @@ static void testFrame(void) {
     assert(CMSampleBufferCreateReadyWithImageBuffer(NULL, pixels, format, &timing, &sample) == noErr);
     CVPixelBufferRelease(pixels);
     CFRelease(format);
+    return sample;
+}
+
+static CMSampleBufferRef completeSample(uint32_t color) CF_RETURNS_RETAINED {
+    CMSampleBufferRef sample = makeSample(color);
+    NSArray *entries = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, true);
+    [entries.firstObject setObject:@(SCFrameStatusComplete) forKey:SCStreamFrameInfoStatus];
+    return sample;
+}
+
+static void spin(NSTimeInterval seconds) {
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+}
+
+static void awaitReply(int expected) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (count < expected && deadline.timeIntervalSinceNow > 0) spin(0.01);
+    assert(count == expected);
+}
+
+API_AVAILABLE(macos(14.0))
+static CrossPicker *streaming(CrossPickerTarget target, CGRect display) {
+    CrossPicker *capture = request();
+    capture.target = target;
+    capture.display = display;
+    capture.selected = YES;
+    capture.stream = (SCStream *)[StreamProbe new];
+    return capture;
+}
+
+API_AVAILABLE(macos(14.0))
+static void feed(CrossPicker *capture, CMSampleBufferRef sample) {
+    [capture stream:capture.stream didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
+}
+
+// complete() accepts only blue, so delivering a stale red frame fails.
+API_AVAILABLE(macos(14.0))
+static void testLayoutWait(void) {
+    CMSampleBufferRef blue = completeSample(0xff0000ff), red = completeSample(0xffff0000);
+    CGRect display = CGRectMake(0, 0, 1200, 800);
+    NSArray *placed = @[windowInfo(CGRectMake(0, 0, 1200, 38), 24, 1), numbered(1, CGRectMake(50, 100, 1100, 600))];
+    NSArray *pushed = @[placed[0], numbered(1, CGRectMake(50, 148, 1100, 600))];
+    int before = count;
+
+    // A window left below the menu bar is captured on the first frame.
+    windowsOverride = placed;
+    CrossPicker *capture = streaming(CrossPickerDisplay, display);
+    capture.baseline = pickerLayoutBaseline(liveWindows());
+    feed(capture, blue);
+    assert(!capture.stream && !capture.baseline);
+    awaitReply(++before);
+    assert(last == 0);
+
+    capture = streaming(CrossPickerFrozenWindow, display);
+    capture.baseline = pickerLayoutBaseline(liveWindows());
+    feed(capture, blue);
+    assert(!capture.stream);
+    cross_cancel_picker("qa");
+    awaitReply(++before);
+
+    // A real inset waits for the layout and takes the fresh frame.
+    layoutWaitLimit = 5; layoutPollInterval = 0.01; layoutSettleGrace = 5;
+    capture = streaming(CrossPickerDisplay, display);
+    capture.baseline = pickerLayoutBaseline(placed);
+    windowsOverride = pushed;
+    feed(capture, red);
+    spin(0.05);
+    assert(capture.stream && capture.heldFrame && !capture.layoutSettled);
+    windowsOverride = placed;
+    spin(0.05);
+    assert(capture.stream && capture.layoutSettled);
+    feed(capture, blue);
+    assert(!capture.stream && !capture.heldFrame);
+    awaitReply(++before);
+    assert(last == 0);
+
+    // Recovery on a static screen uses the latest held frame.
+    layoutSettleGrace = 0.02;
+    capture = streaming(CrossPickerDisplay, display);
+    capture.baseline = pickerLayoutBaseline(placed);
+    windowsOverride = pushed;
+    feed(capture, red);
+    feed(capture, blue);
+    windowsOverride = placed;
+    awaitReply(++before);
+    assert(last == 0);
+
+    // A layout that never recovers still yields a frame at the limit.
+    layoutWaitLimit = 0.05;
+    windowsOverride = pushed;
+    capture = streaming(CrossPickerDisplay, display);
+    capture.baseline = pickerLayoutBaseline(placed);
+    feed(capture, blue);
+    assert(capture.stream);
+    awaitReply(++before);
+    assert(last == 0);
+
+    // The frozen fallback keeps its crop-only path.
+    layoutShiftedOverride = stubLayoutShifted;
+    shiftedLayout = YES;
+    capture = streaming(CrossPickerFrozenWindow, CGRectNull);
+    feed(capture, blue);
+    awaitReply(++before);
+    assert(last == 8 && !capture.previous);
+
+    // Cancelling during the wait drops the frame and silences late timers.
+    capture = streaming(CrossPickerDisplay, display);
+    feed(capture, blue);
+    cross_cancel_picker("qa");
+    assert(!capture.heldFrame && count == ++before && last == 1);
+    spin(0.1);
+    assert(count == before);
+
+    // The overall timeout delivers a held frame and otherwise still fails.
+    layoutWaitLimit = 5;
+    capture = streaming(CrossPickerDisplay, display);
+    feed(capture, blue);
+    [capture frameTimedOut];
+    awaitReply(++before);
+    assert(last == 0);
+    [streaming(CrossPickerDisplay, display) frameTimedOut];
+    assert(count == ++before && last == 7);
+
+    // Single-window capture never waits.
+    capture = streaming(CrossPickerWindow, display);
+    feed(capture, blue);
+    assert(!capture.stream);
+    awaitReply(++before);
+    assert(last == 0);
+
+    layoutShiftedOverride = NULL; shiftedLayout = NO; windowsOverride = nil;
+    layoutWaitLimit = 1.5; layoutPollInterval = 0.1; layoutSettleGrace = 0.3;
+    CFRelease(blue);
+    CFRelease(red);
+}
+
+API_AVAILABLE(macos(14.0))
+static void testFrame(void) {
+    CMSampleBufferRef sample = makeSample(0xff0000ff);
 
     CrossPicker *capture = request();
     StreamProbe *probe = [StreamProbe new];
@@ -395,8 +582,10 @@ int main(void) {
             testWindowSelection();
             testFocusHandoff();
             testPickerShift();
+            testPickerBaseline();
             testPickerConfiguration();
             testFrame();
+            testLayoutWait();
             puts("Native picker lifecycle, single-frame PNG, window selection, focus, cancellation and pixel crops passed");
         }
     }

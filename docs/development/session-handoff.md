@@ -11,6 +11,11 @@
 
 ## 最近交付
 
+### 2027-01-02 macOS 选屏误判窗口下移
+
+- `native/cross/src-tauri/src/capture/picker.m` 的 `displayPickerShiftedFrom` 与选屏前记录的窗口位置比较，`waitForLayout` 最多等待 1.5 秒后交付最近一帧。见[截屏决策](../decisions/011-cross-screenshots.md)。
+- 当日验证：`native/cross/src-tauri/tests/picker-lifecycle.m` 在 macOS 27.0 上用合成布局和画面通过。未做安装版验收，也未在 macOS 14 上复跑。
+
 ### 2027-01-02 删除前自动关闭干净标签与独立源码字号
 
 - `src/apps/cross/trash-tabs.ts` 与 `native/cross/src-tauri/src/editor_window/occupants.rs` 的 `workbench_editor_release_tabs` 在 Editor 文件树删除前释放当前窗口的干净标签。跨窗口和有修改的标签尚未支持。
