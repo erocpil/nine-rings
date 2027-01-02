@@ -1,3 +1,4 @@
+import { createImageObjectUrl } from "./image-object-url";
 import type { TransferProgress } from "./browser-operation-contract";
 import { checkpointLocalFilePath, clearLocalFileSessions } from "./session";
 import { isTauriRuntime } from "../runtime";
@@ -790,5 +791,5 @@ async function readPreviewAsset(rootId: string, node: string, mime: string, sign
     }
   }
   check();
-  return objectUrl === "blob" ? new Blob(parts, { type: mime }) : objectUrl ? URL.createObjectURL(new Blob(parts, { type: mime })) : `data:${mime};base64,${encoded.join("")}`;
+  return objectUrl === "blob" ? new Blob(parts, { type: mime }) : objectUrl ? createImageObjectUrl(new Blob(parts, { type: mime })) : `data:${mime};base64,${encoded.join("")}`;
 }

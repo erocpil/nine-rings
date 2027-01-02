@@ -307,3 +307,7 @@ Cross 与 Nine Rings 的双栏浏览，以及 Nine Rings 本地文件树，在�
 ## 文件剪贴板
 
 Cross 浏览窗口与 Editor 文件树通过原生进程内的剪贴板共享授权根及相对路径。剪切记录在粘贴前不修改磁盘。一次剪切只允许一个窗口入队，按队列中每项的实际结果消耗引用。需核对项交由队列展示，跳过或未执行项可再次粘贴。复制引用可重复使用。新建、改名、授权和文件传输仍由现有服务执行。
+
+## 预览中的图片与 PDF 元数据（2027-01-02）
+
+Cross 通过 `FileBrowserQuickPreview` 的可选 `showMediaMetadata` 在「预览文件信息」中追加元数据，只在用户打开该窗口时解析。`src/lib/local-files/image-object-url.ts` 在对象 URL 存活期间保留对应的 Blob，元数据、Markdown 相对图片和导出都直接读取它，不放宽 CSP。PDF 元数据复用 `FileBrowserPreviewPdf` 已打开的文档，避免再次解析大文件。字段整理在 `src/lib/local-files/media-metadata.ts`，信息字典缺失的字段回退到 XMP。GPS 沿用图片库的约定，只提示是否存在。

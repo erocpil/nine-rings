@@ -1,3 +1,4 @@
+import { createImageObjectUrl } from "../../lib/local-files/image-object-url";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "../../lib/runtime";
 import { fileSegments, sameLocalFileFingerprint, type FileDecodeMode, type FileRoot, type LocalFileSnapshot } from "../../lib/local-files/file-model";
@@ -125,7 +126,7 @@ async function remoteImage(rootId: string, node: string, signal?: AbortSignal) {
     svg: "image/svg+xml", avif: "image/avif", bmp: "image/bmp", ico: "image/x-icon", tif: "image/tiff",
     tiff: "image/tiff", heic: "image/heic", heif: "image/heif" } as Record<string, string>)[extension ?? ""];
   if (!mime) throw new Error("不支持的图片格式");
-  return URL.createObjectURL(await readRemoteAsset(rootId, node, mime, signal));
+  return createImageObjectUrl(await readRemoteAsset(rootId, node, mime, signal));
 }
 
 export const workbenchFiles: typeof localFileService = {

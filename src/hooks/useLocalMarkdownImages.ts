@@ -1,3 +1,4 @@
+import { localImageBlob } from "../lib/local-files/image-object-url";
 import { useLayoutEffect, useMemo } from "react";
 import type { BrowserDirectoryProvider } from "../lib/local-files/browser-contract";
 import { isDirectMarkdownImageSource, releaseBrowserPreview } from "../lib/local-files/browser-preview";
@@ -28,8 +29,11 @@ export function useLocalMarkdownImages(provider: BrowserDirectoryProvider, rootI
             return "";
           }
           try {
-            const response = await fetch(preview.value);
-            const blob = response.ok ? await response.blob() : null;
+            let blob = localImageBlob(preview.value) ?? null;
+            if (!blob) {
+              const response = await fetch(preview.value);
+              blob = response.ok ? await response.blob() : null;
+            }
             return blob?.type.startsWith("image/") ? blob : "";
           } finally {
             releaseBrowserPreview(preview);

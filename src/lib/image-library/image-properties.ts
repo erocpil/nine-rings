@@ -1,7 +1,8 @@
+import { localImageBlob } from "../local-files/image-object-url";
 import { MAX_LIBRARY_IMAGE_BYTES, imageDirectoryService } from "./directory-service";
 import { getImageBlob } from "../storage/db-images";
 import { readonlyImageSource } from "../readonly-image-source";
-import { parseImageMetadata } from "./image-metadata";
+import { readImageMetadata } from "./image-metadata";
 import type { ViewedImage } from "./viewer-request";
 export type ImagePropertyRows = [string, string][];
 export async function imageProperties(
@@ -28,6 +29,8 @@ export async function imageProperties(
   } else if (image.src.startsWith("nr-image://")) {
     rows.push(["来源", "文档附件"], ["资源 ID", image.src.slice(11)]);
     blob = await getImageBlob(image.src);
+  } else if ((blob = localImageBlob(image.src) ?? null)) {
+    rows.push(["来源", image.src.startsWith("data:") ? "文档内嵌图片" : "文档图片"]);
   } else {
     const src = readonlyImageSource(image.src, document.baseURI);
     if (!src) throw new Error("无效的图片地址");
@@ -64,9 +67,7 @@ export async function imageProperties(
     ],
     ["MIME 类型", blob.type || "未提供"],
   );
-  const metadata = parseImageMetadata(
-    await blob.slice(0, 2 * 1024 * 1024).arrayBuffer(),
-  );
+  const metadata = await readImageMetadata(blob);
   if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
   const format = metadata.format || blob.type.split("/")[1]?.toUpperCase();
   if (format) rows.push(["格式", format]);

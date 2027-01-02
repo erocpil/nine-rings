@@ -1,3 +1,4 @@
+import { revokeImageObjectUrl } from "./image-object-url";
 import { MAX_SOURCE_BYTES, type FileNode, type LocalFileFingerprint } from "./file-model";
 import { EPUB_PREVIEW_LIMIT_MIB, PDF_PREVIEW_LIMIT_MIB } from "./reader-preview-limits";
 
@@ -95,7 +96,7 @@ export function isDirectMarkdownImageSource(src: string) {
 
 /** Only preview-owned object URLs are released; data/remote text assets remain untouched. */
 export function releaseBrowserPreview(preview: { kind: "image" | "text" | "pdf" | "epub"; value: string | Blob } | null) {
-  if (preview?.kind === "image" && typeof preview.value === "string" && preview.value.startsWith("blob:")) URL.revokeObjectURL(preview.value);
+  if (preview?.kind === "image" && typeof preview.value === "string" && preview.value.startsWith("blob:")) revokeImageObjectUrl(preview.value);
 }
 
 /** Ephemeral per-view position; never part of file content or persisted settings. */

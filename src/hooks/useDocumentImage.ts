@@ -1,3 +1,4 @@
+import { createImageObjectUrl, revokeImageObjectUrl } from "../lib/local-files/image-object-url";
 import { useContext, useEffect, useState } from "react";
 import { DocumentResourceContext, type DocumentImageReader } from "../components/DocumentResourceContext";
 import { useDocumentActive } from "../components/RetainedDocument";
@@ -16,7 +17,7 @@ export function useDocumentImage(source: string, visible = true) {
       try {
         const resource = await reader(source);
         if (!active) return;
-        if (resource instanceof Blob) ownedUrl = URL.createObjectURL(resource);
+        if (resource instanceof Blob) ownedUrl = createImageObjectUrl(resource);
         setImage({ source, reader, url: ownedUrl ?? (typeof resource === "string" ? resource : directSource) });
       } catch {
         if (active) setImage({ source, reader, url: "" });
@@ -24,7 +25,7 @@ export function useDocumentImage(source: string, visible = true) {
     })();
     return () => {
       active = false;
-      if (ownedUrl) URL.revokeObjectURL(ownedUrl);
+      if (ownedUrl) revokeImageObjectUrl(ownedUrl);
       setImage(current => current?.reader === reader && current.source === source ? undefined : current);
     };
   }, [enabled, source, reader, directSource]);

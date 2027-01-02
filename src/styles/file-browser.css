@@ -305,6 +305,12 @@
 .file-browser-file-details dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: 13px; }
 .file-browser-file-details dt { color: var(--text-muted); }
 .file-browser-file-details dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.file-browser-media-metadata { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; }
+.file-browser-media-metadata h3 { margin: 0 0 10px; color: var(--text); font-size: 13px; font-weight: 600; }
+.file-browser-media-metadata p { margin: 0; }
+.file-browser-file-details:has(> .file-browser-media-metadata) dl { grid-template-columns: minmax(8em, max-content) minmax(0, 1fr); }
+.file-browser-media-metadata dt { max-width: 14em; overflow-wrap: anywhere; }
+.file-browser-media-metadata dd { white-space: pre-line; }
 
 /* Keep quick-preview scrolling compact; wrapping never changes source text. */
 .file-browser-quick-preview pre { scrollbar-width: thin; }

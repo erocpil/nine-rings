@@ -1,9 +1,32 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import type { MediaMetadataReader, MediaMetadataRows } from "../lib/local-files/media-metadata";
 import type { BrowserDirectoryProvider } from "../lib/local-files/browser-contract";
 import type { LocalFileDetails } from "../lib/local-files/file-model";
 
+export interface MediaMetadataSection { title: string; read?: MediaMetadataReader; unavailable?: boolean }
+
+function MediaMetadata({ title, read, unavailable }: MediaMetadataSection) {
+  const [state, setState] = useState<{ read: MediaMetadataReader; rows?: MediaMetadataRows }>();
+  useEffect(() => {
+    if (!read) return;
+    let active = true;
+    void Promise.resolve().then(read).then(
+      rows => { if (active) setState({ read, rows }); },
+      () => { if (active) setState({ read }); },
+    );
+    return () => { active = false; };
+  }, [read]);
+  const current = read && state?.read === read ? state : undefined;
+  const status = current?.rows ? current.rows.length ? "" : "未找到可读取的元数据。"
+    : current || unavailable ? "无法读取此文件的元数据。" : "正在读取元数据…";
+  return <section className="file-browser-media-metadata" aria-label={title}>
+    <h3>{title}</h3>
+    {status ? <p role="status">{status}</p> : <dl>{current!.rows!.map(([label, value], index) => <Fragment key={index}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl>}
+  </section>;
+}
+
 /** Read-only metadata survives unsupported text/image decoding. Never opens the file as text. */
-export function FileBrowserFileDetails({ rootId, node, provider, directory = false, showDirectoryEntrySize = true }: { rootId: string; node: string; provider: BrowserDirectoryProvider; directory?: boolean; showDirectoryEntrySize?: boolean }) {
+export function FileBrowserFileDetails({ rootId, node, provider, directory = false, showDirectoryEntrySize = true, metadata }: { metadata?: MediaMetadataSection; rootId: string; node: string; provider: BrowserDirectoryProvider; directory?: boolean; showDirectoryEntrySize?: boolean }) {
   const [details, setDetails] = useState<LocalFileDetails | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   useEffect(() => {
@@ -23,5 +46,5 @@ export function FileBrowserFileDetails({ rootId, node, provider, directory = fal
       <dt>修改时间</dt><dd>{time(details.modifiedMs)}</dd><dt>创建时间</dt><dd>{time(details.createdMs)}</dd><dt>访问时间</dt><dd>{time(details.accessedMs)}</dd>
       {details.permissions !== undefined && <><dt>权限</dt><dd>{details.permissions}{details.readonly ? " · 只读" : ""}</dd></>}
     </>}
-  </dl>{unavailable && <p role="status">部分文件信息暂不可读取，请检查目录授权或使用系统属性查看。</p>}</div>;
+  </dl>{unavailable && <p role="status">部分文件信息暂不可读取，请检查目录授权或使用系统属性查看。</p>}{metadata && <MediaMetadata {...metadata} />}</div>;
 }

@@ -32,6 +32,7 @@ import { usePdfContentWidth } from "./usePdfContentWidth";
 import { FileBrowserPdfThumbnails } from "./FileBrowserPdfThumbnails";
 import { useReaderPreviewNavigation } from "./ReaderPreviewNavigation";
 import { fingerprintReadingFile } from "../lib/reading-backup-format";
+import { pdfMetadataRows, type MediaMetadataReader } from "../lib/local-files/media-metadata";
 import { PdfBlobRange } from "../lib/local-files/pdf-blob-range";
 import { pdfSpread, pdfSpreadRange, type PdfSpread } from "../lib/local-files/pdf-spread";
 import { lockedPdfScale, normalizePdfWidth } from "../lib/reader-width";
@@ -111,6 +112,7 @@ export function FileBrowserPreviewPdf({
   dockSettings,
   focusMode,
   toolsHidden,
+  onMetadata,
   identity = "pdf",
   settings = browserSettings(),
 }: {
@@ -121,6 +123,8 @@ export function FileBrowserPreviewPdf({
   dockSettings?: BrowserSettingsStore;
   focusMode?: boolean;
   toolsHidden?: boolean;
+  /** Receives a reader over the loaded document, or null when it is unavailable. */
+  onMetadata?: (read: MediaMetadataReader | null) => void;
   identity?: string;
   settings?: BrowserSettingsStore;
 }) {
@@ -394,6 +398,8 @@ export function FileBrowserPreviewPdf({
       window.removeEventListener("resize", measure);
     };
   }, []);
+  const metadataSink = useRef(onMetadata);
+  metadataSink.current = onMetadata;
   useEffect(() => {
     let active = true;
     const abort = new AbortController();
@@ -404,6 +410,7 @@ export function FileBrowserPreviewPdf({
     let task: PdfLoadingTask | undefined;
     stopLoading.current = () => {
       active = false;
+      metadataSink.current?.(null);
       abort.abort();
       searches.current++;
       destinations.current++;
@@ -432,6 +439,7 @@ export function FileBrowserPreviewPdf({
       task = openReaderPdf(data ? { data } : {
         range: new PdfBlobRange(blob, (cause) => {
           if (!active) return;
+          metadataSink.current?.(null);
           setError(String(cause));
           setBusy(false);
           void task?.destroy().catch(() => {});
@@ -441,6 +449,7 @@ export function FileBrowserPreviewPdf({
         disableAutoFetch: true,
       }, () => {
         if (active) {
+          metadataSink.current?.(null);
           setError("此 PDF 需要密码，请使用系统应用打开。");
           setBusy(false);
         }
@@ -458,6 +467,7 @@ export function FileBrowserPreviewPdf({
         setZoom(saved.zoom);
         setPage(Math.min(value.numPages, saved.page));
         setDoc(value);
+        metadataSink.current?.(() => pdfMetadataRows(value));
         void value
           .getPageLabels()
           .then((labels) => {
@@ -488,6 +498,7 @@ export function FileBrowserPreviewPdf({
       }
     })().catch((cause) => {
       if (active) {
+        metadataSink.current?.(null);
         setError((previous) => previous || String(cause));
         setBusy(false);
       }

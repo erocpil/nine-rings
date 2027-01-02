@@ -1,3 +1,4 @@
+import { withJpegExif } from "../../tests/helpers/exif-fixture";
 import { expectDistinctTools, expectStableOutlineTrigger, expectToolGroups } from "../helpers/editor-toolbar";
 import { expectAppearancePreview } from "../helpers/appearance-preview";
 import { dispatchProtectedBackKeys } from "../helpers/keyboard";
@@ -19734,4 +19735,82 @@ for (const editable of [false, true]) test(`Editor 当前块位于标题时折�
     await expect(paragraph).toBeVisible();
   }
   expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
+});
+
+// Desktop CSP blocks fetching blob: URLs, so metadata must use the loaded bytes.
+async function blockBlobFetch(page: Page) {
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = (input, init) => String(input instanceof Request ? input.url : input).startsWith("blob:")
+      ? Promise.reject(new TypeError("Load failed")) : original(input, init);
+  });
+}
+
+for (const quick of [true, false]) test("预览文件信息显示图片 EXIF 与 PDF 元数据 quick=" + quick, async ({ page }, testInfo) => {
+  const { PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  pdf.addPage([595, 842]); pdf.addPage([595, 842]);
+  pdf.setTitle("年度报告"); pdf.setAuthor("Ann Lee"); pdf.setKeywords(["alpha", "beta"]); pdf.setCreator("Fixture Writer");
+  await blockBlobFetch(page);
+  await page.goto("/cross.html");
+  const jpeg = await page.evaluate(() => {
+    const canvas = document.createElement("canvas"); canvas.width = 320; canvas.height = 200;
+    canvas.getContext("2d")!.fillRect(0, 0, 320, 200);
+    return canvas.toDataURL("image/jpeg").split(",")[1];
+  });
+  const folder = await mkdtemp(join(tmpdir(), "nr-media-metadata-"));
+  try {
+    await writeFile(join(folder, "a.jpg"), withJpegExif(Buffer.from(jpeg, "base64")));
+    await writeFile(join(folder, "b.pdf"), await pdf.save());
+    await writeFile(join(folder, "c.pdf"), "not a pdf");
+    await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
+    await displayWorkbenchPalette(page, quick ? "calm" : "light");
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    const info = page.getByRole("dialog", { name: "预览文件信息", exact: true });
+    const inspect = async (name: string, first = false) => {
+      const file = page.getByRole("option", { name: new RegExp("^" + name) }).first();
+      if (!quick) await file.dblclick();
+      else {
+        await file.click();
+        if (first) await page.getByRole("button", { name: "快速预览", exact: true }).click();
+      }
+      await expect(preview.locator(".file-browser-preview-title")).toContainText(name);
+      await expect(preview.getByText("正在加载", { exact: false })).toHaveCount(0);
+      await preview.getByRole("button", { name: "预览文件信息", exact: true }).click();
+    };
+    const value = (section: string, label: string) => info.getByRole("region", { name: section, exact: true })
+      .locator("dt", { hasText: new RegExp(`^${label}$`) }).locator("xpath=following-sibling::dd[1]");
+    const close = async () => {
+      await info.getByRole("button", { name: "关闭预览文件信息", exact: true }).click();
+      if (!quick) await preview.getByRole("button", { name: "返回文件浏览", exact: true }).click();
+    };
+    await inspect("a.jpg", true);
+    await expect(value("图片信息", "像素尺寸")).toHaveText("320 × 200");
+    await expect(value("图片信息", "相机型号")).toHaveText("Acme One");
+    await expect(value("图片信息", "拍摄时间")).toHaveText("2026-12-31 08:09:10");
+    await expect(value("图片信息", "ISO")).toHaveText("400");
+    await page.screenshot({ path: testInfo.outputPath("image-metadata.png") });
+    await close();
+    await inspect("b.pdf");
+    await expect(value("PDF 信息", "标题")).toHaveText("年度报告");
+    await expect(value("PDF 信息", "作者")).toHaveText("Ann Lee");
+    await expect(value("PDF 信息", "页数")).toHaveText("2");
+    await expect(value("PDF 信息", "首页尺寸")).toHaveText("210 × 297 mm（A4）");
+    await expect(info.getByRole("region", { name: "图片信息" })).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("pdf-metadata.png") });
+    await close();
+    await inspect("c.pdf");
+    await expect(info.getByRole("region", { name: "PDF 信息" })).toContainText("无法读取此文件的元数据。");
+    await expect(info).toContainText("修改时间");
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
+test("Editor 文档图片在禁止读取 blob 地址时仍可显示并查看属性", async ({ page }) => {
+  await blockBlobFetch(page);
+  await setupIndependentEditor(page, { "note.md": "![题图](figure.svg)\n" }, "note.md", { "figure.svg": markdownTestImage(120) });
+  const viewer = await viewDocumentImage(page, page.locator(".ProseMirror:visible").getByRole("img", { name: "题图", exact: true }), 120);
+  await viewer.getByRole("button", { name: "图片属性", exact: true }).click();
+  const props = viewer.getByRole("region", { name: "图片属性" });
+  await expect(props).toContainText("image/svg+xml");
+  await expect(props).toContainText("文档图片");
 });
