@@ -154,6 +154,7 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
     },
     systemProperties: isTauriRuntime() ? async (rootId, node) => !isRemoteRoot(rootId) && ((await localFileService.fileProperties(rootId, node, true)).systemShown ?? false) : undefined,
     displayPath: (rootId, node) => workbenchFiles.displayPath(rootId, node), absolutePaths: isTauriRuntime(),
+    homeDirectory: isTauriRuntime() ? () => invoke<string>("workbench_home_directory") : undefined,
     supportsDirectoryPicker: () => localFileService.supportsDirectoryPicker(),
     supportsDirectoryChanges: rootId => workbenchFiles.supportsDirectoryChanges(rootId),
     canWrite: rootId => isTauriRuntime() && !isRemoteRoot(rootId) && localFileService.canRename(rootId), canTransfer: () => isTauriRuntime() && localFileService.canTransfer(), canTrash: () => isTauriRuntime() && localFileService.canTrash(),

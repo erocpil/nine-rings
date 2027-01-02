@@ -8,6 +8,7 @@ import {
   DEFAULT_BROWSER_COLUMNS,
   parseBrowserColumns,
   parseBrowserFavorites,
+  homeForDirectoryInput,
   resolveBrowserDirectoryInput,
   readBrowserFavorites,
   saveBrowserFavorites,
@@ -206,4 +207,61 @@ it("sorts full collections by metadata with folders first and stable name ties",
   expect(ordered("size-desc")).toEqual(["d", "z", "a", "b"]);
   expect(ordered("modified")).toEqual(["d", "z", "b", "a"]);
   expect(ordered("modified-desc")).toEqual(["d", "a", "b", "z"]);
+});
+
+it("expands ~ only with a host home and keeps authorized-root checks", () => {
+  const roots = [{ id: "home", path: "/Users/me" }];
+  const resolve = (value: string) =>
+    resolveBrowserDirectoryInput(value, "other", roots, "/Users/me/");
+  expect(resolve("~")).toEqual({ rootId: "home", node: "" });
+  expect(resolve(" ~/ ")).toEqual({ rootId: "home", node: "" });
+  expect(resolve("~//src/app/")).toEqual({ rootId: "home", node: "src/app" });
+  expect(resolve("~user/src")).toEqual({ rootId: "other", node: "~user/src" });
+  expect(() => resolve("~/../else")).toThrow();
+  expect(() =>
+    resolveBrowserDirectoryInput(
+      "~",
+      "a",
+      [{ id: "a", path: "/Users/me/a" }],
+      "/Users/me",
+    ),
+  ).toThrow("不在已授权目录内");
+  expect(() =>
+    resolveBrowserDirectoryInput("~", "a", roots, "relative"),
+  ).toThrow("无法确定本机主目录");
+  expect(() => resolveBrowserDirectoryInput("~/src", "a", roots)).toThrow(
+    "不展开 ~",
+  );
+  expect(resolveBrowserDirectoryInput("~", "a", roots)).toEqual({
+    rootId: "a",
+    node: "~",
+  });
+  expect(
+    resolveBrowserDirectoryInput(
+      "~\\Docs",
+      "w",
+      [{ id: "w", path: "\\\\?\\C:\\Users\\me" }],
+      "\\\\?\\C:\\Users\\me",
+    ),
+  ).toEqual({ rootId: "w", node: "Docs" });
+  expect(
+    resolveBrowserDirectoryInput("~", "all", [{ id: "all", path: "/" }], "/"),
+  ).toEqual({ rootId: "all", node: "" });
+});
+
+it("asks for the home directory only for local ~ input", async () => {
+  const roots = [{ id: "local" }, { id: "remote", remoteHost: "host" }];
+  let calls = 0;
+  const home = async () => (calls++, "/Users/me");
+  expect(await homeForDirectoryInput("~/a", "local", roots)).toBeUndefined();
+  expect(
+    await homeForDirectoryInput("a/~", "remote", roots, home),
+  ).toBeUndefined();
+  await expect(
+    homeForDirectoryInput("~/a", "remote", roots, home),
+  ).rejects.toThrow("远端目录");
+  expect(calls).toBe(0);
+  expect(await homeForDirectoryInput("~", "local", roots, home)).toBe(
+    "/Users/me",
+  );
 });

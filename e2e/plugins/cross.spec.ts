@@ -19814,3 +19814,42 @@ test("Editor 文档图片在禁止读取 blob 地址时仍可显示并查看属�
   await expect(props).toContainText("image/svg+xml");
   await expect(props).toContainText("文档图片");
 });
+
+async function mockHomeDirectory(page: Page, home: string) {
+  await page.evaluate(home => {
+    const bridge = (window as any).__TAURI_INTERNALS__, invoke = bridge.invoke;
+    bridge.invoke = (command: string, args: unknown) => command === "workbench_home_directory" ? Promise.resolve(home) : invoke(command, args);
+  }, home);
+}
+
+test("Cross 路径栏展开 ~ 并保持授权范围检查", async ({ page }) => {
+  await setupRoadmapFileBrowser(page, { "from/one.txt": "one", "to/two.txt": "two" });
+  const left = page.getByRole("region", { name: "左侧目录", exact: true });
+  const list = left.getByRole("listbox", { name: "文件列表", exact: true });
+  await expect(left.getByRole("option", { name: /^one.txt/ })).toBeVisible();
+  await mockHomeDirectory(page, "/");
+  await list.focus(); await list.press("ControlOrMeta+l");
+  const address = left.getByRole("textbox", { name: "根内相对路径", exact: true });
+  await address.fill("~/outside"); await address.press("Enter");
+  await expect(page.getByText("路径不在已授权目录内")).toBeVisible();
+  await address.fill("~/fixture/to"); await address.press("Enter");
+  await expect(left.getByRole("option", { name: /^two.txt/ })).toBeVisible();
+  await mockHomeDirectory(page, "/fixture");
+  await list.focus(); await list.press("ControlOrMeta+l");
+  await address.fill("~"); await address.press("Enter");
+  await expect(left.getByRole("option", { name: /^from/ })).toBeVisible();
+});
+
+test("Editor 单目录路径展开 ~ 并保持授权范围检查", async ({ page }) => {
+  await setupIndependentEditor(page, { "docs/sub/leaf.txt": "leaf", "docs/peer.txt": "peer" }, "docs/sub/leaf.txt", {}, false, 50);
+  await mockHomeDirectory(page, "/root");
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树" });
+  await tree.getByRole("button", { name: "浏览此目录", exact: true }).click();
+  await tree.getByRole("button", { name: "目录路径：sub，点击编辑", exact: true }).click();
+  const path = tree.getByRole("textbox", { name: "文件树目录路径", exact: true });
+  await path.fill("~/../outside"); await path.press("Enter");
+  await expect(tree.getByRole("alert")).toBeVisible();
+  await path.fill("~/docs"); await path.press("Enter");
+  await expect(tree.getByRole("list", { name: "此目录内容" }).getByRole("button", { name: "peer.txt", exact: true })).toBeVisible();
+});

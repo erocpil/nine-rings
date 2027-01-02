@@ -35,6 +35,8 @@ export interface BrowserWorkspaceHost {
     save(name: string, bytes: Uint8Array<ArrayBuffer>): Promise<boolean>;
   };
   readonly absolutePaths: boolean;
+  /** Enables `~` in path inputs for local roots. */
+  homeDirectory?(): Promise<string>;
   supportsDirectoryPicker(): boolean;
   supportsDirectoryChanges(rootId: string): boolean;
   canWrite(rootId: string): boolean;

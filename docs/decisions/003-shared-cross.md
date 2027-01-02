@@ -311,3 +311,7 @@ Cross 浏览窗口与 Editor 文件树通过原生进程内的剪贴板共享授
 ## 预览中的图片与 PDF 元数据（2027-01-02）
 
 Cross 通过 `FileBrowserQuickPreview` 的可选 `showMediaMetadata` 在「预览文件信息」中追加元数据，只在用户打开该窗口时解析。`src/lib/local-files/image-object-url.ts` 在对象 URL 存活期间保留对应的 Blob，元数据、Markdown 相对图片和导出都直接读取它，不放宽 CSP。PDF 元数据复用 `FileBrowserPreviewPdf` 已打开的文档，避免再次解析大文件。字段整理在 `src/lib/local-files/media-metadata.ts`，信息字典缺失的字段回退到 XMP。GPS 沿用图片库的约定，只提示是否存在。
+
+## 路径输入展开 ~（2027-01-02）
+
+`workbench_home_directory` 向浏览窗口和可信编辑器返回规范化的主目录，与授权根的路径形式一致。宿主通过可选的 `homeDirectory` 提供该值，`resolveBrowserDirectoryInput` 展开 `~`、`~/` 和 `~\` 后沿用完整路径的授权根匹配。未提供主目录的宿主保持原行为，当前位于远端根时拒绝展开。

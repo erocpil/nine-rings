@@ -808,7 +808,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     </div>
     {browsed && directoryName && active && locating && <div ref={directoryPathRow}>
       <EditorTreeDirectoryPath key={browsedKey} directory={browsed} name={directoryName} path={absoluteDirectoryPath}
-        roots={roots} navigate={navigateDirectoryPath} />
+        roots={roots} navigate={navigateDirectoryPath} homeDirectory={workspace.homeDirectory} />
     </div>}
     {error && <p className="workbench-tree-note" role="status">{error}</p>}
     {ready && !roots.length && <div className="workbench-tree-note workbench-tree-empty">

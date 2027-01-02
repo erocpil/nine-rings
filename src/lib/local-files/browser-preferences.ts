@@ -78,10 +78,25 @@ export function saveBrowserFavorites(values: BrowserFavorite[], store: BrowserSe
 export function browserFullPath(parent: string, name: string) {
   return `${parent.replace(/[\\/]+$/, "")}${parent.includes("\\") ? "\\" : "/"}${name}`;
 }
+export const isHomeDirectoryInput = (value: string) => /^~(?:[\\/]|$)/.test(value.trim());
+
+/** Undefined leaves `~` to the resolver's existing rejection. */
+export async function homeForDirectoryInput(value: string, rootId: string, roots: readonly { id: string; remoteHost?: string }[], homeDirectory?: () => Promise<string>) {
+  if (!homeDirectory || !isHomeDirectoryInput(value)) return undefined;
+  if (roots.find(root => root.id === rootId)?.remoteHost) throw new Error("远端目录不支持展开 ~，请输入授权根内相对路径");
+  return homeDirectory();
+}
+
 /** Resolve pasted paths only against host-provided authorized root paths. The
  * resulting relative node is still checked by the existing directory service. */
-export function resolveBrowserDirectoryInput(value: string, currentRootId: string, roots: Array<{ id: string; path: string }>) {
-  const input = value.trim().replace(/\\/g, "/");
+export function resolveBrowserDirectoryInput(value: string, currentRootId: string, roots: Array<{ id: string; path: string }>, home?: string) {
+  let input = value.trim().replace(/\\/g, "/");
+  if (home !== undefined && isHomeDirectoryInput(input)) {
+    const base = home.replace(/\\/g, "/");
+    if (!/^(?:\/|[a-z]:\/)/i.test(base)) throw new Error("无法确定本机主目录");
+    // The expanded path takes the same authorized-root matching below.
+    input = base.replace(/\/+$/, "") + "/" + input.slice(2).replace(/^\/+/, "");
+  }
   if (input.startsWith("~/")) throw new Error("请使用完整路径或授权根内相对路径，不展开 ~");
   const absolute = input.startsWith("/") || /^[a-z]:\//i.test(input);
   if (!absolute) { const node = input.replace(/\/+$/, ""); fileSegments(node); return { rootId: currentRootId, node }; }

@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { resolveBrowserDirectoryInput } from "../../lib/local-files/browser-preferences";
+import { homeForDirectoryInput, resolveBrowserDirectoryInput } from "../../lib/local-files/browser-preferences";
 import type { FileRoot } from "../../lib/local-files/file-model";
 import { localFileService } from "../../lib/local-files/service";
 import type { TreeLocation } from "./EditorDirectoryTree";
 
-export function EditorTreeDirectoryPath({ directory, name, path, roots, navigate }: {
+export function EditorTreeDirectoryPath({ directory, name, path, roots, navigate, homeDirectory }: {
+  homeDirectory?(): Promise<string>;
   directory: TreeLocation;
   name: string;
   path?: string;
@@ -40,11 +41,13 @@ export function EditorTreeDirectoryPath({ directory, name, path, roots, navigate
     setBusy(true);
     setError("");
     try {
-      const paths = /^(?:\/|\\|[a-z]:[\\/])/i.test(value.trim())
+      const home = await homeForDirectoryInput(value, directory.rootId, roots, homeDirectory);
+      operation.signal.throwIfAborted();
+      const paths = home !== undefined || /^(?:\/|\\|[a-z]:[\\/])/i.test(value.trim())
         ? await Promise.allSettled(roots.map(async root => ({ id: root.id, path: await localFileService.displayPath(root.id, "") })))
         : [];
       operation.signal.throwIfAborted();
-      const target = resolveBrowserDirectoryInput(value, directory.rootId, paths.flatMap(result => result.status === "fulfilled" ? [result.value] : []));
+      const target = resolveBrowserDirectoryInput(value, directory.rootId, paths.flatMap(result => result.status === "fulfilled" ? [result.value] : []), home);
       await navigate(target, operation.signal);
       operation.signal.throwIfAborted();
       finish();

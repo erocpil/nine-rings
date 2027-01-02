@@ -7,7 +7,7 @@ import { browserShortcutAction, displayBrowserShortcut } from "../lib/local-file
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useId, type ReactNode } from "react";
 import { useFileBrowserHost } from "./FileBrowserHost";
 import type { FileRoot } from "../lib/local-files/file-model";
-import { BROWSER_FAVORITES_EVENT, BROWSER_FAVORITES_KEY, readBrowserFavorites, resolveBrowserDirectoryInput, saveBrowserFavorites } from "../lib/local-files/browser-preferences";
+import { BROWSER_FAVORITES_EVENT, BROWSER_FAVORITES_KEY, homeForDirectoryInput, readBrowserFavorites, resolveBrowserDirectoryInput, saveBrowserFavorites } from "../lib/local-files/browser-preferences";
 import { browserLocation, type BrowserPaneState } from "../lib/local-files/browser-state";
 import { NotesContextMenu, type NotesMenuTarget } from "./NotesContextMenu";
 import { FileBrowserContextMenu } from "./FileBrowserContextMenu";
@@ -101,7 +101,9 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
   const submit = async () => {
     controller.current?.abort(); const operation = new AbortController(); controller.current = operation; setBusy(true);
     try {
-      const absolute = /^(?:\/|\\|[a-z]:[\\/])/i.test(value.trim());
+      const home = await homeForDirectoryInput(value, rootId, roots, workspace.homeDirectory);
+      operation.signal.throwIfAborted();
+      const absolute = home !== undefined || /^(?:\/|\\|[a-z]:[\\/])/i.test(value.trim());
       let paths: Array<{ id: string; path: string }> = [];
       if (absolute) {
         if (!workspace.absolutePaths) throw new Error("浏览器不能获取本机完整目录路径，请输入授权根内相对路径");
@@ -109,7 +111,7 @@ export function FileBrowserLocations({ pane, roots, visible, provider, onNavigat
         paths = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
       }
       operation.signal.throwIfAborted();
-      const target = resolveBrowserDirectoryInput(value, rootId, paths);
+      const target = resolveBrowserDirectoryInput(value, rootId, paths, home);
       await provider.page(target.rootId, target.node, 0, { sort: "name", showHidden: true, query: "" }, operation.signal);
       operation.signal.throwIfAborted(); setEditing(false); onNavigate(target.rootId, target.node);
     } catch (error) { if (!operation.signal.aborted) onError(String(error)); }

@@ -31,6 +31,20 @@ fn main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
     }
     Ok(())
 }
+/// Canonical like granted roots, so `~` input can be matched against them.
+/// Knowing this path grants no access.
+#[tauri::command]
+fn workbench_home_directory(window: tauri::WebviewWindow) -> Result<String, String> {
+    if main_window(&window).is_err() {
+        editor_window::editor(&window)?;
+    }
+    let home = window
+        .path()
+        .home_dir()
+        .map_err(|error| error.to_string())?;
+    let home = std::fs::canonicalize(home).map_err(|error| error.to_string())?;
+    Ok(home.to_string_lossy().into_owned())
+}
 #[tauri::command]
 async fn workbench_show_manual(window: tauri::WebviewWindow) -> Result<(), String> {
     if main_window(&window).is_err() {
@@ -384,6 +398,7 @@ fn main() {
             git_review::workbench_git_open,
             git_review::workbench_git_request,
             workbench_show_manual,
+            workbench_home_directory,
             workbench_ready,
             workbench_toggle_maximize,
             tools::workbench_run_tool,

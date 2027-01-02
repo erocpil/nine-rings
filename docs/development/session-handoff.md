@@ -11,6 +11,11 @@
 
 ## 最近交付
 
+### 2027-01-02 Cross 路径输入展开 ~
+
+- `workbench_home_directory` 提供规范化主目录，`src/lib/local-files/browser-preferences.ts` 的 `homeForDirectoryInput` 与 `resolveBrowserDirectoryInput` 负责展开。见[共享 Cross 决策](../decisions/003-shared-cross.md)。
+- 当日验证：路径偏好单元测试 10 项、Cross 模拟 Tauri 桥接的 Chromium 定向 E2E 4 项通过，`cross-files` 编译检查通过。未做安装版验收。
+
 ### 2027-01-02 Cross 图片与 PDF 元数据
 
 - 快速预览和整页预览的「文件信息」追加图片 EXIF 与 PDF 元数据。入口为 `src/lib/local-files/media-metadata.ts` 和 `src/components/FileBrowserFileDetails.tsx`。对象 URL 对应的字节由 `src/lib/local-files/image-object-url.ts` 保留，同时修复 `7227284b` 在桌面 CSP 下无法读取 Markdown 相对图片的问题。契约见[共享 Cross 决策](../decisions/003-shared-cross.md)。
