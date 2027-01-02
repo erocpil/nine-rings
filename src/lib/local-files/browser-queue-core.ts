@@ -3,11 +3,16 @@ import { operationTarget, type BrowserOperation, type BrowserProgress, type Brow
 export interface BrowserQueueHost {
   assertActive(): void;
   execute: BrowserOperationRunner;
+  /** Opt-in recovery for hosts whose open documents wait on this queue.
+   * A definite pre-write rejection with nothing queued behind it does not
+   * pause, and an explicit retry runs at once when no other job is pending. */
+  readonly releaseIdlePause?: boolean;
 }
 /** A best-effort result sink: report storage failures through issue, never throw
  * into the queue or reconstitute executable jobs from persisted results. */
 export interface BrowserQueuePersistence {
   readonly key: string;
+  readonly prefix?: string;
   readonly issue: string;
   capture(jobs: readonly BrowserJob[]): void;
   dispose(): void;
@@ -50,6 +55,7 @@ export class BrowserOperationQueueCore {
   private current: { id: number; controller: AbortController; decide?: (value: ConflictDecision) => void } | null = null;
   constructor(private host: BrowserQueueHost, private history?: BrowserQueuePersistence) {}
   historyKey = () => this.history?.key;
+  historyPrefix = () => this.history?.prefix;
   historyIssue = () => this.history?.issue ?? "";
   getSnapshot = () => this.jobs;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -91,8 +97,11 @@ export class BrowserOperationQueueCore {
     if (job.retryId !== undefined) throw new Error("未完成项已加入重试任务，请查看对应任务结果");
     const items = retryBrowserItems(job);
     if (!items.length) throw new Error("没有可重试的未完成项；需核对项不能直接重试");
+    const idle = this.jobs.every(browserJobSettled);
     const retryId = this.enqueue({ ...job.operation, nodes: job.operation.nodes.length ? items.map(item => item.node) : [], ...(job.operation.kind === "batch-rename" ? { names: Object.fromEntries(items.map(item => [item.node, item.targetName])) } : {}) }, job.name);
-    this.update(id, { retryId }); return retryId;
+    this.update(id, { retryId });
+    if (this.host.releaseIdlePause && this.paused && idle) this.resume();
+    return retryId;
   }
   stop(id: number) {
     const job = this.jobs.find(value => value.id === id);
@@ -139,7 +148,11 @@ export class BrowserOperationQueueCore {
         } catch (error) {
           const items = this.jobs.find(value => value.id === job.id)?.items;
           const rejectedBeforeWrite = job.operation.kind === "rename" && job.operation.inlineRename && items?.every(item => item.status === "failed");
-          if ((!controller.signal.aborted && !rejectedBeforeWrite) || items?.some(item => item.status === "uncertain")) this.paused = true;
+          // Protection refusals wrote nothing. Holding an otherwise idle queue
+          // would strand the next confirmed job after the user frees the path.
+          const refusedAlone = this.host.releaseIdlePause && !job.operation.sync && /^(?:Error: )?(?:PATH_(?:IN_USE|BUSY)|READ_ONLY):/.test(String(error))
+            && items?.some(item => item.status === "failed") && !this.jobs.some(value => value.status === "queued");
+          if ((!controller.signal.aborted && !rejectedBeforeWrite && !refusedAlone) || items?.some(item => item.status === "uncertain")) this.paused = true;
           this.update(job.id, { status: controller.signal.aborted ? "stopped" : "failed", error: String(error), endedAt: Date.now(), conflict: undefined, conflictPaths: undefined });
         } finally { this.current = null; }
       }

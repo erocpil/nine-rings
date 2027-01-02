@@ -2894,7 +2894,6 @@ test("文件剪贴板的剪切在保护拒绝后保留，队列重试成功后�
   expect(await page.evaluate(() => (window as any).__roadmapFiles["from/locked.txt"])).toBe("current");
   expect(clipboard.nodes()).toEqual(["from/locked.txt"]);
   await queue.getByRole("button", { name: /^重试未完成项/ }).click();
-  await queue.getByRole("button", { name: "继续排队任务", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__roadmapFiles["to/locked.txt"])).toBe("current");
   await expect.poll(clipboard.nodes).toEqual([]);
 });
@@ -13510,6 +13509,38 @@ test("Editor 从文件树新建文件后可以打开新标签", async ({ page })
   await expect(page.getByRole("dialog", { name: "文件操作队列" })).toBeHidden();
 });
 
+test("Editor 删除已打开文件被拒后，随后的删除可直接执行，重启后保留记录", async ({ page }) => {
+  await setupIndependentEditor(page, { "docs/active.txt": "active", "docs/temp.txt": "temp" }, "docs/active.txt", {}, false, 50);
+  const treeToggle = page.getByRole("button", { name: "文件树", exact: true });
+  await treeToggle.click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const queue = page.getByRole("dialog", { name: "文件操作队列" });
+  const remove = async (item: string, label: string) => {
+    await tree.getByRole("button", { name: item, exact: true }).click({ button: "right" });
+    await page.getByRole("menu", { name: "文件树菜单" }).getByRole("menuitem", { name: label, exact: true }).click();
+    await page.getByRole("dialog", { name: "移入系统回收站" }).getByRole("button", { name: "确认", exact: true }).click();
+  };
+  await remove("docs", "删除本目录及所有子文件");
+  await expect(queue.getByRole("article").last()).toContainText("PATH_IN_USE");
+  await expect(queue.getByRole("button", { name: "继续排队任务", exact: true })).toHaveCount(0);
+  await queue.getByRole("button", { name: "收起操作队列" }).click();
+  await remove("temp.txt", "删除");
+  await expect(queue.getByRole("article").last()).toContainText("成功 1 项");
+  expect(await page.evaluate(() => (window as any).__editorFixture.sources["docs/temp.txt"])).toBeUndefined();
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes("file-browser-results:")).map(key => key.split(":")[0]))).toEqual(["cross"]);
+
+  await page.reload();
+  await expect(treeToggle).toBeVisible();
+  if (await treeToggle.getAttribute("aria-expanded") !== "true") await treeToggle.click();
+  await tree.locator(".workbench-tree-body").dispatchEvent("contextmenu", { clientX: 60, clientY: 300 });
+  await page.getByRole("menuitem", { name: "查看文件操作队列", exact: true }).click();
+  await expect(queue.getByRole("article")).toHaveCount(0);
+  await queue.getByText("其它会话的操作记录（1）").click();
+  await queue.locator(".file-browser-queue-history details > summary").click();
+  await expect(queue.locator(".file-browser-queue-history pre")).toContainText("PATH_IN_USE");
+  await expect(queue.locator(".file-browser-queue-history pre")).toBeVisible();
+});
+
 test("Editor 文件树的目录只读规则立即锁定已打开文档并保留未保存内容", async ({ page }) => {
   await setupIndependentEditor(page, { "docs/active.txt": "active" }, "docs/active.txt", {}, false, 50);
   await page.getByRole("button", { name: "允许编辑", exact: true }).click();
@@ -19552,4 +19583,80 @@ test("Editor 设置分类用键盘进入和返回，搜索跨页生效，窄屏�
   }
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+});
+
+test("渲染编辑输入标题时等待输入法完成，并可复制诊断记录", async ({ page }) => {
+  await setupIndependentEditor(page, { "a.md": "one\n\ntwo\n" }, "a.md", {}, true);
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  const body = page.locator(".editor-content .ProseMirror").first();
+  await expect(body).toBeEditable();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", { configurable: true, value: async (value: string) => {
+      document.documentElement.dataset.copiedTrace = value;
+    } });
+  });
+  let settings = await openWorkbenchEditorSettings(page, "编辑行为");
+  await expect(settings.getByRole("group", { name: "标题输入诊断" }).getByRole("button", { name: "暂无记录" })).toBeDisabled();
+  await settings.getByRole("button", { name: "关闭编辑器设置", exact: true }).click();
+
+  const compose = (preedit: string, committed: string, next?: [string, string]) => body.evaluate(async (element, input) => {
+    const editor = (element as any).editor;
+    const send = (type: string, data: string) => element.dispatchEvent(new CompositionEvent(type, { bubbles: true, data }));
+    const run = (code: string, text: string) => {
+      const from = editor.state.selection.from;
+      send("compositionstart", "");
+      send("compositionupdate", code);
+      editor.commands.insertContent(code);
+      editor.view.dispatch(editor.state.tr.insertText(text, from, from + code.length));
+      send("compositionend", text);
+    };
+    run(input.preedit, input.committed);
+    if (input.next) {
+      await new Promise(resolve => setTimeout(resolve, 40));
+      const between = editor.state.selection.$from.parent.type.name;
+      run(...input.next);
+      return between;
+    }
+    return editor.state.selection.$from.parent.type.name;
+  }, { preedit, committed, next });
+  const startHeading = async () => {
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("## ");
+    await expect(body.locator("p").last()).toHaveText(/^##\s*$/);
+  };
+
+  await body.locator("p").last().click();
+  await body.evaluate(element => { (element as any).editor.commands.focus("end"); });
+  await startHeading();
+  expect(await compose("rsqn", "打包", ["t", "和"])).toBe("paragraph");
+  await expect(body.locator("h2").last()).toHaveText("打包和");
+
+  await startHeading();
+  await compose("rsqn", "rsqn");
+  await page.waitForTimeout(300);
+  await expect(body.locator("p").last()).toHaveText("## rsqn");
+  await body.evaluate(element => {
+    const editor = (element as any).editor;
+    const to = editor.state.selection.from;
+    editor.view.dispatch(editor.state.tr.insertText("上传", to - 4, to));
+  });
+  await expect(body.locator("h2").last()).toHaveText("上传");
+
+  await startHeading();
+  await compose("abc", "abc");
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Enter");
+  await expect(body.locator("h2").last()).toHaveText("abc");
+  await page.keyboard.type("## plain");
+  await expect(body.locator("h2").last()).toHaveText("plain");
+
+  settings = await openWorkbenchEditorSettings(page, "编辑行为");
+  const field = settings.getByRole("group", { name: "标题输入诊断" });
+  await field.getByRole("button", { name: "复制记录" }).click();
+  await expect(field.getByRole("button", { name: "已复制" })).toBeVisible();
+  const trace = await page.evaluate(() => document.documentElement.dataset.copiedTrace ?? "");
+  expect(trace).toContain("heading-input-trace v1");
+  expect(trace).toContain('compositionend "rsqn"');
+  expect(trace).toContain("hold raw preedit");
+  expect(trace).toContain("promote(enter) h2");
 });

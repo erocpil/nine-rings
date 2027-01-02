@@ -21,12 +21,12 @@ export function browserHistoryReport(jobs: readonly BrowserJob[]) {
     return report.length > 10000 ? `${report.slice(0, 10000)}\n[明细已截断]` : report;
   }).join("\n\n");
 }
-export function readBrowserQueueHistory(exclude?: string, limit = 5): BrowserQueueRecord[] {
+export function readBrowserQueueHistory(exclude?: string, limit = 5, prefix = BROWSER_HISTORY_PREFIX): BrowserQueueRecord[] {
   const records: BrowserQueueRecord[] = [];
   try {
     for (let at = 0; at < localStorage.length; at++) {
       const key = localStorage.key(at);
-      if (!key?.startsWith(BROWSER_HISTORY_PREFIX) || key === exclude) continue;
+      if (!key?.startsWith(prefix) || key === exclude) continue;
       const raw = localStorage.getItem(key);
       if (!raw || raw.length > MAX_CHARS) continue;
       try {
@@ -38,23 +38,23 @@ export function readBrowserQueueHistory(exclude?: string, limit = 5): BrowserQue
   } catch { /* Local storage may be unavailable. */ }
   return records.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
 }
-export function clearBrowserQueueHistory(exclude?: string) {
+export function clearBrowserQueueHistory(exclude?: string, prefix = BROWSER_HISTORY_PREFIX) {
   const keys: string[] = [];
   for (let at = 0; at < localStorage.length; at++) {
     const key = localStorage.key(at);
-    if (key?.startsWith(BROWSER_HISTORY_PREFIX) && key !== exclude) keys.push(key);
+    if (key?.startsWith(prefix) && key !== exclude) keys.push(key);
   }
   for (const key of keys) localStorage.removeItem(key);
 }
 /** Per-activation keys avoid one window overwriting another window's report.
  * This is a bounded convenience log, not a transactional recovery journal. */
 export class BrowserQueueHistory {
-  readonly key = BROWSER_HISTORY_PREFIX + crypto.randomUUID();
+  readonly key: string;
   issue = "";
   private jobs: readonly BrowserJob[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
-  constructor() { if (typeof window !== "undefined") window.addEventListener?.("pagehide", this.flush); }
+  constructor(readonly prefix = BROWSER_HISTORY_PREFIX) { this.key = prefix + crypto.randomUUID(); if (typeof window !== "undefined") window.addEventListener?.("pagehide", this.flush); }
   capture(jobs: readonly BrowserJob[]) {
     const transition = jobs.length !== this.jobs.length || jobs.some((job, index) => job.id !== this.jobs[index]?.id || job.status !== this.jobs[index]?.status);
     this.jobs = jobs;
@@ -74,7 +74,7 @@ export class BrowserQueueHistory {
         let raw = encode();
         while (raw.length > MAX_CHARS) { report = "[更早内容已截断]\n" + report.slice(-Math.floor(report.length * .7)); raw = encode(); }
         localStorage.setItem(this.key, raw);
-        for (const record of readBrowserQueueHistory(this.key, Number.MAX_SAFE_INTEGER).slice(4)) localStorage.removeItem(record.session);
+        for (const record of readBrowserQueueHistory(this.key, Number.MAX_SAFE_INTEGER, this.prefix).slice(4)) localStorage.removeItem(record.session);
       }
       this.issue = "";
     } catch { this.issue = "无法保存本机操作历史；磁盘任务仍按当前队列执行。可复制结果另存。"; }

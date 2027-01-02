@@ -142,7 +142,7 @@ import { useRelativeNumbering } from "../hooks/useRelativeNumbering";
 import { bindViewportEdgeSwipe, swipeViewport } from "../lib/edge-swipe";
 import { clipboardSliceToPlainText, flattenPartialStructuredClipboard } from "../lib/clipboard-plain-text";
 import { StructuredBlockExit } from "../extensions/StructuredBlockExit";
-import { promoteDeferredHeading } from "../extensions/DeferredHeadingInput";
+import { bindDeferredHeadingInput } from "../extensions/DeferredHeadingInput";
 import {
   CjkLatinSpacing,
   setCjkLatinSpacing,
@@ -1256,53 +1256,7 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
     return () => document.removeEventListener("selectionchange", captureSelection);
   }, [annotationsEnabled, editor, readonly]);
 
-  // Keep the composing paragraph intact until the IME has committed its text.
-  // WebKit may write composition updates without ProseMirror's text-input
-  // hook, so coordinate through the editor's final update event instead.
-  useEffect(() => {
-    if (!editor) return;
-    let composing = false;
-    let frame = 0;
-    let retryTimer = 0;
-    const schedule = (attempt = 0) => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        if (composing) return;
-        // ProseMirror keeps `view.composing` for one or two frames after the
-        // browser's final input event. Recheck rather than losing that final
-        // heading conversion; never dispatch while the IME is still active.
-        if (editor.view.composing) {
-          if (attempt < 4) retryTimer = window.setTimeout(() => schedule(attempt + 1), 24);
-          return;
-        }
-        promoteDeferredHeading(editor);
-      });
-    };
-    const onUpdate = ({ transaction }: { transaction: Transaction }) => {
-      // Rich clipboard content is already parsed. Do not reinterpret a literal
-      // "# " paragraph as typed Markdown after native or toolbar paste.
-      if (transaction.getMeta("paste") || ["paste", "drop"].includes(transaction.getMeta("uiEvent"))) {
-        cancelAnimationFrame(frame);
-        window.clearTimeout(retryTimer);
-        frame = retryTimer = 0;
-        return;
-      }
-      schedule();
-    };
-    const onCompositionStart = () => { composing = true; };
-    const onCompositionEnd = () => { composing = false; schedule(); };
-    editor.on("update", onUpdate);
-    editor.view.dom.addEventListener("compositionstart", onCompositionStart);
-    editor.view.dom.addEventListener("compositionend", onCompositionEnd);
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-      if (retryTimer) window.clearTimeout(retryTimer);
-      editor.off("update", onUpdate);
-      editor.view.dom.removeEventListener("compositionstart", onCompositionStart);
-      editor.view.dom.removeEventListener("compositionend", onCompositionEnd);
-    };
-  }, [editor]);
+  useEffect(() => editor ? bindDeferredHeadingInput(editor) : undefined, [editor]);
 
   useEffect(() => () => {
     if (headingFoldRenderFrameRef.current !== null) {

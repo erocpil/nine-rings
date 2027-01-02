@@ -10,6 +10,7 @@ import { localFileService } from "../../lib/local-files/service";
 import { isRemoteRoot, removeRemote, supportsRemoteEncoding, workbenchFiles } from "./remote-files";
 import { createBrowserDirectoryProvider } from "../../lib/local-files/browser-provider-core";
 import { createWorkbenchOperations } from "./operations";
+import { BrowserQueueHistory } from "../../lib/local-files/browser-queue-history";
 import { browserSettings } from "../../lib/local-files/browser-settings";
 import { searchLocalFiles } from "../../lib/local-files/search";
 import type { BrowserFileOpen } from "../../lib/local-files/browser-contract";
@@ -67,7 +68,7 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
     moveWorkbenchFavorites(rootId, node, targetRootId, targetNode);
     moveWorkbenchFilePreferences(`${rootId}:${node}`, `${targetRootId}:${targetNode}`);
     moveWorkbenchReaderPreferences(rootId, node, targetRootId, targetNode);
-  } }, drafts);
+  } }, drafts, isTauriRuntime() ? new BrowserQueueHistory(`${CROSS_SETTINGS_PREFIX}file-browser-results:`) : undefined);
   const { queue } = operations;
   const provider = createBrowserDirectoryProvider({
     assertActive, files: workbenchFiles,
@@ -127,7 +128,7 @@ export function createWorkbenchHost(open: (request: BrowserFileOpen) => void | P
         }
       }
     } : undefined,
-    provider, queue, settings: browserSettings(CROSS_SETTINGS_PREFIX), showQueueHistory: false, presentation: "compact",
+    provider, queue, settings: browserSettings(CROSS_SETTINGS_PREFIX), showQueueHistory: Boolean(queue.historyKey()), presentation: "compact",
     assertActive, roots: () => workbenchFiles.roots(), choose: () => localFileService.choose(),
     addFiles: files => localFileService.addFiles(files),
     async revokeRoot(rootId) {

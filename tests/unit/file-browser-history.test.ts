@@ -116,3 +116,23 @@ it("ignores corrupt and oversized records, truncates large reports and removes e
   clearBrowserQueueHistory();
   expect(values.get("other")).toBe("keep");
 });
+it("keeps a host-specific history separate when reading, pruning and clearing", () => {
+  const shared = new BrowserQueueHistory();
+  shared.capture([job("failed")]);
+  const prefix = "cross:file-browser-results:";
+  const sessions = Array.from(
+    { length: 7 },
+    () => new BrowserQueueHistory(prefix),
+  );
+  for (const session of sessions) {
+    session.capture([job("failed")]);
+    session.dispose();
+  }
+  expect(sessions[0].key.startsWith(prefix)).toBe(true);
+  expect(readBrowserQueueHistory(undefined, 10, prefix)).toHaveLength(5);
+  expect(readBrowserQueueHistory().map((record) => record.session)).toEqual([
+    shared.key,
+  ]);
+  clearBrowserQueueHistory(undefined, prefix);
+  expect([...values.keys()]).toEqual([shared.key]);
+});

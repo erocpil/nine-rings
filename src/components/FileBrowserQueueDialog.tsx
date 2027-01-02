@@ -66,7 +66,7 @@ export function FileBrowserQueueDialog({ queue, onClose, showHistory = true }: {
     <header><strong>文件操作队列</strong><button ref={close} type="button" className="btn-icon" aria-label="收起操作队列" onClick={onClose}><ToolbarIcon name="close" /></button></header>
     <p>按确认顺序逐项执行。收起后继续。停止传输会尝试中止尚未发布的副本，已写入的项目保留。成功和跳过项不会重复执行。</p>
     {queue.historyIssue() && <p role="alert" className="file-browser-job-warning">{queue.historyIssue()}</p>}
-    {showHistory && <FileBrowserQueueHistory current={queue.historyKey()} onError={reportError} />}
+    {showHistory && <FileBrowserQueueHistory current={queue.historyKey()} prefix={queue.historyPrefix()} onError={reportError} />}
     {queue.isPaused() && <p className="file-browser-job-warning">队列因失败暂停。请先核对结果，再继续其余已确认任务。<button type="button" onClick={() => queue.resume()}>继续排队任务</button></p>}
     <div className="file-browser-queue-jobs">{jobs.length ? jobs.map(job => <QueueJob key={job.id} job={job} queue={queue} onError={reportError} />) : <p>当前没有操作记录。</p>}</div>
     {message && <p role="status">{message}</p>}

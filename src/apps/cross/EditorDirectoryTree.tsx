@@ -827,7 +827,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     {operation && (operation.kind === "move"
       ? <EditorTreeMoveDialog operation={operation} roots={roots} workspace={workspace} onConfirm={confirmOperation} onClose={() => setOperation(undefined)} />
       : <FileBrowserOperationDialog operation={operation} workspace={workspace} allowOpenAfterCreate onConfirm={confirmOperation} onClose={() => setOperation(undefined)} requireClosed />)}
-    {queueOpen && <FileBrowserQueueDialog queue={workspace.queue} showHistory={false} onClose={() => setQueueOpen(false)} />}
+    {queueOpen && <FileBrowserQueueDialog queue={workspace.queue} showHistory={workspace.showQueueHistory} onClose={() => setQueueOpen(false)} />}
     {menu && active && locating && <NotesContextMenu label="文件树菜单" target={menu.target} close={closeMenu} actions={entry ? [
       ...(entry.item.directory ? [
         ...(entry.inlineDirectory && menuKey ? [{ label: expanded.has(menuKey) ? "折叠目录" : "展开目录", run: () => toggle(menuKey) }] : []),

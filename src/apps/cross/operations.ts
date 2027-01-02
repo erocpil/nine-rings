@@ -2,7 +2,7 @@ import { createSyncRunner } from "./directory-sync";
 import { fullNode, type DirectorySyncPort } from "../../lib/local-files/directory-sync";
 import { parseDraftPath, protectedPathsOverlap } from "../../lib/local-files/workbench-path-protection";
 import { createBrowserOperationRunner } from "../../lib/local-files/browser-operation-core";
-import { BrowserOperationQueueCore, browserJobSettled } from "../../lib/local-files/browser-queue-core";
+import { BrowserOperationQueueCore, browserJobSettled, browserOperationTitle, type BrowserQueuePersistence } from "../../lib/local-files/browser-queue-core";
 import { lockLocalOperation } from "../../lib/local-files/operation-lock";
 import type { BrowserOperationHost, BrowserOperationLease, BrowserOperationRunner } from "../../lib/local-files/browser-operation-contract";
 import type { LocalDraftStore } from "../../lib/local-files/recovery";
@@ -25,7 +25,7 @@ export function workbenchNativeCloseBlock(tabClosing: boolean, assertIdle: () =>
 
 /** Open editor paths are protected natively. Recovery drafts are checked by
  * canonical path here and never silently moved or discarded. */
-export function createWorkbenchOperations(host: Pick<BrowserOperationHost<BrowserOperationLease>, "assertActive" | "files" | "notify"> & Partial<Pick<BrowserOperationHost<BrowserOperationLease>, "reconcileMove">> & { transfers?: DirectorySyncPort; resolvePath?: (rootId: string, node: string) => Promise<string> }, drafts: LocalDraftStore) {
+export function createWorkbenchOperations(host: Pick<BrowserOperationHost<BrowserOperationLease>, "assertActive" | "files" | "notify"> & Partial<Pick<BrowserOperationHost<BrowserOperationLease>, "reconcileMove">> & { transfers?: DirectorySyncPort; resolvePath?: (rootId: string, node: string) => Promise<string> }, drafts: LocalDraftStore, history?: BrowserQueuePersistence) {
   let disposed = false;
   const draftBlockListeners = new Set<(block: WorkbenchDraftBlock) => void>();
   const blockedPathListeners = new Set<(paths: BlockedPath[]) => void>();
@@ -133,15 +133,21 @@ export function createWorkbenchOperations(host: Pick<BrowserOperationHost<Browse
         try { listener(paths); } catch { /* Diagnostics never decide the operation result. */ }
       }
     });
-  const queue = new BrowserOperationQueueCore({ assertActive, execute });
+  const queue = new BrowserOperationQueueCore({ assertActive, execute, releaseIdlePause: true }, history);
   const busy = () => queue.getSnapshot().some(job => !browserJobSettled(job));
   // Paused leftover queued jobs are abandoned until the user resumes or stops
   // them. They are not an in-flight write, so they must not pin quit forever.
   const holdsQuit = () => queue.getSnapshot().some(job =>
     job.status === "running" || job.status === "waiting" || (job.status === "queued" && !queue.isPaused()));
-  const idleMessage = () => queue.isPaused()
-    ? "目录操作因失败已暂停，仍有未结束任务。请在操作队列中停止或继续后再打开文件或退出。"
-    : "目录操作尚未结束，请在操作队列中等待完成或停止，再打开文件或退出。";
+  const idleMessage = () => {
+    if (!queue.isPaused()) return "目录操作尚未结束，请在操作队列中等待完成或停止，再打开文件或退出。";
+    const jobs = queue.getSnapshot();
+    const cause = [...jobs].reverse().find(job => job.error && (job.status === "failed" || job.status === "stopped"));
+    const waiting = jobs.filter(job => job.status === "queued").length;
+    // The original refusal is otherwise hidden once the queue dialog closes.
+    const detail = cause ? `起因：#${cause.id} ${browserOperationTitle(cause.operation)}（${cause.error!.replace(/^Error: /, "").slice(0, 200)}）。` : "";
+    return `目录操作因失败已暂停，仍有 ${waiting} 项未结束任务。请在操作队列中停止或继续后再读写文件。${detail}`;
+  };
   const assertIdle = () => { if (disposed) throw new Error("工作台已关闭"); if (busy()) throw new Error(idleMessage()); };
   const assertQuitIdle = () => { if (disposed) throw new Error("工作台已关闭"); if (holdsQuit()) throw new Error(idleMessage()); };
   return {

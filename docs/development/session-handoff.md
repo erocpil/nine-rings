@@ -1,6 +1,6 @@
 # 开发会话交接
 
-更新于 2026-12-31。开始任务前以当前分支、工作区和代码核对本页。按当前请求和相关待办确定下一步。编写本页时检出为 `main`，HEAD `f6945d9f`（2026-12-21 09:49:11 +0800）。开始前再复核当前提交。
+更新于 2027-01-02。开始任务前以当前分支、工作区和代码核对本页。按当前请求和相关待办确定下一步。编写本页时检出为 `main`，HEAD `f6945d9f`（2026-12-21 09:49:11 +0800）。开始前再复核当前提交。
 
 ## 开始顺序
 
@@ -10,6 +10,14 @@
 4. 先实现用户指定任务；提交／推送以当前授权为准。本文不授权远端写入、发布、备份清理或真实用户数据操作。
 
 ## 最近交付
+
+### 2027-01-02 Cross 队列恢复与标题输入诊断
+
+- Nine Rings 的 GitHub CI 已暂停，Cross 检查保留。恢复方法见 [Tauri 构建说明](./TAURI_BUILD.md)。
+- Cross 队列通过 `src/lib/local-files/browser-queue-core.ts` 的可选 `releaseIdlePause` 避免单项保护拒绝后滞留后续操作，并在 `cross:file-browser-results:` 下保存纯文本历史。契约见[共享 Cross 决策](../decisions/003-shared-cross.md)。
+- 渲染编辑的标题快捷输入由 `src/extensions/DeferredHeadingInput.ts` 协调，诊断记录在 `src/lib/heading-input-trace.ts`。见 [Markdown 编辑说明](../features/markdown-editing-plan.md)。
+- 当日验证：Vitest 314 个文件、3070 项通过；Cross 模拟 Tauri 桥接的 Chromium 定向 E2E 23 项通过；九环 `deferred-heading-input` 与 `file-browser-operations` 的 Chromium E2E 16 项通过；离屏 WKWebView 中用 `NSTextInputClient` 模拟组词，确认提交中文后转换、仅留下编码字母时暂缓转换。
+- 未解决：macOS 五笔在 `## ` 后残留编码字母的问题尚未复现，根因未确认。下一步在安装版复现并从「编辑器设置 → 编辑行为 → 标题输入诊断」取得记录。
 
 ### 2026-12-21 共享编辑器、Cross 文件浏览与截屏
 

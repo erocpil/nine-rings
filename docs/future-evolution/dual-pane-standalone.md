@@ -51,7 +51,7 @@ npm run preview:cross
 # http://127.0.0.1:1421/cross.html
 ```
 
-构建只输出到 `.local-tools/cross-dist/`，依赖优化缓存单独保存；不会覆盖 `dist/`，也不向 Nine Rings 的更新入口发布。构建门禁拒绝引入 `App.tsx`、Nine Rings `main.tsx`、文档 API 或数据库适配器入口。独立原型的设置键使用 `cross:` 前缀，包含浏览状态、列宽、常用目录与配色；队列历史暂不启用，不读取或清理 Nine Rings 历史。正式部署须使用独立 origin，不在 Nine Rings 的 PWA scope 下部署；默认开发端口有助于隔离浏览器授权。
+构建只输出到 `.local-tools/cross-dist/`，依赖优化缓存单独保存；不会覆盖 `dist/`，也不向 Nine Rings 的更新入口发布。构建门禁拒绝引入 `App.tsx`、Nine Rings `main.tsx`、文档 API 或数据库适配器入口。独立原型的设置键使用 `cross:` 前缀，包含浏览状态、列宽、常用目录与配色；队列历史自 2027-01-02 起在桌面版使用独立的 `cross:file-browser-results:` 前缀，不读取或清理 Nine Rings 历史。正式部署须使用独立 origin，不在 Nine Rings 的 PWA scope 下部署；默认开发端口有助于隔离浏览器授权。
 
 ### 第三批：共享源码查看、编辑与保存
 

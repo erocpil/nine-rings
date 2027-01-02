@@ -456,6 +456,74 @@ it("a paused failed move after the source tab closed must not block quit forever
     host.dispose();
   }
 });
+it.each(["PATH_IN_USE", "PATH_BUSY", "READ_ONLY"])(
+  "a lone %s refusal leaves the queue ready for the next confirmed job",
+  async (code) => {
+    const host = setup();
+    try {
+      const trash = { ...host.operation, kind: "trash" as const };
+      host.files.trash.mockRejectedValueOnce(new Error(`${code}: refused`));
+      host.queue.enqueue(trash, "");
+      await vi.waitFor(() =>
+        expect(host.queue.getSnapshot()[0].status).toBe("failed"),
+      );
+      expect(host.queue.getSnapshot()[0].items[0].status).toBe("failed");
+      expect(host.queue.isPaused()).toBe(false);
+      host.queue.enqueue(trash, "");
+      await vi.waitFor(() =>
+        expect(host.queue.getSnapshot()[1].status).toBe("completed"),
+      );
+      expect(() => host.assertIdle()).not.toThrow();
+    } finally {
+      host.dispose();
+    }
+  },
+);
+it("a refusal with followers still pauses, names its cause, and only an idle retry resumes", async () => {
+  const host = setup();
+  try {
+    const trash = { ...host.operation, kind: "trash" as const };
+    host.files.trash.mockRejectedValueOnce(new Error("PATH_IN_USE: open"));
+    const first = host.queue.enqueue(trash, "");
+    const second = host.queue.enqueue(host.operation, "folder");
+    await vi.waitFor(() =>
+      expect(host.queue.getSnapshot()[0].status).toBe("failed"),
+    );
+    expect(host.queue.isPaused()).toBe(true);
+    expect(() => host.assertIdle()).toThrow(
+      "仍有 1 项未结束任务。请在操作队列中停止或继续后再读写文件。起因：#1 移入系统回收站（PATH_IN_USE: open）。",
+    );
+    const held = host.queue.retry(first);
+    expect(host.queue.isPaused()).toBe(true);
+    host.queue.stop(second);
+    host.queue.stop(held);
+    const resumed = host.queue.retry(held);
+    expect(host.queue.isPaused()).toBe(false);
+    await vi.waitFor(() =>
+      expect(
+        host.queue.getSnapshot().find((job) => job.id === resumed)?.status,
+      ).toBe("completed"),
+    );
+    expect(host.files.transfer).not.toHaveBeenCalled();
+  } finally {
+    host.dispose();
+  }
+});
+it("a relocation refusal keeps the queue paused", async () => {
+  const host = setup();
+  try {
+    host.files.trash.mockRejectedValueOnce(
+      new Error("MOVE_RELOCATION_NOT_WRITTEN: changed"),
+    );
+    host.queue.enqueue({ ...host.operation, kind: "trash" }, "");
+    await vi.waitFor(() =>
+      expect(host.queue.getSnapshot()[0].status).toBe("failed"),
+    );
+    expect(host.queue.isPaused()).toBe(true);
+  } finally {
+    host.dispose();
+  }
+});
 it("an in-flight directory write still blocks quit", async () => {
   const host = setup();
   let finish: (() => void) | undefined;

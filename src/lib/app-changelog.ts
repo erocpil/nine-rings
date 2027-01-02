@@ -1,6 +1,16 @@
 /** User-facing highlights, newest date first. Keep one entry per ISO date; preserve topic labels when merging. */
 export const APP_CHANGELOG = [
   {
+    date: "2027-01-02",
+    title: "Cross 文件操作队列恢复与历史、标题快捷输入的输入法处理",
+    changes: [
+      "Cross 中单项文件操作因占用或只读被拒绝后，队列保持可用，关闭相关标签后可直接重新操作。",
+      "Cross 队列暂停且没有其它待执行任务时，点击重试会立即执行。暂停提示会说明起因。",
+      "Cross 桌面版重启后可在文件操作队列中查看最近 5 个会话的操作记录。",
+      "渲染编辑中输入“# ”后使用输入法时，等待组词稳定后再转换为标题。Cross 编辑器设置可复制标题输入诊断记录。",
+    ],
+  },
+  {
     date: "2026-12-31",
     title: "独立 Mermaid 预览、渲染正文四击选区、磁盘保存失败原因、打开授权范围内的目录符号链接、Cross 退出与后台任务、Cross 关闭标签后的文件移动、Cross 选屏截图、Cross Capture 选项面板、Cross 应用图标",
     changes: [

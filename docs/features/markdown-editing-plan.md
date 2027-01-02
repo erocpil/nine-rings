@@ -8,6 +8,12 @@
 
 源码界面使用独立 CodeMirror 6 实例；通过 SourceNavigationSession 保留源码版本、解析结果和导航映射，已有自动保存、目录/书签、视图切换位置恢复和底部滚动留白。代码块工作区已使用 CodeMirror。富文本持久化为 Delta，源码还保存在 metadata.markdownSource；二者的切换与失效规则必须明确，不能让两个版本互相覆盖。
 
+### 渲染编辑的标题快捷输入
+
+`src/extensions/DeferredHeadingInput.ts` 的 `bindDeferredHeadingInput` 在 `# ` 后出现正文时才把段落转换为标题。组词、组词类输入事件和输入法按键（keyCode 229）之后等待 120 ms，让 ProseMirror 完成清理，并容纳五笔顶字上屏后紧接的下一次组词。macOS 桌面端若组词结束时只留下与预编辑相同的拉丁字母，则暂缓转换；正文变化、普通回车或在编辑区内按下鼠标时完成转换。触屏键盘会组写普通英文单词，因此不启用暂缓。
+
+`src/lib/heading-input-trace.ts` 在内存中保留最近 3 次、每次最多 60 秒和 400 条事件的诊断记录。Cross 在编辑器设置的「编辑行为」中提供复制入口。
+
 ### 输入法与源码撤销
 
 同一次组词中的候选更新和最终提交共用一次撤销。如果输入法在首次改动正文之前已经发出 `compositionend`，CodeMirror 可能把首次改动标为上个输入的延续。`sourceCompositionHistory` 只修正这次组词中尚未产生文档变更的首笔延续事件，保留选区、滚动与后续候选合并行为。状态随各自的源码编辑器创建，普通输入和只读文档不产生额外修改。

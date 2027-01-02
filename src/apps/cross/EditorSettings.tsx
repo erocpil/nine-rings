@@ -13,10 +13,23 @@ import { DEFAULT_CONFIG } from "../../lib/storage/types";
 import { isTauriRuntime } from "../../lib/runtime";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
 import type { AppConfig } from "../../types/models";
+import { copyToClipboard } from "../../lib/clipboard";
+import { headingTraceCount, headingTraceReport } from "../../lib/heading-input-trace";
 import { WorkbenchAppearanceFields } from "./Palette";
 import { GitSettingsField } from "./git/settings";
 import { DEFAULT_TYPOGRAPHY, saveWorkbenchTypography, type WorkbenchTypography } from "./typography";
 import { readWorkbenchEditorSettings, saveWorkbenchEditorSettings, WORKBENCH_TAB_WIDTH, type WorkbenchEditorSettings } from "./editor-settings";
+
+function HeadingInputTraceField({ onError }: { onError: (message: string) => void }) {
+  const [count] = useState(headingTraceCount);
+  const [copied, setCopied] = useState(false);
+  return <Field label="标题输入诊断" desc="记录本窗口最近 3 次在渲染编辑中输入“# ”后一分钟内的按键、输入法事件和相邻段落片段，仅保存在内存中，用于排查输入法问题。">
+    <button type="button" className="settings-btn-secondary" disabled={!count} onClick={() => {
+      void copyToClipboard(headingTraceReport(), { reportFailure: true })
+        .then(() => { setCopied(true); onError(""); }, () => onError("无法复制标题输入诊断记录。"));
+    }}>{copied ? "已复制" : count ? "复制记录" : "暂无记录"}</button>
+  </Field>;
+}
 
 export function WorkbenchEditorSettingsDialog({ typography, config, store, workspaceSettings, onClose, standalone }: {
   typography: WorkbenchTypography;
@@ -150,6 +163,7 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, works
       { name: "编辑行为", description: "当前行高亮、编号、折叠、状态栏与右键菜单", content: <>
         <EditorSettingsContent config={editorConfig}
           update={patch => update(() => { saveWorkbenchEditorSettings(store, readWorkbenchEditorSettings(store), patch); })} />
+        <HeadingInputTraceField onError={setError} />
       </> },
       ...(workspaceSettings && isTauriRuntime() ? [{ name: "集成", description: "Git Review 仓库和文件审阅", content: <GitSettingsField settings={workspaceSettings} onError={setError} /> }] : []),
     ]} />
