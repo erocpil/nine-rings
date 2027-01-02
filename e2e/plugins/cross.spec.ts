@@ -1,3 +1,4 @@
+import { expectUnpositionedTextBlocks } from "../helpers/unpositioned-blocks";
 import { withJpegExif } from "../../tests/helpers/exif-fixture";
 import { expectDistinctTools, expectStableOutlineTrigger, expectToolGroups } from "../helpers/editor-toolbar";
 import { expectAppearancePreview } from "../helpers/appearance-preview";
@@ -19716,7 +19717,7 @@ for (const editable of [false, true]) test(`Editor 当前块位于标题时折�
         const caret = heading.closest(".editor-content-shell")!.querySelector<HTMLElement>(":scope > .rendered-text-caret")!;
         const hidden = caret.hidden;
         caret.hidden = false;
-        const result = [heading, caret].map(element => Number(getComputedStyle(element).zIndex));
+        const result = [heading.querySelector(".editor-fold-host")!, caret].map(element => Number(getComputedStyle(element).zIndex));
         caret.hidden = hidden;
         return result;
       });
@@ -20076,4 +20077,15 @@ test("分组文件信息在固定后只显示一份，并整理权限与时间",
   await panel.getByRole("button", { name: "关闭文件信息" }).click();
   await list.locator('[data-node-id="self"]').click();
   await expect(details.getByRole("status")).toHaveText("统计完成");
+});
+
+test("渲染编辑的当前文本块保持非定位，高亮与折叠控件仍对齐", async ({ page }) => {
+  await setupIndependentEditor(page, { "a.md": "one\n\ntwo\n" }, "a.md", {}, true);
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  const body = page.locator(".editor-content .ProseMirror").first();
+  await expect(body).toBeEditable();
+  for (const palette of ["light", "calm"]) {
+    await displayWorkbenchPalette(page, palette);
+    await expectUnpositionedTextBlocks(body);
+  }
 });

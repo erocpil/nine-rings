@@ -321,11 +321,14 @@ test("渲染当前块高亮在经典与非经典风格下留出文字边距", as
     await page.locator("html").evaluate((element, next) => element.setAttribute("data-interface-style", next), style);
     await paragraph.click();
     await expect(paragraph).toHaveClass(/\bProseMirror-activeline\b/);
+    const layer = page.locator(".active-block-wash");
+    await expect.poll(async () => (await layer.boundingBox())?.y).toBe((await paragraph.boundingBox())?.y);
     const metrics = await paragraph.evaluate(el => {
-      const wash = getComputedStyle(el, "::before");
-      const box = el.getBoundingClientRect();
-      const padBlock = Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-block"));
-      const padInline = Number.parseFloat(getComputedStyle(el).getPropertyValue("--activeline-pad-inline"));
+      const layer = el.closest(".editor-content-shell")!.querySelector(".active-block-wash")!;
+      const wash = getComputedStyle(layer, "::before");
+      const box = layer.getBoundingClientRect();
+      const padBlock = Number.parseFloat(getComputedStyle(layer).getPropertyValue("--activeline-pad-block"));
+      const padInline = Number.parseFloat(getComputedStyle(layer).getPropertyValue("--activeline-pad-inline"));
       return {
         padBlock,
         padInline,

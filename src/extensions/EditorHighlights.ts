@@ -8,6 +8,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 interface ActiveLinePluginState {
   readingBlockPosition: number | null;
   bookmarkJumpPosition: number | null;
+  activePosition: number | null;
   decorations: DecorationSet;
 }
 
@@ -20,27 +21,24 @@ export const activeLinePluginKey = new PluginKey<ActiveLinePluginState>(
   "activeLine",
 );
 
+function activeBlockPosition(document: ProseMirrorNode, selection: Selection, readingBlockPosition: number | null): number | null {
+  if (readingBlockPosition !== null && document.nodeAt(readingBlockPosition)) return readingBlockPosition;
+  if (selection instanceof NodeSelection && selection.node.isBlock) return selection.from;
+  if (selection.$from.depth > 0) {
+    const start = selection.$from.before(1);
+    if (start < selection.$from.after(1)) return start;
+  }
+  return null;
+}
+
 function createActiveLineDecorations(
   document: ProseMirrorNode,
-  selection: Selection,
+  activePosition: number | null,
   bookmarkJumpPosition: number | null,
-  readingBlockPosition: number | null = null,
 ): DecorationSet {
   const decorations: Decoration[] = [];
-  if (readingBlockPosition !== null && document.nodeAt(readingBlockPosition)) {
-    const node = document.nodeAt(readingBlockPosition)!;
-    decorations.push(Decoration.node(readingBlockPosition, readingBlockPosition + node.nodeSize, { class: "ProseMirror-activeline" }));
-  } else if (selection instanceof NodeSelection && selection.node.isBlock) {
-    decorations.push(Decoration.node(selection.from, selection.to, { class: "ProseMirror-activeline" }));
-  } else if (selection.$from.depth > 0) {
-    const start = selection.$from.before(1);
-    const end = selection.$from.after(1);
-    if (start < end) {
-      decorations.push(
-        Decoration.node(start, end, { class: "ProseMirror-activeline" }),
-      );
-    }
-  }
+  const active = activePosition === null ? null : document.nodeAt(activePosition);
+  if (active) decorations.push(Decoration.node(activePosition!, activePosition! + active.nodeSize, { class: "ProseMirror-activeline" }));
   if (bookmarkJumpPosition !== null) {
     const targetNode = document.nodeAt(bookmarkJumpPosition);
     if (targetNode) {
@@ -61,14 +59,12 @@ export function createActiveLinePlugin() {
     key: activeLinePluginKey,
     state: {
       init(_, state): ActiveLinePluginState {
+        const activePosition = activeBlockPosition(state.doc, state.selection, null);
         return {
           readingBlockPosition: null,
           bookmarkJumpPosition: null,
-          decorations: createActiveLineDecorations(
-            state.doc,
-            state.selection,
-            null,
-          ),
+          activePosition,
+          decorations: createActiveLineDecorations(state.doc, activePosition, null),
         };
       },
       apply(tr, current): ActiveLinePluginState {
@@ -86,15 +82,12 @@ export function createActiveLinePlugin() {
           const mapped = tr.mapping.mapResult(bookmarkJumpPosition, -1);
           bookmarkJumpPosition = mapped.deleted ? null : mapped.pos;
         }
+        const activePosition = activeBlockPosition(tr.doc, tr.selection, readingBlockPosition);
         return {
           readingBlockPosition,
           bookmarkJumpPosition,
-          decorations: createActiveLineDecorations(
-            tr.doc,
-            tr.selection,
-            bookmarkJumpPosition,
-            readingBlockPosition,
-          ),
+          activePosition,
+          decorations: createActiveLineDecorations(tr.doc, activePosition, bookmarkJumpPosition),
         };
       },
     },

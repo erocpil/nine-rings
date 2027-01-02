@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
+import { expectUnpositionedTextBlocks } from "../helpers/unpositioned-blocks";
 import { createBlankNote as createBlankNoteFixture } from "../helpers/editor-fixtures";
 
 test("blockquote stays unpositioned and retains text input in one paragraph", async ({ page }) => {
@@ -23,6 +24,19 @@ test("blockquote stays unpositioned and retains text input in one paragraph", as
   await page.keyboard.insertText(" 中文提交");
   await expect(quote.locator("p")).toHaveCount(1);
   await expect(paragraph).toHaveText("五笔输入起点 中文提交");
+});
+
+test("active text blocks stay unpositioned for IME while the wash follows them", async ({ page }) => {
+  await createBlankNoteFixture(page);
+  const editor = page.locator(".note-editor .ProseMirror");
+  for (const style of ["classic", "calm"]) {
+    await page.locator("html").evaluate((element, next) => element.setAttribute("data-interface-style", next), style);
+    await expectUnpositionedTextBlocks(editor);
+  }
+  await page.getByRole("button", { name: "点击设为只读", exact: true }).click();
+  await expect(editor.locator(":scope > h2")).toHaveCSS("position", "static");
+  await editor.locator(":scope > p").first().click();
+  await expect(editor.locator(":scope > p").first()).toHaveCSS("position", "static");
 });
 
 test("所有风格明暗与手机宽度均保留物哀式引用左标记", async ({ page }) => {

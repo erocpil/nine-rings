@@ -11,6 +11,11 @@
 
 ## 最近交付
 
+### 2027-01-02 清空文本块后的输入法提交
+
+- 渲染编辑中顶层段落、标题和列表保持 `position: static`，当前块高亮由 `src/components/ActiveBlockWash.tsx` 在编辑区外绘制，折叠按钮改用静态位置加负外边距。九环与 Cross 共用。见 [Markdown 编辑说明](../features/markdown-editing-plan.md)。
+- 当日验证：离屏 WKWebView 中模拟组词，清空后的标题、列表项和段落均在原块内提交，折叠按钮可命中；九环 Chromium 定向 E2E 56 项、Cross 模拟 Tauri 桥接的 Chromium 定向 E2E 4 项通过，覆盖经典与 calm 风格。未做安装版真实五笔验收。
+
 ### 2027-01-02 Cross 分组文件信息
 
 - `src/components/FileInfoCard.tsx` 按内容、常规、时间和权限展示，`src/lib/local-files/file-info-format.ts` 统一大小、时间和权限的格式。`BrowserPreview` 通过可选的 `format` 携带原始编码和换行符。固定面板打开时，目录统计和无法预览文件的详情只在面板中显示。见[共享 Cross 决策](../decisions/003-shared-cross.md)。

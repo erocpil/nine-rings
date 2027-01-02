@@ -45,6 +45,32 @@
   content: none;
 }
 
+/* WebKit splits an emptied, positioned block when macOS IME composition is
+   committed: preedit stays behind and the text lands in a new block. Keep
+   text blocks static; ActiveBlockWash paints their wash outside the editor. */
+.editor-content-shell > .editor-content > .ProseMirror > :is(p, h1, h2, h3, h4, h5, h6, ul, ol).ProseMirror-activeline {
+  position: static;
+  isolation: auto;
+}
+.editor-content-shell > .editor-content > .ProseMirror > :is(p, h1, h2, h3, h4, h5, h6, ul, ol).ProseMirror-activeline:where(:not(.flow-stage))::before { content: none; }
+/* Precedes the positioned .ProseMirror in tree order, so it paints beneath
+   the text while overlays inside the shell keep their own stacking. */
+.active-block-wash {
+  --activeline-pad-block: 3px;
+  --activeline-pad-inline: 7px;
+  position: absolute;
+  pointer-events: none;
+}
+.active-block-wash::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--activeline-pad-block)) calc(-1 * var(--activeline-pad-inline));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--activeline-bg) 55%, transparent);
+}
+.no-active-line .active-block-wash::before { background: transparent; }
+@media print { .active-block-wash { display: none; } }
+
 .editor-content-shell {
   --editor-gutter-width: 28px;
   --editor-gutter-text-gap: 0px;
@@ -370,18 +396,15 @@
   transition: color 0.15s, opacity 0.15s;
 }
 
-/* The browser moves each control with its owning heading, not a cached y. */
-.ProseMirror > .editor-fold-anchor { position: relative; }
-/* The active-line wash isolates its heading, which confines the fold host's
-   z-index. Lift that heading to the host's layer so the gutter cannot cover
-   the control. Folding from inside a section moves the caret here. */
-.ProseMirror > .editor-fold-anchor.ProseMirror-activeline { z-index: 5; }
+/* The browser moves each control with its owning heading, not a cached y.
+   The heading stays unpositioned for WebKit IME, so the host keeps its static
+   position at the start of the first line and is shifted into the gutter. */
 .editor-fold-host {
   position: absolute;
   /* Gutter hover hit area must not cover the actual heading fold control. */
   z-index: 5;
-  left: calc(-1 * (var(--editor-gutter-width) + var(--editor-gutter-text-gap)));
-  top: 0;
+  inset: auto;
+  margin-left: calc(-1 * (var(--editor-gutter-width) + var(--editor-gutter-text-gap) + var(--fold-host-flow-inset, 0px)));
   width: 22px;
   height: 1.5em;
   height: 1lh;
@@ -898,7 +921,7 @@
   .rendered-text-caret:not([hidden]) {
     display: block;
     position: absolute;
-    /* Above a lifted active heading. */
+    /* Above the fold controls. */
     z-index: 6;
     width: 2px;
     border-radius: 1px;

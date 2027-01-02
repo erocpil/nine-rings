@@ -95,6 +95,7 @@ import {
 } from "../extensions/CodeBlockLineNumbers";
 import { EditorBlockGutter } from "./EditorBlockGutter";
 import { RenderedTextCaret } from "./RenderedTextCaret";
+import { ActiveBlockWash } from "./ActiveBlockWash";
 import { DocumentRenderBody } from "./DocumentRenderBody";
 import { EDITOR_NAVIGATION_EVENT, useEditorScrollPersistence } from "../hooks/useEditorScrollPersistence";
 import { headingFoldAnchors } from "../lib/heading-fold-anchors";
@@ -4886,6 +4887,7 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
               scrollRef.current?.dispatchEvent(new Event(EDITOR_NAVIGATION_EVENT));
               scrollToFootnote(event.currentTarget, id);
             }}
+            underlay={editor && documentActive && <ActiveBlockWash editor={editor} />}
             onPointerDownCapture={closeToolbarDropdowns}
             onDoubleClick={handleEditorDoubleClick}
             onPointerDown={handleReadonlyHeadingPointerDown}

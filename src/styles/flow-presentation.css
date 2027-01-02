@@ -12,6 +12,7 @@
   background-repeat: repeat-y;
 }
 .editor-content .ProseMirror .flow-stage {
+  --fold-host-flow-inset: 38px;
   background-image: none;
 }
 .editor-content .ProseMirror .flow-stage::before {
@@ -35,6 +36,7 @@
   .editor-content .ProseMirror .flow-body {
     padding-inline-start: 30px;
   }
+  .editor-content .ProseMirror .flow-stage { --fold-host-flow-inset: 30px; }
   .editor-content .ProseMirror .flow-stage::before {
     margin-inline-start: -30px;
   }

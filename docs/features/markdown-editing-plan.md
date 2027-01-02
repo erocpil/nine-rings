@@ -14,9 +14,13 @@
 
 `src/lib/heading-input-trace.ts` 在内存中保留最近 3 次、每次最多 60 秒和 400 条事件的诊断记录。Cross 在编辑器设置的「编辑行为」中提供复制入口。
 
+### 当前块高亮与输入法
+
+被清空的文本块若带有 `position: relative` 且其后还有其他块，WebKit 在提交 macOS 输入法组词时可能拆分该块：预编辑字母留在原处，正文进入新块，段落中则可能多出换行。因此 `src/styles/editor-content.css` 让完整渲染编辑区中的顶层段落、标题和列表保持 `position: static`。`src/components/ActiveBlockWash.tsx` 读取 `activeLinePluginKey` 的 `activePosition`，在 `.ProseMirror` 之前绘制高亮层，外观与原有 `::before` 一致。两处的块类型范围须同步修改。虚拟只读渲染沿用原有样式。
+
 ### 标题折叠按钮的层级
 
-折叠按钮挂在所属标题内部，层级高于块号栏。当前块高亮的 `isolation: isolate` 会把按钮限制在标题内部，因此 `src/styles/editor-content.css` 将被高亮的标题提升到与按钮相同的层级，并让自绘光标保持在其上方。从章节内部折叠时，光标会移入该标题，展开按钮同样依赖这一层级。
+折叠按钮挂在所属标题内部，层级高于块号栏，自绘光标位于其上方。标题保持非定位，`.editor-fold-host` 沿用首行的静态位置，并以负外边距移入块号栏。为标题增加内边距的样式须同时设置 `--fold-host-flow-inset`。
 
 ### 输入法与源码撤销
 
