@@ -80,7 +80,9 @@ test("多标签页自动刷新并在本地编辑时提示冲突", async ({ conte
   await pressDocumentBoundary(first, "end");
   await first.keyboard.type(autoRefreshText);
   await expect(firstEditor).toContainText(autoRefreshText);
-  await expect(first.locator(".save-status-dirty")).toBeVisible();
+  // Dirty/saved chrome lives on the status bar; the toolbar save-status stays
+  // hidden while “更多工具” is collapsed by default.
+  await expect(first.locator(".editor-save-state-dirty")).toBeVisible();
   await expect(first.locator(".save-status-saved")).toBeVisible({ timeout: 30000 });
   await expect(secondEditor).toContainText(autoRefreshText, { timeout: 30000 });
 
@@ -94,12 +96,12 @@ test("多标签页自动刷新并在本地编辑时提示冲突", async ({ conte
   await pressDocumentBoundary(first, "end");
   await first.keyboard.type(externalText);
   await expect(firstEditor).toContainText(externalText);
-  await expect(first.locator(".save-status-dirty")).toBeVisible();
+  await expect(first.locator(".editor-save-state-dirty")).toBeVisible();
 
   await secondEditor.click();
   await pressDocumentBoundary(second, "end");
   await second.keyboard.type("本页未保存修改");
-  await expect(second.locator(".save-status-dirty")).toBeVisible();
+  await expect(second.locator(".editor-save-state-dirty")).toBeVisible();
   await first.evaluate(() => (window as unknown as { releaseTabUpdate: () => void }).releaseTabUpdate());
   await expect(first.locator(".save-status-saved")).toBeVisible({ timeout: 30000 });
 

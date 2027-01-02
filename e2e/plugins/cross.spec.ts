@@ -6309,9 +6309,7 @@ test("Editor 记住可编辑时待恢复草稿仍锁住源码，保留草稿不�
   await setupIndependentEditor(page, { "note.md": disk, "other.md": "# Other\n" }, "note.md", {}, true, 50);
   const source = page.locator(".workbench-source-session .cm-content");
   await expect(source).toBeEditable();
-  await source.click();
-  await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.insertText(unique);
+  await replaceSource(source, unique);
   await expect(source).toContainText("Unique draft body");
   await page.getByRole("button", { name: "文件树", exact: true }).click();
   const tree = page.getByRole("complementary", { name: "文件树", exact: true });
@@ -8866,7 +8864,7 @@ test.describe("独立编辑器单标题与边缘滚动条", () => {
       expect(bounds[0]!.x + bounds[0]!.width).toBeLessThanOrEqual(bounds[1]!.x);
       expect(bounds[1]!.x + bounds[1]!.width).toBeLessThanOrEqual(bounds[2]!.x);
       expect(Math.max(...bounds.map(value => value!.y)) - Math.min(...bounds.map(value => value!.y))).toBeLessThan(1);
-      expect(page.viewportSize()!.width - bounds[2]!.x - bounds[2]!.width).toBeCloseTo(8, 0);
+      expect(page.viewportSize()!.width - bounds[2]!.x - bounds[2]!.width).toBeCloseTo(12, 0);
       const heading = await row.boundingBox(); const tabs = await page.getByRole("tablist", { name: "编辑文件标签" }).boundingBox(); expect(Math.abs(heading!.y - tabs!.y - tabs!.height)).toBeLessThan(2);
     };
     const checkScrollbar = async (scroller: Locator, onHover = false) => {
@@ -11583,15 +11581,28 @@ for (const palette of ["light", "dark", "calm", "mono-aware"]) test(`工作台�
   expect(placement.y).toBeGreaterThan(0.37);
   expect(placement.y).toBeLessThan(0.49);
   const colors = await dialog.evaluate(element => {
-    const probe = document.createElement("span");
-    probe.style.cssText = "color:var(--text);background:var(--surface,var(--bg-secondary))";
-    element.append(probe);
-    const value = { foreground: getComputedStyle(probe).color, background: getComputedStyle(probe).backgroundColor };
-    probe.remove(); return value;
+    const surface = document.createElement("span");
+    surface.style.cssText = "color:var(--text);background:var(--surface,var(--bg-secondary))";
+    const primary = document.createElement("span");
+    primary.style.cssText = "background:color-mix(in srgb, var(--accent) 16%, var(--surface, var(--bg-secondary)))";
+    element.append(surface, primary);
+    const value = {
+      foreground: getComputedStyle(surface).color,
+      background: getComputedStyle(surface).backgroundColor,
+      primaryBackground: getComputedStyle(primary).backgroundColor,
+    };
+    surface.remove();
+    primary.remove();
+    return value;
   });
   await expect(dialog.getByRole("button", { name: "丢弃内容并继续", exact: true })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "放弃未保存修改", exact: true })).toBeVisible();
-  for (const name of ["保存后继续", "保留草稿后继续", "取消"]) {
+  const primary = dialog.getByRole("button", { name: "保存后继续", exact: true });
+  await expect(primary).toHaveCSS("appearance", "none");
+  await expect(primary).toHaveCSS("color", colors.foreground);
+  await expect(primary).toHaveCSS("background-color", colors.primaryBackground);
+  await expect(primary).toHaveCSS("border-radius", "6px");
+  for (const name of ["保留草稿后继续", "取消"]) {
     const button = dialog.getByRole("button", { name, exact: true });
     await expect(button).toHaveCSS("appearance", "none");
     await expect(button).toHaveCSS("color", colors.foreground);

@@ -476,7 +476,9 @@
   --activeline-pad-block: 3px;
   --activeline-pad-inline: 7px;
   width: fit-content;
-  max-width: calc(100% - 4px);
+  /* content-box max-width must exclude the always-on horizontal pad so the
+     margin box still fits the editor after negative activeline margins. */
+  max-width: calc(100% - 4px - 2 * (2px + var(--activeline-pad-inline)));
   box-sizing: content-box;
   /* Keep the 8px block rhythm; pull inline by the wash pad so the grid's
      content edge stays aligned with neighboring blocks whether or not the

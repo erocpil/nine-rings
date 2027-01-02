@@ -165,6 +165,10 @@ test.describe("响应式编辑器工具栏", () => {
     const table = editor.locator(":scope > table, :scope > .tableWrapper table");
     await expect(table).toHaveCount(1);
     await expect(table.locator("th")).toHaveCount(10);
+    // Paragraph activeline wash uses negative ::before insets and would inflate
+    // ProseMirror scrollWidth; table wash stays inside its padded wrapper.
+    await table.locator("th").first().click();
+    await expect(editor.locator(":scope > .tableWrapper")).toHaveClass(/\bProseMirror-activeline\b/);
     const dimensions = await editor.evaluate((element) => {
       const tableElement = element.querySelector("table");
       if (!tableElement) throw new Error("table not found");
