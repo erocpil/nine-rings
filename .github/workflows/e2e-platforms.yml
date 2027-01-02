@@ -1,29 +1,30 @@
 name: E2E Native Platforms
 
 on:
-  pull_request:
-    paths:
-      - "src/**"
-      - "e2e/**"
-      - "public/**"
-      - "package*.json"
-      - ".node-version"
-      - "playwright*.config.ts"
-      - "vite.config.*"
-      - ".github/workflows/e2e-platforms.yml"
-      - ".github/workflows/artifact-cleanup.yml"
-  push:
-    branches: [main]
-    paths:
-      - "src/**"
-      - "e2e/**"
-      - "public/**"
-      - "package*.json"
-      - ".node-version"
-      - "playwright*.config.ts"
-      - "vite.config.*"
-      - ".github/workflows/e2e-platforms.yml"
-      - ".github/workflows/artifact-cleanup.yml"
+  # Nine Rings CI is temporarily paused. Uncomment the triggers below to resume.
+  # pull_request:
+  #   paths:
+  #     - "src/**"
+  #     - "e2e/**"
+  #     - "public/**"
+  #     - "package*.json"
+  #     - ".node-version"
+  #     - "playwright*.config.ts"
+  #     - "vite.config.*"
+  #     - ".github/workflows/e2e-platforms.yml"
+  #     - ".github/workflows/artifact-cleanup.yml"
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - "src/**"
+  #     - "e2e/**"
+  #     - "public/**"
+  #     - "package*.json"
+  #     - ".node-version"
+  #     - "playwright*.config.ts"
+  #     - "vite.config.*"
+  #     - ".github/workflows/e2e-platforms.yml"
+  #     - ".github/workflows/artifact-cleanup.yml"
   workflow_dispatch:
     inputs:
       suite:

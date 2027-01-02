@@ -462,6 +462,12 @@ npm install
 | `tauri-linux.yml` | 手动触发 Linux 打包 |
 | `e2e-platforms.yml` | Linux/macOS/Windows × Chromium/WebKit 原生平台回归；手动 full 模式覆盖更完整套件 |
 
+**Nine Rings CI 暂时停用（2027-01-02 起）。** 暂停期间，上表中 Nine Rings 工作流的自动触发不生效，相关检查在本地执行。
+
+- `ci.yml`、`tauri-macos.yml`、`tauri-windows.yml`、`tauri-linux.yml`、`e2e-platforms.yml` 的 `push` 与 `pull_request` 触发已注释，仅保留 `workflow_dispatch`。恢复时取消注释；`ci.yml` 还需删除临时添加的 `workflow_dispatch`。
+- `test.yml` 默认跳过 Nine Rings E2E、WebKit、生产/PWA、阅读工作区、Schema 检查及 `src-tauri` 的 Rust 检查。前端共享检查、IPC 契约、`native/` Rust 检查和 Cross E2E 继续运行，`cross-macos.yml` 仍依赖该工作流成功。将仓库变量 `NINE_RINGS_CI` 设为 `true` 即可恢复。
+- 本地验证可用 `npm run build`、`npm run test:e2e:ci`、`npm run test:e2e:reading`、`npm run test:pwa` 和 `cd src-tauri && cargo test --locked`。
+
 Flutter 的平台工作流另行维护；仅验证 Web/Tauri 时不要求在本地安装 Flutter。平台回归通过不等于完整 E2E、Tauri 原生交互或签名公证验收通过。具体运行结果见 [验证记录](../validation/e2e-repair-progress.md)。
 
 CI 运行页：https://github.com/erocpil/nine-rings/actions

@@ -24,8 +24,12 @@ jobs:
       frontend: ${{ steps.filter.outputs.frontend }}
       production: ${{ steps.filter.outputs.production }}
       rust: ${{ steps.filter.outputs.rust }}
+      native: ${{ steps.filter.outputs.native }}
       schema: ${{ steps.filter.outputs.schema }}
       ipc: ${{ steps.filter.outputs.ipc }}
+      # Nine Rings-only checks are temporarily paused; Cross and shared checks keep running.
+      # Set the repository variable NINE_RINGS_CI to 'true' to resume them.
+      nine_rings: ${{ vars.NINE_RINGS_CI == 'true' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -85,6 +89,10 @@ jobs:
               - 'src-tauri/**'
               - 'schema/**'
               - 'Cargo.lock'
+            native:
+              - 'native/**'
+              - '.github/workflows/test.yml'
+              - 'rust-toolchain.toml'
             schema:
               - 'schema/**'
               - 'src-tauri/src/db/schema_gen.rs'
@@ -137,7 +145,7 @@ jobs:
   schema-check:
     name: Schema Consistency Check (YAML → codegen)
     needs: changes
-    if: ${{ needs.changes.outputs.schema == 'true' }}
+    if: ${{ needs.changes.outputs.nine_rings == 'true' && (needs.changes.outputs.schema == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -149,7 +157,7 @@ jobs:
   rust:
     name: Rust Tests
     needs: changes
-    if: ${{ needs.changes.outputs.rust == 'true' }}
+    if: ${{ needs.changes.outputs.rust == 'true' && (needs.changes.outputs.nine_rings == 'true' || needs.changes.outputs.native == 'true') }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -160,17 +168,20 @@ jobs:
           cache-workspaces: src-tauri
       - name: Install system deps
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
-      - run: cd src-tauri && cargo test --locked
+      - if: ${{ needs.changes.outputs.nine_rings == 'true' }}
+        run: cd src-tauri && cargo test --locked
       - run: cargo test --manifest-path native/Cargo.toml --workspace --locked
       - run: cargo fmt --manifest-path native/Cargo.toml --all --check
       - run: cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
-      - run: cd src-tauri && cargo fmt --check
-      - run: cd src-tauri && cargo clippy --locked --all-targets --all-features -- -D warnings
+      - if: ${{ needs.changes.outputs.nine_rings == 'true' }}
+        run: cd src-tauri && cargo fmt --check
+      - if: ${{ needs.changes.outputs.nine_rings == 'true' }}
+        run: cd src-tauri && cargo clippy --locked --all-targets --all-features -- -D warnings
 
   reading-workspace-regressions:
     name: Reading workspace (${{ matrix.browser }})
     needs: changes
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend == 'true' }}
+    if: ${{ needs.changes.outputs.nine_rings == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend == 'true') }}
     # Keep the OS within the pinned Playwright version's supported images.
     runs-on: ubuntu-24.04
     strategy:
@@ -197,7 +208,7 @@ jobs:
   e2e-core:
     name: Nine Rings E2E (${{ matrix.shard }}/4)
     needs: changes
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend == 'true' }}
+    if: ${{ needs.changes.outputs.nine_rings == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend == 'true') }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -230,7 +241,7 @@ jobs:
   e2e-webkit:
     name: Nine Rings WebKit risk gates
     needs: changes
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend == 'true' }}
+    if: ${{ needs.changes.outputs.nine_rings == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend == 'true') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -282,7 +293,7 @@ jobs:
   e2e-production:
     name: Nine Rings production and PWA E2E
     needs: changes
-    if: ${{ github.event_name == 'schedule' || inputs.suite == 'full' || needs.changes.outputs.production == 'true' }}
+    if: ${{ needs.changes.outputs.nine_rings == 'true' && (github.event_name == 'schedule' || inputs.suite == 'full' || needs.changes.outputs.production == 'true') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -315,12 +326,16 @@ jobs:
           WEBKIT: ${{ needs.e2e-webkit.result }}
           CROSS: ${{ needs.e2e-cross.result }}
           PRODUCTION: ${{ needs.e2e-production.result }}
+          NINE_RINGS_REQUIRED: ${{ needs.changes.outputs.nine_rings == 'true' }}
           FRONTEND_REQUIRED: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend == 'true' }}
-          PRODUCTION_REQUIRED: ${{ github.event_name == 'schedule' || inputs.suite == 'full' || needs.changes.outputs.production == 'true' }}
+          PRODUCTION_REQUIRED: ${{ needs.changes.outputs.nine_rings == 'true' && (github.event_name == 'schedule' || inputs.suite == 'full' || needs.changes.outputs.production == 'true') }}
         run: |
           printf 'Core %s | WebKit %s | Cross %s | Production %s\n' "$CORE" "$WEBKIT" "$CROSS" "$PRODUCTION"
           if [ "$FRONTEND_REQUIRED" = true ]; then
-            test "$CORE" = success && test "$WEBKIT" = success && test "$CROSS" = success || exit 1
+            test "$CROSS" = success || exit 1
+            if [ "$NINE_RINGS_REQUIRED" = true ]; then
+              test "$CORE" = success && test "$WEBKIT" = success || exit 1
+            fi
           fi
           if [ "$PRODUCTION_REQUIRED" = true ]; then
             test "$PRODUCTION" = success

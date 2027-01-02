@@ -369,6 +369,8 @@ nine-rings/
 
 ## CI
 
+> Nine Rings 的 GitHub CI 自 2027-01-02 起暂时停用，相关检查改在本地执行。Cross CI 与共享检查继续运行，恢复方式见 [构建文档的 CI/CD 一节](./docs/development/TAURI_BUILD.md)。
+
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
 
 | Job | 说明 | Runner |
