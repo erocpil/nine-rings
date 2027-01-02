@@ -1,5 +1,13 @@
 import { anchoredMenuPosition } from "./anchored-menu-position";
 import type { CommandAnchor } from "./editor-command-surface";
+import type { SearchObstruction } from "./search-scroll";
+
+const tools = new WeakMap<HTMLElement, () => SearchObstruction>();
+
+/** Current geometry of the floating tool mounted over `viewport`. */
+export function floatingDocumentToolObstruction(viewport: HTMLElement): SearchObstruction | undefined {
+  return tools.get(viewport)?.();
+}
 
 /** Shared viewport geometry for React portals and CodeMirror-owned panels.
  * CodeMirror keeps DOM ownership using the native top layer; React supplies a
@@ -23,6 +31,7 @@ export function mountFloatingDocumentTool(
   });
   let frame = 0;
   let moved: { x: number; y: number } | undefined;
+  let dodgedTop: number | undefined;
   let drag: { pointerId: number; x: number; y: number } | undefined;
   const grip = element.querySelector<HTMLElement>("[data-document-tool-grip]");
   const position = () => {
@@ -63,7 +72,8 @@ export function mountFloatingDocumentTool(
       anchor?.placement ?? "below",
     );
     element.style.left = `${point.x}px`;
-    element.style.top = `${point.y}px`;
+    const lowest = Math.max(8, Math.min(bounds.bottom, window.innerHeight) - element.getBoundingClientRect().height - 8);
+    element.style.top = `${dodgedTop === undefined ? point.y : Math.min(dodgedTop, lowest)}px`;
   };
   const schedule = () => {
     cancelAnimationFrame(frame);
@@ -95,6 +105,14 @@ export function mountFloatingDocumentTool(
     element.showPopover();
     position();
   }
+  const obstruction = (): SearchObstruction => {
+    const { top, bottom, left, right } = element.getBoundingClientRect();
+    return {
+      rect: { top, bottom, left, right },
+      dodge: moved ? undefined : y => { dodgedTop = y; position(); },
+    };
+  };
+  tools.set(viewport, obstruction);
   const observer = new ResizeObserver(schedule);
   observer.observe(element);
   observer.observe(viewport);
@@ -103,6 +121,7 @@ export function mountFloatingDocumentTool(
   window.visualViewport?.addEventListener("resize", schedule);
   window.visualViewport?.addEventListener("scroll", schedule);
   return () => {
+    if (tools.get(viewport) === obstruction) tools.delete(viewport);
     cancelAnimationFrame(frame);
     observer.disconnect();
     window.removeEventListener("resize", schedule);

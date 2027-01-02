@@ -124,6 +124,7 @@ import { ReadingAnnotationBubble } from "./ReadingAnnotationBubble";
 import { markdownFragmentToDelta } from "../lib/md-parser";
 import { markdownToProseMirrorAsync } from "../lib/data-transform-client";
 import { centerSearchMatch } from "../lib/search-scroll";
+import { floatingDocumentToolObstruction } from "../lib/floating-document-tool";
 import {
   SearchHighlights,
   findSearchMatches,
@@ -1766,7 +1767,12 @@ function FullDocumentWorkspace({ preparedContent, createDocumentLabel, onEditorC
         ? sticky.getBoundingClientRect().bottom
         : undefined;
       const coords = editor.view.coordsAtPos(match.from);
-      centerSearchMatch(root, coords, stickyBottom);
+      const end = editor.view.coordsAtPos(match.to, -1);
+      const sameLine = end.top < coords.bottom;
+      const line = sameLine
+        ? { top: coords.top, bottom: coords.bottom, left: Math.min(coords.left, end.left), right: Math.max(coords.right, end.right) + 1 }
+        : { top: coords.top, bottom: coords.bottom };
+      centerSearchMatch(root, line, stickyBottom, floatingDocumentToolObstruction(root));
     });
   }, [editor, setActiveSearchMatch]);
 

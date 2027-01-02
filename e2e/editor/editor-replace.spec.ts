@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { Editor } from "@tiptap/core";
+import { expectFindAvoidance, findAvoidanceLines } from "../helpers/find-avoidance";
 
 async function seed(page: Page) {
   await page.goto("/");
@@ -141,4 +143,16 @@ test("区分大小写与中文候选确认不会误替换或跳转", async ({ pa
   await expect(page.locator(".ProseMirror h2")).toHaveText("新的内容");
   await expect(page.locator(".ProseMirror p")).toContainText("FOOBAR");
   await expect(replacement).toBeFocused();
+});
+
+for (const replace of [false, true]) test(`当前命中避开查找面板 replace=${replace}`, async ({ page }) => {
+  await seed(page);
+  await page.locator("html").evaluate((element, style) => element.setAttribute("data-interface-style", style), replace ? "calm" : "classic");
+  await page.locator(".ProseMirror").evaluate((element, lines) => {
+    const editor = (element as HTMLElement & { editor: Editor }).editor;
+    editor.commands.setContent({ type: "doc", content: lines.map(text => ({ type: "paragraph", content: [{ type: "text", text }] })) });
+    editor.commands.setTextSelection(1);
+  }, findAvoidanceLines);
+  if (!replace) await page.getByRole("button", { name: "点击设为只读", exact: true }).click();
+  await expectFindAvoidance(page, replace);
 });

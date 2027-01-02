@@ -1,3 +1,4 @@
+import { expectFindAvoidance, findAvoidanceLines } from "../helpers/find-avoidance";
 import { expectUnpositionedTextBlocks } from "../helpers/unpositioned-blocks";
 import { withJpegExif } from "../../tests/helpers/exif-fixture";
 import { expectDistinctTools, expectStableOutlineTrigger, expectToolGroups } from "../helpers/editor-toolbar";
@@ -20088,4 +20089,12 @@ test("渲染编辑的当前文本块保持非定位，高亮与折叠控件仍�
     await displayWorkbenchPalette(page, palette);
     await expectUnpositionedTextBlocks(body);
   }
+});
+
+for (const replace of [false, true]) test(`渲染查找的当前命中避开查找面板 replace=${replace}`, async ({ page }) => {
+  await setupIndependentEditor(page, { "a.md": findAvoidanceLines.join("\n\n") }, "a.md");
+  await displayWorkbenchPalette(page, replace ? "calm" : "light");
+  if (replace) await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expect(page.locator(".ProseMirror:visible")).toContainText("needle 0");
+  await expectFindAvoidance(page, replace);
 });

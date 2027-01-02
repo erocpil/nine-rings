@@ -11,6 +11,11 @@
 
 ## 最近交付
 
+### 2027-01-02 查找浮层避让
+
+- `src/lib/search-scroll.ts` 与 `src/lib/floating-document-tool.ts` 让完整渲染编辑区的当前命中避开查找浮层，九环与 Cross 共用。源码查找浮层未接入。见 [Markdown 编辑说明](../features/markdown-editing-plan.md#查找浮层避让)。
+- 当日验证：单元测试 6 项、Cross 模拟 Tauri 桥接的 Chromium 定向 E2E 17 项通过；九环相关 Chromium E2E 203 项中 202 项通过，另 1 项在准备阶段因页面重载失败，复跑通过。覆盖经典与 calm 风格。未做安装版验收。
+
 ### 2027-01-02 清空文本块后的输入法提交
 
 - 渲染编辑中顶层段落、标题和列表保持 `position: static`，当前块高亮由 `src/components/ActiveBlockWash.tsx` 在编辑区外绘制，折叠按钮改用静态位置加负外边距。九环与 Cross 共用。见 [Markdown 编辑说明](../features/markdown-editing-plan.md)。
