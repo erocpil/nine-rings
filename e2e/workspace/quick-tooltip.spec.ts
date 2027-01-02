@@ -32,6 +32,7 @@ for (const [index, style] of styles.entries()) {
     }
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
+    await page.mouse.move(0, 0);
     await expect(page.getByRole("tooltip")).toHaveCount(0);
   });
 }

@@ -28,6 +28,12 @@ async function createOutlineFixture(page: import("@playwright/test").Page, title
   await expect(page.locator(".note-title")).toHaveValue("目录布局验证");
   await expect(editor.locator(":scope > h2")).toHaveText(title);
   await expect(editor.locator(":scope > p")).toHaveText("目录追加起点");
+  // Edge-swipe Y coords were calibrated for collapsed chrome; keep that geometry.
+  const more = page.getByRole("button", { name: "更多工具", exact: true });
+  if ((await more.count()) && (await more.getAttribute("aria-expanded")) === "true") {
+    await more.click();
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+  }
   return editor;
 }
 
