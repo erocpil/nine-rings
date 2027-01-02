@@ -66,7 +66,9 @@ export async function expectDistinctTools(toolbar: Locator, includeTitle = false
 }
 
 export async function expectToolGroups(toolbar: Locator, expected: string[]) {
-  await ensureEditorToolsExpanded(toolbar.page());
+  // Block-workspace toolbars are already open inside a modal; expanding the
+  // host “更多工具” would click through that dialog and hang on intercepts.
+  if (!(await toolbar.isVisible())) await ensureEditorToolsExpanded(toolbar.page());
   await expect(toolbar).toBeVisible();
   const groups = await toolbar.locator("[data-editor-tools]:visible").evaluateAll(sections =>
     sections.map(section => ({

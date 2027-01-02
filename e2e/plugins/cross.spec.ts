@@ -5032,6 +5032,12 @@ test("固定导航面板拖拽布局随文件切换与重载恢复，同词仅�
   const groups = dock.locator(".document-dock-group");
   const workspace = page.getByRole("region", { name: "文件源码工作区" });
   const checkDockTitle = async (source: boolean, groupCount: number) => {
+    // Rail width checks need the document toolbar; production defaults to collapsed.
+    const more = workspace.getByRole("button", { name: "更多工具", exact: true });
+    if ((await more.count()) > 0 && (await more.getAttribute("aria-pressed")) !== "true") {
+      await more.click();
+      await expect(more).toHaveAttribute("aria-pressed", "true");
+    }
     for (const [side, label] of [["left", "左侧"], ["right", "右侧"]] as const) {
       await setWorkbenchPanelSide(page, label);
       await expect(dock).toHaveClass(new RegExp(`dock-${side}`));
@@ -10794,7 +10800,12 @@ async function enterEditorSettingsSection(settings: Locator, section: string) {
 
 async function openWorkbenchEditorSettings(page: Page, section?: string) {
   await expect(page.getByRole("button", { name: "外观设置", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "编辑器设置", exact: true }).click();
+  const settingsButton = page.getByRole("button", { name: "编辑器设置", exact: true });
+  // Below ~700px container width, title actions move into “更多文件操作”.
+  if (!(await settingsButton.isVisible())) {
+    await page.getByRole("button", { name: "更多文件操作", exact: true }).click();
+  }
+  await settingsButton.click();
   const settings = page.getByRole("dialog", { name: "编辑器设置", exact: true });
   if (section) await enterEditorSettingsSection(settings, section);
   return settings;
@@ -12198,8 +12209,11 @@ test("Editor 同名文件按路径区分，设置支持按名称查找与分组�
   expect(await exportCopy.evaluate(button => button.scrollWidth - button.clientWidth)).toBeLessThanOrEqual(1);
   await page.keyboard.press("Escape");
   await expect(fileActions).toHaveAttribute("aria-expanded", "false");
-  await page.getByRole("button", { name: "编辑器设置", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "编辑器设置", exact: true });
+  await fileActions.evaluate(button => {
+    const bar = button.closest<HTMLElement>(".document-title-bar");
+    if (bar) bar.style.overflow = "";
+  });
+  const settings = await openWorkbenchEditorSettings(page);
   const filter = settings.getByRole("searchbox", { name: "查找编辑器设置" });
   await filter.fill("默认停靠位置");
   await expect(settings.getByRole("group", { name: "默认停靠位置", exact: true })).toBeVisible();
