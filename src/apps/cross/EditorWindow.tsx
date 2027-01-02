@@ -147,7 +147,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
     openTreeDockMenu.current = openMenu;
   }, []);
   const moveStandalone = useCallback((side: DockSide) => setTreeLayout(layout => ({ ...layout, side })), []);
-  const standaloneTreeDock = useStandaloneTreeDock(body, treeLayout.visible && !mobile && !treeDockHosted, treeLayout.side, moveStandalone);
+  const standaloneTreeDock = useStandaloneTreeDock(body, treeLayout.visible && !mobile, treeDockHosted, treeLayout.side, moveStandalone);
   const fileTreeDock = useMemo(() => ({
     visible: treeLayout.visible,
     scope: body,
@@ -845,11 +845,11 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           <div className="workbench-tree-heading"
             onPointerDown={event => {
               const button = event.target instanceof Element && event.target.closest("button");
-              if (!button || button.matches(".document-panel-title")) (beginTreeDockDrag.current ?? standaloneTreeDock.begin)(event.nativeEvent);
+              if (!button || button.matches(".document-panel-title")) (standaloneTreeDock.active ? standaloneTreeDock.begin : beginTreeDockDrag.current)?.(event.nativeEvent);
             }}
             onContextMenu={event => {
               const button = event.target instanceof Element && event.target.closest("button");
-              if (!button || button.matches(".document-panel-title")) (openTreeDockMenu.current ?? standaloneTreeDock.openMenu)(event.nativeEvent, event.currentTarget.querySelector(".document-panel-title") ?? event.currentTarget);
+              if (!button || button.matches(".document-panel-title")) (standaloneTreeDock.active ? standaloneTreeDock.openMenu : openTreeDockMenu.current)?.(event.nativeEvent, event.currentTarget.querySelector(".document-panel-title") ?? event.currentTarget);
             }}>
             <button type="button" className="document-panel-title" aria-label="收起文件树" title={mobile ? "收起文件树" : "点击收起，拖动或右键调整停靠位置"} onClick={closeTree}><strong>文件树</strong></button>
             <span className="workbench-tree-heading-actions" ref={setTreeHeadingActions} />

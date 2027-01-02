@@ -51,17 +51,20 @@ export function useDocumentDockPlacement({
     target: NotesMenuTarget;
   }>();
   const closeMenu = () => setMenu(undefined);
+  const [dragging, setDragging] = useState(false);
   const { begin, target } = useDocumentDockDrag(
     root,
     enabled,
     movePanel,
     () => {
       closeMenu();
+      setDragging(true);
       onDragStart?.();
     },
     sideBounds,
     scope,
     canPlace,
+    () => setDragging(false),
   );
   const placementActions = (source: DockPanel) => {
     const rows =
@@ -214,6 +217,8 @@ export function useDocumentDockPlacement({
   };
   return {
     begin,
+    /** A drag or placement menu is in progress. */
+    interacting: enabled && (dragging || Boolean(menu)),
     target,
     openPlacementMenu,
     bindColumn,

@@ -5619,6 +5619,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           sources[args.node] = args.source;
           return { ...snapshot(args.node), ...format };
         }
+        if (command === "local_files_read" && localStorage.getItem("fixture-hold-read")) await new Promise(resolve => { (window as any).__releaseRead = resolve; });
         if (command === "local_files_read") return args.rootId === "destination" ? textSnapshot(fixture.targetFiles[args.node]!) : snapshot(args.node);
         if (command === "local_files_stat") {
           fixture.stats.push(args.node);
@@ -20192,6 +20193,7 @@ for (const palette of ["light", "calm"]) test(`Editor 默认文件树在左、�
   await expect(tree).toBeVisible();
   await page.reload();
   await expect(body).toHaveAttribute("data-file-tree-side", "right");
+  await expect(rendered).toContainText("Body");
   await title.click({ button: "right" });
   await page.getByRole("menuitem", { name: "停靠到正文左侧", exact: true }).click();
   await expect(body).toHaveAttribute("data-file-tree-side", "left");
@@ -20212,5 +20214,43 @@ test("Editor 没有打开文档时仍可拖动或右键移动文件树", async (
   expect(moved.x + moved.width).toBeCloseTo(frame.x + frame.width, 0);
   await title.click({ button: "right" });
   await page.getByRole("menuitem", { name: "停靠到正文左侧", exact: true }).click();
+  await expect(body).toHaveAttribute("data-file-tree-side", "left");
+});
+
+for (const gesture of ["menu", "drag"]) test(`Editor 文档加载完成时保留进行中的文件树换边 ${gesture}`, async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("fixture-hold-read", "1");
+    localStorage.setItem("cross:editor-tree-layout", JSON.stringify({ visible: true, width: 240, side: "left" }));
+  });
+  await setupIndependentEditor(page, { "alpha.c": "int value;\n" });
+  await page.waitForFunction(() => (window as any).__releaseRead);
+  const body = page.locator(".workbench-editor-body");
+  const title = page.locator(".workbench-tree-heading strong");
+  const edge = page.locator('[data-dock-edge-for="files"][data-dock-side-target="right"]');
+  await expect(edge).toHaveCount(1);
+  const finishLoading = async () => {
+    await page.evaluate(() => { localStorage.removeItem("fixture-hold-read"); (window as any).__releaseRead(); });
+    await expect(page.locator(".cm-content")).toContainText("int value");
+    await expect(edge).toHaveCount(2);
+  };
+  if (gesture === "menu") {
+    await title.click({ button: "right" });
+    const item = page.getByRole("menuitem", { name: "停靠到正文右侧", exact: true });
+    await expect(item).toBeVisible();
+    await finishLoading();
+    await item.click();
+  } else {
+    const from = (await title.boundingBox())!;
+    const frame = (await body.boundingBox())!;
+    await page.mouse.move(from.x + 5, from.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(frame.x + frame.width - 100, frame.y + 300, { steps: 8 });
+    await finishLoading();
+    await expect(page.locator(".document-dock-drop-preview")).toHaveAttribute("data-placement", "right");
+    await page.mouse.up();
+  }
+  await expect(body).toHaveAttribute("data-file-tree-side", "right");
+  await expect(edge).toHaveCount(1);
+  await dragDockPanelToSide(page, title, "left");
   await expect(body).toHaveAttribute("data-file-tree-side", "left");
 });

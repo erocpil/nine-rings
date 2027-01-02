@@ -108,7 +108,10 @@ export function useDocumentDockDrag(
   sideBounds: (source: DockPanel, side: DockSide) => DOMRect | undefined,
   scope?: RefObject<HTMLElement>,
   canPlace?: (source: DockPanel, target: DockPlacement) => boolean,
+  onDragEnd?: () => void,
 ) {
+  const dragEnd = useRef(onDragEnd);
+  dragEnd.current = onDragEnd;
   const [target, setTarget] = useState<DockTarget | null>(null);
   const stop = useRef<() => void>();
   const clearClick = useRef<() => void>();
@@ -205,7 +208,10 @@ export function useDocumentDockDrag(
         window.removeEventListener("blur", finish);
         window.removeEventListener("resize", refreshTarget);
         window.removeEventListener("scroll", refreshTarget, true);
-        if (dragging) document.documentElement.removeAttribute("data-document-dock-dragging");
+        if (dragging) {
+          document.documentElement.removeAttribute("data-document-dock-dragging");
+          dragEnd.current?.();
+        }
         setTarget(null);
         stop.current = undefined;
       };
