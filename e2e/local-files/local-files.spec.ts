@@ -203,6 +203,11 @@ test("本地 Markdown 目录与编辑区左右并排，可调整宽度且双击�
   const readingOutline = viewer.getByRole("navigation", {name:"文档目录",exact:true});
   await readingOutline.getByRole("button", { name: "滚动至顶部", exact: true }).dblclick();
   await expect.poll(() => viewer.locator(".markdown-reading-view").evaluate(element => element.scrollTop)).toBeLessThan(2);
+  // Format notices sit under the title and correctly push the dock; dismiss so
+  // the title-edge geometry assertion measures chrome rather than the banner.
+  const formatNotice = viewer.getByRole("button", { name: "关闭 Markdown 格式提示", exact: true });
+  if (await formatNotice.count()) await formatNotice.click();
+  await expect(viewer.locator("[data-document-dock-chrome]")).toHaveCount(0);
   for (const side of ["left", "right"] as const) {
     await page.evaluate(async side => (await import("/src/lib/workspace-layout.ts")).saveWorkspaceLayout({ panelsSide: side }), side);
     await expect(dock).toHaveClass(new RegExp(`dock-${side}`));

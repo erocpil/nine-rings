@@ -15,7 +15,9 @@ export default defineConfig({
     viewport: { width: 1280, height: 800 },
   },
   webServer: {
-    command: 'npx vite --host 0.0.0.0 --port 8000',
+    // VITE_E2E expands shared “更多工具” by default; specs may force collapsed via
+    // fixture-editor-tools / nr:focus-editor-tools before boot.
+    command: 'VITE_E2E=1 npx vite --host 0.0.0.0 --port 8000',
     port: 8000,
     // Preserve Vite reload/dependency diagnostics when a page context disappears.
     stdout: 'pipe',

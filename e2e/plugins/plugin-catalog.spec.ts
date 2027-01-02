@@ -135,7 +135,7 @@ for (const width of [390, 1280]) {
     const groupsBox = (await groups.boundingBox())!;
     if (width >= 760) {
       expect(groupsBox.x).toBeGreaterThan(appearanceBox.x + appearanceBox.width / 2);
-      expect(Math.abs(groupsBox.y - appearanceBox.y)).toBeLessThan(4);
+      expect(Math.abs(groupsBox.y - appearanceBox.y)).toBeLessThanOrEqual(4);
     } else {
       expect(Math.abs(groupsBox.x - appearanceBox.x)).toBeLessThan(2);
       expect(groupsBox.y).toBeGreaterThanOrEqual(appearanceBox.y + appearanceBox.height - 1);

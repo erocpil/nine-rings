@@ -160,6 +160,7 @@ test("专注模式只读源码可用更多工具，和编辑视图共享展开�
   const tools = page.getByRole("button", { name: "更多工具", exact: true });
   const sourceToolbar = page.locator(".markdown-source-toolbar-host");
   await expect(tools).toBeVisible();
+  if (await tools.getAttribute("aria-expanded") === "true") await tools.click();
   await expect(tools).toHaveAttribute("aria-expanded", "false");
   await page.getByRole("button", { name: "设置只读", exact: true }).click();
   await expect(sourceToolbar).toBeHidden();

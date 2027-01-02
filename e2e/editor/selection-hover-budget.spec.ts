@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { readFileSync } from "node:fs";
 import { createBlankDocument } from "../helpers/document";
 
 test("短选区仍显示悬停工具，全选移向只读按钮不挂载且不测大 Range 几何", async ({ page }) => {
-  const markdown = readFileSync("/Users/xiaohul/src/codex/dfr/SINGLE_DPU_VALIDATION.md", "utf8");
+  // Keep the fixture in-repo; absolute machine paths break CI.
+  const markdown = Array.from({ length: 120 }, (_, index) =>
+    `## Section ${index + 1}\n\n${"正文段落用于拉长选区几何测量。".repeat(16)}\n`,
+  ).join("\n");
   await createBlankDocument(page, "选区悬停预算");
   const editor = page.locator(".note-editor .ProseMirror");
   await expect(editor).toBeVisible();

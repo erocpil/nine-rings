@@ -85,14 +85,16 @@ test('状态栏展示插件配置、接管内置设置及停用恢复',async({pa
  await page.getByRole('checkbox',{name:'启用状态栏展示',exact:true}).uncheck();
  await page.getByRole('button',{name:'关闭设置',exact:true}).click();
  await expect(bar).not.toHaveAttribute('data-status-display','plugin');
- await expect(bar.locator('[data-status-item="characters"]')).toBeVisible();
+ // Host chrome no longer shows character counts unless explicitly enabled.
+ await expect(bar.locator('[data-status-item="characters"]')).toHaveCount(0);
 });
 
 test('专注更多编辑工具跨文档与源码往返保持展开',async({page})=>{
  await createBlankDocument(page,'工具栏保持'); await closeDocumentSidebar(page);
  const first=await page.evaluate(()=>localStorage.getItem('nr:lastNote'));
  await page.getByRole('button',{name:'专注模式',exact:true}).click();
- await page.getByRole('button',{name:'更多工具',exact:true}).click();
+ const more=page.getByRole('button',{name:'更多工具',exact:true});
+ if(await more.getAttribute('aria-expanded')!=='true') await more.click();
  await expect(page.locator('.note-editor:visible .editor-menu')).toBeVisible();
  await page.getByRole('button',{name:'源码',exact:true}).click();
  await page.getByRole('button',{name:'渲染',exact:true}).click();

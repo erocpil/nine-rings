@@ -50,6 +50,8 @@ test("源码选区弹层同步识别格式、混合选区、结构与代码上�
 
 test("源码选区弹层取消格式后原位更新，撤销与专注隐藏工具栏仍同步", async ({ page }) => {
   await createBlankDocument(page);
+  const more = page.getByRole("button", { name: "更多工具", exact: true });
+  if (await more.getAttribute("aria-expanded") === "true") await more.click();
   await page.getByRole("button", { name: "专注模式", exact: true }).click();
   await page.getByRole("button", { name: "源码", exact: true }).click();
   const area = page.getByRole("textbox", { name: "Markdown 源码", exact: true });

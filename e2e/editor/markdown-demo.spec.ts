@@ -96,7 +96,8 @@ test("隐藏 HTML 注释不会扰乱块号与折叠按钮的可见窗口", async
     const heading = editor.locator("h2").nth(index);
     await scrollEditorBlockTo(page, heading, 80);
     await expect(heading.locator(".editor-heading-fold")).toBeVisible();
-    await expect(page.locator(`.note-editor:visible .editor-block-number[data-block-index="${index * 62 + 1}"]`)).toBeVisible();
+    // HTML comments are omitted from block numbering; each section is heading + paragraph.
+    await expect(page.locator(`.note-editor:visible .editor-block-number[data-block-index="${index * 2 + 1}"]`)).toBeVisible();
   }
 });
 

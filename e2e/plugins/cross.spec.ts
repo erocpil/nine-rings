@@ -10804,9 +10804,14 @@ async function openWorkbenchEditorSettings(page: Page, section?: string) {
   // Below ~700px container width, title actions move into “更多文件操作”.
   if (!(await settingsButton.isVisible())) {
     await page.getByRole("button", { name: "更多文件操作", exact: true }).click();
+    await expect(settingsButton).toBeVisible();
   }
-  await settingsButton.click();
   const settings = page.getByRole("dialog", { name: "编辑器设置", exact: true });
+  for (let attempt = 0; attempt < 3 && !(await settings.isVisible().catch(() => false)); attempt += 1) {
+    await settingsButton.click({ force: attempt > 0 });
+    await expect(settings).toBeVisible({ timeout: 5000 }).catch(() => undefined);
+  }
+  await expect(settings).toBeVisible();
   if (section) await enterEditorSettingsSection(settings, section);
   return settings;
 }

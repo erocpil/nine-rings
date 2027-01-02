@@ -144,7 +144,9 @@ for (const style of ["classic", "mono-aware"]) test(`桌面正文变窄仍可访
   await createBlankDocument(page, "状态栏可见性");
   await closeDocumentSidebar(page);
   await page.locator(".ProseMirror:visible").evaluate(element => (element as any).editor.commands.setContent({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "正".repeat(50000) }] }] }, true));
-  await expect(page.locator(".editor-status-secondary")).toContainText("50000");
+  // Character counts are opt-in; secondary still carries block/position chrome used for overflow scroll.
+  await expect(page.locator(".editor-status-secondary")).toBeVisible();
+  await expect(page.locator(".editor-status-secondary")).not.toHaveText("");
   await page.addStyleTag({ content: ".app-main-editor { flex: 0 0 260px !important; max-width: 260px !important; }" });
   const footer = page.locator(".editor-stats:visible");
   const bounds = (await footer.boundingBox())!;

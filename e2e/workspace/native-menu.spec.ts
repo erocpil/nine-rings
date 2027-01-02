@@ -152,6 +152,7 @@ test("专注模式源码更多工具和渲染模式共享展开状态", async ({
   const toolbar = page.locator(".markdown-source-toolbar-host");
   const tools = page.getByRole("button", { name: "更多工具", exact: true });
   await expect(tools).toBeVisible();
+  if (await tools.getAttribute("aria-expanded") === "true") await tools.click();
   await expect(toolbar).toBeHidden();
   await tools.click();
   await expect(toolbar).toBeVisible();

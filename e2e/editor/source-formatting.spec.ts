@@ -129,7 +129,8 @@ test("导入配置可重开，长代码格式化保持当前词与阅读位置",
     return note?.content?.metadata?.sourceLanguage;
   })).toBe("c");
   await page.reload();
-  await expect(toolbar.getByRole("button", { name: "代码格式风格", exact: true })).toContainText("自定义");
+  await ensureEditorToolsExpanded(page);
+  await expect(page.getByRole("toolbar", { name: "源码编辑工具" }).getByRole("button", { name: "代码格式风格", exact: true })).toContainText("自定义");
 });
 
 test("格式化期间继续输入会丢弃旧结果", async ({ page }) => {
