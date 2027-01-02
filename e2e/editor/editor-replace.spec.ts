@@ -92,7 +92,11 @@ test("渲染查找可拖离正文关键字，匹配跳转保持新位置", async
 test("手机从更多打开替换，横竖屏均不溢出", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 760 });
   await seed(page);
-  await page.getByRole("button", { name: "查找与替换", exact: true }).click();
+  // Expanded tools expose “查找”; collapsed title chrome uses “查找与替换”.
+  const findTrigger = page.getByRole("button", { name: /查找与替换|^查找(?:\s|\(|$)|文档查找/ }).first();
+  await findTrigger.click();
+  const showReplace = page.getByRole("button", { name: "显示替换", exact: true });
+  if (await showReplace.count()) await showReplace.click();
   await expect(page.getByLabel("替换为", { exact: true })).toBeVisible();
   await expect(page.getByLabel("在当前文档中查找")).toBeFocused();
   await page.getByLabel("在当前文档中查找").fill("foobar");
@@ -106,7 +110,7 @@ test("手机从更多打开替换，横竖屏均不溢出", async ({ page }, tes
     const box = (await bar.boundingBox())!;
     await expect.poll(async () => {
       const current = (await bar.boundingBox())!;
-      const anchor = (await page.getByRole("button", { name: "查找与替换", exact: true }).boundingBox())!;
+      const anchor = (await findTrigger.boundingBox())!;
       return Math.abs(current.x - Math.max(8, Math.min(anchor.x, viewport.width - current.width - 8)));
     }).toBeLessThanOrEqual(1);
     expect(box.x).toBeGreaterThanOrEqual(0);

@@ -35,6 +35,16 @@
   border-radius: 6px;
 }
 
+/* Quotes keep position:static for IME/composition. Paint the wash on the
+   element itself instead of a relative containing block + ::before. */
+.editor-content .ProseMirror > blockquote.ProseMirror-activeline {
+  position: static;
+  background: color-mix(in srgb, var(--activeline-bg) 55%, transparent);
+}
+.editor-content .ProseMirror > blockquote.ProseMirror-activeline::before {
+  content: none;
+}
+
 .editor-content-shell {
   --editor-gutter-width: 28px;
   --editor-gutter-text-gap: 0px;

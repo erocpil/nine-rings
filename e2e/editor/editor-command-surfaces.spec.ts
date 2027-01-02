@@ -182,6 +182,8 @@ test("专注模式选区子菜单独立显示，颜色字号生效且宿主不�
   const content = page.locator(".note-editor .editor-content > .ProseMirror:visible");
   await content.fill("first second");
   await page.getByRole("button", { name: "专注模式", exact: true }).click();
+  const more = page.getByRole("button", { name: "更多工具", exact: true });
+  if (await more.getAttribute("aria-expanded") === "true") await more.click();
   const host = page.locator(".note-editor .editor-menu");
   await expect(host.getByTitle("字号", { exact: true })).toBeHidden();
   const before = (await content.boundingBox())!;
