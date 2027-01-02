@@ -751,7 +751,7 @@ for (const virtual of [false, true]) test(`只读图块可切换源码并保留�
   await expect(menu(page).getByRole("menuitem", { name: "修改块简介 ›", exact: true })).toHaveCount(0);
   await menu(page).getByRole("menuitem", { name: "源码 / 渲染视图", exact: true }).click();
   await expect(page.getByRole("button", { name: "显示 Flow 流程", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: virtual ? "设为可编辑" : "点击设为可编辑", exact: true }).click();
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
   expect((await firstNode(page)).content).toEqual(before.content);
 });
 

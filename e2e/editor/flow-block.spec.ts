@@ -112,7 +112,7 @@ test("工具栏插入与粘贴 flow、刷新及局部只读保持源文和折叠
   await expect(page.locator(".flow-block-content .flow-step")).toHaveCount(2);
   await page.getByRole("button", { name: "折叠流程块", exact: true }).click();
   await expect(page.locator(".flow-block-content")).toBeHidden();
-  await page.getByRole("button", { name: "设为可编辑", exact: true }).click();
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
   await expect(page.locator(".flow-block-content")).toBeHidden();
   await page.getByRole("button", { name: "展开流程块", exact: true }).click();
   await expect(page.locator(".flow-block-content .flow-step")).toHaveCount(2);

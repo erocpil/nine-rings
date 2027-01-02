@@ -31,7 +31,7 @@ for (const virtual of [false, true]) test(`近黑粘贴文字适配明暗主题�
       await expect(page.getByText("red ink", { exact: true })).toHaveCSS("color", "rgb(180, 61, 40)");
     }
   }
-  await page.getByRole("button", { name: virtual ? "设为可编辑" : "点击设为可编辑", exact: true }).click();
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
   await expect(editor).toBeVisible();
   expect(await editor.evaluate(el => (el as any).editor.getJSON())).toEqual(original);
   const roundtrip = await editor.evaluate(el => {

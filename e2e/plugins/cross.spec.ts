@@ -10800,15 +10800,19 @@ async function enterEditorSettingsSection(settings: Locator, section: string) {
 
 async function openWorkbenchEditorSettings(page: Page, section?: string) {
   await expect(page.getByRole("button", { name: "外观设置", exact: true })).toHaveCount(0);
-  const settingsButton = page.getByRole("button", { name: "编辑器设置", exact: true });
-  // Below ~700px container width, title actions move into “更多文件操作”.
-  if (!(await settingsButton.isVisible())) {
-    await page.getByRole("button", { name: "更多文件操作", exact: true }).click();
-    await expect(settingsButton).toBeVisible();
-  }
+  // setupIndependentEditor only navigates; wait for the editor chrome before probing title actions.
+  const workspace = page.getByRole("region", { name: "文件源码工作区", exact: true });
+  await expect(workspace).toBeVisible({ timeout: 20000 });
   const settings = page.getByRole("dialog", { name: "编辑器设置", exact: true });
-  for (let attempt = 0; attempt < 3 && !(await settings.isVisible().catch(() => false)); attempt += 1) {
-    await settingsButton.click({ force: attempt > 0 });
+  const visibleSettings = workspace.locator('button[aria-label="编辑器设置"]:visible');
+  const visibleMore = page.locator('button[aria-label="更多文件操作"]:visible');
+  for (let attempt = 0; attempt < 4 && !(await settings.isVisible().catch(() => false)); attempt += 1) {
+    if (await visibleSettings.count() === 0 && await visibleMore.count() > 0) {
+      await visibleMore.click();
+      await expect(visibleSettings).toBeVisible({ timeout: 3000 });
+    }
+    // Prefer the visible title control; force only after the overflow menu is open.
+    await visibleSettings.click({ force: attempt > 0, timeout: 5000 });
     await expect(settings).toBeVisible({ timeout: 5000 }).catch(() => undefined);
   }
   await expect(settings).toBeVisible();
