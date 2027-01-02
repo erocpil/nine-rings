@@ -264,6 +264,19 @@ html[data-workbench-palette] .editor-settings-groups > section:not([hidden]) {
   border: 1px solid var(--border);
 }
 html[data-workbench-palette] .editor-settings-groups > section > h3 { margin-block-end: 12px; }
+html[data-workbench-palette] .workspace-dialog.workbench-browser-settings { width: min(640px, 100%); overflow: hidden; }
+html[data-workbench-palette] .workbench-browser-settings .editor-settings-groups > section:not([hidden]) ~ section:not([hidden]) { margin-block-start: 12px; }
+html[data-workbench-palette] .workbench-browser-settings .settings-field { padding-block: 10px; margin: 0; }
+html[data-workbench-palette] .workbench-browser-settings .settings-field + .settings-field { border-block-start: 1px solid var(--border); }
+html[data-workbench-palette] .workbench-browser-settings .settings-field:last-child { padding-block-end: 2px; }
+html[data-workbench-palette] .workbench-browser-settings .settings-label { margin: 0; }
+html[data-workbench-palette] .workbench-browser-settings .settings-field { grid-template-rows: auto auto; }
+html[data-workbench-palette] .workbench-browser-settings h3 + .settings-field { padding-block-start: 0; }
+html[data-workbench-palette] .workbench-browser-settings .settings-field:has(> .settings-control > input[type="checkbox"]:only-child) {
+  display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 14px;
+}
+html[data-workbench-palette] .workbench-browser-settings .settings-field:has(> .settings-control > input[type="checkbox"]:only-child) > .settings-control { grid-column: 2; grid-row: 1 / 3; display: flex; }
+html[data-workbench-palette] .workbench-browser-settings .settings-field:has(> .settings-control > input[type="checkbox"]:only-child) > .settings-desc { margin: 0; }
 html[data-workbench-palette] .file-browser-display-settings {
   padding: 16px;
   gap: 12px;

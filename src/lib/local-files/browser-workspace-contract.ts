@@ -35,6 +35,8 @@ export interface BrowserWorkspaceHost {
     save(name: string, bytes: Uint8Array<ArrayBuffer>): Promise<boolean>;
   };
   readonly absolutePaths: boolean;
+  /** Every grant ends with the page, so saved tabs cannot be reopened. */
+  readonly sessionRoots?: boolean;
   /** Enables `~` in path inputs for local roots. */
   homeDirectory?(): Promise<string>;
   supportsDirectoryPicker(): boolean;

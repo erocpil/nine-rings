@@ -4,6 +4,7 @@ import { Field } from "../../components/SettingsFields";
 import { ToolbarIcon } from "../../components/ToolbarIcon";
 import { WorkspaceDialog } from "../../components/WorkspaceDialog";
 import { applyInterfaceAppearance, INTERFACE_STYLES, normalizeInterfaceStyle } from "../../lib/interface-style";
+import "../../styles/editor-settings-groups.css";
 import type { BrowserSettingsStore } from "../../lib/local-files/browser-workspace-contract";
 
 const appearanceEvent = "cross:palette";
@@ -119,14 +120,20 @@ export function WorkbenchAppearanceButton({ settings, menuActive = false, extraF
   const showSettings = () => { setError(""); setOpen(true); };
   useNativeMenuActions({ "workbench.settings": { run: showSettings } }, menuActive && !open);
   return <>
-    <button type="button" className="btn-icon" aria-label="外观设置" title="外观设置" aria-haspopup="dialog" aria-expanded={open} onClick={showSettings}>
-      <ToolbarIcon name="palette" />
+    <button type="button" className="btn-icon" aria-label="Cross 设置" title="Cross 设置" aria-haspopup="dialog" aria-expanded={open} onClick={showSettings}>
+      <ToolbarIcon name="sliders" />
     </button>
-    {open && <WorkspaceDialog title="外观设置" onClose={() => setOpen(false)} previewBackdrop>
-      <div className="workbench-editor-settings">
-        {error && <p role="alert">{error}</p>}
-        <WorkbenchAppearanceFields settings={settings} onError={setError} />
-        {extraFields?.(setError)}
+    {open && <WorkspaceDialog title="Cross 设置" onClose={() => setOpen(false)} previewBackdrop className="workbench-browser-settings">
+      {error && <p className="workbench-editor-settings-error" role="alert">{error}</p>}
+      <div className="editor-settings-groups" data-scroll>
+        <section aria-label="外观">
+          <h3>外观</h3>
+          <WorkbenchAppearanceFields settings={settings} onError={setError} />
+        </section>
+        {extraFields && <section aria-label="集成">
+          <h3>集成</h3>
+          {extraFields(setError)}
+        </section>}
       </div>
     </WorkspaceDialog>}
   </>;

@@ -17,7 +17,7 @@ import type { BrowserToolContext } from "../lib/local-files/browser-tool-context
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type SetStateAction, type ComponentType, type ReactNode } from "react";
 import type { FileNode, FileRoot } from "../lib/local-files/file-model";
 import { FILE_BROWSER_STATE_KEY, browserLocation, browserSelectionParent, navigateBrowserPane, toggleBrowserHidden, type BrowserPaneState } from "../lib/local-files/browser-state";
-import { MAX_BROWSER_TABS, openBrowserLibraryTab, browserTabAllows, browserTabAnchor, transferBrowserTab, revokeBrowserRoot, activeBrowserPanes, activateBrowserRow, browserSideRows, setBrowserRowCount, updateBrowserRow, addBrowserTab, revealBrowserFile, exchangeBrowserPanes, mirrorBrowserPath, modifyBrowserTabs, reorderBrowserTab, parseBrowserWorkspace, reconcileBrowserTabs, selectBrowserTab, updateBrowserTab } from "../lib/local-files/browser-tabs";
+import { MAX_BROWSER_TABS, resetSessionBrowserTabs, openBrowserLibraryTab, browserTabAllows, browserTabAnchor, transferBrowserTab, revokeBrowserRoot, activeBrowserPanes, activateBrowserRow, browserSideRows, setBrowserRowCount, updateBrowserRow, addBrowserTab, revealBrowserFile, exchangeBrowserPanes, mirrorBrowserPath, modifyBrowserTabs, reorderBrowserTab, parseBrowserWorkspace, reconcileBrowserTabs, selectBrowserTab, updateBrowserTab } from "../lib/local-files/browser-tabs";
 import type { BrowserOperation } from "../lib/local-files/browser-operation-contract";
 import { browserJobSettled } from "../lib/local-files/browser-queue-core";
 import { FileBrowserQueueDialog } from "./FileBrowserQueueDialog";
@@ -65,6 +65,7 @@ function FileBrowserWorkspaceBody({ workspace, onScreenshot, libraryPanel: Libra
   const [state, setState] = useState(() => {
     try {
       const restored = parseBrowserWorkspace(workspace.settings.getItem(FILE_BROWSER_STATE_KEY), Boolean(LibraryPanel));
+      if (workspace.sessionRoots) return resetSessionBrowserTabs(restored);
       return compact ? repairLegacyRevealDuplicate(workspace.settings, restored) : restored;
     }
     catch { return parseBrowserWorkspace(null); }
@@ -656,7 +657,10 @@ function FileBrowserWorkspaceBody({ workspace, onScreenshot, libraryPanel: Libra
           focusTab(targetSide);
         }}
         onSelect={(index, close, confirmed) => { setState(current => selectBrowserTab(activate(current), side, index, close, confirmed)); focusTab(side); }}
-        onAdd={() => { tabCause.current = "new-tab-button"; setState(current => addBrowserTab(activate(current), side, roots[0]?.id)); focusTab(side); }}
+        onAdd={() => {
+          // Another blank tab adds nothing; fill the current one.
+          if (compact && !rowPane.panel && !location) { void choose(side, row); return; }
+          tabCause.current = "new-tab-button"; setState(current => addBrowserTab(activate(current), side, roots[0]?.id)); focusTab(side); }}
         onAction={(id, action, confirmed) => { setState(current => modifyBrowserTabs(activate(current), side, id, action, confirmed)); focusTab(side); }}
         onReorder={(id, target) => setState(current => reorderBrowserTab(activate(current), side, id, target))} />;
       if (rowPane.panel === "library" && LibraryPanel) {

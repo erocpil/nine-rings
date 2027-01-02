@@ -416,14 +416,14 @@ async function selectWorkbenchPalette(settings: Locator, palette: string) {
 }
 
 async function openBrowserAppearance(page: Page) {
-  await page.getByRole("button", { name: "外观设置", exact: true }).click();
-  return page.getByRole("dialog", { name: "外观设置", exact: true });
+  await page.getByRole("button", { name: "Cross 设置", exact: true }).click();
+  return page.getByRole("dialog", { name: "Cross 设置", exact: true });
 }
 
 async function selectBrowserPalette(page: Page, palette: string) {
   const settings = await openBrowserAppearance(page);
   await selectWorkbenchPalette(settings, palette);
-  await settings.getByRole("button", { name: "关闭外观设置", exact: true }).click();
+  await settings.getByRole("button", { name: "关闭Cross 设置", exact: true }).click();
 }
 
 async function displayWorkbenchPalette(page: Page, palette: string) {
@@ -458,11 +458,11 @@ test("七种非经典风格独立支持深浅配色，并在浏览、编辑与�
   expect(backgrounds.size).toBe(16);
   await style.selectOption("calm");
   await expect(color).toHaveValue("dark");
-  await settings.getByRole("button", { name: "关闭外观设置", exact: true }).click();
+  await settings.getByRole("button", { name: "关闭Cross 设置", exact: true }).click();
   await browser.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /alpha.c/ }).dblclick();
   await expect(root).toHaveAttribute("data-interface-style", "calm");
   await expect(root).toHaveCSS("color-scheme", "dark");
-  await expect(page.getByRole("button", { name: "外观设置", exact: true })).not.toBeVisible();
+  await expect(page.getByRole("button", { name: "Cross 设置", exact: true })).not.toBeVisible();
   await page.getByRole("button", { name: "返回文件浏览", exact: true }).click();
   await page.reload();
   await expect(root).toHaveAttribute("data-interface-style", "calm");
@@ -754,7 +754,7 @@ test("双栏新建文件弹层对齐名称和打开选项，按队列实际写�
   const appearance = await openBrowserAppearance(page);
   await appearance.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("yugen");
   await appearance.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
-  await appearance.getByRole("button", { name: "关闭外观设置", exact: true }).click();
+  await appearance.getByRole("button", { name: "关闭Cross 设置", exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await openFile();
   await expectCreateDialogLayout(dialog, true);
@@ -5141,6 +5141,8 @@ test("集中快捷键可录制、冲突提示、取消与持久化，操作仍�
     await dialog.getByRole("textbox", { name: `录制${label}快捷键` }).press(`${primary}+${key}`);
   }
   await dialog.getByRole("button", { name: "保存快捷键", exact: true }).click();
+  // Browser grants end on reload.
+  await chooseFixtureDirectory(browser);
   await list.focus();
   await list.press(`${primary}+k`);
   await expect(left.getByRole("textbox", { name: "根内相对路径", exact: true })).toBeFocused();
@@ -6500,7 +6502,7 @@ test("Editor 单目录 Git 摘要跟随浏览位置并复用目录审阅标签",
   await expect(folder).toHaveCount(0);
   expect(discovery).toEqual([]);
   const settings = await openWorkbenchEditorSettings(page, "集成");
-  await settings.getByRole("checkbox", { name: "Enable Git Review" }).check();
+  await settings.getByRole("checkbox", { name: "启用 Git Review" }).check();
   await settings.getByRole("button", { name: "关闭编辑器设置" }).click();
   for (const palette of ["light", "calm"]) {
     await displayWorkbenchPalette(page, palette);
@@ -10070,7 +10072,7 @@ for (const palette of ["light", "yugen"]) {
       const appearance = await openBrowserAppearance(page);
       await appearance.getByRole("combobox", { name: "界面风格", exact: true }).selectOption("yugen");
       await appearance.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
-      await appearance.getByRole("button", { name: "关闭外观设置", exact: true }).click();
+      await appearance.getByRole("button", { name: "关闭Cross 设置", exact: true }).click();
     }
     const open = (ext: string) => page.getByRole("region", { name: "左侧目录", exact: true })
       .getByRole("option", { name: new RegExp(`^book\\.${ext}`) }).dblclick();
@@ -10799,7 +10801,7 @@ async function enterEditorSettingsSection(settings: Locator, section: string) {
 }
 
 async function openWorkbenchEditorSettings(page: Page, section?: string) {
-  await expect(page.getByRole("button", { name: "外观设置", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Cross 设置", exact: true })).toHaveCount(0);
   // setupIndependentEditor only navigates; wait for the editor chrome before probing title actions.
   await expect(page.getByRole("region", { name: "文件源码工作区", exact: true })).toBeVisible({ timeout: 20000 });
   const settings = page.getByRole("dialog", { name: "编辑器设置", exact: true });
@@ -11041,7 +11043,7 @@ test("Editor 正文宽度在渲染、源码和重启间保持，窄窗口使用�
   await expect.poll(async () => (await rail(true)).width).toBeCloseTo(690, 0);
   const browserSettings = await openBrowserAppearance(browser);
   await browserSettings.getByRole("combobox", { name: "文本宽度", exact: true }).selectOption("narrow");
-  await browserSettings.getByRole("button", { name: "关闭外观设置", exact: true }).click();
+  await browserSettings.getByRole("button", { name: "关闭Cross 设置", exact: true }).click();
   await loadTextSnapshot(browser, "width-fixture/guide.md", markdown);
   await browser.getByRole("region", { name: "左侧目录", exact: true }).getByRole("option", { name: /^guide\.md/ }).click();
   await browser.getByRole("button", { name: "快速预览", exact: true }).click();
@@ -13087,13 +13089,13 @@ test("Editor 展开所有目录时重试授权读取，保留其它分支并可�
 
 test("外观可独立设置界面字体和字号并在重开后恢复", async ({ page }) => {
   await page.goto("/cross.html");
-  await page.getByRole("button", { name: "外观设置", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "外观设置", exact: true });
+  await page.getByRole("button", { name: "Cross 设置", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Cross 设置", exact: true });
   await settings.getByRole("combobox", { name: "界面字体" }).selectOption("serif");
   await settings.getByRole("combobox", { name: "界面字号" }).selectOption("18");
   const app = page.locator(".cross-app");
   await expect(app).toHaveCSS("font-size", "18px");
-  const icon = page.getByRole("toolbar", { name: "双栏文件操作" }).getByRole("button", { name: "外观设置", exact: true }).locator("svg");
+  const icon = page.getByRole("toolbar", { name: "双栏文件操作" }).getByRole("button", { name: "Cross 设置", exact: true }).locator("svg");
   await expect(icon).toHaveCSS("width", "20px");
   await settings.getByRole("combobox", { name: "工具栏图标大小" }).selectOption("12");
   await expect(icon).toHaveCSS("width", "12px");
@@ -15171,10 +15173,10 @@ test("Cross Git 底栏在同一工作树切换目录时持续显示，统计跟�
   await setupRoadmapFileBrowser(page, { "from/root.c": "root", "from/nested": null, "from/nested/changed.c": "nested" });
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
   const right = page.getByRole("region", { name: "右侧目录", exact: true });
-  await page.getByRole("button", { name: "外观设置", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "外观设置", exact: true });
-  await settings.getByRole("checkbox", { name: "Enable Git Review" }).check();
-  await settings.getByRole("button", { name: "关闭外观设置" }).click();
+  await page.getByRole("button", { name: "Cross 设置", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Cross 设置", exact: true });
+  await settings.getByRole("checkbox", { name: "启用 Git Review" }).check();
+  await settings.getByRole("button", { name: "关闭Cross 设置" }).click();
   const status = left.locator(".file-browser-pane-status").getByRole("button", { name: "Git Review", exact: true });
   await expect(status).toHaveAttribute("aria-description", "main · 3 changed · 1 conflict · 1 staged · 1 unstaged · 1 untracked");
   await status.hover();
@@ -15918,8 +15920,8 @@ test("Cross Git 历史跨改名比较任意版本并可选择合并父版本", a
   await page.setViewportSize({ width: 1780, height: 800 });
   await setupRoadmapFileBrowser(page, { "from/new.txt": "working copy" });
   const settings = await openBrowserAppearance(page);
-  await settings.getByRole("checkbox", { name: "Enable Git Review" }).check();
-  await settings.getByRole("button", { name: "关闭外观设置" }).click();
+  await settings.getByRole("checkbox", { name: "启用 Git Review" }).check();
+  await settings.getByRole("button", { name: "关闭Cross 设置" }).click();
   const left = page.getByRole("region", { name: "左侧目录", exact: true });
   await left.getByRole("button", { name: "Git Review", exact: true }).click();
   await left.getByRole("option", { name: /^new\.txt/ }).click();
@@ -16086,12 +16088,12 @@ test("Cross Git 开关与双栏仓库隔离，Editor 保留正文并查看磁盘
   await expect(page.getByRole("button", { name: "Git Review", exact: true })).toHaveCount(0);
   expect(calls).toEqual([]);
   const settings = async () => {
-    await page.getByRole("button", { name: "外观设置", exact: true }).click();
-    return page.getByRole("dialog", { name: "外观设置", exact: true });
+    await page.getByRole("button", { name: "Cross 设置", exact: true }).click();
+    return page.getByRole("dialog", { name: "Cross 设置", exact: true });
   };
   const appearance = await settings();
-  await appearance.getByRole("checkbox", { name: "Enable Git Review" }).check();
-  await appearance.getByRole("button", { name: "关闭外观设置" }).click();
+  await appearance.getByRole("checkbox", { name: "启用 Git Review" }).check();
+  await appearance.getByRole("button", { name: "关闭Cross 设置" }).click();
   await expect(left.getByRole("button", { name: "Git Review", exact: true })).toHaveText(/main/);
   await expect(right.getByRole("button", { name: "Git Review", exact: true })).toHaveText(/feature/);
   const browserStatus = right.locator(".file-browser-pane-status");
@@ -16691,7 +16693,7 @@ test("Cross Git 开关与双栏仓库隔离，Editor 保留正文并查看磁盘
   await previewGitItem(rightFile);
   await expect(browserWrap).toHaveAttribute("aria-pressed", "false");
   await browserGit.click();
-  await (await settings()).getByRole("checkbox", { name: "Enable Git Review" }).uncheck();
+  await (await settings()).getByRole("checkbox", { name: "启用 Git Review" }).uncheck();
   await expect(page.getByRole("button", { name: "Git Review", exact: true })).toHaveCount(0);
   await expect(editor.getByRole("button", { name: "Git Review", exact: true })).toHaveCount(0);
 });
@@ -18734,7 +18736,7 @@ test("Cross 统一控件：八种界面风格、两种配色下输入与选择�
     }
   }
   await settings.getByRole("combobox", { name: "界面字号", exact: true }).selectOption("20");
-  await settings.getByRole("button", { name: "关闭外观设置", exact: true }).click();
+  await settings.getByRole("button", { name: "关闭Cross 设置", exact: true }).click();
   await directoryTool(page.getByRole("region", { name: "左侧目录", exact: true }), "文件列表展示");
   const dialog = page.getByRole("dialog", { name: "文件列表展示", exact: true });
   const view = dialog.getByLabel("当前标签视图");
@@ -18798,7 +18800,7 @@ test("Cross 统一控件：联动截屏沿用来源配色，窄工具栏不裁�
   await settings.getByRole("combobox", { name: "配色", exact: true }).selectOption("dark");
   await settings.getByRole("combobox", { name: "界面字号", exact: true }).selectOption("20");
   const sample = await crossControlStyle(settings.getByRole("combobox", { name: "界面风格", exact: true }));
-  await settings.getByRole("button", { name: "关闭外观设置", exact: true }).click();
+  await settings.getByRole("button", { name: "关闭Cross 设置", exact: true }).click();
   await installScreenshotFixture(page);
   await page.evaluate(() => (window as any).__roadmapEmit("workbench:browser-menu", "browser.screenshot"));
   await expect.poll(() => page.evaluate(() => (window as any).__studioAppearance?.scheme)).toBe("dark");
@@ -19958,4 +19960,63 @@ test("固定的文件信息跟随预览切换、重启后保留并可复制", as
     await trigger.click();
     await expect(dialog).toBeVisible();
   } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
+test("空白目录标签的新建按钮直接选择目录，网页版重启后清理失效标签", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as any).showDirectoryPicker = async () => {
+      const count = ((window as any).__picks ?? 0) + 1; (window as any).__picks = count;
+      if (count === 1) throw new DOMException("cancel", "AbortError");
+      return { kind: "directory", name: "Granted", values: async function* () {}, queryPermission: async () => "granted" };
+    };
+    if (!sessionStorage.getItem("seeded")) {
+      sessionStorage.setItem("seeded", "1");
+      const tab = (tabId: string, rootId?: string) => ({ tabId, index: rootId ? 0 : -1, history: rootId ? [{ rootId, node: "old", selected: [], scrollTop: 0 }] : [] });
+      localStorage.setItem("cross:nr:local-file-browser", JSON.stringify({ version: 2, active: 1, ratio: .5, groups: [
+        { active: 0, tabs: [tab("a", "expired"), tab("b", "expired")], closed: [tab("c", "expired")] },
+        { active: 2, tabs: [tab("d"), tab("e"), tab("f")] },
+      ] }));
+    }
+  });
+  await page.goto("/cross.html");
+  const right = page.getByRole("tablist", { name: "右栏目录标签" });
+  await expect(page.getByRole("tablist", { name: "左栏目录标签" }).getByRole("tab")).toHaveCount(1);
+  await expect(right.getByRole("tab")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "恢复关闭的目录标签" }).first()).toBeDisabled();
+  const add = right.getByRole("button", { name: "新建目录标签", exact: true });
+  await add.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__picks)).toBe(1);
+  await expect(right.getByRole("tab")).toHaveText(["目录"]);
+  await add.click();
+  await expect(right.getByRole("tab")).toHaveText(["Granted"]);
+  await add.click();
+  await expect(right.getByRole("tab")).toHaveText(["Granted", "Granted"]);
+  await page.reload();
+  await expect(right.getByRole("tab")).toHaveText(["目录"]);
+});
+
+test("Cross 设置按外观与集成分组，控件保持内边距并对齐", async ({ page }, testInfo) => {
+  await setupRoadmapFileBrowser(page, { "from/a.txt": "a" });
+  const settings = await openBrowserAppearance(page);
+  const appearance = settings.getByRole("region", { name: "外观", exact: true });
+  const integration = settings.getByRole("region", { name: "集成", exact: true });
+  await expect(appearance.getByRole("combobox")).toHaveCount(6);
+  const toggle = integration.getByRole("checkbox", { name: "启用 Git Review" });
+  const frame = (await settings.boundingBox())!, group = (await appearance.boundingBox())!;
+  expect(group.x - frame.x).toBeGreaterThanOrEqual(12);
+  expect(frame.x + frame.width - group.x - group.width).toBeGreaterThanOrEqual(12);
+  const select = (await appearance.getByRole("combobox").first().boundingBox())!, box = (await toggle.boundingBox())!;
+  expect(Math.abs(select.x + select.width - box.x - box.width)).toBeLessThanOrEqual(2);
+  await toggle.check();
+  await expect(toggle).toBeChecked();
+  await settings.screenshot({ path: testInfo.outputPath("settings-classic.png") });
+  await appearance.getByRole("combobox", { name: "界面风格" }).selectOption("calm");
+  await appearance.getByRole("combobox", { name: "配色" }).selectOption("dark");
+  await settings.screenshot({ path: testInfo.outputPath("settings-calm.png") });
+  await page.setViewportSize({ width: 390, height: 700 });
+  const body = settings.locator(".editor-settings-groups");
+  expect(await body.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await toggle.scrollIntoViewIfNeeded();
+  await toggle.uncheck();
+  await expect(toggle).not.toBeChecked();
 });

@@ -243,6 +243,16 @@ export function revokeBrowserRoot(state: BrowserWorkspaceState, rootId: string, 
   return { ...state, groups: state.groups.map(apply) as BrowserWorkspaceState["groups"], ...(state.extraGroups ? { extraGroups: state.extraGroups.map(groups => groups.map(apply)) as [BrowserTabGroup[], BrowserTabGroup[]] } : {}) };
 }
 
+/** Session-only grants end with the page. Each row restarts with one blank
+ * tab that keeps the active tab's display choices; layout is preserved. */
+export function resetSessionBrowserTabs(state: BrowserWorkspaceState): BrowserWorkspaceState {
+  const reset = ({ tabs, active }: BrowserTabGroup): BrowserTabGroup => {
+    const { tabId, sort, showHidden, view } = tabs[active];
+    return { tabs: [{ tabId, sort, showHidden, ...(view ? { view } : {}), history: [], index: -1 }], closed: [], active: 0 };
+  };
+  return { ...state, groups: state.groups.map(reset) as BrowserWorkspaceState["groups"], ...(state.extraGroups ? { extraGroups: state.extraGroups.map(groups => groups.map(reset)) as [BrowserTabGroup[], BrowserTabGroup[]] } : {}) };
+}
+
 /** An explicit reveal reuses an existing directory; it is not a request to
  * duplicate the current tab. New tabs remain available through the + control. */
 export function revealBrowserFile(state: BrowserWorkspaceState, rootId: string, file: string, preserveHidden = false): BrowserWorkspaceState {

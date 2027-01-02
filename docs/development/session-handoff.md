@@ -11,6 +11,11 @@
 
 ## 最近交付
 
+### 2027-01-02 Cross 空白目录标签与设置分组
+
+- 空白标签上的「＋」直接选择目录；网页版通过 `sessionRoots` 与 `resetSessionBrowserTabs` 在启动时清理失效标签。浏览窗口设置改名为「Cross 设置」，在 `src/apps/cross/Palette.tsx` 中分为「外观」和「集成」。
+- 当日验证：标签相关单元测试 6 项、Cross Chromium 定向 E2E 35 项通过，设置界面覆盖经典浅色与 calm 深色。未做安装版验收。
+
 ### 2027-01-02 Cross 可固定、可复制的预览文件信息
 
 - `src/components/FileBrowserPreviewInfo.tsx` 提供弹层操作和停靠面板，`src/lib/local-files/preview-info-pin.ts` 保存固定状态。仅 Cross 通过 `pinnableInfo` 启用。见[共享 Cross 决策](../decisions/003-shared-cross.md)。

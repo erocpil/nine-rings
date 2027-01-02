@@ -268,7 +268,7 @@ function Cross() {
     {remoteAvailable && <button type="button" aria-label="远程连接" title="连接 SSH 主机" onClick={showRemote}><ToolbarIcon name="remoteConnection" /></button>}
     {markdownMoves && <button type="button" aria-label="更新 Markdown 引用" title="预览最近改名或移动涉及的 Markdown 引用" onClick={reviewMarkdownLinks}><ToolbarIcon name="link" /></button>}
     <WorkbenchAppearanceButton settings={host.workspace.settings} menuActive={menuRole === "browser"}
-      extraFields={onError => <GitSettingsField settings={host.workspace.settings} onError={onError} />} />
+      extraFields={isTauriRuntime() ? onError => <GitSettingsField settings={host.workspace.settings} onError={onError} /> : undefined} />
     <button type="button" aria-label="用户手册" title="Cross 用户手册" onClick={showManual}><ToolbarIcon name="book" /></button>
   </>;
   const externalEditor = file && !isRemoteRoot(file.rootId) && host.workspace.externalOpen && <button type="button" className="btn-icon" aria-label="使用默认应用打开" title="使用此文件类型的系统默认应用打开磁盘原文件" onClick={() => {
