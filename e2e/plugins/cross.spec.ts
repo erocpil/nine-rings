@@ -19480,7 +19480,7 @@ test("Editor 长文件名和目录原地改名与取消时保持树的横纵位�
     await expect(row).toBeVisible();
     await row.evaluate(row => row.scrollIntoView({ block: "center", inline: "end" }));
     const clickName = async () => {
-      const bounds = (await row.locator("[data-file-rename-name]").boundingBox())!;
+      const bounds = (await row.locator(":scope > span:last-child").boundingBox())!;
       const box = (await list.boundingBox())!;
       await page.mouse.click(box.x + box.width - 50, bounds.y + bounds.height / 2);
     };
@@ -19489,7 +19489,8 @@ test("Editor 长文件名和目录原地改名与取消时保持树的横纵位�
     await page.waitForTimeout(650);
     const before = await state(), box = (await row.boundingBox())!;
     expect(before.left).toBeGreaterThan(50);
-    await clickName();
+    if (name === long) await row.press("F2");
+    else await clickName();
     await expect(input).toBeFocused();
     const editor = (await input.boundingBox())!, viewport = (await list.boundingBox())!;
     expect(editor.x).toBeGreaterThanOrEqual(viewport.x - 1);
@@ -19659,4 +19660,78 @@ test("渲染编辑输入标题时等待输入法完成，并可复制诊断记�
   expect(trace).toContain('compositionend "rsqn"');
   expect(trace).toContain("hold raw preedit");
   expect(trace).toContain("promote(enter) h2");
+});
+
+test("Editor 文件树连续点击目录名称只切换展开状态，F2 与右键仍可改名", async ({ page }) => {
+  await setupIndependentEditor(page, { "docs/active.txt": "original", "docs/sub/other.txt": "other" }, "docs/active.txt", {}, false, 50);
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const row = tree.getByRole("button", { name: "sub", exact: true });
+  const label = row.getByText("sub", { exact: true });
+  const child = tree.getByRole("button", { name: "other.txt", exact: true });
+  const rename = tree.getByRole("textbox", { name: "重命名", exact: true });
+  for (const expanded of [true, false, true]) {
+    await label.click();
+    await expect(row).toHaveAttribute("aria-expanded", String(expanded));
+    await expect(child).toHaveCount(expanded ? 1 : 0);
+    await page.waitForTimeout(650); // Inside the slow-rename interval and past its delay.
+    await expect(rename).toHaveCount(0);
+  }
+  await row.press("F2");
+  await expect(rename).toHaveValue("sub");
+  await rename.press("Escape");
+  await row.click({ button: "right" });
+  await page.getByRole("menu", { name: "文件树菜单" }).getByRole("menuitem", { name: "重命名", exact: true }).click();
+  await expect(rename).toHaveValue("sub");
+  await rename.press("Escape");
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+});
+
+for (const editable of [false, true]) test(`Editor 当前块位于标题时折叠按钮仍可点击 editable=${editable}`, async ({ page }) => {
+  const source = "# 待办\n\n## 观测\n\n说明文字。\n\n### 第一批\n\n- [x] 已完成\n- [ ] 未完成\n\n## 运行\n\n- [ ] 收尾\n";
+  await setupIndependentEditor(page, { "todo.md": source }, "todo.md");
+  const body = page.locator(".editor-content .ProseMirror").first();
+  if (editable) await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expect(body).toHaveAttribute("contenteditable", String(editable));
+  const h1 = body.locator(":scope > h1"), h2 = body.locator(":scope > h2").first();
+  const paragraph = body.locator(":scope > p").first();
+  const toggle = async (heading: Locator, expanded: boolean) => {
+    const button = heading.locator(".editor-heading-fold");
+    await expect(button).toBeVisible();
+    const box = (await button.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(button).toHaveAttribute("aria-expanded", String(expanded));
+  };
+  for (const palette of ["light", "calm"]) {
+    await displayWorkbenchPalette(page, palette);
+    await h1.click();
+    await expect(h1).toHaveClass(/ProseMirror-activeline/);
+    if (editable) {
+      await expect(page.locator(".rendered-text-caret")).toBeAttached();
+      // Only WebKit paints this caret, so reveal it briefly to read its layer elsewhere.
+      const layers = await h1.evaluate(heading => {
+        const caret = heading.closest(".editor-content-shell")!.querySelector<HTMLElement>(":scope > .rendered-text-caret")!;
+        const hidden = caret.hidden;
+        caret.hidden = false;
+        const result = [heading, caret].map(element => Number(getComputedStyle(element).zIndex));
+        caret.hidden = hidden;
+        return result;
+      });
+      expect(layers[0]).toBeGreaterThan(0);
+      expect(layers[1]).toBeGreaterThan(layers[0]);
+    }
+    await toggle(h1, false);
+    await expect(h2).toBeHidden();
+    await toggle(h1, true);
+    await expect(h2).toBeVisible();
+    // Folding from inside the section moves the current block onto its heading.
+    await paragraph.click();
+    await expect(paragraph).toHaveClass(/ProseMirror-activeline/);
+    await toggle(h2, false);
+    await expect(paragraph).toBeHidden();
+    await expect(h2).toHaveClass(/ProseMirror-activeline/);
+    await toggle(h2, true);
+    await expect(paragraph).toBeVisible();
+  }
+  expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
 });

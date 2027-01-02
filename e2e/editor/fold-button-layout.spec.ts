@@ -157,3 +157,25 @@ test("标题内折叠控件不进入编辑、撤销及剪贴板数据", async ({
   });
   await expect(page.locator(".editor-heading-fold")).toHaveCount(0);
 });
+
+test("当前块位于标题时折叠按钮不被块号栏遮挡", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await createBlankDocument(page, "当前标题折叠");
+  const editor = page.locator(".note-editor .ProseMirror");
+  await editor.evaluate(element => {
+    const instance = (element as HTMLElement & { editor: import("@tiptap/core").Editor }).editor;
+    instance.commands.setContent("<h1>总览</h1><h2>章节</h2><p>正文</p><h2>结尾</h2><p>末尾</p>", true);
+  });
+  const heading = editor.locator(":scope > h2").first();
+  const paragraph = editor.locator(":scope > p").first();
+  const button = heading.locator(".editor-heading-fold");
+  for (const style of ["classic", "calm"]) {
+    await page.locator("html").evaluate((element, next) => element.setAttribute("data-interface-style", next), style);
+    await paragraph.click();
+    await button.click();
+    await expect(paragraph).toBeHidden();
+    await expect(heading).toHaveClass(/ProseMirror-activeline/);
+    await button.click();
+    await expect(paragraph).toBeVisible();
+  }
+});

@@ -372,6 +372,10 @@
 
 /* The browser moves each control with its owning heading, not a cached y. */
 .ProseMirror > .editor-fold-anchor { position: relative; }
+/* The active-line wash isolates its heading, which confines the fold host's
+   z-index. Lift that heading to the host's layer so the gutter cannot cover
+   the control. Folding from inside a section moves the caret here. */
+.ProseMirror > .editor-fold-anchor.ProseMirror-activeline { z-index: 5; }
 .editor-fold-host {
   position: absolute;
   /* Gutter hover hit area must not cover the actual heading fold control. */
@@ -894,7 +898,8 @@
   .rendered-text-caret:not([hidden]) {
     display: block;
     position: absolute;
-    z-index: 1;
+    /* Above a lifted active heading. */
+    z-index: 6;
     width: 2px;
     border-radius: 1px;
     background: var(--editor-caret-color);

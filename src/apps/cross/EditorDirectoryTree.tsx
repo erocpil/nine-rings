@@ -677,10 +677,12 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     const icons = <><ToolbarIcon name={isOpen ? "chevronDown" : "chevronRight"} />{!node && isRemoteRoot(rootId) ? <ToolbarIcon name="remoteConnection" /> : <FileEntryIcon item={entry.item} />}</>;
     return <li key={key}>
       {editingRow(entry, icons) ?? <button type="button" className="workbench-tree-row" data-tree-path={key} data-remote={isRemoteRoot(rootId) || undefined} aria-expanded={isOpen} title={node || name} onClick={event => {
-        if (slowRename(event, entry)) return;
+        // Every click toggles a directory; renaming stays on F2 and the menu.
+        // Still record the click so it breaks a pending slow rename elsewhere.
+        rename.scheduleRename(event, key);
         rename.cancel(); toggle(key);
       }} {...rowMenu(entry)}>
-        {icons}<span data-file-rename-name>{name}</span>
+        {icons}<span>{name}</span>
       </button>}
       {isOpen && <ul>{renderEntries(rootId, node)}</ul>}
     </li>;

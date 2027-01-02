@@ -11,6 +11,12 @@
 
 ## 最近交付
 
+### 2027-01-02 标题折叠按钮层级与 Editor 文件树目录点击
+
+- 当前块位于标题时，`src/styles/editor-content.css` 将该标题提升到折叠按钮的层级，自绘光标位于其上。九环与 Cross 共用此样式。见 [Markdown 编辑说明](../features/markdown-editing-plan.md)。
+- `src/apps/cross/EditorDirectoryTree.tsx` 中点击目录始终切换展开状态，目录改名使用 F2 或右键菜单。文件行与双栏文件浏览沿用 `src/hooks/useInlineFileRename.ts`。
+- 当日验证：Cross 模拟 Tauri 桥接的 Chromium 定向 E2E 50 项中 49 项通过，修正仅 WebKit 绘制自绘光标的测试假设后，复跑相关 2 项通过；九环折叠、块号栏与光标的 Chromium 定向 E2E 两批分别 44 项、10 项通过；离屏 WKWebView 中确认折叠按钮可命中，自绘光标位于被提升的标题之上。未做安装版验收。
+
 ### 2027-01-02 Cross 队列恢复与标题输入诊断
 
 - Nine Rings 的 GitHub CI 已暂停，Cross 检查保留。恢复方法见 [Tauri 构建说明](./TAURI_BUILD.md)。
