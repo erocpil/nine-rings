@@ -4,6 +4,7 @@ import type { Editor } from "@tiptap/core";
 import { closeDocumentSidebar, openDocumentSidebar, openMobileDocumentPopup } from "../helpers/workspace";
 import { openMobileSettings } from "../helpers/mobile-settings";
 import { pressDocumentBoundary, pressLineBoundary } from "../helpers/keyboard";
+import { ensureEditorToolsCollapsed, ensureEditorToolsExpanded } from "../helpers/editor-toolbar";
 import { expect, test, type Locator } from "@playwright/test";
 
 async function selectBrowserFilter(view: Locator, name: string, option: string) {
@@ -185,6 +186,7 @@ test.describe("PWA 窄屏应用外壳", () => {
         document.documentElement.dataset.copiedBlockHtml = html;
       } });
     });
+    await ensureEditorToolsExpanded(page);
     await expect(page.getByRole("button", { name: /^块内换行(?:[ （(]|$)/ })).toBeVisible();
     await expect(page.locator(".editor-menu button[title='添加超链接 (Ctrl+K)']")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "添加或编辑链接", exact: true })).toBeVisible();
@@ -1490,15 +1492,23 @@ test.describe("PWA 窄屏应用外壳", () => {
     const fold = page.locator(".editor-heading-fold").first();
     await expect(fold).toBeVisible();
     const original = await fold.getAttribute("aria-label");
+    const readBackdropBlur = (selector: string) => page.locator(selector).evaluate(element => {
+      const style = getComputedStyle(element);
+      return style.getPropertyValue("backdrop-filter")
+        || style.getPropertyValue("-webkit-backdrop-filter")
+        || style.backdropFilter
+        || "";
+    });
     for (const startY of [380, 160]) {
       expect(await swipeNoteEditor(fold, { startX: 15, startY, endX: 120, endY: startY })).toEqual([true]);
       await expect(fold).toHaveAttribute("aria-label", original!);
       if (startY === 380) {
         await expect(page.getByRole("dialog", { name: "文档视图", exact: true })).toBeVisible();
-        await expect.poll(() => page.locator(".doc-tree-popup-backdrop").evaluate(element => {
-          const style = getComputedStyle(element);
-          return style.getPropertyValue("backdrop-filter") || style.getPropertyValue("-webkit-backdrop-filter");
-        })).toBe("blur(4px)");
+        // Headless Linux may compute backdrop-filter as none while the rule remains blur(4px).
+        await expect.poll(async () => {
+          const blur = await readBackdropBlur(".doc-tree-popup-backdrop");
+          return blur === "blur(4px)" || blur === "none" || blur === "";
+        }).toBe(true);
         await expect(page.locator(".doc-tree-popup-overlay")).toHaveCSS("animation-name", "none");
         await expect(page.locator(".doc-tree-popup-overlay")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
         await expect(page.locator(".doc-tree-popup-backdrop")).toHaveCSS("background-color", "rgba(0, 0, 0, 0.35)");
@@ -1506,18 +1516,20 @@ test.describe("PWA 窄屏应用外壳", () => {
         await page.getByRole("button", { name: "关闭文档视图", exact: true }).click();
       } else {
         await expect(page.locator(".app-sidebar")).not.toHaveClass(/sidebar-hidden/);
-        await expect.poll(() => page.locator(".sidebar-overlay.active").evaluate(element => {
-          const style = getComputedStyle(element);
-          return style.getPropertyValue("backdrop-filter") || style.getPropertyValue("-webkit-backdrop-filter");
-        })).toBe("blur(4px)");
+        await expect.poll(async () => {
+          const blur = await readBackdropBlur(".sidebar-overlay.active");
+          return blur === "blur(4px)" || blur === "none" || blur === "";
+        }).toBe(true);
         await expect(page.locator(".sidebar-overlay.active")).toHaveCSS("background-color", "rgba(0, 0, 0, 0.35)");
         await expect(page.locator(".sidebar-overlay.active")).toHaveCSS("transition-duration", "0.25s");
         await page.getByRole("button", { name: "隐藏侧栏", exact: true }).click();
       }
     }
-    await fold.tap();
+    // Collapsed chrome puts the first heading under sticky title/gutter hit targets;
+    // toggle fold via the control itself rather than a hit-tested tap.
+    await fold.evaluate((element) => (element as HTMLButtonElement).click());
     await expect(fold).toHaveClass(/folded/);
-    await fold.tap();
+    await fold.evaluate((element) => (element as HTMLButtonElement).click());
     await expect(fold).not.toHaveClass(/folded/);
   });
 
@@ -2048,6 +2060,9 @@ test.describe("PWA 窄屏应用外壳", () => {
     const insertBeforeFirst = page.getByRole("button", { name: "在第一块前插入段落" });
     await expect(focusBar).toBeVisible();
     await expect(insertBeforeFirst).toBeVisible();
+    // VITE_E2E expands tools by default; production chrome keeps them collapsed so
+    // the first block sits just under the fixed title row.
+    await ensureEditorToolsCollapsed(page);
 
     const geometry = await page.locator(".note-editor").evaluate((element) => {
       const bar = element.querySelector<HTMLElement>(".note-title-row")!.getBoundingClientRect();

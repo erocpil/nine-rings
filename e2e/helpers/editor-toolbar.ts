@@ -13,6 +13,17 @@ export async function ensureEditorToolsExpanded(page: Page, scope?: Locator) {
   await expect(more).toHaveAttribute("aria-pressed", "true");
 }
 
+/** Collapse tools when geometry was calibrated against production chrome. */
+export async function ensureEditorToolsCollapsed(page: Page, scope?: Locator) {
+  const root = scope ?? page;
+  const more = root.getByRole("button", { name: "更多工具", exact: true }).first();
+  if ((await more.count()) === 0) return;
+  if ((await more.getAttribute("aria-expanded")) !== "true"
+    && (await more.getAttribute("aria-pressed")) !== "true") return;
+  await more.click();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+}
+
 /** Use the visible toolbar layout; pane width, not screen width, selects it. */
 export async function toolbarAction(page: Page, action: Action) {
   await ensureEditorToolsExpanded(page);
