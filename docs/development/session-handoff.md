@@ -15,6 +15,7 @@
 
 - `src/components/FileBrowserPreviewInfo.tsx` 提供弹层操作和停靠面板，`src/lib/local-files/preview-info-pin.ts` 保存固定状态。仅 Cross 通过 `pinnableInfo` 启用。见[共享 Cross 决策](../decisions/003-shared-cross.md)。
 - 当日验证：相关单元测试 38 项、Cross Chromium 定向 E2E 11 项通过，覆盖默认风格与 calm 风格；九环快速预览定向 E2E 2 项通过。未做安装版验收。
+- 侧边面板随后移至标题栏下方，调整后复跑 Cross Chromium 定向 E2E 5 项通过。
 
 ### 2027-01-02 Cross 路径输入展开 ~
 

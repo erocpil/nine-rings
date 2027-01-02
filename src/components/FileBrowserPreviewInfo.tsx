@@ -52,8 +52,8 @@ export function FileBrowserPreviewInfoDialog({ children, onClose, copyable = fal
   </WorkspaceDialog>;
 }
 
-/** Docked beside the preview. The host reserves the space with padding, so
- * existing direct-child layout rules of every preview kind stay intact. */
+/** Docked beside the preview. The host reserves the space with margins and
+ * padding, so existing direct-child layout rules of every preview kind stay intact. */
 export function FileBrowserPreviewInfoPanel({ children, onUnpin, onClose }: {
   children: ReactNode; onUnpin(): void; onClose(): void;
 }) {
@@ -62,20 +62,35 @@ export function FileBrowserPreviewInfoPanel({ children, onUnpin, onClose }: {
     // The parent ref is not attached yet when both mount together.
     const element = body.current?.closest<HTMLElement>(".file-browser-quick-preview");
     if (!element) return;
+    let bar: Element | null = null;
     const place = () => {
       const width = element.offsetWidth;
       if (!width) return;
       element.dataset.infoDock = width >= 760 ? "side" : "bottom";
       element.style.setProperty("--preview-info-height", `${Math.round(element.offsetHeight * 0.4)}px`);
+      // Readers own their bar, and switching files replaces it.
+      const current = element.querySelector(":scope > .file-browser-preview-bar, .file-browser-reader-bar");
+      if (current !== bar) {
+        if (bar) observer.unobserve(bar);
+        bar = current;
+        if (bar) observer.observe(bar);
+      }
+      if (bar) element.style.setProperty("--preview-info-top", `${Math.round(bar.getBoundingClientRect().bottom - element.getBoundingClientRect().top)}px`);
     };
+    const observer = new ResizeObserver(place);
+    observer.observe(element);
+    const swaps = new MutationObserver(place);
+    swaps.observe(element, { childList: true });
     place();
     // The native Select All menu command arrives as a custom event.
     const selectAll = () => { if (body.current?.firstElementChild) window.getSelection()?.selectAllChildren(body.current.firstElementChild); };
     const content = body.current;
     content?.addEventListener(SELECT_FOCUSED_CONTENT_EVENT, selectAll);
-    const observer = new ResizeObserver(place);
-    observer.observe(element);
-    return () => { content?.removeEventListener(SELECT_FOCUSED_CONTENT_EVENT, selectAll); observer.disconnect(); delete element.dataset.infoDock; element.style.removeProperty("--preview-info-height"); };
+    return () => {
+      content?.removeEventListener(SELECT_FOCUSED_CONTENT_EVENT, selectAll);
+      observer.disconnect(); swaps.disconnect(); delete element.dataset.infoDock;
+      element.style.removeProperty("--preview-info-height"); element.style.removeProperty("--preview-info-top");
+    };
   }, []);
   return <aside className="file-browser-info-panel" aria-label="固定的文件信息">
     <div className="file-browser-reader-panel-heading">

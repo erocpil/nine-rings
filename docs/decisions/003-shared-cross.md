@@ -318,4 +318,4 @@ Cross 通过 `FileBrowserQuickPreview` 的可选 `showMediaMetadata` 在「预�
 
 ## 可固定的预览文件信息（2027-01-02）
 
-Cross 通过 `FileBrowserQuickPreview` 的可选 `pinnableInfo` 启用固定与复制，界面在 `src/components/FileBrowserPreviewInfo.tsx`。固定状态作为显示偏好保存在宿主的设置存储中，由 `src/lib/local-files/preview-info-pin.ts` 读写，并在同时挂载的预览之间同步。预览容器用内边距为面板预留空间，各类预览原有的直接子元素布局保持不变。复制内容取自当前显示的字段。
+Cross 通过 `FileBrowserQuickPreview` 的可选 `pinnableInfo` 启用固定与复制，界面在 `src/components/FileBrowserPreviewInfo.tsx`。固定状态作为显示偏好保存在宿主的设置存储中，由 `src/lib/local-files/preview-info-pin.ts` 读写，并在同时挂载的预览之间同步。侧边停靠时面板从实测的标题栏下沿开始，正文或阅读区用外边距让出空间，标题栏保持完整宽度；底部停靠用内边距预留空间。各类预览原有的直接子元素布局保持不变。复制内容取自当前显示的字段。

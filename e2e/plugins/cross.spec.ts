@@ -19928,10 +19928,25 @@ test("固定的文件信息跟随预览切换、重启后保留并可复制", as
     await expect(preview).toHaveAttribute("data-info-dock", "side");
     const side = (await panel.boundingBox())!, content = (await preview.locator(".file-browser-preview-image").boundingBox())!;
     expect(content.x + content.width).toBeLessThanOrEqual(side.x + 1);
+    const expectBelowBar = async (bar: string, body: string) => {
+      const head = (await preview.locator(bar).boundingBox())!;
+      await expect.poll(async () => Math.abs((await panel.boundingBox())!.y - (head.y + head.height))).toBeLessThanOrEqual(1);
+      const docked = (await panel.boundingBox())!, area = (await preview.locator(body).boundingBox())!;
+      expect(head.x + head.width).toBeCloseTo(docked.x + docked.width, 0);
+      expect(area.x + area.width).toBeLessThanOrEqual(docked.x + 1);
+    };
+    await expectBelowBar(".file-browser-preview-bar", ".file-browser-preview-image");
     await page.keyboard.press("ArrowRight");
     await expect(panel).toContainText("固定面板");
     await expect(preview.getByRole("button", { name: "PDF 连续滚动", exact: true })).toBeEnabled();
+    await expectBelowBar(".file-browser-reader-bar", ".file-browser-reader-stage");
     await page.screenshot({ path: testInfo.outputPath("pinned-side.png") });
+    // A wrapped reader bar moves the panel down with it.
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({ width: 900, height: viewport.height });
+    await expectBelowBar(".file-browser-reader-bar", ".file-browser-reader-stage");
+    await page.setViewportSize(viewport);
+    await expectBelowBar(".file-browser-reader-bar", ".file-browser-reader-stage");
 
     await panel.getByRole("button", { name: "取消固定文件信息" }).click();
     await expect(panel).toHaveCount(0);
