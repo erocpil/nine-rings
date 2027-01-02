@@ -37,6 +37,7 @@ import { readWorkbenchFileView, useWorkbenchEditorSettings } from "./editor-sett
 import { EditorDirectoryTree, type TreeLocation } from "./EditorDirectoryTree";
 import type { FileNode } from "../../lib/local-files/file-model";
 import { isRemoteRoot, workbenchFiles } from "./remote-files";
+import { trashReleasingTabs } from "./trash-tabs";
 import { DocumentDockFileTreeContext } from "../../components/DocumentDockFileTree";
 import { useDocumentWorkspace } from "../../hooks/useDocumentWorkspace";
 import { updatePanelDock } from "../../lib/panel-preferences";
@@ -511,6 +512,17 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
       }
     })();
   };
+  const trashFromTree = (operation: { rootId: string; nodes: readonly string[] }, enqueue: () => number) => {
+    if (operation.nodes.length !== 1) { enqueue(); return; }
+    void trashReleasingTabs({
+      port, queue: host.operations.queue,
+      busy: () => Boolean(closing.current || tabClosing.current || host.operations.busy()),
+      assertPathClean: host.operations.assertPathClean,
+      prepare: async ({ id }) => await closeRefs.current.get(id)?.current?.batch?.prepareClean?.() ?? null,
+      hold: held => { tabClosing.current = held; setClosingFileTabs(held); },
+      report,
+    }, operation.rootId, operation.nodes[0], enqueue).catch(report);
+  };
   const reorderTab = (id: string, anchor: string, after: boolean) => {
     if (!closing.current && !tabClosing.current) void port.reorder(id, anchor, after).catch(report);
   };
@@ -839,7 +851,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
             <span className="workbench-tree-heading-actions" ref={setTreeHeadingActions} />
             <button type="button" className="btn-icon" aria-label="在文件树中显示当前文件" title="在文件树中显示当前文件" disabled={!activeFile || Boolean(activeFile.file.libraryDocumentId) || activeFile.file.untitled} onClick={() => { void revealInTree().catch(report); }}><ToolbarIcon name="focus" /></button>
           </div>
-          <EditorDirectoryTree workspace={host.workspace} headingActions={treeHeadingActions} directoryFooter={git.directoryFooter} active={treeLayout.visible} locating={!treeBehindTab} settings={settings} activeDocument={current} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} browse={treeBrowse} favoriteAction={favoriteAction} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
+          <EditorDirectoryTree workspace={host.workspace} onTrash={trashFromTree} headingActions={treeHeadingActions} directoryFooter={git.directoryFooter} active={treeLayout.visible} locating={!treeBehindTab} settings={settings} activeDocument={current} selection={treeSelection} directoryPath={treeDirectoryPath} reveal={treeReveal?.fileId === current ? treeReveal : undefined} browse={treeBrowse} favoriteAction={favoriteAction} onOpen={openTreeFile} onShowBrowser={() => { void port.showBrowser().catch(report); }} />
         </aside>, treeContent)}
         {treeLayout.visible && !dockedTreeHost && <div className="workbench-tree-divider" role="separator" aria-label="文件树宽度" aria-orientation="vertical"
           aria-valuemin={168} aria-valuemax={520} aria-valuenow={treeLayout.width} tabIndex={0}

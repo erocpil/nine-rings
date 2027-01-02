@@ -11,6 +11,9 @@ pub struct Occupant {
     name: String,
     #[serde(rename = "otherWindow")]
     other_window: bool,
+    /// Session id, disclosed only to the window that owns the tab.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
 }
 
 fn matching_tabs(
@@ -43,6 +46,7 @@ fn matching_tabs(
                     ),
                     name: name.to_owned(),
                     other_window: redirect(&path),
+                    id: None,
                 },
                 file.id.clone(),
             ))
@@ -82,13 +86,16 @@ pub async fn workbench_editor_occupants(
             let paths = access.editor_occupants(label, &path)?;
             // Directory occupants and conservative case collisions are
             // useful diagnostics, but cannot redirect a file-open request.
-            for (item, id) in matching_tabs(
+            for (mut item, id) in matching_tabs(
                 state,
                 label,
                 &paths,
                 |id| remote.reservation(id),
                 |path| window.label() != label && requested.matches(path),
             ) {
+                if window.label() == label {
+                    item.id = Some(id.clone());
+                }
                 if focus.as_ref() == Some(&item.token) {
                     if state.relocation.is_some() || !state.ready {
                         return Err(stale.to_owned());
@@ -113,9 +120,99 @@ pub async fn workbench_editor_occupants(
     .map_err(|error| error.to_string())?
 }
 
+/// Close exactly the reviewed tabs under `target`, or none of them.
+fn release_under(
+    state: &Session,
+    target: &Path,
+    revision: u64,
+    ids: &[String],
+) -> Result<Session, String> {
+    if state.revision != revision
+        || state.closing.is_some()
+        || state.relocation.is_some()
+        || state.unsynced_move.is_some()
+    {
+        return Err("编辑标签已变化，未执行删除，请重试".into());
+    }
+    let mut next = state.clone();
+    for id in ids {
+        let releasable = Path::new(id).starts_with(target)
+            && next.files.iter().any(|file| {
+                file.id == *id && file.file["bufferId"].is_null() && file.library_id().is_none()
+            });
+        if !releasable {
+            return Err("只能自动关闭删除范围内的本地文件标签".into());
+        }
+        next.close(id)?;
+    }
+    Ok(next)
+}
+
+/// Release clean tabs before their files are trashed. The window stays open
+/// even when empty because it owns the queue that performs the deletion.
+/// Released tabs skip Recently Closed; the caller reopens them on failure.
+#[tauri::command]
+pub fn workbench_editor_release_tabs(
+    window: tauri::WebviewWindow,
+    root_id: String,
+    node: String,
+    revision: u64,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    editor(&window)?;
+    if node.is_empty() || ids.is_empty() || root_id.starts_with(remote::PREFIX) {
+        return Err("无效的删除范围".into());
+    }
+    let app = window.app_handle();
+    let target = app
+        .state::<local_files::LocalFiles>()
+        .authorized_scope(&root_id, &node)?
+        .1;
+    let owner = app.state::<EditorWindows>();
+    let mut sessions = owner.registry()?;
+    let next = release_under(sessions.get(window.label())?, &target, revision, &ids)?;
+    sessions.persist(app, window.label(), next)?;
+    let access = app.state::<FileWindowAccess>();
+    for id in &ids {
+        access.release_editor_path(window.label(), Path::new(id));
+    }
+    drop(sessions);
+    changed(app, window.label());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn releases_only_reviewed_disk_tabs_inside_the_deleted_path() {
+        let mut state = Session::default();
+        for (id, buffer) in [
+            ("/r/d/a", None),
+            ("/r/d/b", None),
+            ("/r/dd", None),
+            ("/r/d/c", Some("x")),
+        ] {
+            state
+                .open(EditorFile {
+                    id: id.into(),
+                    open_revision: 1,
+                    file: json!({"node": {"id": id, "name": id}, "bufferId": buffer}),
+                })
+                .unwrap();
+        }
+        let target = Path::new("/r/d");
+        let release = |revision, ids: &[&str]| {
+            let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+            release_under(&state, target, revision, &ids)
+        };
+        let next = release(state.revision, &["/r/d/a", "/r/d/b"]).unwrap();
+        assert_eq!(next.files.len(), 2);
+        assert!(release(state.revision + 1, &["/r/d/a"]).is_err());
+        assert!(release(state.revision, &["/r/d/a", "/r/dd"]).is_err());
+        assert!(release(state.revision, &["/r/d/c"]).is_err());
+        assert!(release(state.revision, &["/r/d/missing"]).is_err());
+    }
     #[test]
     fn reports_only_current_leases_and_invalidates_tokens_after_tab_changes() {
         let mut state = Session::default();

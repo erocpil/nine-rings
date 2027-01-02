@@ -327,3 +327,11 @@ Cross 在空白标签上点击「＋」时直接选择目录。浏览器宿主�
 ## 分组文件信息（2027-01-02）
 
 Cross 通过 `FileBrowserFileDetails` 的可选 `grouped` 使用 `src/components/FileInfoCard.tsx`，九环保持原布局。格式化在 `src/lib/local-files/file-info-format.ts`。文本预览的正文已统一换行，因此 `BrowserPreview` 通过可选的 `format` 携带原始编码和换行符。固定面板打开时，目录统计移入面板，正文区不再重复显示详情。
+
+## 删除前自动关闭干净标签与独立源码字号（2027-01-02）
+
+Editor 文件树确认删除后，`src/apps/cross/trash-tabs.ts` 在入队前处理相关标签。原生 `workbench_editor_occupants` 只向所属窗口返回标签 `id`。`SourceView` 的 `prepareClean` 要求标签已加载、空闲、无未保存修改、无恢复草稿且无磁盘变更。任一相关标签不满足条件、位于其他窗口或属于已绑定磁盘的草稿时，全部标签保持原状，由队列按原有规则拒绝并提示。
+
+`workbench_editor_release_tabs` 核对会话修订号和删除范围后一次性释放标签。这些标签不进入最近关闭记录；释放最后一个标签时保留空窗口，因为删除队列由该窗口持有。删除失败或停止后按原顺序和选中状态重新打开。原生路径占用检查保持不变。双栏浏览窗口发起的删除仍需先关闭标签。
+
+`source_font_size` 保存在 `editor-typography` 中，默认 14 px，范围 10–32 px，作用于 Cross 的全部源码模式。旧记录缺少该字段时使用默认值。并排预览和渲染正文继续使用 `note_font_size`，九环不变。

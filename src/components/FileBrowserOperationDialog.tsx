@@ -10,7 +10,7 @@ import { FileBrowserRenameFields } from "./FileBrowserRenameFields";
 import { useFileBrowserRenamePreview } from "./useFileBrowserRenamePreview";
 
 /** Review only: the activation-owned queue owns confirmed disk operations. */
-export function FileBrowserOperationDialog({ operation, workspace, onConfirm, onClose, requireClosed = false, allowOpenAfterCreate = false, displayPath }: { operation: BrowserOperation; workspace: Pick<BrowserWorkspaceHost, "provider" | "settings">; onConfirm: (operation: BrowserOperation, name: string) => void; onClose: () => void; requireClosed?: boolean; allowOpenAfterCreate?: boolean; displayPath?: BrowserWorkspaceHost["displayPath"] }) {
+export function FileBrowserOperationDialog({ operation, workspace, onConfirm, onClose, requireClosed = false, trashNotice, allowOpenAfterCreate = false, displayPath }: { operation: BrowserOperation; workspace: Pick<BrowserWorkspaceHost, "provider" | "settings">; onConfirm: (operation: BrowserOperation, name: string) => void; onClose: () => void; requireClosed?: boolean; trashNotice?: string; allowOpenAfterCreate?: boolean; displayPath?: BrowserWorkspaceHost["displayPath"] }) {
   const nameId = useId();
   const dialog = useRef<HTMLDialogElement>(null), first = useRef<HTMLInputElement>(null), close = useRef<HTMLButtonElement>(null);
   const submitted = useRef(false);
@@ -67,7 +67,7 @@ export function FileBrowserOperationDialog({ operation, workspace, onConfirm, on
         </label>}
       </div>
       {batch && <FileBrowserRenameFields rules={rules} onChange={setRules} settings={workspace.settings} {...preview} />}
-      <p>{operation.kind === "trash" ? "移入系统回收站，不永久删除。" : "同名目标不会被覆盖；冲突时可跳过或改名。"}{requireClosed && (operation.kind === "rename" || operation.kind === "trash") ? "请先保存并关闭相关编辑标签，目录操作也会核对其子项。" : "未保存编辑须先处理。"}</p>
+      <p>{operation.kind === "trash" ? "移入系统回收站，不永久删除。" : "同名目标不会被覆盖；冲突时可跳过或改名。"}{trashNotice && operation.kind === "trash" ? trashNotice : requireClosed && (operation.kind === "rename" || operation.kind === "trash") ? "请先保存并关闭相关编辑标签，目录操作也会核对其子项。" : "未保存编辑须先处理。"}</p>
       <p>确认后加入串行队列；执行时重新检查授权、来源和未保存编辑。目录包含全部子项和隐藏项，整个目录计为一项。</p>
       {operation.kind === "move" && <p>同磁盘直接移动；跨磁盘先复制并校验，成功后将来源移入系统回收站。大文件校验可能较久；收尾失败时会保留目标并要求核对。</p>}
       {error && <p role="alert">{error}</p>}

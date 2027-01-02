@@ -876,6 +876,20 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
         catch { return false; }
       };
     };
+    const prepareClean = async () => {
+      const baseline = baseRef.current;
+      const clean = () => {
+        if (!baseline || !mounted.current || baseRef.current !== baseline || library || untitled || !draftAvailable
+          || loading || busy.current || reading.current || autoWrite.current || relocation || candidate || leave
+          || pendingClose.current || diskIssue || handle.current?.view.composing || renderedEditor.current?.view.composing
+          || changeStore.snapshot().some(item => item.id === changeId) || changeStore.conflict()?.id === changeId) return false;
+        try { return !hasUnsavedSource(false, current(), baseline.source); }
+        catch { return false; }
+      };
+      if (!clean()) return null;
+      await checkpoint();
+      return clean() ? clean : null;
+    };
     const compare = async (): Promise<CloseComparison> => {
       const baseline = baseRef.current;
       if (!baseline || untitled || inspect() === "waiting") throw new Error("无法比较此文件，请稍后重试。");
@@ -907,9 +921,9 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
       return comparison;
     };
     const close: WorkbenchCloseRequest = (...args) => requestClose(...args);
-    close.batch = { inspect, prepare, planDiscard, compare };
+    close.batch = { inspect, prepare, prepareClean, planDiscard, compare };
     return registerCloseRequest(closeRequest, close);
-  }, [accessRoot, accessNode, candidate, changeId, changeStore, checkpoint, closeRequest, current,
+  }, [accessRoot, accessNode, autoWrite, candidate, changeId, changeStore, checkpoint, closeRequest, current, diskIssue, library,
     draftAvailable, file.rootId, file.node.id, file.node.name, documentPath, diskChangeId, handle, host, leave, loading, planDiscard, relocation, requestClose, save, untitled]);
   const copy = async () => { try { await exportLocalSource(file.node.name, current(), baseRef.current, host.saveCopy); } catch (cause) { setError(String(cause)); } };
   const keepAndLeave = async () => {
@@ -1354,7 +1368,7 @@ export function WorkbenchSourceView({ file, host: sourceHost, provider, settings
         </Suspense>
       </DocumentImageLibraryContext.Provider>
     </div>}
-    {!loading && base && sourceMounted && <div className="local-file-editor-shell workbench-source-session" style={{ "--editor-font-family": blockFontFamily(typography.source_font_family), "--editor-source-font-family": blockFontFamily(typography.source_font_family) } as React.CSSProperties} hidden={!showSource}><DocumentNavigationWorkspace origin="local" active={active && showSource} revision={sourceNavigation} bookmarkItems={lineBookmarks.map(item => ({ ...item, offset: item.position, blockNumber: source.slice(0, item.position).split("\n").length }))} sourceHandle={position.sourceHandle} onJump={offset => { handle.current?.setSelectionRange(offset, offset); handle.current?.scrollToOffset(offset, true); }} onToggleBookmark={offset => setLineBookmarks(items => items.some(item => item.position === offset) ? items.filter(item => item.position !== offset) : [...items, { id: crypto.randomUUID(), position: offset, label: "", preview: source.slice(offset, offset + 80) }])} onRemoveBookmark={id => setLineBookmarks(items => items.filter(item => item.id !== id))} onRenameBookmark={(id, label) => setLineBookmarks(items => items.map(item => item.id === id ? { ...item, label } : item))}>{controls => <>{showSource && navigationTarget && createPortal(controls, navigationTarget)}<DocumentActiveBoundary active={active && showSource}><DocumentSourceSurface key={renderEpoch} primaryToolsTarget={primaryToolsTarget} editor={{ value: sourceProjection.current, readonly: readonly || Boolean(relocation) || !editable || !showSource || !active, areaRef: handle, session, onChange: change, fontSize: typography.note_font_size, highlightActiveLine: editorSettings.highlight_active_line, showLineNumbers: editorSettings.editor_show_line_numbers, onEditorConfigChange: updateEditorSettings, showStatusBar: editorSettings.editor_show_status_bar, contextMenuEnabled: editorSettings.use_custom_context_menu, onCreateDocument, createDocumentLabel: "新建文件", documentLanguage: language, documentLanguageValue: languageOverride ?? AUTO_DOCUMENT_LANGUAGE, documentLanguageOptions: library ? undefined : documentLanguageViewOptions(detectedLanguage), onDocumentLanguageChange: library ? undefined : changeFileLanguage, saveStatus: saving ? "saving" : dirty ? "dirty" : "clean", savedLabel, navigation: null, statusAlert: showSource ? statusAlert : undefined, statusActions: showSource ? sourceStatusActions : undefined, lineMarks,
+    {!loading && base && sourceMounted && <div className="local-file-editor-shell workbench-source-session" style={{ "--editor-font-family": blockFontFamily(typography.source_font_family), "--editor-source-font-family": blockFontFamily(typography.source_font_family) } as React.CSSProperties} hidden={!showSource}><DocumentNavigationWorkspace origin="local" active={active && showSource} revision={sourceNavigation} bookmarkItems={lineBookmarks.map(item => ({ ...item, offset: item.position, blockNumber: source.slice(0, item.position).split("\n").length }))} sourceHandle={position.sourceHandle} onJump={offset => { handle.current?.setSelectionRange(offset, offset); handle.current?.scrollToOffset(offset, true); }} onToggleBookmark={offset => setLineBookmarks(items => items.some(item => item.position === offset) ? items.filter(item => item.position !== offset) : [...items, { id: crypto.randomUUID(), position: offset, label: "", preview: source.slice(offset, offset + 80) }])} onRemoveBookmark={id => setLineBookmarks(items => items.filter(item => item.id !== id))} onRenameBookmark={(id, label) => setLineBookmarks(items => items.map(item => item.id === id ? { ...item, label } : item))}>{controls => <>{showSource && navigationTarget && createPortal(controls, navigationTarget)}<DocumentActiveBoundary active={active && showSource}><DocumentSourceSurface key={renderEpoch} primaryToolsTarget={primaryToolsTarget} editor={{ value: sourceProjection.current, readonly: readonly || Boolean(relocation) || !editable || !showSource || !active, areaRef: handle, session, onChange: change, fontSize: typography.source_font_size, highlightActiveLine: editorSettings.highlight_active_line, showLineNumbers: editorSettings.editor_show_line_numbers, onEditorConfigChange: updateEditorSettings, showStatusBar: editorSettings.editor_show_status_bar, contextMenuEnabled: editorSettings.use_custom_context_menu, onCreateDocument, createDocumentLabel: "新建文件", documentLanguage: language, documentLanguageValue: languageOverride ?? AUTO_DOCUMENT_LANGUAGE, documentLanguageOptions: library ? undefined : documentLanguageViewOptions(detectedLanguage), onDocumentLanguageChange: library ? undefined : changeFileLanguage, saveStatus: saving ? "saving" : dirty ? "dirty" : "clean", savedLabel, navigation: null, statusAlert: showSource ? statusAlert : undefined, statusActions: showSource ? sourceStatusActions : undefined, lineMarks,
       onReady: bindHandle, onOpenLink: href => void followLink(href), canOpenLink: canFollowMarkdownLink,
     }} renderContent={editor => <DocumentImageLibraryContext.Provider value={false}><DocumentResourceContext.Provider value={resolveResource}>
       <MarkdownSplitPreview enabled={splitVisible} sync={split.sync} revision={sourceNavigation} sourceEditor={position.sourceHandle}

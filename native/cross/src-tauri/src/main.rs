@@ -361,6 +361,7 @@ fn main() {
             editor_window::workbench_window_role,
             editor_window::workbench_editor_presence,
             editor_window::occupants::workbench_editor_occupants,
+            editor_window::occupants::workbench_editor_release_tabs,
             editor_window::workbench_open_editor,
             editor_window::workbench_open_in_new_editor,
             editor_window::open_pdf_print_preview,

@@ -5568,6 +5568,10 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
           if (!state.files.some(file => file.id === entry.item.id)) state.files.splice(entry.position, 0, entry.item);
           activate(entry.item.id); persistSession(); state.revision++; emit("workbench:editor-changed"); return;
         }
+        if (command === "workbench_editor_release_tabs") {
+          if (args.revision !== state.revision) throw new Error("编辑标签已变化");
+          closeFiles(args.ids); persistSession(); state.revision++; emit("workbench:editor-changed"); return;
+        }
         if (command === "workbench_editor_remove") {
           if (args.discardUntitled) { discardUntitled([args.id]); persist(); }
           else { rememberClosed(args.id); closeFiles([args.id]); persistSession(); }
@@ -5666,6 +5670,7 @@ async function setupIndependentEditor(page: Page, sources: Record<string, string
             if (args.directory) fixture.directories.add(target);
             else sources[target] = "";
           } else if (command === "local_files_trash") {
+            if ((window as any).__rejectTrash) throw new Error("PATH_BUSY: 相关路径正在写入");
             for (const path of Object.keys(sources)) if (path === args.node || path.startsWith(`${args.node}/`)) delete sources[path];
             fixture.directories.delete(args.node);
           } else {
@@ -10933,7 +10938,7 @@ for (const palette of ["light", "calm"]) test(`编辑器排版独立保存并同
   await page.addInitScript(palette => localStorage.setItem("cross:palette", palette), palette);
   await setupIndependentEditor(page, { "alpha.c": "int alpha(void) { return 1; }\n", "guide.md": "# Guide\n\nFirst paragraph.\n\nSecond paragraph.\n\n```c\nint sample;\n```\n" });
   const source = page.locator(".cm-content:visible");
-  await expect(source).toHaveCSS("font-size", "18px");
+  await expect(source).toHaveCSS("font-size", "14px");
   await source.evaluate(element => element.setAttribute("data-typography-retained", "yes"));
   const dialog = page.getByRole("dialog", { name: "排版设置", exact: true });
   const openAppearance = async () => {
@@ -10955,13 +10960,15 @@ for (const palette of ["light", "calm"]) test(`编辑器排版独立保存并同
   await dialog.getByRole("combobox", { name: "源码字体", exact: true }).selectOption("sans");
   await increase("行距", 3);
   await increase("正文块间距", 10);
-  await expect(source).toHaveCSS("font-size", "18px");
   await expectAppearancePreview(dialog);
   await expect(dialog.getByLabel("源码模式排版预览")).toBeVisible();
+  await increase("源码字号", 2);
+  await expect(dialog.locator(".editor-appearance-preview-heading small")).toHaveText("16px · 2.0 行距");
+  await expect(source).toHaveCSS("font-size", "14px");
   await applyAppearance();
   await expect(dialog).toHaveCount(0);
-  await expect(source).toHaveCSS("font-size", "22px");
-  await expect(source).toHaveCSS("line-height", "44px");
+  await expect(source).toHaveCSS("font-size", "16px");
+  await expect(source).toHaveCSS("line-height", "32px");
   await expect(source).toHaveAttribute("data-typography-retained", "yes");
   expect(await source.evaluate(element => getComputedStyle(element).fontFamily)).toContain("Noto Sans SC");
   const selectFile = async (name: string) => {
@@ -10978,20 +10985,21 @@ for (const palette of ["light", "calm"]) test(`编辑器排版独立保存并同
   // A retained inactive source session receives later preference changes too.
   await openAppearance();
   await increase("正文与标题字号", 2);
+  await increase("源码字号", 1);
   await applyAppearance();
   await selectFile("alpha.c");
-  await expect(source).toHaveCSS("font-size", "24px");
+  await expect(source).toHaveCSS("font-size", "17px");
   await expect(source).toHaveAttribute("data-typography-retained", "yes");
   await expect(page.getByRole("button", { name: "保存文件", exact: true })).toBeDisabled();
   expect(await page.evaluate(() => (window as any).__editorFixture.writes)).toEqual([]);
   expect(await page.evaluate(() => localStorage.getItem("nine_rings_config"))).toBeNull();
   await page.reload();
-  await expect(page.locator(".cm-content:visible")).toHaveCSS("font-size", "24px");
+  await expect(page.locator(".cm-content:visible")).toHaveCSS("font-size", "17px");
   await openAppearance();
   await dialog.getByRole("button", { name: "恢复默认排版", exact: true }).click();
   await expect(dialog.locator(".editor-appearance-preview-heading small")).toHaveText("18px · 1.7 行距");
   await applyAppearance();
-  await expect(page.locator(".cm-content:visible")).toHaveCSS("font-size", "18px");
+  await expect(page.locator(".cm-content:visible")).toHaveCSS("font-size", "14px");
 });
 
 test("Editor 正文宽度在渲染、源码和重启间保持，窄窗口使用可用宽度", async ({ page, context }) => {
@@ -11121,10 +11129,10 @@ test("Editor 与浏览窗口各自保存外观和排版，Editor 的源码与渲
   await expect(settings.getByRole("combobox", { name: "界面风格", exact: true })).toHaveValue("mono-aware");
   await settings.getByRole("button", { name: /打开排版设置/ }).click();
   const appearance = page.getByRole("dialog", { name: "排版设置", exact: true });
-  await appearance.getByRole("button", { name: "增大正文与标题字号", exact: true }).click();
+  await appearance.getByRole("button", { name: "增大源码字号", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect(settings).toBeVisible();
-  await expect(source).toHaveCSS("font-size", "18px");
+  await expect(source).toHaveCSS("font-size", "14px");
 
   // Applying a block display draft writes only the Editor profile.
   await settings.getByRole("button", { name: /打开排版设置/ }).click();
@@ -13330,6 +13338,8 @@ test("Editor 文件树可对关闭文件改名和跨授权目录移动，并保�
   await closeQueue();
   await expect(tree.getByRole("button", { name: "old-folder", exact: true })).toHaveCount(0);
 
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await replaceSource(page.locator(".cm-content:visible"), "unsaved");
   await action("docs", "删除本目录及所有子文件");
   await trash.getByRole("button", { name: "确认", exact: true }).click();
   await expect(queue.getByRole("article").last()).toContainText("PATH_IN_USE");
@@ -13337,7 +13347,8 @@ test("Editor 文件树可对关闭文件改名和跨授权目录移动，并保�
   await page.getByRole("button", { name: "定位 Editor 1 · docs/active.txt", exact: true }).click();
   await expect(page.getByRole("group", { name: "占用文件的编辑标签" })).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).__editorFixture.sources["docs/active.txt"])).toBe("active");
-  await expect(page.getByRole("tab", { name: "docs/active.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: /docs\/active\.txt/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".cm-content:visible")).toHaveText("unsaved");
 });
 
 test("Cross 启动后可从旧设置恢复目录收藏", async ({ page }) => {
@@ -13525,6 +13536,8 @@ test("Editor 删除已打开文件被拒后，随后的删除可直接执行，�
     await page.getByRole("menu", { name: "文件树菜单" }).getByRole("menuitem", { name: label, exact: true }).click();
     await page.getByRole("dialog", { name: "移入系统回收站" }).getByRole("button", { name: "确认", exact: true }).click();
   };
+  await page.getByRole("button", { name: "允许编辑", exact: true }).click();
+  await replaceSource(page.locator(".cm-content:visible"), "unsaved");
   await remove("docs", "删除本目录及所有子文件");
   await expect(queue.getByRole("article").last()).toContainText("PATH_IN_USE");
   await expect(queue.getByRole("button", { name: "继续排队任务", exact: true })).toHaveCount(0);
@@ -20097,4 +20110,41 @@ for (const replace of [false, true]) test(`渲染查找的当前命中避开查�
   if (replace) await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
   await expect(page.locator(".ProseMirror:visible")).toContainText("needle 0");
   await expectFindAvoidance(page, replace);
+});
+
+for (const palette of ["light", "calm"]) test(`Editor 删除时自动关闭干净标签并在失败后恢复 ${palette}`, async ({ page }) => {
+  await setupIndependentEditor(page, { "docs/a.txt": "alpha", "docs/b.txt": "beta", "docs/c.txt": "gamma" }, "docs/b.txt", {}, false, 50);
+  await displayWorkbenchPalette(page, palette);
+  const tabs = page.getByRole("tab");
+  const tab = (name: string) => page.getByRole("tab", { name });
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  for (const name of ["a.txt", "c.txt", "b.txt"]) {
+    await tree.getByRole("button", { name, exact: true }).click();
+    await expect(tab(name)).toHaveAttribute("aria-selected", "true");
+  }
+  await expect(tabs).toHaveCount(3);
+  const queue = page.getByRole("dialog", { name: "文件操作队列" });
+  const remove = async (item: string, label: string, result: string) => {
+    await tree.getByRole("button", { name: item, exact: true }).click({ button: "right" });
+    await page.getByRole("menu", { name: "文件树菜单" }).getByRole("menuitem", { name: label, exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "移入系统回收站" });
+    await expect(dialog).toContainText("自动关闭");
+    await dialog.getByRole("button", { name: "确认", exact: true }).click();
+    await expect(queue.getByRole("article").last()).toContainText(result);
+    await queue.getByRole("button", { name: "收起操作队列" }).click();
+  };
+  await page.evaluate(() => { (window as any).__rejectTrash = true; });
+  await remove("b.txt", "删除", "PATH_BUSY");
+  await expect(tabs).toHaveText(["a.txt", "b.txt", "c.txt"]);
+  await expect(tab("b.txt")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".cm-content:visible")).toHaveText("beta");
+  await page.evaluate(() => { (window as any).__rejectTrash = false; });
+  await remove("b.txt", "删除", "成功 1 项");
+  await expect(tab("b.txt")).toHaveCount(0);
+  await expect(tabs).toHaveCount(2);
+  await expect(page.locator(".cm-content:visible")).toBeVisible();
+  await remove("docs", "删除本目录及所有子文件", "成功 1 项");
+  await expect(tabs).toHaveCount(0);
+  expect(await page.evaluate(() => Object.keys((window as any).__editorFixture.sources))).toEqual([]);
 });

@@ -17,14 +17,16 @@ export const DEFAULT_TYPOGRAPHY = {
   editor_cjk_spacing: false,
   editor_block_number_gap: 8,
   source_font_family: "monospace",
-} satisfies Partial<AppConfig> & { source_font_family: AppConfig["editor_font_family"] };
+  source_font_size: 14,
+} satisfies Partial<AppConfig> & SourceTypography;
 
-export type WorkbenchTypography = Pick<AppConfig, Exclude<keyof typeof DEFAULT_TYPOGRAPHY, "source_font_family">> & {
-  source_font_family: AppConfig["editor_font_family"];
-};
+interface SourceTypography { source_font_family: AppConfig["editor_font_family"]; source_font_size: number }
+
+export type WorkbenchTypography = Pick<AppConfig, Exclude<keyof typeof DEFAULT_TYPOGRAPHY, keyof SourceTypography>> & SourceTypography;
 
 const limits = {
   note_font_size: [12, 32],
+  source_font_size: [10, 32],
   editor_line_height: [1.2, 2.2],
   editor_block_spacing: [0, 3],
   editor_paragraph_indent: [0, 2],

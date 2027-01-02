@@ -27,6 +27,8 @@ export type WorkbenchCloseRequest = ((
 ) => void) & {
   batch?: {
     inspect(): WorkbenchCloseStatus | null;
+    /** Settles a clean, idle tab and proves it stays clean; null otherwise. */
+    prepareClean?(): Promise<WorkbenchCloseProof | null>;
     planDiscard(): WorkbenchDiscardPlan;
     compare(): Promise<CloseComparison>;
     prepare(action: WorkbenchCloseAction, target?: import("./buffer-documents").BufferTarget): Promise<WorkbenchCloseProof>;

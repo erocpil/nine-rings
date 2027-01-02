@@ -66,6 +66,8 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, works
       dirty={Object.keys(draft).some(key => draft[key as keyof WorkbenchTypography] !== typography[key as keyof WorkbenchTypography])}
       sourceFontFamily={draft.source_font_family ?? typography.source_font_family}
       onSourceFontChange={value => setDraft(current => ({ ...current, source_font_family: value }))}
+      sourceFontSize={draft.source_font_size ?? typography.source_font_size}
+      onSourceFontSizeChange={value => setDraft(current => ({ ...current, source_font_size: value }))}
       appearanceDefaults={DEFAULT_TYPOGRAPHY}
       onClose={closeAppearance}
       onUpdate={(patch: Partial<AppConfig>) => setDraft(current => ({ ...current, ...patch }))}

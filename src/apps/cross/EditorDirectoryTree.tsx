@@ -86,7 +86,7 @@ function TreeRenameField({ rename }: { rename: ReturnType<typeof useInlineFileRe
   </span>;
 }
 
-export function EditorDirectoryTree({ active, locating, settings, workspace, activeDocument, selection, directoryPath, reveal, browse, favoriteAction, headingActions, directoryFooter, onOpen, onShowBrowser }: {
+export function EditorDirectoryTree({ active, locating, settings, workspace, activeDocument, selection, directoryPath, reveal, browse, favoriteAction, headingActions, directoryFooter, onOpen, onShowBrowser, onTrash }: {
   active: boolean;
   locating: boolean;
   settings: BrowserSettingsStore;
@@ -101,6 +101,8 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
   favoriteAction(item: EditorFavorite): { label: string; run(): void };
   onOpen(rootId: string, node: FileNode, replace?: boolean): Promise<void>;
   onShowBrowser(): void;
+  /** May close clean tabs before calling `enqueue`. */
+  onTrash?(operation: BrowserOperation, enqueue: () => number): void;
 }) {
   const [roots, setRoots] = useState<FileRoot[]>([]);
   const [ready, setReady] = useState(false);
@@ -743,10 +745,15 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     setOperation({ kind, parent, rootId, rootName, nodes: creating ? [] : [item.id], targetRootId: rootId, targetRootName: rootName, targetParent: parent });
   };
   const confirmOperation = (operation: BrowserOperation, name: string) => {
-    workspace.queue.enqueue(operation, name);
+    const enqueue = () => {
+      const id = workspace.queue.enqueue(operation, name);
+      setQueueOpen(true);
+      setRootRefresh(current => current + 1);
+      return id;
+    };
+    if (operation.kind === "trash" && onTrash) onTrash(operation, enqueue);
+    else enqueue();
     setOperation(undefined);
-    setQueueOpen(true);
-    setRootRefresh(current => current + 1);
   };
   const menuKey = entry && directoryKey(entry.rootId, entry.item.id);
   const directoryAction = directoryMode ? "返回完整文件树" : "浏览此目录";
@@ -828,7 +835,7 @@ export function EditorDirectoryTree({ active, locating, settings, workspace, act
     {browsed && active && locating && directoryFooter?.(browsed, absoluteDirectoryPath, rootRefresh)}
     {operation && (operation.kind === "move"
       ? <EditorTreeMoveDialog operation={operation} roots={roots} workspace={workspace} onConfirm={confirmOperation} onClose={() => setOperation(undefined)} />
-      : <FileBrowserOperationDialog operation={operation} workspace={workspace} allowOpenAfterCreate onConfirm={confirmOperation} onClose={() => setOperation(undefined)} requireClosed />)}
+      : <FileBrowserOperationDialog operation={operation} workspace={workspace} allowOpenAfterCreate onConfirm={confirmOperation} onClose={() => setOperation(undefined)} requireClosed trashNotice={onTrash ? "确认后会自动关闭当前窗口中没有未保存修改的相关标签。存在未保存修改、恢复草稿或其他窗口打开的相关文件时，请先处理。" : undefined} />)}
     {queueOpen && <FileBrowserQueueDialog queue={workspace.queue} showHistory={workspace.showQueueHistory} onClose={() => setQueueOpen(false)} />}
     {menu && active && locating && <NotesContextMenu label="文件树菜单" target={menu.target} close={closeMenu} actions={entry ? [
       ...(entry.item.directory ? [

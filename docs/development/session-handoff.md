@@ -11,6 +11,12 @@
 
 ## 最近交付
 
+### 2027-01-02 删除前自动关闭干净标签与独立源码字号
+
+- `src/apps/cross/trash-tabs.ts` 与 `native/cross/src-tauri/src/editor_window/occupants.rs` 的 `workbench_editor_release_tabs` 在 Editor 文件树删除前释放当前窗口的干净标签。跨窗口和有修改的标签尚未支持。
+- `src/apps/cross/typography.ts` 新增 `source_font_size`，默认 14 px。两项见[共享 Cross 决策](../decisions/003-shared-cross.md)。
+- 当日验证：相关单元测试 17 项、Rust 占用测试 2 项、Cross 模拟 Tauri 桥接的 Chromium E2E 219 项通过，覆盖经典与 calm 风格。未做安装版验收。
+
 ### 2027-01-02 查找浮层避让
 
 - `src/lib/search-scroll.ts` 与 `src/lib/floating-document-tool.ts` 让完整渲染编辑区的当前命中避开查找浮层，九环与 Cross 共用。源码查找浮层未接入。见 [Markdown 编辑说明](../features/markdown-editing-plan.md#查找浮层避让)。

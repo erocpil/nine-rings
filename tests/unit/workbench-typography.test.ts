@@ -94,3 +94,15 @@ it("restores the saved typography when the block display write fails", () => {
   expect(saved).toBe(original);
   expect(dispatchEvent).not.toHaveBeenCalled();
 });
+it("keeps the source font size independent of the body size", () => {
+  const parse = (value: object) =>
+    parseWorkbenchTypography(JSON.stringify(value));
+  expect(parse({ note_font_size: 22 }).source_font_size).toBe(14);
+  expect(parse({ source_font_size: 16 })).toMatchObject({
+    source_font_size: 16,
+    note_font_size: 18,
+  });
+  expect(parse({ source_font_size: 2 }).source_font_size).toBe(10);
+  expect(parse({ source_font_size: 99 }).source_font_size).toBe(32);
+  expect(parse({ source_font_size: "20" }).source_font_size).toBe(14);
+});

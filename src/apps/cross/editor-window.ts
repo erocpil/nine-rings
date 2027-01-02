@@ -20,6 +20,9 @@ export interface WorkbenchEditorPort {
   focusOtherWindow?(rootId: string, node: string): Promise<boolean>;
   openTreeFile?(rootId: string, node: string, replace?: { id: string; discardUntitled: boolean }, encoding?: FileDecodeMode): Promise<string>;
   remove(id: string, discardUntitled?: boolean): Promise<void>;
+  /** `id` is present only for tabs owned by this window. */
+  occupants?(rootId: string, node: string): Promise<{ id?: string }[]>;
+  releaseTabs?(rootId: string, node: string, revision: number, ids: string[]): Promise<void>;
   confirm(token: number, id: string): Promise<void>;
   finish(token: number, cancelled: boolean, discardUntitled?: string[], commitPrepared?: boolean): Promise<void>;
   showBrowser(id?: string): Promise<void>;
@@ -43,6 +46,8 @@ export const editorWindowPort: WorkbenchEditorPort = {
   },
   openTreeFile: (rootId, node, replace, encoding) => invoke("workbench_editor_open_tree_file", { rootId, node, ...(replace ? { replace } : {}), ...(encoding ? { encoding } : {}) }),
   remove: (id, discardUntitled) => invoke("workbench_editor_remove", { id, ...(discardUntitled ? { discardUntitled } : {}) }),
+  occupants: (rootId, node) => invoke("workbench_editor_occupants", { rootId, node }),
+  releaseTabs: (rootId, node, revision, ids) => invoke("workbench_editor_release_tabs", { rootId, node, revision, ids }),
   confirm: (token, id) => invoke("workbench_editor_confirm_file", { token, id }),
   finish: (token, cancelled, discardUntitled, commitPrepared) => invoke("workbench_editor_finish_close", { token, cancelled, ...(commitPrepared ? { commitPrepared } : {}), ...(discardUntitled?.length ? { discardUntitled } : {}) }),
   showBrowser: id => invoke("workbench_show_browser", { id: id ?? null }),

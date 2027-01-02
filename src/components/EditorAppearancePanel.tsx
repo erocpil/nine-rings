@@ -21,12 +21,14 @@ interface Props {
   initialSearch?: string;
   sourceFontFamily?: AppConfig["editor_font_family"];
   onSourceFontChange?: (value: AppConfig["editor_font_family"]) => void;
-  appearanceDefaults?: Partial<AppConfig> & { source_font_family: AppConfig["editor_font_family"] };
+  sourceFontSize?: number;
+  onSourceFontSizeChange?: (value: number) => void;
+  appearanceDefaults?: Partial<AppConfig> & { source_font_family: AppConfig["editor_font_family"]; source_font_size?: number };
   dismissOnOutside?: boolean;
   onPreviewChange?: (previewing: boolean) => void;
 }
 
-export function EditorAppearancePanel({ config, onClose, onApply, dirty, onUpdate, initialSearch, dismissOnOutside = false, onPreviewChange, sourceFontFamily, onSourceFontChange, appearanceDefaults }: Props) {
+export function EditorAppearancePanel({ config, onClose, onApply, dirty, onUpdate, initialSearch, dismissOnOutside = false, onPreviewChange, sourceFontFamily, onSourceFontChange, sourceFontSize, onSourceFontSizeChange, appearanceDefaults }: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const { previewing, handlers } = useBackdropPreview(!dismissOnOutside, onPreviewChange);
@@ -87,6 +89,7 @@ export function EditorAppearancePanel({ config, onClose, onApply, dirty, onUpdat
   const blockDirty = Object.keys(blockDraft).length > 0 || codeHeightDraft !== undefined;
   const [sourcePreview, setSourcePreview] = useState(false);
   const target = sourcePreview ? "渲染" : "源码";
+  const previewSize = sourcePreview && sourceFontSize !== undefined ? sourceFontSize : displayConfig.note_font_size;
   const updateBlock = (patch: WorkspacePreferences) => setBlockDraft(value => ({ ...value, ...patch }));
 
   useEffect(() => {
@@ -178,6 +181,9 @@ export function EditorAppearancePanel({ config, onClose, onApply, dirty, onUpdat
               <AppearanceField label="正文与标题字号" desc="同步调整文档标题、正文及各级标题">
                 <AppearanceStepper label="正文与标题字号" value={config.note_font_size} minimum={12} maximum={32} step={1} unit="px" onChange={(value) => onUpdate({ note_font_size: value })} />
               </AppearanceField>
+              {onSourceFontSizeChange && sourceFontSize !== undefined && <AppearanceField label="源码字号" desc="单独调整源码模式的字号">
+                <AppearanceStepper label="源码字号" value={sourceFontSize} minimum={10} maximum={32} step={1} unit="px" onChange={value => { setSourcePreview(true); onSourceFontSizeChange(value); }} />
+              </AppearanceField>}
               <AppearanceField label="行距" desc="正文各行之间的垂直距离">
                 <AppearanceStepper label="行距" value={config.editor_line_height} minimum={1.2} maximum={2.2} step={0.1} onChange={(value) => onUpdate({ editor_line_height: value })} />
               </AppearanceField>
@@ -359,7 +365,7 @@ export function EditorAppearancePanel({ config, onClose, onApply, dirty, onUpdat
             <div className="editor-appearance-preview-label">
               <div className="editor-appearance-preview-heading">
                 <span aria-live="polite">实时预览 · {sourcePreview ? "源码" : "渲染"}</span>
-                <small>{displayConfig.note_font_size}px · {displayConfig.editor_line_height.toFixed(1)} 行距</small>
+                <small>{previewSize}px · {displayConfig.editor_line_height.toFixed(1)} 行距</small>
               </div>
               <div className="editor-appearance-preview-modes" role="group" aria-label="预览模式">
                 <button type="button" title={`切换到${target}预览`} onClick={() => setSourcePreview(value => !value)}>{target}</button>
@@ -368,6 +374,7 @@ export function EditorAppearancePanel({ config, onClose, onApply, dirty, onUpdat
             <React.Suspense fallback={<p role="status">正在加载排版示例…</p>}>
               <EditorAppearancePreview source={sourcePreview} spacing={displayConfig.editor_cjk_spacing} style={{
                 ...variables,
+                ...(sourcePreview && sourceFontSize !== undefined ? { "--editor-font-size": `${sourceFontSize}px` } : {}),
                 "--editor-block-number-gap": `${Number(config.editor_block_number_gap) || 8}px`,
                 "--editor-source-font-family": blockFontFamily(sourceFontFamily),
                 "--list-followup-indent-enabled": blockDisplay.listFollowupIndent === false ? "0" : "1",
