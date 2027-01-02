@@ -4,6 +4,7 @@ import {
   normalizeWorkspaceLayout,
   readWorkspaceLayout,
   saveWorkspaceLayout,
+  setDefaultPanelsSide,
   WORKSPACE_LAYOUT_KEY,
 } from "../../src/lib/workspace-layout";
 import {
@@ -126,6 +127,34 @@ describe("workspace layout preferences", () => {
     expect(
       normalizeWorkspaceLayout({ summaryVisibleRows: 999 }).summaryVisibleRows,
     ).toBe(50);
+  });
+
+  describe("host default dock side", () => {
+    beforeEach(() => setDefaultPanelsSide("right"));
+    afterEach(() => setDefaultPanelsSide(undefined));
+    it("applies without a record and after storage failures", () => {
+      expect(readWorkspaceLayout()).toEqual({ ...DEFAULT_WORKSPACE_LAYOUT, panelsSide: "right" });
+      values.set(WORKSPACE_LAYOUT_KEY, "{");
+      expect(readWorkspaceLayout().panelsSide).toBe("right");
+      values.set(WORKSPACE_LAYOUT_KEY, "null");
+      expect(readWorkspaceLayout().panelsSide).toBe("right");
+    });
+    it("replaces the side that older records stored implicitly", () => {
+      values.set(WORKSPACE_LAYOUT_KEY, JSON.stringify({ panelsSide: "left", panelWidth: 320 }));
+      expect(readWorkspaceLayout()).toMatchObject({ panelsSide: "right", panelWidth: 320 });
+      saveWorkspaceLayout({ panelWidth: 300 });
+      expect(readWorkspaceLayout()).toMatchObject({ panelsSide: "right", panelWidth: 300 });
+    });
+    it("keeps a side chosen afterwards", () => {
+      saveWorkspaceLayout({ panelsSide: "left" });
+      saveWorkspaceLayout({ panelWidth: 300 });
+      expect(readWorkspaceLayout().panelsSide).toBe("left");
+    });
+    it("leaves the shared record format unchanged for other hosts", () => {
+      setDefaultPanelsSide(undefined);
+      saveWorkspaceLayout({ panelWidth: 300 });
+      expect(JSON.parse(values.get(WORKSPACE_LAYOUT_KEY)!)).toEqual({ ...DEFAULT_WORKSPACE_LAYOUT, panelWidth: 300 });
+    });
   });
 
   it("reports unavailable storage without throwing", () => {

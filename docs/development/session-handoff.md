@@ -11,6 +11,11 @@
 
 ## 最近交付
 
+### 2027-01-02 Editor 默认面板位置与文件树拖动
+
+- 独立 Editor 的阅读面板默认在右侧（`src/lib/workspace-layout.ts` 的 `setDefaultPanelsSide`），文件树默认在左侧。`src/apps/cross/useStandaloneTreeDock.tsx` 在没有文档控制器时接管文件树换边。见[架构决策](../architecture-decisions.md)。
+- 当日验证：布局单元测试 11 项、Cross 模拟 Tauri 桥接的 Chromium 定向 E2E 14 项通过，新增用例覆盖经典与 calm 风格。未做 WebKit 和安装版验收。
+
 ### 2027-01-02 macOS 选屏误判窗口下移
 
 - `native/cross/src-tauri/src/capture/picker.m` 的 `displayPickerShiftedFrom` 与选屏前记录的窗口位置比较，`waitForLayout` 最多等待 1.5 秒后交付最近一帧。见[截屏决策](../decisions/011-cross-screenshots.md)。

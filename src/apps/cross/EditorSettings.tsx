@@ -150,7 +150,7 @@ export function WorkbenchEditorSettingsDialog({ typography, config, store, works
         <Field label="固定面板布局" desc="文档布局可同时固定多个面板；紧凑布局默认一次固定一个。拖拽形成的自定义布局优先，恢复默认面板布局可清除自定义排列。">
           <DocumentWorkspaceModeControl origin="local" label="固定面板布局模式" onError={setError} />
         </Field>
-        <Field label="默认停靠位置" desc="适用于沿用默认位置的阅读面板。可拖动面板标题或使用右键菜单单独指定位置。">
+        <Field label="默认停靠位置" desc="适用于沿用默认位置的目录、书签等阅读面板。文件树的位置单独保存。可拖动面板标题或使用右键菜单单独指定位置。">
           <div className="settings-radio-group">
             {([["left", "左侧"], ["right", "右侧"]] as const).map(([side, name]) => (
               <button key={side} type="button" className={`settings-radio ${panelsSide === side ? "active" : ""}`}

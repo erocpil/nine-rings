@@ -46,7 +46,7 @@ import { useReopenClosedTab } from "./useReopenClosedTab";
 import { scopeEditorDisplayStorage } from "../../lib/local-files/editor-display-storage";
 import { BLOCK_DISPLAY_STORAGE_KEYS } from "../../lib/block-display-settings";
 import { DOCUMENT_WORKSPACE_STORAGE_KEYS } from "../../lib/document-workspace-layout";
-import { WORKSPACE_LAYOUT_STORAGE_KEYS } from "../../lib/workspace-layout";
+import { setDefaultPanelsSide, WORKSPACE_LAYOUT_STORAGE_KEYS } from "../../lib/workspace-layout";
 import { browserSettings } from "../../lib/local-files/browser-settings";
 import { CROSS_SETTINGS_PREFIX, migrateCrossSettings } from "./storage";
 import { EDITOR_SETTINGS_KEY } from "./editor-settings";
@@ -328,6 +328,8 @@ async function bootstrap() {
       ...[...APPEARANCE_STORAGE_KEYS, EDITOR_SETTINGS_KEY, TYPOGRAPHY_KEY, TOOLBAR_PREFERENCES_KEY].map(key => CROSS_SETTINGS_PREFIX + key),
       ...BLOCK_DISPLAY_STORAGE_KEYS, ...DOCUMENT_WORKSPACE_STORAGE_KEYS, ...WORKSPACE_LAYOUT_STORAGE_KEYS,
     ]);
+    // The file tree owns the left side; reading panels start opposite it.
+    setDefaultPanelsSide("right");
   }
   removeToolbarPreferences = installWorkbenchToolbarPreferences(preferences, cause => {
     window.dispatchEvent(new CustomEvent(TOOLBAR_PREFERENCES_ERROR, { detail: `无法保存工具栏状态：${String(cause)}` }));

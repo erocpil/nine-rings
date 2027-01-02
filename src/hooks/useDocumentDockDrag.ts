@@ -45,6 +45,14 @@ function dockTarget(
     return bounds ? { side, bounds } : null;
   }
   let row = hit.closest<HTMLElement>("[data-dock-target]");
+  if (!row && source === "files" && !hit.closest(".document-panel-divider")) {
+    // The whole column the file tree would occupy accepts the drop.
+    for (const candidate of ["left", "right"] as const) {
+      const bounds = sideBounds(source, candidate);
+      if (bounds && x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom)
+        return { side: candidate, bounds };
+    }
+  }
   if (!row && hit.closest(".document-panel-divider")) {
     // A splitter belongs to the two panels beside it. Give the gap a
     // destination as well, without accepting drops in the document itself.

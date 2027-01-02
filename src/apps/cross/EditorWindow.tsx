@@ -38,6 +38,7 @@ import { EditorDirectoryTree, type TreeLocation } from "./EditorDirectoryTree";
 import type { FileNode } from "../../lib/local-files/file-model";
 import { isRemoteRoot, workbenchFiles } from "./remote-files";
 import { trashReleasingTabs } from "./trash-tabs";
+import { useStandaloneTreeDock } from "./useStandaloneTreeDock";
 import { DocumentDockFileTreeContext } from "../../components/DocumentDockFileTree";
 import { useDocumentWorkspace } from "../../hooks/useDocumentWorkspace";
 import { updatePanelDock } from "../../lib/panel-preferences";
@@ -139,11 +140,14 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
   });
   const beginTreeDockDrag = useRef<(event: PointerEvent) => void>();
   const openTreeDockMenu = useRef<(event: MouseEvent, trigger: HTMLElement) => void>();
+  const [treeDockHosted, setTreeDockHosted] = useState(false);
   const connectTreeDockDrag = useCallback((begin?: (event: PointerEvent) => void, openMenu?: (event: MouseEvent, trigger: HTMLElement) => void) => {
+    setTreeDockHosted(Boolean(begin));
     beginTreeDockDrag.current = begin;
     openTreeDockMenu.current = openMenu;
   }, []);
   const moveStandalone = useCallback((side: DockSide) => setTreeLayout(layout => ({ ...layout, side })), []);
+  const standaloneTreeDock = useStandaloneTreeDock(body, treeLayout.visible && !mobile && !treeDockHosted, treeLayout.side, moveStandalone);
   const fileTreeDock = useMemo(() => ({
     visible: treeLayout.visible,
     scope: body,
@@ -841,11 +845,11 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
           <div className="workbench-tree-heading"
             onPointerDown={event => {
               const button = event.target instanceof Element && event.target.closest("button");
-              if (!button || button.matches(".document-panel-title")) beginTreeDockDrag.current?.(event.nativeEvent);
+              if (!button || button.matches(".document-panel-title")) (beginTreeDockDrag.current ?? standaloneTreeDock.begin)(event.nativeEvent);
             }}
             onContextMenu={event => {
               const button = event.target instanceof Element && event.target.closest("button");
-              if (!button || button.matches(".document-panel-title")) openTreeDockMenu.current?.(event.nativeEvent, event.currentTarget.querySelector(".document-panel-title") ?? event.currentTarget);
+              if (!button || button.matches(".document-panel-title")) (openTreeDockMenu.current ?? standaloneTreeDock.openMenu)(event.nativeEvent, event.currentTarget.querySelector(".document-panel-title") ?? event.currentTarget);
             }}>
             <button type="button" className="document-panel-title" aria-label="收起文件树" title={mobile ? "收起文件树" : "点击收起，拖动或右键调整停靠位置"} onClick={closeTree}><strong>文件树</strong></button>
             <span className="workbench-tree-heading-actions" ref={setTreeHeadingActions} />
@@ -871,6 +875,7 @@ export function WorkbenchEditorWindow({ host, preferences, port = editorWindowPo
             resizeTree(event.key === "Home" ? 240 : treeLayout.width + (event.key === "ArrowLeft" ? -16 : 16) * treeResizeDirection);
           }} />}
         <div ref={container} className="cross-content workbench-editor-sessions" />
+        {standaloneTreeDock.overlay}
       </div>
       {git.panel}
     </div>

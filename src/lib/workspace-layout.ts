@@ -35,6 +35,15 @@ export const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayout = {
   outlinePinned: false,
   bookmarkPinned: false,
 };
+// A host window may choose its own default dock side. Records written before
+// that choice carry the shared default even when the user never picked it,
+// so only marked records keep an explicit side.
+let hostPanelsSide: WorkspaceLayout["panelsSide"] | undefined;
+const HOST_SIDE_MARK = "panelsSideChosen";
+export function setDefaultPanelsSide(side: WorkspaceLayout["panelsSide"] | undefined) {
+  hostPanelsSide = side;
+}
+const defaultPanelsSide = () => hostPanelsSide ?? DEFAULT_WORKSPACE_LAYOUT.panelsSide;
 const number = (value: unknown, fallback: number, min: number, max: number) =>
   typeof value === "number" && Number.isFinite(value)
     ? Math.min(max, Math.max(min, value))
@@ -50,7 +59,7 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayout {
     summaryInteraction: v.summaryInteraction === "click" || v.summaryInteraction === "hover" ? v.summaryInteraction : v.summaryInteraction === "sidebar" ? "sidebar" : "click",
     summaryVisibleRows: Math.round(number(v.summaryVisibleRows, DEFAULT_WORKSPACE_LAYOUT.summaryVisibleRows, 1, 50)),
     sidebarSide: v.sidebarSide === "right" ? "right" : "left",
-    panelsSide: v.panelsSide === "right" ? "right" : "left",
+    panelsSide: v.panelsSide === "right" || v.panelsSide === "left" ? v.panelsSide : defaultPanelsSide(),
     panelsArrangement:
       v.panelsArrangement === "horizontal" ? "horizontal" : "vertical",
     panelRatio: number(v.panelRatio, 2 / 3, 0.15, 0.85),
@@ -64,26 +73,32 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayout {
 export function readWorkspaceLayout(): WorkspaceLayout {
   try {
     const raw = localStorage.getItem(editorDisplayKey(WORKSPACE_LAYOUT_KEY));
-    if (raw) return normalizeWorkspaceLayout(JSON.parse(raw));
+    if (raw) {
+      const stored = JSON.parse(raw);
+      const layout = normalizeWorkspaceLayout(stored);
+      return hostPanelsSide && stored?.[HOST_SIDE_MARK] !== true && layout.panelsSide === DEFAULT_WORKSPACE_LAYOUT.panelsSide
+        ? { ...layout, panelsSide: hostPanelsSide } : layout;
+    }
     const oldDock = localStorage.getItem(editorDisplayKey(LEGACY_OUTLINE_DOCK));
     const legacySide = oldDock === "left" || oldDock === "right" ? oldDock : undefined;
     return normalizeWorkspaceLayout({
       outlinePinned: legacySide !== undefined,
-      panelsSide: legacySide ?? DEFAULT_WORKSPACE_LAYOUT.panelsSide,
+      panelsSide: legacySide ?? defaultPanelsSide(),
       panelWidth:
         Number(localStorage.getItem(editorDisplayKey(LEGACY_OUTLINE_WIDTH))) || 280,
     });
   } catch {
-    return { ...DEFAULT_WORKSPACE_LAYOUT };
+    return { ...DEFAULT_WORKSPACE_LAYOUT, panelsSide: defaultPanelsSide() };
   }
 }
 export function saveWorkspaceLayout(patch: Partial<WorkspaceLayout>): boolean {
   try {
     localStorage.setItem(
       editorDisplayKey(WORKSPACE_LAYOUT_KEY),
-      JSON.stringify(
-        normalizeWorkspaceLayout({ ...readWorkspaceLayout(), ...patch }),
-      ),
+      JSON.stringify({
+        ...normalizeWorkspaceLayout({ ...readWorkspaceLayout(), ...patch }),
+        ...(hostPanelsSide ? { [HOST_SIDE_MARK]: true } : {}),
+      }),
     );
     window.dispatchEvent(new Event(WORKSPACE_LAYOUT_EVENT));
     return true;

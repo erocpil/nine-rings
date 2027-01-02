@@ -4949,16 +4949,16 @@ test("编辑器设置切换固定面板布局，源码与渲染共享多面板�
   await expect(page.getByRole("button", { name: "文件树", exact: true })).toBeVisible();
   await openSettings();
   await expect(mode("紧凑布局")).toHaveAttribute("aria-pressed", "true");
-  await expect(settings.getByRole("group", { name: "默认停靠位置", exact: true }).getByRole("button", { name: "左侧", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(settings.getByRole("group", { name: "默认停靠位置", exact: true }).getByRole("button", { name: "右侧", exact: true })).toHaveAttribute("aria-pressed", "true");
   await mode("文档布局").click();
   await closeSettings();
-  await setWorkbenchPanelSide(page, "右侧");
+  await setWorkbenchPanelSide(page, "左侧");
   await page.getByRole("button", { name: "源码符号", exact: true }).click();
   await page.getByRole("button", { name: "书签", exact: true }).click();
   await page.getByRole("button", { name: "同词匹配", exact: true }).click();
   await expect(outline).toBeVisible();
   await expect(bookmark).toBeVisible();
-  await expect(dock).toHaveAttribute("data-dock-side", "right");
+  await expect(dock).toHaveAttribute("data-dock-side", "left");
   await expect(dock.getByRole("complementary", { name: "本地文件同词匹配" })).toBeVisible();
   await expect.poll(async () => (await bookmark.boundingBox())!.y - (await outline.boundingBox())!.y).toBeGreaterThan(0);
   const sourceWidth = (await dock.boundingBox())!.width;
@@ -4975,7 +4975,7 @@ test("编辑器设置切换固定面板布局，源码与渲染共享多面板�
   await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
   await expect(rendered).toHaveAttribute("contenteditable", "true");
   await expect(toolbarToggle).toHaveCount(0);
-  await expect(dock).toHaveAttribute("data-dock-side", "right");
+  await expect(dock).toHaveAttribute("data-dock-side", "left");
   await expect(outline).toBeVisible();
   await expect(bookmark).toBeVisible();
   const renderedWidth = (await dock.boundingBox())!.width;
@@ -4993,7 +4993,7 @@ test("编辑器设置切换固定面板布局，源码与渲染共享多面板�
   await page.reload();
   await expect(outline).toBeVisible();
   await expect(bookmark).toBeVisible();
-  await expect(dock).toHaveAttribute("data-dock-side", "right");
+  await expect(dock).toHaveAttribute("data-dock-side", "left");
   await openSettings();
   await expect(mode("文档布局")).toHaveAttribute("aria-pressed", "true");
   await mode("紧凑布局").click();
@@ -7103,7 +7103,7 @@ test("Editor 文件树只点击文字收起，各面板可独立停靠正文两�
   await expect(left.getByRole("complementary", { name: "本地源码符号" })).toBeVisible();
   await expect(left.getByRole("complementary", { name: "本地文件同词匹配" })).toBeVisible();
   await expect(right.getByRole("complementary", { name: "本地文件书签" })).toBeVisible();
-  await setWorkbenchPanelSide(page, "右侧");
+  await setWorkbenchPanelSide(page, "左侧");
   await expect(left.getByRole("complementary", { name: "本地源码符号" })).toBeVisible();
   await expect(right.getByRole("complementary", { name: "本地文件书签" })).toBeVisible();
   await expect(body).toHaveAttribute("data-file-tree-side", "right");
@@ -20147,4 +20147,70 @@ for (const palette of ["light", "calm"]) test(`Editor 删除时自动关闭干�
   await remove("docs", "删除本目录及所有子文件", "成功 1 项");
   await expect(tabs).toHaveCount(0);
   expect(await page.evaluate(() => Object.keys((window as any).__editorFixture.sources))).toEqual([]);
+});
+
+for (const palette of ["light", "calm"]) test(`Editor 默认文件树在左、阅读面板在右，文件树可拖入对侧栏位 ${palette}`, async ({ page }) => {
+  await setupIndependentEditor(page, { "alpha.c": "int value;\nint read(void) { return value; }\n", "guide.md": "# Guide\n\n## Chapter\n\nBody\n" });
+  await displayWorkbenchPalette(page, palette);
+  const body = page.locator(".workbench-editor-body");
+  const tree = page.getByRole("complementary", { name: "文件树", exact: true });
+  const title = tree.locator(".workbench-tree-heading strong");
+  const dock = page.locator('[data-dock-side="right"]:visible');
+  const preview = page.locator(".document-dock-drop-preview");
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  await page.getByRole("button", { name: "源码符号", exact: true }).click();
+  const expectSides = async (content: Locator) => {
+    await expect(body).toHaveAttribute("data-file-tree-side", "left");
+    await expect(dock).toBeVisible();
+    await expect.poll(async () => {
+      const [left, middle, right] = await Promise.all([tree, content, dock].map(item => item.boundingBox()));
+      return Boolean(left && middle && right && left.x + left.width <= middle.x + 1 && middle.x + middle.width <= right.x + 1);
+    }).toBe(true);
+  };
+  await expectSides(page.locator(".cm-scroller:visible"));
+  await page.getByRole("tab", { name: "guide.md", exact: true }).click();
+  const rendered = page.locator(".ProseMirror:visible");
+  await expect(rendered).toContainText("Body");
+  await expectSides(rendered);
+  await page.getByRole("button", { name: "点击设为可编辑", exact: true }).click();
+  await expect(rendered).toHaveAttribute("contenteditable", "true");
+  await expectSides(rendered);
+  await dock.getByRole("button", { name: "收起固定目录", exact: true }).click();
+  await expect(dock).toHaveCount(0);
+
+  // Well inside the narrow edge strip, but within the column the tree will take.
+  const from = (await title.boundingBox())!;
+  const frame = (await body.boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(frame.x + frame.width / 2, frame.y + frame.height / 2, { steps: 8 });
+  await expect(preview).toHaveCount(0);
+  await page.mouse.move(frame.x + frame.width - 180, frame.y + frame.height / 2, { steps: 8 });
+  await expect(preview).toHaveAttribute("data-placement", "right");
+  await page.mouse.up();
+  await expect(body).toHaveAttribute("data-file-tree-side", "right");
+  await expect(tree).toBeVisible();
+  await page.reload();
+  await expect(body).toHaveAttribute("data-file-tree-side", "right");
+  await title.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "停靠到正文左侧", exact: true }).click();
+  await expect(body).toHaveAttribute("data-file-tree-side", "left");
+});
+
+test("Editor 没有打开文档时仍可拖动或右键移动文件树", async ({ page }) => {
+  await setupIndependentEditor(page, {});
+  await expect(page.locator(".workbench-editor-empty")).toBeVisible();
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  const body = page.locator(".workbench-editor-body");
+  const title = page.locator(".workbench-tree-heading strong");
+  await dragDockPanelToSide(page, title, "right", true);
+  await expect(body).toHaveAttribute("data-file-tree-side", "left");
+  await dragDockPanelToSide(page, title, "right");
+  await expect(body).toHaveAttribute("data-file-tree-side", "right");
+  const frame = (await body.boundingBox())!;
+  const moved = (await page.locator(".workbench-editor-tree").boundingBox())!;
+  expect(moved.x + moved.width).toBeCloseTo(frame.x + frame.width, 0);
+  await title.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "停靠到正文左侧", exact: true }).click();
+  await expect(body).toHaveAttribute("data-file-tree-side", "left");
 });

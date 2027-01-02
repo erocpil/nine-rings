@@ -17,6 +17,14 @@
 - [Cross 打开文件的跨卷移动（设计稿）](planning/cross-open-file-cross-volume.md)
 - [磁盘 Markdown 跨文件内容嵌入（设计稿）](planning/markdown-transclusion.md)
 
+## 2027-01-02 Cross Editor 默认面板位置与文件树拖动
+
+独立 Editor 窗口的文件树默认在左侧，阅读面板原先也默认在左侧，两者挤在同一边。现在 `src/apps/cross/main.tsx` 仅为该窗口调用 `setDefaultPanelsSide("right")`。Nine Rings 与 Cross 浏览窗口继续默认左侧，因此没有修改共享常量。
+
+旧记录在保存任何布局字段时都会写入当时的默认值 `left`，无法区分是否为主动选择。独立 Editor 把没有 `panelsSideChosen` 标记的 `left` 视为未设置；此后写入的记录带有该标记，主动选择的左侧会保留。已单独指定侧别的停靠组不变。
+
+文件树拖动原本依赖活动文档的停靠控制器。没有控制器时（空窗口、文档加载中），由 `src/apps/cross/useStandaloneTreeDock.tsx` 提供左右停靠。拖动文件树经过正文时，整个目标栏位都接受放置，经过其它面板时仍可合并或拆分。回归观测两侧位置、栏位内放置、取消和重载恢复。
+
 ## 2026-12-17 PDF 加载和取消
 
 Nine Rings 阅读器和 Cross 预览共用 `src/lib/pdf-loading-task.ts`。PDF.js 4.8 在启动握手完成后才接管工作线程。线程已经就绪但尚未确认握手时，单独销毁加载任务可能留下线程。每次打开现在独占一个原生 Worker，收到就绪通知后才把输入交给 PDF.js 的 `PDFWorker.fromPort`。不共用全局端口，避免关闭一个窗口影响其他文档。无法创建或加载模块时，输入仍在本地，可由 PDF.js 使用原有回退路径。
