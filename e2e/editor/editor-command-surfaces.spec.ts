@@ -210,6 +210,9 @@ test("专注模式选区子菜单独立显示，颜色字号生效且宿主不�
   await expect(menu).toHaveCount(0);
   await expect(host.getByTitle("字号", { exact: true })).toBeHidden();
   await page.getByRole("button", { name: "退出专注模式", exact: true }).click();
+  // Focus mode collapsed tools for the hover-only assertions; restore full chrome.
+  const moreAfter = page.getByRole("button", { name: "更多工具", exact: true });
+  if ((await moreAfter.getAttribute("aria-expanded")) !== "true") await moreAfter.click();
   await expect(host.getByTitle("字号", { exact: true })).toBeVisible();
 });
 

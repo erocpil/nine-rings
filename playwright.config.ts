@@ -17,7 +17,9 @@ export default defineConfig({
   webServer: {
     // VITE_E2E expands shared “更多工具” by default; specs may force collapsed via
     // fixture-editor-tools / nr:focus-editor-tools before boot.
-    command: 'VITE_E2E=1 npx vite --host 0.0.0.0 --port 8000',
+    // Use env (not `VAR=1 cmd`) so Windows cmd.exe native-platform jobs can start Vite.
+    command: 'npx vite --host 0.0.0.0 --port 8000',
+    env: { ...process.env, VITE_E2E: '1' },
     port: 8000,
     // Preserve Vite reload/dependency diagnostics when a page context disappears.
     stdout: 'pipe',

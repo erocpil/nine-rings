@@ -95,8 +95,10 @@ test("手机从更多打开替换，横竖屏均不溢出", async ({ page }, tes
   // Expanded tools expose “查找”; collapsed title chrome uses “查找与替换”.
   const findTrigger = page.getByRole("button", { name: /查找与替换|^查找(?:\s|\(|$)|文档查找/ }).first();
   await findTrigger.click();
+  await expect(page.getByLabel("在当前文档中查找")).toBeVisible();
   const showReplace = page.getByRole("button", { name: "显示替换", exact: true });
-  if (await showReplace.count()) await showReplace.click();
+  await expect(showReplace).toBeVisible();
+  if ((await showReplace.getAttribute("aria-expanded")) !== "true") await showReplace.click();
   await expect(page.getByLabel("替换为", { exact: true })).toBeVisible();
   await expect(page.getByLabel("在当前文档中查找")).toBeFocused();
   await page.getByLabel("在当前文档中查找").fill("foobar");

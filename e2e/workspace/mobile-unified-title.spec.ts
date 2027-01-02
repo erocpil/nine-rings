@@ -1,3 +1,4 @@
+import { ensureEditorToolsCollapsed } from "../helpers/editor-toolbar";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 test.use({ viewport: { width: 390, height: 760 }, hasTouch: true });
@@ -92,6 +93,7 @@ for (const mode of ["edit", "readonly", "virtual"] as const) {
       await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBeGreaterThan(100);
       expect((await row.boundingBox())!.y).toBe(top);
       if (mode === "edit") {
+        await ensureEditorToolsCollapsed(page);
         await row.getByRole("button", { name: "更多工具" }).click();
         await expect(page.locator(".editor-menu")).toBeVisible();
         const menu = (await page.locator(".editor-menu").boundingBox())!;
@@ -140,6 +142,7 @@ test("统一标题栏保留左右分区滑动和反向收回", async ({ page }) 
 test("软键盘缩小可视区时标题、编辑工具与正文不重叠", async ({ page }) => {
   const row = await fixture(page);
   await row.getByRole("button", { name: "专注模式", exact: true }).click();
+  await ensureEditorToolsCollapsed(page);
   await row.getByRole("button", { name: "更多工具" }).click();
   await page.locator(".ProseMirror").focus();
   await page.evaluate(() => {

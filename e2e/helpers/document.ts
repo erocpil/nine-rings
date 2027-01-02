@@ -96,7 +96,7 @@ export async function createDocumentInWorkspace(
   await page.getByRole("button", { name: "新建文档", exact: true }).click();
   await page.getByPlaceholder("文档标题...").fill(title);
   await page.getByRole("button", { name: "创建", exact: true }).click();
-  await expect(page.locator(".note-title")).toHaveValue(title);
+  await expect(page.getByRole("textbox", { name: "文档标题" })).toHaveValue(title);
   await expect(page.locator(".ProseMirror")).toBeEditable();
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem("nr:lastNote")))
@@ -106,9 +106,13 @@ export async function createDocumentInWorkspace(
   // exercise the full toolbar. Specs that assert the collapsed default still
   // click “更多工具” themselves.
   const more = page.getByRole("button", { name: "更多工具", exact: true });
-  if ((await more.count()) > 0 && (await more.getAttribute("aria-pressed")) !== "true") {
-    await more.click();
-    await expect(more).toHaveAttribute("aria-pressed", "true");
+  if ((await more.count()) > 0) {
+    const pressed = await more.getAttribute("aria-pressed");
+    const expanded = await more.getAttribute("aria-expanded");
+    if (pressed !== "true" && expanded !== "true") {
+      await more.click();
+      await expect(more).toHaveAttribute("aria-expanded", "true");
+    }
   }
 }
 

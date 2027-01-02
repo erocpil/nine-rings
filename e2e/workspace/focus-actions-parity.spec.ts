@@ -1,3 +1,4 @@
+import { ensureEditorToolsCollapsed } from "../helpers/editor-toolbar";
 import { expect, test } from "@playwright/test";
 
 for (const [width, height] of [[390, 800], [844, 390], [1280, 800]]) {
@@ -29,6 +30,8 @@ for (const [width, height] of [[390, 800], [844, 390], [1280, 800]]) {
         expect(box.left).toBeGreaterThanOrEqual(row.x);
         expect(box.right).toBeLessThanOrEqual(row.x + row.width);
       }
+      // VITE_E2E may boot expanded; assert the toggle from a known collapsed state.
+      await ensureEditorToolsCollapsed(page);
       await tools.click();
       await expect(tools).toHaveAttribute("aria-expanded", "true");
       await expect(page.locator(".editor-menu")).toBeVisible();
@@ -44,6 +47,7 @@ for (const [width, height] of [[390, 800], [844, 390], [1280, 800]]) {
       await bar.getByRole("button", { name: "点击设为只读" }).click();
       await expect(tools).toBeVisible();
       await expect(copy).toBeVisible();
+      await ensureEditorToolsCollapsed(page);
       await tools.click();
       await expect(tools).toHaveAttribute("aria-expanded", "true");
       await expect(page.getByRole("toolbar", {name:"文档阅读工具",exact:true})).toBeVisible();

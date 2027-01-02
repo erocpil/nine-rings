@@ -3,14 +3,19 @@ import { setRenderedFixture } from "./document";
 
 type Action = "code" | "copy" | "paste" | "lineBreak" | "exportMarkdown" | "image" | "table";
 
+function toolsExpanded(more: Locator) {
+  return Promise.all([more.getAttribute("aria-pressed"), more.getAttribute("aria-expanded")])
+    .then(([pressed, expanded]) => pressed === "true" || expanded === "true");
+}
+
 /** Expand the shared “更多工具” chrome used by Cross and Nine Rings hosts. */
 export async function ensureEditorToolsExpanded(page: Page, scope?: Locator) {
   const root = scope ?? page;
   const more = root.getByRole("button", { name: "更多工具", exact: true }).first();
   if ((await more.count()) === 0) return;
-  if ((await more.getAttribute("aria-pressed")) === "true") return;
+  if (await toolsExpanded(more)) return;
   await more.click();
-  await expect(more).toHaveAttribute("aria-pressed", "true");
+  await expect(more).toHaveAttribute("aria-expanded", "true");
 }
 
 /** Collapse tools when geometry was calibrated against production chrome. */
@@ -18,8 +23,7 @@ export async function ensureEditorToolsCollapsed(page: Page, scope?: Locator) {
   const root = scope ?? page;
   const more = root.getByRole("button", { name: "更多工具", exact: true }).first();
   if ((await more.count()) === 0) return;
-  if ((await more.getAttribute("aria-expanded")) !== "true"
-    && (await more.getAttribute("aria-pressed")) !== "true") return;
+  if (!(await toolsExpanded(more))) return;
   await more.click();
   await expect(more).toHaveAttribute("aria-expanded", "false");
 }
