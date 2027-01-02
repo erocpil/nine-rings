@@ -1496,7 +1496,7 @@ test("文件与目录只显示适用的右键操作，Web 快照不显示系统�
   await expect(menu.getByRole("menuitem", { name: "复制名称", exact: true })).toBeEnabled();
   await menu.getByRole("menuitem", { name: "属性", exact: true }).click();
   const properties = page.getByRole("dialog", { name: "属性", exact: true });
-  await expect(properties.locator("dd").filter({ hasText: /^目录$/ })).toBeVisible();
+  await expect(properties.locator('[data-info-label="类型"]').filter({ hasText: /^文件夹$/ })).toBeVisible();
   await page.keyboard.press("Escape");
   await left.getByRole("option", { name: /alpha.c/ }).click({ button: "right" });
   await menu.getByRole("menuitem", { name: "打开", exact: true }).click();

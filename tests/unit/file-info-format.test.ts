@@ -69,8 +69,25 @@ it("names file kinds", () => {
 });
 
 it("counts text and reports the original format", () => {
-  expect(textInfoRows("")).toEqual([["行数", "0"], ["字符数", "0"]]);
-  expect(textInfoRows("😀", { bom: true, lineEnding: "lf", encoding: "utf-16le" })).toEqual([["行数", "1"], ["字符数", "1"], ["编码", "UTF-16LE（含 BOM）"]]);
-  expect(textInfoRows("a\nb\n", { bom: false, lineEnding: "crlf" })).toEqual([["行数", "2"], ["字符数", "4"], ["编码", "UTF-8"], ["换行符", "CRLF"]]);
-  expect(textInfoRows("a\nb", { bom: false, lineEnding: "mixed" })[3]).toEqual(["换行符", "混合"]);
+  expect(textInfoRows("")).toEqual([
+    ["行数", "0"],
+    ["字符数", "0"],
+  ]);
+  expect(
+    textInfoRows("😀", { bom: true, lineEnding: "lf", encoding: "utf-16le" }),
+  ).toEqual([
+    ["行数", "1"],
+    ["字符数", "1"],
+    ["编码", "UTF-16LE（含 BOM）"],
+  ]);
+  expect(textInfoRows("a\nb\n", { bom: false, lineEnding: "crlf" })).toEqual([
+    ["行数", "2"],
+    ["字符数", "4"],
+    ["编码", "UTF-8"],
+    ["换行符", "CRLF"],
+  ]);
+  expect(textInfoRows("a\nb", { bom: false, lineEnding: "mixed" })[3]).toEqual([
+    "换行符",
+    "混合",
+  ]);
 });
