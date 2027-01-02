@@ -19853,3 +19853,94 @@ test("Editor 单目录路径展开 ~ 并保持授权范围检查", async ({ page
   await path.fill("~/docs"); await path.press("Enter");
   await expect(tree.getByRole("list", { name: "此目录内容" }).getByRole("button", { name: "peer.txt", exact: true })).toBeVisible();
 });
+
+test("固定的文件信息跟随预览切换、重启后保留并可复制", async ({ page }, testInfo) => {
+  const { PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.create(); pdf.addPage([595, 842]); pdf.setTitle("固定面板");
+  const folder = await mkdtemp(join(tmpdir(), "nr-pinned-info-"));
+  try {
+    await writeFile(join(folder, "a.png"), await readFile("public/icon-192.png"));
+    await writeFile(join(folder, "b.pdf"), await pdf.save());
+    await writeFile(join(folder, "c.txt"), "plain text");
+    const load = async () => {
+      await page.goto("/cross.html");
+      await page.getByLabel("选择目录快照", { exact: true }).setInputFiles(folder);
+      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+        writeText: async (value: string) => { (window as any).__copiedInfo = value; },
+      } }));
+    };
+    await load();
+    const copied = () => page.evaluate(() => (window as any).__copiedInfo as string);
+    const row = (name: string) => page.getByRole("option", { name: new RegExp("^" + name) }).first();
+    const preview = page.getByRole("region", { name: "快速预览", exact: true });
+    const trigger = preview.getByRole("button", { name: "预览文件信息", exact: true });
+    const dialog = page.getByRole("dialog", { name: "预览文件信息", exact: true });
+    const panel = preview.getByRole("complementary", { name: "固定的文件信息", exact: true });
+
+    await row("a.png").click();
+    await page.getByRole("button", { name: "快速预览", exact: true }).click();
+    await expect(preview.getByRole("img", { name: "a.png" })).toBeVisible();
+    await trigger.click();
+    await expect(dialog).toContainText("192 × 192");
+    await dialog.getByRole("button", { name: "复制文件信息" }).click();
+    await expect.poll(copied).toMatch(/^名称：a\.png\n路径：a\.png\n[\s\S]*像素尺寸：192 × 192/);
+    await page.screenshot({ path: testInfo.outputPath("pinned-dialog.png") });
+    await dialog.getByRole("button", { name: "固定文件信息" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(panel).toContainText("192 × 192");
+    await expect(preview).toHaveAttribute("data-info-dock", "bottom");
+    const image = (await preview.locator(".file-browser-preview-image").boundingBox())!, dock = (await panel.boundingBox())!;
+    expect(image.y + image.height).toBeLessThanOrEqual(dock.y + 1);
+    await page.screenshot({ path: testInfo.outputPath("pinned-bottom.png") });
+
+    const size = (await panel.getByText("PNG 文件", { exact: true }).boundingBox())!;
+    await page.mouse.move(size.x + 1, size.y + size.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(size.x + size.width - 2, size.y + size.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await panel.getByRole("button", { name: "复制文件信息" }).click();
+    await expect.poll(async () => (await copied()).trim()).toBe("PNG 文件");
+    await panel.locator(".file-browser-info-body").evaluate(element => {
+      (element as HTMLElement).focus();
+      element.dispatchEvent(new Event("nr:select-focused-content", { bubbles: true }));
+    });
+    expect(await page.evaluate(() => getSelection()!.toString())).toMatch(/^名称[\s\S]*192 × 192/);
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+
+    await row("a.png").click();
+    await page.keyboard.press("ArrowDown");
+    await expect(panel).toContainText("固定面板");
+    await expect(panel).not.toContainText("a.png");
+    await preview.getByRole("button", { name: "进入 PDF 全屏阅读" }).click();
+    await expect(panel).toHaveCount(0);
+    await preview.getByRole("button", { name: "退出 PDF 全屏阅读" }).click();
+    await expect(panel).toContainText("固定面板");
+    await row("c.txt").click();
+    await expect(panel).toContainText("TXT 文件");
+    await expect(panel.getByRole("region")).toHaveCount(0);
+    const text = (await preview.locator(".file-browser-text-reader").boundingBox())!;
+    expect(text.y + text.height).toBeLessThanOrEqual((await panel.boundingBox())!.y + 1);
+
+    await load();
+    await displayWorkbenchPalette(page, "calm");
+    await row("a.png").dblclick();
+    await expect(panel).toContainText("192 × 192");
+    await expect(preview).toHaveAttribute("data-info-dock", "side");
+    const side = (await panel.boundingBox())!, content = (await preview.locator(".file-browser-preview-image").boundingBox())!;
+    expect(content.x + content.width).toBeLessThanOrEqual(side.x + 1);
+    await page.keyboard.press("ArrowRight");
+    await expect(panel).toContainText("固定面板");
+    await expect(preview.getByRole("button", { name: "PDF 连续滚动", exact: true })).toBeEnabled();
+    await page.screenshot({ path: testInfo.outputPath("pinned-side.png") });
+
+    await panel.getByRole("button", { name: "取消固定文件信息" }).click();
+    await expect(panel).toHaveCount(0);
+    await expect(dialog).toContainText("固定面板");
+    await dialog.getByRole("button", { name: "固定文件信息" }).click();
+    await panel.getByRole("button", { name: "关闭文件信息" }).click();
+    await expect(panel).toHaveCount(0);
+    await expect(preview).not.toHaveAttribute("data-info-dock");
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});

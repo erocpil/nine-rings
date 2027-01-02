@@ -11,6 +11,11 @@
 
 ## 最近交付
 
+### 2027-01-02 Cross 可固定、可复制的预览文件信息
+
+- `src/components/FileBrowserPreviewInfo.tsx` 提供弹层操作和停靠面板，`src/lib/local-files/preview-info-pin.ts` 保存固定状态。仅 Cross 通过 `pinnableInfo` 启用。见[共享 Cross 决策](../decisions/003-shared-cross.md)。
+- 当日验证：相关单元测试 38 项、Cross Chromium 定向 E2E 11 项通过，覆盖默认风格与 calm 风格；九环快速预览定向 E2E 2 项通过。未做安装版验收。
+
 ### 2027-01-02 Cross 路径输入展开 ~
 
 - `workbench_home_directory` 提供规范化主目录，`src/lib/local-files/browser-preferences.ts` 的 `homeForDirectoryInput` 与 `resolveBrowserDirectoryInput` 负责展开。见[共享 Cross 决策](../decisions/003-shared-cross.md)。

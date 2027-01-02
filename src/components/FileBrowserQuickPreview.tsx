@@ -1,5 +1,5 @@
 import type { SourceSearchPresentation } from "../lib/source-search";
-import { WorkspaceDialog } from "./WorkspaceDialog";
+import { FileBrowserPreviewInfoDialog, FileBrowserPreviewInfoPanel, usePreviewInfoPin } from "./FileBrowserPreviewInfo";
 import { browserSettings } from "../lib/local-files/browser-settings";
 import type { BrowserSettingsStore } from "../lib/local-files/browser-workspace-contract";
 import type { TextReaderHandle } from "./FileBrowserTextReader";
@@ -23,7 +23,7 @@ const TextReader = lazy(() => import("./FileBrowserTextReader").then(module => (
 const EpubPreview = lazy(() => import("./FileBrowserPreviewEpub").then(module => ({ default: module.FileBrowserPreviewEpub })));
 const PdfPreview = lazy(() => import("./FileBrowserPreviewPdf").then(module => ({ default: module.FileBrowserPreviewPdf })));
 const MarkdownPreview = lazy(() => import("./FileBrowserPreviewMarkdown").then(module => ({ default: module.FileBrowserPreviewMarkdown })));
-export function FileBrowserQuickPreview({ rootId, node, provider, active, revision, onClose, onNavigate, headerActions, panelSide, followSide, directorySize, allowReaderDock = false, showMediaMetadata = false, watchDisk = false, navigationAfterInfo = false, closeLabel = "关闭快速预览", autoFocus = false, navigationAxis = "vertical", previous = true, next = true, settings: suppliedSettings }: { settings?: BrowserSettingsStore; headerActions?: ReactNode; panelSide?: DockSide; followSide?: 0 | 1; directorySize?: { cache: BrowserDirectorySizeCache; invalidation: number }; allowReaderDock?: boolean; showMediaMetadata?: boolean; watchDisk?: boolean; navigationAfterInfo?: boolean; rootId: string; node?: string; provider: BrowserDirectoryProvider; active: boolean; revision: number; onClose: () => void; closeLabel?: string; autoFocus?: boolean; navigationAxis?: "vertical" | "horizontal"; previous?: boolean; next?: boolean; onNavigate?: (direction: -1 | 1) => boolean }) {
+export function FileBrowserQuickPreview({ rootId, node, provider, active, revision, onClose, onNavigate, headerActions, panelSide, followSide, directorySize, allowReaderDock = false, showMediaMetadata = false, pinnableInfo = false, watchDisk = false, navigationAfterInfo = false, closeLabel = "关闭快速预览", autoFocus = false, navigationAxis = "vertical", previous = true, next = true, settings: suppliedSettings }: { settings?: BrowserSettingsStore; headerActions?: ReactNode; panelSide?: DockSide; followSide?: 0 | 1; directorySize?: { cache: BrowserDirectorySizeCache; invalidation: number }; allowReaderDock?: boolean; showMediaMetadata?: boolean; pinnableInfo?: boolean; watchDisk?: boolean; navigationAfterInfo?: boolean; rootId: string; node?: string; provider: BrowserDirectoryProvider; active: boolean; revision: number; onClose: () => void; closeLabel?: string; autoFocus?: boolean; navigationAxis?: "vertical" | "horizontal"; previous?: boolean; next?: boolean; onNavigate?: (direction: -1 | 1) => boolean }) {
   const defaultSettings = useMemo(() => browserSettings(), []);
   const settings = suppliedSettings ?? defaultSettings;
   const textReader = useRef<TextReaderHandle | null>(null);
@@ -80,6 +80,8 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
       const blob = localImageBlob(imageUrl);
       if (!blob) throw new Error("unavailable");
       const image = host.current?.querySelector<HTMLImageElement>(".file-browser-preview-image img");
+      // A pinned panel can ask before the image has decoded.
+      if (image && !image.complete) await image.decode().catch(() => {});
       return imageMetadataRows(blob, image ? { width: image.naturalWidth, height: image.naturalHeight } : undefined);
     } };
     if (!pdfBlob) return undefined;
@@ -173,7 +175,14 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
   </>;
   const previewTitle = <strong className="file-browser-preview-title" title={shownNode}><span>{!media && <span className="file-browser-preview-prefix">预览 · </span>}{filename || "未选择文件"}</span>{preview && <small> · 已保存 · 只读</small>}{status && <small className={stale || refreshFailed ? "is-stale" : undefined} role="status" title={status}> · {status}</small>}</strong>;
   const refreshButton = (stale || refreshFailed) && <button type="button" className="btn-icon file-browser-preview-refresh" title="刷新预览，读取当前磁盘版本" aria-label="刷新预览" onClick={refreshPreview}><ToolbarIcon name="refresh" /></button>;
-  const propertiesButton = node && <button type="button" className="btn-icon" title="文件信息" aria-label="预览文件信息" disabled={Boolean(retaining)} onClick={() => setProperties(true)}><ToolbarIcon name="info" /></button>;
+  const [infoPinned, setInfoPinned] = usePreviewInfoPin(settings, pinnableInfo);
+  const infoDocked = infoPinned && !readerFocus;
+  const closeDockedInfo = (reopen: boolean) => {
+    setInfoPinned(false);
+    if (reopen && node) setProperties(true);
+    else host.current?.focus({ preventScroll: true });
+  };
+  const propertiesButton = node && <button type="button" className="btn-icon" title="文件信息" aria-label="预览文件信息" aria-expanded={pinnableInfo ? infoDocked || properties : undefined} disabled={Boolean(retaining) && !infoDocked} onClick={() => infoDocked ? setInfoPinned(false) : setProperties(true)}><ToolbarIcon name="info" /></button>;
   const closeButton = <button type="button" className="btn-icon" aria-label={closeLabel} title="关闭预览，返回文件浏览" onClick={onClose}><ToolbarIcon name="close" /></button>;
   const follow = followSide !== undefined && <small className="file-browser-preview-follow">跟随{followSide === 0 ? "左栏" : "右栏"}</small>;
   const readerHeader = {
@@ -214,7 +223,7 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
       void provider.properties(rootId, node, controller.signal).then(details => provider.open(rootId, "本地文件", { id: node, name: node.split("/").pop()!, directory: false, ...details }, controller.signal)).catch(cause => { if (!controller.signal.aborted) setNavigationMessage(String(cause)); }).finally(() => { if (!controller.signal.aborted && request.current === controller) setOpening(false); });
     }}><ToolbarIcon name="document" /></button>}{propertiesButton}{navigationAfterInfo && navigation}{headerActions}</div>{closeButton}</header>}
     {preview?.truncated && <p>{markdown && renderMarkdown ? "预览部分正文，完整内容请打开文件" : "仅显示前 65536 字符"}</p>}
-    {properties && node && <WorkspaceDialog title="预览文件信息" onClose={() => setProperties(false)}><FileBrowserFileDetails rootId={rootId} node={node} provider={provider} directory={isDirectory} metadata={metadata} /></WorkspaceDialog>}
+    {properties && node && <FileBrowserPreviewInfoDialog onClose={() => setProperties(false)} copyable={pinnableInfo} onPin={pinnableInfo && !readerFocus ? () => { setProperties(false); setInfoPinned(true); } : undefined}><FileBrowserFileDetails rootId={rootId} node={node} provider={provider} directory={isDirectory} metadata={metadata} /></FileBrowserPreviewInfoDialog>}
     {active && node && directorySize && <div className="file-browser-directory-preview">
       <FileBrowserDirectorySize key={JSON.stringify([rootId, node, directorySize.invalidation])}
         rootId={rootId} node={node} name={filename ?? node} provider={provider} cache={directorySize.cache} automatic />
@@ -225,5 +234,8 @@ export function FileBrowserQuickPreview({ rootId, node, provider, active, revisi
     {navigationMessage && <p role="status">{navigationMessage}</p>}
     {!node && <p>在另一栏选择一个文件。</p>}
     {preview?.kind === "epub" ? <Suspense fallback={loadingReader("EPUB")}><EpubPreview header={readerHeader} onEscape={readerFocus ? exitReaderFocus : closeLabel === "关闭快速预览" ? onClose : undefined} showTools={readerFocus ? () => setFocusTools(true) : undefined} dockSettings={allowReaderDock ? settings : undefined} focusMode={readerFocus} toolsHidden={readerFocus && !focusTools} key={`${rootId}:${node}`} blob={preview.value} identity={JSON.stringify([rootId, node])} settings={settings} fallback={<FileBrowserFileDetails rootId={rootId} node={node!} provider={provider} />} /></Suspense> : preview?.kind === "pdf" ? <Suspense fallback={loadingReader("PDF")}><PdfPreview onMetadata={showMediaMetadata ? receivePdfMetadata : undefined} header={readerHeader} dockSettings={allowReaderDock ? settings : undefined} focusMode={readerFocus} toolsHidden={readerFocus && !focusTools} showTools={readerFocus ? () => setFocusTools(true) : undefined} key={`${rootId}:${node}`} blob={preview.value} identity={JSON.stringify([rootId, node])} settings={settings} fallback={<FileBrowserFileDetails rootId={rootId} node={node!} provider={provider} />} /></Suspense> : preview?.kind === "text" && markdown && renderMarkdown ? <Suspense fallback={<p role="status">正在加载 Markdown 预览…</p>}><MarkdownPreview key={previewKey} source={preview.markdownSource ?? preview.value} quickSourceLimit={preview.markdownSource ? QUICK_TEXT_PREVIEW_LENGTH : undefined} rootId={rootId} node={shownNode!} provider={provider} position={positions.rendered} onOpenLink={href => void openMarkdownLink(href)} find={findInput} /></Suspense> : preview?.kind === "image" ? <FileBrowserPreviewImage key={`${rootId}:${node}`} src={preview.value} name={node?.split("/").pop() ?? "预览"} onCancel={() => { request.current?.abort(); setPreview(null); setCancelled(true); }} onUnavailable={() => { request.current?.abort(); setPreview(null); setError("unsupported"); }} /> : preview?.kind === "text" && !markdown ? <Suspense fallback={<p role="status">正在加载只读文本浏览器…</p>}><TextReader key={previewKey} identity={JSON.stringify([rootId, shownNode])} name={shownNode?.split("/").pop() ?? "Text"} source={preview.value} settings={settings} toolsTarget={textTools} panelSide={panelSide} onReady={bindReader} searchSession={searchSession} /></Suspense> : preview && <FileBrowserPreviewText key={previewKey} position={markdown ? positions.source : undefined} wrap={wrap} source={preview.value} find={findInput} />}
+    {infoDocked && <FileBrowserPreviewInfoPanel onUnpin={() => closeDockedInfo(true)} onClose={() => closeDockedInfo(false)}>
+      {node ? <FileBrowserFileDetails key={diskIdentity} rootId={rootId} node={node} provider={provider} directory={isDirectory} showDirectoryEntrySize={!isDirectory} metadata={metadata} /> : <p className="file-browser-file-details">未选择文件。</p>}
+    </FileBrowserPreviewInfoPanel>}
   </section>;
 }
