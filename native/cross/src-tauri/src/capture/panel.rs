@@ -638,10 +638,7 @@ pub async fn workbench_capture_receive(
 }
 
 #[tauri::command]
-pub async fn workbench_capture_accept(
-    window: WebviewWindow,
-    ticket: String,
-) -> Result<(), String> {
+pub async fn workbench_capture_accept(window: WebviewWindow, ticket: String) -> Result<(), String> {
     if !window.state::<FileWindowAccess>().allows(window.label()) {
         return Err("此窗口无法接收截图".into());
     }
